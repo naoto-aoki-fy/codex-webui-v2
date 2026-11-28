@@ -393,7 +393,9 @@ export class AppState {
       }
     }
     // Resuming a thread subscribes this session and lets Codex replay outstanding requests.
-    if (this.client === client) await Promise.all(awaitingRequests.map(thread => this.resume(thread.id)))
+    if (this.client === client) {
+      for (const thread of awaitingRequests) void this.resume(thread.id)
+    }
   }
 
   private setSelection(id: string) {
