@@ -808,14 +808,18 @@ test('supports the selection clipboard fallback and reports when copying is unav
       configurable: true,
       value: (command: string) => {
         const selection = document.activeElement as HTMLTextAreaElement
-        Reflect.set(window, 'fallbackText', selection.value.slice(selection.selectionStart, selection.selectionEnd))
-        return command === 'copy'
+        const clipboardData = new DataTransfer()
+        const copy = new ClipboardEvent('copy', { clipboardData, bubbles: true, cancelable: true })
+        if (command !== 'copy' || selection.selectionStart === selection.selectionEnd) return false
+        selection.dispatchEvent(copy)
+        Reflect.set(window, 'fallbackText', clipboardData.getData('text/plain'))
+        return copy.defaultPrevented
       },
     })
   })
   await page.goto('/')
   await page.getByRole('button', { name: /Alpha/ }).click()
-  const output = '\t  preserved output\n'
+  const output = '\t  preserved output\r\nsecond line\n'
   fixture.notify('item/completed', { threadId: 'alpha', turnId: 'copy', item: {
     id: 'command', type: 'commandExecution', command: 'fixture', status: 'completed', aggregatedOutput: output,
   } })
