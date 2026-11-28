@@ -293,9 +293,21 @@ export function mountThreadSidebar(
       grouped.set(projectId, group)
     }
     if (app.connection === 'connecting' && !projects.records.size) return nodes
+    const heading = element('div', 'projects-heading')
     const title = element('h3')
     title.textContent = 'Projects'
-    nodes.push(title)
+    const order = element('select')
+    order.id = 'project-sort'
+    order.setAttribute('aria-label', 'Project sort order')
+    order.add(new Option('Recent activity', 'recencyAt'))
+    order.add(new Option('Manual order', 'position'))
+    order.value = projects.sortKey
+    order.onchange = () => {
+      projectMessage = ''
+      void app.setProjectSort(order.value === 'position' ? 'position' : 'recencyAt')
+    }
+    heading.append(title, order)
+    nodes.push(heading)
     const status = element('p', 'project-status')
     status.setAttribute('role', 'status')
     status.textContent = projectMessage || (app.connection !== 'connected' ? ''
@@ -337,24 +349,28 @@ export function mountThreadSidebar(
         const remove = control('Delete', 'delete', () => projectDialog.open('delete', remove, project))
         remove.setAttribute('aria-label', `Delete project ${project.name}`)
         remove.disabled = !canManage
-        const move = async (direction: -1 | 1) => {
-          const owner = app.projects
-          projectMessage = ''
-          const error = await app.manageProject({ type: 'move', projectId: project.id, direction })
-          if (owner !== app.projects) return
-          projectMessage = error ?? ''
-          renderThreads()
-          const focusTarget = [...threads.querySelectorAll('button')]
-            .find(node => node.dataset.projectControl === toggle.dataset.projectControl)
-          focusTarget?.focus({ preventScroll: true })
+        actions.append(create, edit)
+        if (projects.sortKey === 'position') {
+          const move = async (direction: -1 | 1) => {
+            projectMessage = ''
+            const error = await app.manageProject({ type: 'move', projectId: project.id, direction })
+            if (projects !== app.projects) return
+            projectMessage = error ?? ''
+            renderThreads()
+            if (document.activeElement?.id === 'project-sort') return
+            const focusTarget = [...threads.querySelectorAll('button')]
+              .find(node => node.dataset.projectControl === toggle.dataset.projectControl)
+            focusTarget?.focus({ preventScroll: true })
+          }
+          const up = control('↑', 'up', () => { void move(-1) })
+          up.setAttribute('aria-label', `Move ${project.name} up`)
+          up.disabled = !canManage || index === 0
+          const down = control('↓', 'down', () => { void move(1) })
+          down.setAttribute('aria-label', `Move ${project.name} down`)
+          down.disabled = !canManage || index === ordered.length - 1
+          actions.append(up, down)
         }
-        const up = control('↑', 'up', () => { void move(-1) })
-        up.setAttribute('aria-label', `Move ${project.name} up`)
-        up.disabled = !canManage || index === 0
-        const down = control('↓', 'down', () => { void move(1) })
-        down.setAttribute('aria-label', `Move ${project.name} down`)
-        down.disabled = !canManage || index === ordered.length - 1
-        actions.append(create, edit, up, down, remove)
+        actions.append(remove)
         const members = grouped.get(project.id) ?? []
         const page = projects.pages.get(project.id)
         const load = control(page?.error ? 'Retry project threads' : page?.loading ? 'Loading project threads…'
@@ -439,7 +455,9 @@ export function mountThreadSidebar(
     if (status) nodes.push(status)
     threads.replaceChildren(...nodes)
     const { threadId, actionThread, projectControl } = focus.dataset
-    if (threadId || actionThread || projectControl) {
+    if (focus.id === 'project-sort') {
+      threads.querySelector<HTMLSelectElement>('#project-sort')?.focus({ preventScroll: true })
+    } else if (threadId || actionThread || projectControl) {
       const buttons = Array.from(threads.querySelectorAll('button'))
       buttons.find(node => threadId ? node.dataset.threadId === threadId
         : actionThread ? node.dataset.actionThread === actionThread : node.dataset.projectControl === projectControl)

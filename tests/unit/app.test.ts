@@ -21,7 +21,7 @@ function setup(preferences?: Preferences) {
   async function initialize({
     endpoint, deferCatalog = false, deferProjects = false, loaded: loadedIds = [] as string[], listed = [thread('a'), { ...thread('b'), canAcceptDirectInput: null }],
   }: { endpoint?: string; deferCatalog?: boolean; deferProjects?: boolean; loaded?: string[]; listed?: object[] } = {}) {
-    const connecting = endpoint ? app.saveEndpoint(endpoint) : app.connect()
+    const connecting = endpoint === undefined ? app.connect() : app.saveEndpoint(endpoint)
     const socket = sockets.at(-1)!
     await tick()
     await tick()
@@ -667,22 +667,99 @@ const nativeProject = (id: string, name = 'Duplicate') => ({
 
 test('paginates projects in native order, preserves duplicate labels and retries a repeated cursor', async () => {
   const { app, initialize } = setup()
+  expect(app.projects.sortKey).toBe('recencyAt')
   const socket = await initialize({ deferProjects: true })
-  expect(socket.sent.find(frame => frame.method === 'project/list')?.params).toMatchObject({
-    cursor: null, sortKey: 'position', sortDirection: 'asc',
-  })
+  const requests = () => socket.sent.filter(frame => frame.method === 'project/list')
+  const sort = { sortKey: 'recencyAt', sortDirection: 'desc' }
+  expect(requests()[0]?.params).toMatchObject({ cursor: null, ...sort })
   socket.reply('project/list', { data: [nativeProject('b')], nextCursor: 'opaque' })
-  await vi.waitFor(() => expect(socket.sent.filter(frame => frame.method === 'project/list')).toHaveLength(2))
+  await vi.waitFor(() => expect(requests()[1]?.params).toMatchObject({ cursor: 'opaque', ...sort }))
   socket.reply('project/list', { data: [nativeProject('a')], nextCursor: 'opaque' })
   await vi.waitFor(() => expect(app.projects.status).toBe('error'))
   expect(app.projects.error).toContain('repeated')
   expect(app.threadLists.ids('ordinary', false)).toEqual(['a', 'b'])
   const retry = app.loadProjects()
+  expect(requests()[2]?.params).toMatchObject({ cursor: null, ...sort })
   socket.reply('project/list', { data: [nativeProject('b'), nativeProject('a')], nextCursor: null })
   await retry
   expect([...app.projects.records.keys()]).toEqual(['b', 'a'])
   expect(app.projects.moveTarget('a', -1)).toBe('b')
   expect(app.projects.moveTarget('b', 1)).toBe(null)
+})
+
+test('restores project sorting per destination and uses the current order for notification refreshes', async () => {
+  const preferences = new Preferences()
+  const { app, initialize } = setup(preferences)
+  const sort = (socket: MockTransport) => socket.sent.findLast(frame => frame.method === 'project/list')?.params
+  const manual = { cursor: null, sortKey: 'position', sortDirection: 'asc' }
+  const recent = { cursor: null, sortKey: 'recencyAt', sortDirection: 'desc' }
+  const other = 'wss://second.example/codex/ws'
+  preferences.set(`endpoint:${encodeURIComponent(other)}:projectSort`, 'invalid')
+  const socket = await initialize()
+  const switching = app.setProjectSort('position')
+  expect(sort(socket)).toMatchObject(manual)
+  socket.reply('project/list', { data: [], nextCursor: null })
+  await switching
+  expect(setup(preferences).app.projects.sortKey).toBe('position')
+  const replacement = await initialize()
+  expect(sort(replacement)).toMatchObject(manual)
+  await vi.waitFor(() => expect(app.projects.status).toBe('ready'))
+  replacement.receive({ method: 'project/changed', params: { projectId: 'p', changeType: 'updated' } })
+  expect(replacement.sent.filter(frame => frame.method === 'project/list')).toHaveLength(2)
+  expect(sort(replacement)).toMatchObject(manual)
+  replacement.reply('project/list', { data: [], nextCursor: null })
+
+  const second = await initialize({ endpoint: other })
+  expect(app.projects.sortKey).toBe('recencyAt')
+  expect(sort(second)).toMatchObject(recent)
+  const back = await initialize({ endpoint: '' })
+  expect(app.projects.sortKey).toBe('position')
+  expect(sort(back)).toMatchObject(manual)
+})
+
+test('restarts project pagination when sorting changes and guards moves until manual order is ready', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize({ deferProjects: true })
+  const requests = () => socket.sent.filter(frame => frame.method === 'project/list')
+  const records = [nativeProject('a'), nativeProject('b')]
+  const move = () => app.manageProject({ type: 'move', projectId: 'a', direction: 1 })
+  socket.reply('project/list', { data: records, nextCursor: null })
+  await vi.waitFor(() => expect(app.projects.status).toBe('ready'))
+  expect(await move()).toContain('Manual order')
+  const loaded = app.listProjectThreads('a')
+  socket.reply('thread/list', { data: [{ ...thread('member'), projectId: 'a' }], nextCursor: 'more-members' })
+  await loaded
+  app.toggleProject('b')
+
+  const obsolete = app.loadProjects()
+  const firstManual = app.setProjectSort('position')
+  expect(requests()[2]?.params).toMatchObject({ cursor: null, sortKey: 'position', sortDirection: 'asc' })
+  expect(await move()).toContain('refresh')
+  expect([...app.projects.records.keys()]).toEqual(['a', 'b'])
+  expect(app.projectCollapsed('b')).toBe(true)
+  expect([...app.projects.page('a').ids]).toEqual(['member'])
+  socket.receive({ id: requests()[1]?.id, result: { data: [nativeProject('obsolete')], nextCursor: 'stale' } })
+  await obsolete
+  expect(requests()).toHaveLength(3)
+  expect(app.projects.status).toBe('loading')
+
+  socket.receive({ id: requests()[2]?.id, error: { code: -32603, message: 'Fixture error' } })
+  await firstManual
+  expect(app.projects.status).toBe('error')
+  expect(await move()).toContain('refresh')
+  expect(socket.sent.some(frame => frame.method === 'project/move')).toBe(false)
+  const retry = app.loadProjects()
+  expect(requests()[3]?.params).toMatchObject({ cursor: null, sortKey: 'position', sortDirection: 'asc' })
+  socket.reply('project/list', { data: [records[1]], nextCursor: 'manual' })
+  await vi.waitFor(() => expect(requests()[4]?.params).toMatchObject({
+    cursor: 'manual', sortKey: 'position', sortDirection: 'asc',
+  }))
+  socket.reply('project/list', { data: [records[0]], nextCursor: null })
+  await retry
+  expect([...app.projects.records.keys()]).toEqual(['b', 'a'])
+  expect(app.projects.canMove).toBe(true)
+  expect(app.projectCollapsed('b')).toBe(true)
+  expect(app.projects.page('a').cursor).toBe('more-members')
 })
 
 test('discards a project snapshot invalidated by an event and isolates projects and workspace reads by connection', async () => {

@@ -29,6 +29,7 @@ Implementation and verification are tracked separately. Implemented indicates a 
 | 5 | PROJECT-03 | P1 | Thread assignment and project-aware creation | Implemented for stored reassignment and native start | Verified native pin and cwd independence, cross-client updates, reload, and assignment during a running turn and from the archive. Listing and reassignment of new threads require their first turn to be stored. |
 | 5 | PROJECT-04 | P1 | Server directory picker and local starting directory | Implemented | Native Linux verified with Unicode and symlink paths. Windows path handling is covered by unit tests. Native Windows acceptance is pending. |
 | 5 | PROJECT-05 | P2 | Project-scoped search and environment selection | Partially supported | Native title filter implemented. Scoped message search and remote environment browsing lack the required pinned contracts. |
+| 5 | PROJECT-06 | P2 | Recent activity and manual project order with per-destination preferences | Implemented | Type checking, unit tests, mocked Chrome and the production build passed. Native verification of the sort selector is pending. |
 | 6 | BRANCH-01 | P1 | Conversation branching and CAP-001 Fork and Revert | Planned | Validate native cutoff semantics and branch and draft persistence. |
 | 7 | WORKSPACE-01 | P2 | Workspace files and attachments | Planned | Investigate native file and attachment APIs and access boundaries. |
 | 8 | PORTABLE-01 | P2 | CAP-002 Portable Fork and Portable Fork and Revert | Planned | Investigate native cross-provider injection, persistence and reopening. |

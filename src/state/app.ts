@@ -5,6 +5,7 @@ import { isThreadId } from '../codex/wire.ts'
 import type { RequestId, ServerNotification, ServerRequest } from '../protocol/generated/mvp.ts'
 import type { CollaborationModeMask } from '../protocol/generated/v2/CollaborationModeMask.ts'
 import type { Model } from '../protocol/generated/v2/Model.ts'
+import type { ProjectSortKey } from '../protocol/generated/v2/ProjectSortKey.ts'
 import type { Thread } from '../protocol/generated/v2/Thread.ts'
 import { RpcRemoteError } from '../rpc/client.ts'
 import { Preferences } from '../storage/preferences.ts'
@@ -40,7 +41,7 @@ export class AppState {
   creating = false
   threadStartUnconfirmed = false
   platformFamily = ''
-  projects = new Projects()
+  projects: Projects
   threadLists = new ThreadLists()
   pinnedAvailable = false
   pinnedError = ''
@@ -72,6 +73,7 @@ export class AppState {
   ) {
     this.endpoint = preferences.get('endpoint')
     this.activeId = this.savedSelection()
+    this.projects = new Projects(this.savedProjectSort())
   }
 
   get customEndpoint() { return this.endpoint }
@@ -92,6 +94,10 @@ export class AppState {
   private savedSelection() {
     const id = this.preferences.get(this.preferenceKey('selected'))
     return isThreadId(id) ? id : null
+  }
+
+  private savedProjectSort(): ProjectSortKey {
+    return this.preferences.get(this.preferenceKey('projectSort')) === 'position' ? 'position' : 'recencyAt'
   }
 
   private preferenceKey(key: string) {
@@ -285,7 +291,7 @@ export class AppState {
     this.server = ''
     this.creating = false
     this.threadLists = new ThreadLists()
-    this.projects = new Projects()
+    this.projects = new Projects(this.savedProjectSort())
     this.platformFamily = ''
     this.threadStartUnconfirmed = false
     this.pinnedAvailable = false
@@ -428,6 +434,15 @@ export class AppState {
     }
   }
 
+  setProjectSort(sortKey: ProjectSortKey) {
+    if (sortKey === this.projects.sortKey) return
+    this.preferences.set(this.preferenceKey('projectSort'), sortKey)
+    this.projects.setSortKey(sortKey)
+    const refresh = this.loadProjects()
+    if (!refresh) this.emit({ type: 'threads' })
+    return refresh
+  }
+
   loadProjects() {
     const client = this.client
     if (!client || !this.server) return
@@ -507,6 +522,7 @@ export class AppState {
     if (!client || this.connection !== 'connected' || projects.status !== 'ready' || projects.pending) {
       return 'Wait for the project list to refresh.'
     }
+    if (action.type === 'move' && !projects.canMove) return 'Select Manual order to move projects.'
     const projectId = action.type === 'edit' ? action.expected.id : 'projectId' in action ? action.projectId : undefined
     if (projectId && !projects.records.has(projectId)) return 'This project is no longer available.'
     const target = action.type === 'move' ? projects.moveTarget(action.projectId, action.direction) : undefined
@@ -552,6 +568,7 @@ export class AppState {
           if (this.client === client) this.removeProject(action.projectId)
           break
         case 'move':
+          if (!projects.canMove) return 'Wait for the manual project list to refresh.'
           sent = true
           await client.moveProject(action.projectId, target!)
           break
