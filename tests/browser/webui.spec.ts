@@ -618,6 +618,14 @@ test('keeps mobile approval details and decision destinations aligned through qu
   await expect(details).toContainText('+last diff line')
   expect(await details.evaluate(node => node.scrollTop)).toBe(detailTop)
 
+  await dialog.getByRole('button', { name: 'Approve once' }).focus()
+  fixture.notify('item/fileChange/patchUpdated', {
+    ...base, itemId: 'file-item', changes: [{ ...changes[0], diff: '+revised diff' }],
+  })
+  await expect(details).toContainText('+revised diff')
+  await expect(dialog.getByRole('heading')).toBeFocused()
+  expect(fixture.responses.size).toBe(0)
+
   fixture.notify('serverRequest/resolved', { requestId: 'file', threadId: 'beta' })
   await expect(details).toHaveText('Command for third')
   await expect(dialog.getByRole('button', { name: 'Approve once' })).toHaveCount(0)

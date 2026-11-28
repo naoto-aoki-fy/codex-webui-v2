@@ -104,12 +104,13 @@ export function mountApprovals(
     const requestPosition = `${index + 1} of ${count}`
     if (position.textContent !== requestPosition) position.textContent = requestPosition
     const text = approvalDetails(app, approval)
-    if (details.textContent !== text) details.textContent = text
-    if (changed) {
+    const detailsChanged = details.textContent !== text
+    if (detailsChanged) details.textContent = text
+    if (changed || detailsChanged) {
       details.scrollTop = 0
     }
     const choices = JSON.stringify([app.connection, allowedDecisions(app, approval)])
-    if (changed || previousDecisions !== choices) {
+    if (changed || detailsChanged || previousDecisions !== choices) {
       previousDecisions = choices
       actions.replaceChildren(...buttons(approval))
       if (lostFocus) heading.focus({ preventScroll: true })
