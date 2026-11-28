@@ -17,6 +17,77 @@ Build with `npm run build` and copy `dist/` to Nginx's document root. Start with
 
 Access to the App Server exposes the conversation history and workspace actions available to its OS user. The example uses TLS, HTTP Basic authentication, and an exact Origin allowlist on the upgrade endpoint. Use a dedicated trusted origin and adapt authentication and access control for your environment. The browser connects to its own origin at `/codex/ws`. Nginx checks the browser Origin, removes that header for Codex 0.171.0, and forwards WebSocket frames unchanged. The sample proxies to an unauthenticated Codex listener on loopback. A separate App Server host requires a protected upstream and its own native WebSocket authentication. [Nginx WebSocket proxying](https://nginx.org/en/docs/http/websocket.html) · [Codex 0.171.0 WebSocket transport](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/app-server-transport/src/transport/websocket.rs)
 
+## GitHub Pages with Tailscale Serve
+
+GitHub Pages serves the static UI over HTTPS. The browser connects directly to Tailscale Serve over WSS. Serve terminates TLS and forwards the WebSocket upgrade to loopback Nginx on port `5902`. Nginx verifies the request and proxies it to Codex App Server on `127.0.0.1:4500`.
+
+### Publish the UI
+
+1. Run `npm ci` and `npm run build`.
+2. Publish the contents of `dist/` with `index.html` and `assets/` at the site root. For branch-based publishing, put those files and an empty `.nojekyll` in the root of your chosen publishing branch, then select that branch and `/(root)` in **Settings → Pages → Deploy from a branch**. For GitHub Actions publishing, upload `dist/` as the Pages artifact. [GitHub Pages publishing sources](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+3. Open the published URL, for example `https://username.github.io/repository-name/`. Use just `https://username.github.io` as the Nginx Origin. An Origin includes the scheme and hostname (and a non-default port when present). Every project on the same Pages host shares that Origin. This deployment assumes that every project and all other content on that host are trusted.
+
+### Configure the PC
+
+1. Start the [App Server](#app-server) bound to `127.0.0.1:4500`.
+2. Copy the [Pages Nginx template](../deploy/nginx.pages.conf.example) to a separate runtime directory. Replace `https://username.github.io` in the copy with the exact Origin of your published page, without a trailing slash or repository path. Nginx rejects requests with missing or different Origins and requests that do not ask for a WebSocket upgrade with HTTP 403. It removes the Origin header before forwarding a verified upgrade to Codex.
+
+   ```sh
+   mkdir -p .nginx/pages/logs .nginx/pages/tmp
+   cp -n deploy/nginx.pages.conf.example .nginx/pages/nginx.conf
+   # Edit .nginx/pages/nginx.conf before continuing.
+   nginx -p "$PWD/.nginx/pages/" -c nginx.conf -e stderr -t
+   nginx -p "$PWD/.nginx/pages/" -c nginx.conf -e stderr
+   ```
+
+3. In the tailnet policy, permit TCP port `443` on the PC only from approved client devices belonging to the intended users. This example selects a laptop and phone by their tailnet IPv4 addresses. Check their owners in the Tailscale admin console and update the grant if ownership changes. Include the PC among the sources if its browser will use Pages. Add the matching source and destination tailnet IPv6 addresses if your clients use IPv6. Remove any broader grants or ACLs that also permit access to this destination and port. [Tailscale targets and selectors](https://tailscale.com/docs/reference/targets-and-selectors)
+
+   ```json
+   {
+     "src": ["100.101.102.10", "100.101.102.11"],
+     "dst": ["100.101.102.20"],
+     "ip": ["tcp:443"]
+   }
+   ```
+
+   If your plan supports custom device posture attributes, you can enforce the user identity and device approval together. Replace the IP-based grant with the following policy entries and set `custom:codexClient` to `true` on each approved client through the device posture API. [Tailscale device posture attributes](https://tailscale.com/docs/features/tailscale-accessbot-jit) · [Grants syntax](https://tailscale.com/docs/reference/syntax/grants)
+
+   ```json
+   {
+     "postures": {
+       "posture:codexClient": {
+         "assertions": ["custom:codexClient == true"]
+       }
+     },
+     "grants": [
+       {
+         "src": ["alice@example.com"],
+         "srcPosture": ["posture:codexClient"],
+         "dst": ["100.101.102.20"],
+         "ip": ["tcp:443"]
+       }
+     ]
+   }
+   ```
+
+4. On the PC, enable MagicDNS and HTTPS for Serve and check for existing mappings at the HTTPS root. Use Tailscale Serve for tailnet-only access. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
+
+   ```sh
+   tailscale serve status
+   tailscale serve --bg http://127.0.0.1:5902
+   tailscale serve status
+   ```
+
+5. Take the hostname from the displayed HTTPS URL. For example, `https://pc.example-tailnet.ts.net` becomes `wss://pc.example-tailnet.ts.net/codex/ws`.
+
+### Verify from a phone or another PC
+
+1. Connect the device to Tailscale using the approved account. In its browser, open the published Pages URL. On a phone, keep the Tailscale connection active while using the browser.
+2. Open **Connection Settings**, enter the WSS URL from Serve, and select **Save and Connect**. If prompted, allow local network access for the Pages site.
+3. Confirm the status changes to **Connected** and that the **Threads** list shows the PC's conversations. Open an existing thread to confirm its history, then reload to confirm the saved endpoint reconnects automatically. Repeat the setup in each browser profile. To restore same-origin behavior, clear the URL and select **Save and Connect**.
+
+If the connection fails, check that the device belongs to the correct tailnet and the tailnet policy permits it to reach the PC on TCP `443`. Compare the WebSocket request's `Origin` in the browser's Network panel with the Nginx value and check `.nginx/pages/logs/access.log` for a 403. Review the Pages site's Local Network Access permission in the browser and any corresponding device settings. A 502 points to the loopback App Server listener. [Chrome Local Network Access](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access)
+
 ## Rootless Nginx
 
 The [standalone template](../deploy/nginx.rootless.conf.example) runs a dedicated Nginx process as your normal user. It serves the repository's `dist/` directly and uses `.nginx/` for configuration, the PID and lock paths, logs, and temporary files. It requires no system Nginx service or changes to `/etc/nginx/`.
