@@ -14,6 +14,7 @@ const operations = {
   initialize: 'InitializeResponse',
   'fs/getMetadata': 'FsGetMetadataResponse',
   'fs/readDirectory': 'FsReadDirectoryResponse',
+  fuzzyFileSearch: 'FuzzyFileSearchResponse',
   'environment/info': 'EnvironmentInfoResponse',
   'project/list': 'ProjectListResponse',
   'project/read': 'ProjectReadResponse',
@@ -93,7 +94,7 @@ try {
   const requests = select('ServerRequest', Object.keys(serverRequests))
   function results(entries) {
     return Object.entries(entries).map(([method, type]) => {
-      const path = method === 'initialize' ? `./${type}` : `./v2/${type}`
+      const path = ['initialize', 'fuzzyFileSearch'].includes(method) ? `./${type}` : `./v2/${type}`
       imports.set(type, path)
       roots.add(`${path.slice(2)}.ts`)
       return `  "${method}": ${type}`

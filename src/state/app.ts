@@ -16,6 +16,7 @@ import {
   type CwdOrder, type ListKind, type SearchScope, type SidebarView, type ThreadOrder,
 } from './thread-lists.ts'
 import { Conversation, finalForkResponse } from './conversation.ts'
+import { Attachments } from './attachments.ts'
 import { Projects, type ProjectAction } from './projects.ts'
 import { isAbsoluteWorkspace, workspaceFromUri } from '../codex/workspace-path.ts'
 
@@ -65,6 +66,7 @@ export class AppState {
   private modes: CollaborationModeMask[] = []
   modesStatus: 'unavailable' | 'loading' | 'ready' = 'unavailable'
   readonly steering = new Set<string>()
+  private readonly attachmentDrafts = new Attachments(() => this.emit({ type: 'controls' }))
   private readonly draftRevisions = new Map<string, number>()
   readonly submitting = new Set<string>()
   readonly interrupting = new Map<string, string>()
@@ -283,6 +285,35 @@ export class AppState {
 
   private draftFor(id: string) { return this.preferences.get(this.preferenceKey(`draft.${id}`)) }
 
+  private attachmentKey(id: string) { return this.preferenceKey(`attachments.${id}`) }
+  get attachments() { return this.activeId ? this.attachmentDrafts.entries(this.attachmentKey(this.activeId)) : [] }
+  get attachmentError() {
+    return this.activeId ? this.attachmentDrafts.error(this.attachmentKey(this.activeId)) : undefined
+  }
+
+  get canAttach() {
+    return !!this.activeId && this.connection === 'connected' && !!this.active?.acceptsInput
+      && this.threadLists.archiveState(this.activeId) !== true
+  }
+
+  addAttachments(files: FileList | readonly File[]) {
+    if (this.activeId && this.canAttach) return this.attachmentDrafts.add(this.attachmentKey(this.activeId), files)
+  }
+
+  removeAttachment(id: number) {
+    if (this.activeId) this.attachmentDrafts.remove(this.attachmentKey(this.activeId), new Set([id]))
+  }
+
+  dismissAttachmentError() {
+    if (this.activeId) this.attachmentDrafts.dismissError(this.attachmentKey(this.activeId))
+  }
+
+  private get preparedInput() {
+    const attachments = this.attachments
+    return !this.attachmentError && attachments.every(entry => !!entry.url)
+      && (!!this.draft.trim() || attachments.length > 0)
+  }
+
   get uncertainSubmission() {
     return !!this.activeId && !!this.preferences.get(this.preferenceKey(`unconfirmed.${this.activeId}`))
       && !this.submitting.has(this.activeId) && !this.steering.has(this.activeId)
@@ -305,7 +336,7 @@ export class AppState {
   }
 
   get canSend() {
-    return this.idleThread && !this.uncertainSubmission && !this.checkingComposerSettings && !!this.draft.trim()
+    return this.idleThread && !this.uncertainSubmission && !this.checkingComposerSettings && this.preparedInput
   }
 
   get canSteer() {
@@ -313,7 +344,7 @@ export class AppState {
     const active = this.active
     return !!id && this.connection === 'connected' && !!active?.ready && !this.inputLocked(id) && active.acceptsInput
       && !!active.running?.started && !this.interrupting.has(id) && !this.submitting.has(id)
-      && !this.steering.has(id) && !this.uncertainSubmission && !!this.draft.trim()
+      && !this.steering.has(id) && !this.uncertainSubmission && this.preparedInput
   }
 
   get canStop() {
@@ -573,6 +604,15 @@ export class AppState {
 
   async browseWorkspace(path: string) {
     return this.directoryClient(path).readDirectory(path)
+  }
+
+  get workspaceCwd() { return this.activeId ? this.threads.get(this.activeId)?.cwd ?? '' : '' }
+
+  fileMetadata(path: string) { return this.directoryClient(path).fileMetadata(path) }
+
+  searchWorkspace(query: string, cancellationToken: string) {
+    const root = this.workspaceCwd
+    return this.directoryClient(root).searchFiles(root, query, cancellationToken)
   }
 
   async selectWorkspace(path: string) {
@@ -1347,6 +1387,10 @@ export class AppState {
     const client = this.client
     const draft = this.draft
     if (!id || !client || !this.canSend) return
+    const attachments = this.attachments
+    const attachmentKey = this.attachmentKey(id)
+    const images = attachments.map(entry => entry.url!)
+    const sentIds = new Set(attachments.map(entry => entry.id))
     const revision = this.draftRevisions.get(id)
     const settings = this.composerSettings.settings
     const marker = this.preferenceKey(`unconfirmed.${id}`)
@@ -1355,11 +1399,12 @@ export class AppState {
     this.error = ''
     this.emit({ type: 'controls' })
     try {
-      const { turn } = await client.startTurn(id, draft, settings)
+      const { turn } = await client.startTurn(id, draft, settings, images)
       if (this.client !== client) return
       this.conversation(id).updateTurn(turn)
       this.preferences.set(marker, '')
       this.clearSentDraft(id, draft, revision)
+      this.attachmentDrafts.remove(attachmentKey, sentIds)
       this.emit({ type: 'turn', threadId: id, turnId: turn.id })
     } catch (error) {
       if (this.client === client) {
@@ -1380,6 +1425,10 @@ export class AppState {
     const turn = this.active?.running
     if (!id || !client || !turn || !this.canSteer) return
     const draft = this.draft
+    const attachments = this.attachments
+    const attachmentKey = this.attachmentKey(id)
+    const images = attachments.map(entry => entry.url!)
+    const sentIds = new Set(attachments.map(entry => entry.id))
     const revision = this.draftRevisions.get(id)
     const marker = this.preferenceKey(`unconfirmed.${id}`)
     this.preferences.set(marker, 'steer')
@@ -1387,10 +1436,11 @@ export class AppState {
     this.error = ''
     this.emit({ type: 'controls' })
     try {
-      await client.steer(id, turn.id, draft)
+      await client.steer(id, turn.id, draft, images)
       if (this.client !== client) return
       this.preferences.set(marker, '')
       this.clearSentDraft(id, draft, revision)
+      this.attachmentDrafts.remove(attachmentKey, sentIds)
     } catch (error) {
       if (this.client !== client) return
       if (error instanceof RpcRemoteError) this.preferences.set(marker, '')

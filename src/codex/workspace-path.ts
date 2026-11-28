@@ -63,3 +63,27 @@ export function workspaceFromUri(uri: string, platform: string) {
     // Malformed environment metadata is not a starting location.
   }
 }
+
+export function workspaceSearchPath(root: string, path: string, platform: string) {
+  if (isAbsoluteWorkspace(path, platform)) return
+  const components = path.split(windowsPath(root, platform) ? /[/\\]/ : /\//)
+  let result: string | undefined = root
+  for (const name of components) {
+    result = workspaceChild(result, name, platform)
+    if (result === undefined) return
+  }
+  return result
+}
+
+export function workspaceRelative(root: string, path: string, platform: string) {
+  if (!isAbsoluteWorkspace(root, platform)) return
+  const separators = windowsPath(root, platform) ? /[/\\]/ : /\//
+  const prefix = separators.test(root.at(-1) ?? '') ? root : workspaceChild(root, '-', platform)?.slice(0, -1)
+  if (!prefix || !path.startsWith(prefix)) return
+  const relative = path.slice(prefix.length)
+  if (workspaceSearchPath(root, relative, platform) === path) return relative
+}
+
+export function filePathReference(path: string) {
+  return /[\s"\\\u0000-\u001f\u007f]/u.test(path) ? JSON.stringify(path) : path
+}

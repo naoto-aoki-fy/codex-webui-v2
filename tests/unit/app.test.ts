@@ -800,7 +800,7 @@ test('keeps the created thread and its draft when the native start acknowledges 
   app.draft = 'Draft for thread a'
   const creating = app.create('/same/é ', 'p')
   expect(socket.sent.at(-1)).toMatchObject({ method: 'fs/getMetadata', params: { path: '/same/é ' } })
-  socket.reply('fs/getMetadata', { isDirectory: true })
+  socket.reply('fs/getMetadata', { isDirectory: true, isFile: false, isSymlink: false, createdAtMs: 0, modifiedAtMs: 0 })
   await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({
     method: 'thread/start', params: { cwd: '/same/é ', projectId: 'p', historyMode: 'paginated' },
   }))
@@ -913,7 +913,7 @@ test('uses the native local environment cwd and guards an unconfirmed thread sta
   expect(await initial).toBe('/workspace/Team ü')
 
   const creating = app.create('/workspace/Team ü')
-  socket.reply('fs/getMetadata', { isDirectory: true })
+  socket.reply('fs/getMetadata', { isDirectory: true, isFile: false, isSymlink: false, createdAtMs: 0, modifiedAtMs: 0 })
   await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/start'))
   socket.receive({ method: 'thread/started', params: { thread: { ...thread('live'), projectId: null } } })
   socket.reply('thread/start', {})

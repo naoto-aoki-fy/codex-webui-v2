@@ -22,10 +22,13 @@ type Pending = {
 export class RpcTimeout extends Error {}
 export class RpcProtocolError extends Error {}
 export class RpcRemoteError extends Error {
-  constructor(readonly code: number, method: string) {
+  readonly permissionDenied: boolean
+
+  constructor(readonly code: number, method: string, message = '') {
     super(code === -32601
       ? `App Server does not support ${method}. Check the Codex version.`
       : `App Server rejected ${method} (RPC code ${code}).`)
+    this.permissionDenied = method.startsWith('fs/') && /permission denied|access is denied|operation not permitted/i.test(message)
   }
 }
 
@@ -96,7 +99,7 @@ export class RpcClient {
     }
     if (!request) return
     const pending = this.finish(id, request)
-    if (isRpcError(error)) pending.reject(new RpcRemoteError(error.code, pending.method))
+    if (isRpcError(error)) pending.reject(new RpcRemoteError(error.code, pending.method, error.message))
     else pending.resolve(result)
   }
 

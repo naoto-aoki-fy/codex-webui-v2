@@ -8,7 +8,9 @@ import { mountThreadSidebar } from './threads.ts'
 import { mountThreadNavigation } from './thread-navigation.ts'
 import { Timeline } from './timeline.ts'
 import { projectOptions, workspaceStarts } from './projects.ts'
-import { mountWorkspace } from './workspace.ts'
+import { mountWorkspace, mountWorkspaceFiles } from './workspace.ts'
+import { mountFileCompletion } from './file-search.ts'
+import { mountAttachments } from './attachments.ts'
 import { threadHash } from '../state/thread-route.ts'
 
 export function mount(app: AppState) {
@@ -54,6 +56,9 @@ export function mount(app: AppState) {
   const directory = byId<HTMLInputElement>('directory')
   const newThreadProject = byId<HTMLSelectElement>('new-thread-project')
   const workspace = mountWorkspace(app, byId('thread-workspace'), directory)
+  const renderWorkspaceFiles = mountWorkspaceFiles(app, draft)
+  const renderCompletion = mountFileCompletion(app, draft)
+  const renderAttachments = mountAttachments(app, composer, draft)
   let createOwner = app.projects
   let createTrigger: HTMLElement | undefined
   let optionsSignature = ''
@@ -193,6 +198,9 @@ export function mount(app: AppState) {
     const stopHidden = !active?.running
     const draftWidthChanged = stop.hidden !== stopHidden
     if (draftChanged) draft.value = value
+    renderWorkspaceFiles()
+    renderCompletion()
+    renderAttachments()
     send.hidden = !!active?.running
     send.disabled = !app.canSend
     steer.hidden = !active?.running
