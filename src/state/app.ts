@@ -536,7 +536,11 @@ export class AppState {
           if ((name !== undefined && project.name !== expected.name)
             || (roots !== undefined && JSON.stringify(project.roots) !== JSON.stringify(expected.roots))
             || (metadata !== undefined && JSON.stringify(project.metadata) !== JSON.stringify(expected.metadata))) {
-            return 'The fields you edited have changed on App Server. Reopen the editor to see the latest values.'
+            projects.invalidate()
+            await this.loadProjects()
+            return projects.status === 'ready'
+              ? 'The fields you edited have changed on App Server. Reopen the editor to see the latest values.'
+              : 'The fields you edited have changed on App Server. Refresh projects before reopening the editor.'
           }
           sent = true
           await client.updateProject({ projectId: expected.id, name, roots, metadata })
