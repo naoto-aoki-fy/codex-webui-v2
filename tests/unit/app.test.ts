@@ -527,6 +527,9 @@ test('discards retired search responses and leaves other list memberships intact
   app.setSearch('old', 'messages')
   const old = app.listThreads('search')
   const retired = socket.sent.at(-1)!
+  expect(retired).toMatchObject({ method: 'thread/search',
+    params: { searchTerm: 'old', sortKey: 'updated_at', sortDirection: 'desc' },
+  })
   app.setSearch('new', 'titles')
   const current = app.listThreads('search')
   expect(socket.sent.at(-1)).toMatchObject({ method: 'thread/list', params: { searchTerm: 'new', cursor: null } })

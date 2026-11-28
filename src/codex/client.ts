@@ -127,7 +127,11 @@ export class CodexClient {
   }
 
   searchMessages(searchTerm: string, archived: boolean, cursor: string | null) {
-    return this.call('thread/search', { searchTerm, archived, cursor, limit: 40 })
+    // The pinned server's created_at message-search cursor loses precision
+    // at a same-second boundary; updated_at retains it.
+    return this.call('thread/search', { searchTerm, archived, cursor, limit: 40,
+      sortKey: 'updated_at', sortDirection: 'desc',
+    })
   }
 
   renameThread(threadId: string, name: string) {
