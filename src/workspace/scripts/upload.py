@@ -31,7 +31,7 @@ def trusted_directory(path):
         raise
 
 
-def upload(directory, size, name):
+def upload(path, directory, size, name):
     # An unnamed inode disappears on process exit, even after abrupt termination.
     with os.fdopen(os.open(".", os.O_TMPFILE | os.O_RDWR, 0o600, dir_fd=directory), "wb") as target:
         os.fchmod(target.fileno(), 0o600)
@@ -51,6 +51,14 @@ def upload(directory, size, name):
             raise ValueError("checksum")
         target.flush()
         os.fsync(target.fileno())
+        # Recheck the visible destination after streaming, but publish through
+        # the original descriptor so a replacement cannot redirect the write.
+        visible = trusted_directory(path)
+        try:
+            if not os.path.samestat(os.fstat(directory), os.fstat(visible)):
+                raise ValueError("directory_changed")
+        finally:
+            os.close(visible)
         proc = os.open("/proc/self/fd", os.O_DIRECTORY | os.O_PATH)
         try:
             # linkat follows only the kernel's descriptor link and never replaces a destination.
@@ -69,7 +77,7 @@ def main():
     name = secrets.token_hex(16) + "-" + safe
     directory = trusted_directory(path)
     try:
-        upload(directory, size, name)
+        upload(path, directory, size, name)
     finally:
         os.close(directory)
 

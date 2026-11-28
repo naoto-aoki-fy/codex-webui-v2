@@ -52,6 +52,7 @@ function failure(code: number, stderr: string, uploading = false): never {
   if (code === 124) throw new Error('Workspace command timed out.')
   const error = json(stderr)
   switch (error.error) {
+    case 'directory_changed': throw new Error('The attachment directory was replaced during upload. Check Connection Settings.')
     case 'unsafe_directory': throw new Error('Use a server-owned 0700 attachment directory beneath trusted ancestors.')
     case 'not_regular': throw new Error('Only regular files can be read. Symbolic links are skipped.')
     case 'too_large': throw new Error('The file exceeds the size limit for this operation.')
