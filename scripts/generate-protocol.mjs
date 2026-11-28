@@ -13,6 +13,13 @@ if (execFileSync(cli, ['--version'], { encoding: 'utf8' }).trim() !== `codex-cli
 const operations = {
   initialize: 'InitializeResponse',
   'fs/getMetadata': 'FsGetMetadataResponse',
+  'thread/name/set': 'ThreadSetNameResponse',
+  'thread/archive': 'ThreadArchiveResponse',
+  'thread/unarchive': 'ThreadUnarchiveResponse',
+  'threadSection/list': 'ThreadSectionListResponse',
+  'thread/section/move': 'ThreadSectionMoveResponse',
+  'thread/search': 'ThreadSearchResponse',
+  'thread/readState/update': 'ThreadReadStateUpdateResponse',
   'thread/list': 'ThreadListResponse',
   'thread/loaded/list': 'ThreadLoadedListResponse',
   'thread/read': 'ThreadReadResponse',
@@ -28,6 +35,8 @@ const operations = {
 }
 const notifications = [
   'error', 'thread/started', 'thread/name/updated', 'thread/status/changed',
+  'thread/archived', 'thread/unarchived', 'thread/deleted',
+  'thread/section/changed', 'thread/readState/changed',
   'turn/started', 'turn/completed', 'item/started', 'item/completed',
   'item/agentMessage/delta', 'item/commandExecution/outputDelta',
   'item/fileChange/patchUpdated', 'turn/plan/updated', 'item/plan/delta',

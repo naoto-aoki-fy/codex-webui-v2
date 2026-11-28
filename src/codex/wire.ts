@@ -3,6 +3,7 @@ import { isRecord, isRpcId } from '../rpc/client.ts'
 const optionalText = (value: unknown) => value == null || typeof value === 'string'
 const optionalNumber = (value: unknown) => value == null || (typeof value === 'number' && Number.isFinite(value))
 const id = (value: unknown) => typeof value === 'string' && value.length > 0
+const threadId = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9_-]+$/.test(value)
 const index = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
 function status(value: unknown) {
@@ -16,9 +17,23 @@ function status(value: unknown) {
   }
 }
 
+function section(value: unknown) {
+  return isRecord(value) && id(value.id) && id(value.name)
+}
+
+function readState(value: unknown) {
+  if (!isRecord(value) || !id(value.revision)) return false
+  const position = value.firstUnread
+  return position === null || (isRecord(position) && (position.type === 'threadStart'
+    || (position.type === 'turn' && id(position.turnId))))
+}
+
 function thread(value: unknown) {
-  return isRecord(value) && id(value.id) && status(value.status)
+  return isRecord(value) && threadId(value.id) && status(value.status)
     && optionalText(value.name) && optionalText(value.preview) && optionalText(value.cwd)
+    && optionalNumber(value.createdAt) && optionalNumber(value.updatedAt)
+    && optionalText(value.parentThreadId) && (value.ephemeral == null || typeof value.ephemeral === 'boolean')
+    && (value.section == null || section(value.section))
     && (value.canAcceptDirectInput == null || typeof value.canAcceptDirectInput === 'boolean')
 }
 
@@ -83,11 +98,20 @@ export function validResult(method: string, value: unknown) {
   switch (method) {
     case 'initialize': return id(value.userAgent)
     case 'fs/getMetadata': return typeof value.isDirectory === 'boolean'
-    case 'thread/list': return page(value, thread)
-    case 'thread/loaded/list': return page(value, id)
+    case 'thread/list': return page(value, thread) && (value.readStates == null
+      || (isRecord(value.readStates) && Object.values(value.readStates).every(readState)))
+    case 'threadSection/list': return page(value, section)
+    case 'thread/search': return page(value, entry =>
+      isRecord(entry) && thread(entry.thread) && typeof entry.snippet === 'string')
+    case 'thread/name/set':
+    case 'thread/archive':
+    case 'thread/section/move': return Object.keys(value).length === 0
+    case 'thread/unarchive': return thread(value.thread)
+    case 'thread/readState/update': return readState(value.readState)
+    case 'thread/loaded/list': return page(value, threadId)
     case 'thread/turns/list': return page(value, turn)
     case 'thread/read':
-      return thread(value.thread)
+      return thread(value.thread) && (value.readState == null || readState(value.readState))
     case 'thread/start': return thread(value.thread) && executionSettings(value)
     case 'thread/resume':
       return thread(value.thread) && executionSettings(value) && (value.initialTurnsPage == null || page(value.initialTurnsPage, turn))
@@ -105,15 +129,20 @@ export function validResult(method: string, value: unknown) {
 
 export function validNotification(method: string, value: unknown): boolean | undefined {
   const params = isRecord(value) ? value : {}
-  const threadId = id(params.threadId)
-  const turnId = threadId && id(params.turnId)
+  const hasThread = threadId(params.threadId)
+  const turnId = hasThread && id(params.turnId)
   switch (method) {
     case 'thread/started': return thread(params.thread)
-    case 'thread/name/updated': return threadId && optionalText(params.threadName)
-    case 'thread/settings/updated': return threadId && executionSettings(params.threadSettings)
-    case 'thread/status/changed': return threadId && status(params.status)
+    case 'thread/name/updated': return hasThread && optionalText(params.threadName)
+    case 'thread/archived':
+    case 'thread/unarchived':
+    case 'thread/deleted': return hasThread
+    case 'thread/section/changed': return hasThread && (params.sectionId === null || id(params.sectionId))
+    case 'thread/readState/changed': return hasThread && readState(params.readState)
+    case 'thread/settings/updated': return hasThread && executionSettings(params.threadSettings)
+    case 'thread/status/changed': return hasThread && status(params.status)
     case 'turn/started':
-    case 'turn/completed': return threadId && turn(params.turn)
+    case 'turn/completed': return hasThread && turn(params.turn)
     case 'item/started':
     case 'item/completed': return turnId && item(params.item)
     case 'item/agentMessage/delta':
@@ -129,13 +158,13 @@ export function validNotification(method: string, value: unknown): boolean | und
         && params.plan.every(step => isRecord(step) && typeof step.step === 'string'
           && (step.status === 'pending' || step.status === 'inProgress' || step.status === 'completed'))
     case 'item/fileChange/patchUpdated': return turnId && id(params.itemId) && changes(params.changes)
-    case 'serverRequest/resolved': return threadId && isRpcId(params.requestId)
+    case 'serverRequest/resolved': return hasThread && isRpcId(params.requestId)
     case 'error': return turnId && typeof params.willRetry === 'boolean' && isRecord(params.error)
   }
 }
 
 export function validServerRequest(method: string, value: unknown) {
-  if (!isRecord(value) || !id(value.threadId) || !id(value.turnId) || !id(value.itemId)) return false
+  if (!isRecord(value) || !threadId(value.threadId) || !id(value.turnId) || !id(value.itemId)) return false
   if (method === 'item/tool/requestUserInput') {
     const seen = new Set<string>()
     return typeof value.isBlocking === 'boolean' && Array.isArray(value.questions) && value.questions.length > 0
