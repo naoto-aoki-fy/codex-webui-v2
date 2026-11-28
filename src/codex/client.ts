@@ -3,6 +3,8 @@ import type {
 } from '../protocol/generated/mvp.ts'
 import type { ThreadListParams } from '../protocol/generated/v2/ThreadListParams.ts'
 import type { TurnStartParams } from '../protocol/generated/v2/TurnStartParams.ts'
+import type { ProjectUpdateParams } from '../protocol/generated/v2/ProjectUpdateParams.ts'
+import type { ProjectCreateParams } from '../protocol/generated/v2/ProjectCreateParams.ts'
 import { RpcClient, RpcProtocolError } from '../rpc/client.ts'
 import type { Transport } from '../transport/websocket.ts'
 import { validServerRequest, validNotification, validResult } from './wire.ts'
@@ -162,10 +164,44 @@ export class CodexClient {
     return this.call('thread/read', { threadId })
   }
 
-  async createThread(cwd: string) {
-    const metadata = await this.call('fs/getMetadata', { path: cwd })
+  async listProjects() {
+    const projects = new Map<string, Results['project/list']['data'][number]>()
+    for await (const page of this.pages(cursor => this.call('project/list', {
+      cursor, limit: 40, sortKey: 'position', sortDirection: 'asc',
+    }))) {
+      for (const project of page.data) projects.set(project.id, project)
+    }
+    return projects
+  }
+
+  readProject(projectId: string) {
+    return this.call('project/read', { projectId })
+  }
+
+  createProject(params: ProjectCreateParams) { return this.call('project/create', params) }
+  updateProject(params: ProjectUpdateParams) { return this.call('project/update', params) }
+  deleteProject(projectId: string) { return this.call('project/delete', { projectId }) }
+  moveProject(projectId: string, beforeProjectId: string | null) {
+    return this.call('project/move', { projectId, beforeProjectId })
+  }
+
+  assignProject(threadId: string, projectId: string | null) {
+    return this.call('thread/metadata/update', { threadId, projectId: projectId ?? '' })
+  }
+
+  localEnvironment() {
+    return this.call('environment/info', { environmentId: 'local' })
+  }
+
+  readDirectory(path: string) { return this.call('fs/readDirectory', { path }) }
+
+  async validateDirectory(path: string) {
+    const metadata = await this.call('fs/getMetadata', { path })
     if (!metadata.isDirectory) throw new Error('Working directory must be a directory on the App Server host.')
-    return this.call('thread/start', { cwd, historyMode: 'paginated' })
+  }
+
+  createThread(cwd: string, projectId?: string) {
+    return this.call('thread/start', { cwd, projectId, historyMode: 'paginated' })
   }
 
   // Resuming subscribes this connection to a thread. The application retains opened
@@ -208,7 +244,7 @@ export class CodexClient {
       yield page
       cursor = page.nextCursor ?? null
       if (cursor !== null) {
-        if (seen.has(cursor)) throw new RpcProtocolError('App Server repeated a capability page cursor.')
+        if (seen.has(cursor)) throw new RpcProtocolError('App Server repeated a page cursor.')
         seen.add(cursor)
       }
     } while (cursor !== null)
@@ -248,9 +284,14 @@ export class CodexClient {
     if (!validResult(method, result)) {
       throw new RpcProtocolError(`Invalid ${method} response. Check the Codex version.`)
     }
-    if ('threadId' in params && (method === 'thread/read' || method === 'thread/resume' || method === 'thread/unarchive')
+    if ('threadId' in params && (method === 'thread/read' || method === 'thread/resume'
+      || method === 'thread/unarchive' || method === 'thread/metadata/update')
       && (result as Results['thread/read']).thread.id !== params.threadId) {
       throw new RpcProtocolError(`Unexpected thread in ${method} response.`)
+    }
+    if ('projectId' in params && (method === 'project/read' || method === 'project/update')
+      && (result as Results['project/read']).project.id !== params.projectId) {
+      throw new RpcProtocolError(`Unexpected project in ${method} response.`)
     }
     return result as Results[M]
   }
