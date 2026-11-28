@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Codex WebUI</title>
+  </head>
+  <body>
+    <div class="layout">
+      <aside class="sidebar" aria-labelledby="threads-heading">
+        <div class="sidebar-title">
+          <h1>Codex WebUI</h1>
+          <button id="new-thread" type="button">New thread</button>
+        </div>
+        <h2 id="threads-heading">Threads</h2>
+        <nav id="threads" aria-labelledby="threads-heading"></nav>
+        <button id="more-threads" type="button" hidden>More threads</button>
+      </aside>
+      <main>
+        <header class="toolbar">
+          <div class="conversation-heading">
+            <h2 id="title">Conversation</h2>
+            <p id="cwd"></p>
+          </div>
+          <div class="connection">
+            <span id="status" role="status">Disconnected</span>
+            <button id="reconnect" type="button">Reconnect</button>
+          </div>
+        </header>
+        <p id="error" class="error" role="alert" hidden></p>
+        <div id="scroll" class="scroll" aria-label="Conversation history" tabindex="0">
+          <button id="older" type="button" hidden>Load older turns</button>
+          <p id="empty" class="empty">Select or create a thread.</p>
+          <div id="timeline"></div>
+        </div>
+        <section id="approvals" aria-label="Pending approvals" hidden></section>
+        <form id="composer">
+          <label for="draft">Message</label>
+          <textarea id="draft" rows="3" placeholder="Write a prompt"></textarea>
+          <div class="composer-actions">
+            <p id="thread-status" role="status"></p>
+            <button id="retry-thread" type="button" hidden>Retry opening thread</button>
+            <button id="stop" type="button" hidden>Stop</button>
+            <button id="send" type="submit" class="primary">Send</button>
+          </div>
+        </form>
+      </main>
+    </div>
+    <dialog id="new-thread-dialog" aria-labelledby="new-thread-heading">
+      <form id="new-thread-form">
+        <h2 id="new-thread-heading">New thread</h2>
+        <label for="directory">Working directory on the App Server host</label>
+        <input id="directory" name="directory" placeholder="/path/to/workspace" required>
+        <p id="new-thread-error" class="error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button id="cancel-thread" type="button">Cancel</button>
+          <button id="create-thread" type="submit" class="primary">Create thread</button>
+        </div>
+      </form>
+    </dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
