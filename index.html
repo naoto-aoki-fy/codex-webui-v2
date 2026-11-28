@@ -47,7 +47,10 @@
           <div id="timeline"></div>
         </div>
         <section id="approvals" aria-label="Pending approvals" hidden></section>
-        <button id="approval-summary" class="mobile-only" type="button" aria-haspopup="dialog" hidden></button>
+        <button id="approval-summary" class="mobile-only" type="button" aria-haspopup="dialog" hidden>
+          <span id="approval-summary-request"></span>
+          <span id="approval-summary-thread"></span>
+        </button>
         <form id="composer">
           <label for="draft">Message</label>
           <textarea id="draft" rows="3" placeholder="Write a prompt"></textarea>

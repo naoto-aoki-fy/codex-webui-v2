@@ -46,6 +46,8 @@ export function mountApprovals(
 ) {
   const approvals = byId('approvals')
   const summary = byId<HTMLButtonElement>('approval-summary')
+  const summaryRequest = byId('approval-summary-request')
+  const summaryThread = byId('approval-summary-thread')
   const dialog = byId<HTMLDialogElement>('approval-dialog')
   const heading = byId('approval-heading')
   const thread = byId('approval-thread')
@@ -118,8 +120,8 @@ export function mountApprovals(
     const first = pending[0]
     summary.hidden = !first
     if (first) {
-      summary.textContent = `${pending.length} pending · ${approvalTitle(first)} · ${target(first)}`
-      summary.title = summary.textContent
+      summaryRequest.textContent = `${pending.length} pending · ${approvalTitle(first)}`
+      summaryThread.textContent = target(first)
     }
     if (!dialog.open) return
     if (!mobile.matches || !first) {

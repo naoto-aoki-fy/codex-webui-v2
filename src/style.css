@@ -145,10 +145,13 @@ dialog form { display: grid; gap: .65rem; width: min(25rem, calc(100vw - 5rem));
   .scroll { min-height: 0; }
   #approval-summary {
     margin: 0 .75rem .35rem;
+    text-align: start;
+  }
+  #approval-summary span {
+    display: block;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-    text-align: start;
   }
   #composer {
     grid-template-columns: minmax(0, 1fr) auto auto;
@@ -198,9 +201,9 @@ dialog form { display: grid; gap: .65rem; width: min(25rem, calc(100vw - 5rem));
   .approval-header > div { min-width: 0; }
   #approval-thread {
     color: var(--muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    max-height: 4.5em;
+    overflow: auto;
+    overflow-wrap: anywhere;
   }
   #approval-details {
     flex: 1;

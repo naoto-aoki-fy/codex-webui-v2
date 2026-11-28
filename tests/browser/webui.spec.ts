@@ -523,7 +523,7 @@ test('keeps mobile approval details and decision destinations aligned through qu
   fixture.notify('item/fileChange/patchUpdated', { ...base, itemId: 'file-item', changes })
   fixture.request('file', 'item/fileChange/requestApproval', { ...base, itemId: 'file-item', reason: 'File reason' })
   requestCommand('third', ['decline'])
-  const summary = page.getByRole('button', { name: '3 pending · Command approval · Beta' })
+  const summary = page.getByRole('button', { name: '3 pending · Command approval Beta' })
   const dialog = page.locator('#approval-dialog')
   const details = dialog.getByLabel('Approval details')
 
@@ -539,14 +539,18 @@ test('keeps mobile approval details and decision destinations aligned through qu
   await expect(details).toContainText('Command for first')
   await dialog.getByRole('button', { name: 'Next' }).click()
   await expect(dialog.getByRole('heading')).toHaveText('File change approval')
-  await expect(dialog.getByText('Beta', { exact: true })).toBeVisible()
+  const targetName = 'Beta · A long conversation name with a distinguishing suffix'
+  fixture.notify('thread/name/updated', { threadId: 'beta', threadName: targetName })
+  const target = dialog.getByText(targetName, { exact: true })
+  await expect(target).toBeVisible()
+  expect(await target.evaluate(node => node.scrollHeight <= node.clientHeight)).toBe(true)
   await expect(details).toContainText('File reason')
   await expect(details).toContainText('+last diff line')
   expect(await details.evaluate(node => node.scrollWidth)).toBe(await details.evaluate(node => node.clientWidth))
   await details.evaluate(node => { node.scrollTop = node.scrollHeight })
   const detailTop = await details.evaluate(node => node.scrollTop)
   expect(detailTop).toBeGreaterThan(0)
-  for (const control of [dialog.getByText('Beta', { exact: true }), dialog.getByRole('button', { name: 'Approve once' })]) {
+  for (const control of [target, dialog.getByRole('button', { name: 'Approve once' })]) {
     await expect(control).toBeInViewport({ ratio: 1 })
   }
 
