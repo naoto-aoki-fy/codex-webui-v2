@@ -2,6 +2,7 @@ import type { TurnPlanUpdatedNotification } from '../protocol/generated/v2/TurnP
 import type { FileUpdateChange } from '../protocol/generated/v2/FileUpdateChange.ts'
 import { commandOutputLimit, type ItemView } from '../state/conversation.ts'
 import { diffText } from './diff.ts'
+import { markdownRenderer } from './markdown.ts'
 import { copyableBlock, element, scrollableText, setText } from './text-block.ts'
 
 export { element }
@@ -46,11 +47,19 @@ function userMessage(node: HTMLElement): Renderer {
   }
 }
 
-function message(node: HTMLElement, kind: 'agentMessage' | 'plan'): Renderer {
-  titled(node, kind === 'agentMessage' ? 'Codex' : 'Proposed plan')
+function agentMessage(node: HTMLElement, signal: AbortSignal): Renderer {
+  titled(node, 'Codex')
+  const body = element('div', 'markdown')
+  node.append(body)
+  const render = markdownRenderer(body, signal)
+  return ({ item, delta }) => render((item?.type === 'agentMessage' ? item.text : '') + delta)
+}
+
+function proposedPlan(node: HTMLElement): Renderer {
+  titled(node, 'Proposed plan')
   const text = element('pre', 'message-text')
   node.append(text)
-  return ({ item, delta }) => setText(text, (item?.type === kind ? item.text : '') + delta)
+  return ({ item, delta }) => setText(text, (item?.type === 'plan' ? item.text : '') + delta)
 }
 
 export function reasoningParts({ item, summaryDeltas }: ItemView) {
@@ -205,8 +214,8 @@ export class ItemElement {
       const { signal } = this.events
       switch (type) {
         case 'userMessage': this.renderer = userMessage(this.node); break
-        case 'agentMessage':
-        case 'plan': this.renderer = message(this.node, type); break
+        case 'agentMessage': this.renderer = agentMessage(this.node, signal); break
+        case 'plan': this.renderer = proposedPlan(this.node); break
         case 'reasoning': this.renderer = reasoning(this.node); break
         case 'commandExecution': this.renderer = commandExecution(this.node, signal); break
         case 'fileChange': this.renderer = fileChanges(this.node, signal); break

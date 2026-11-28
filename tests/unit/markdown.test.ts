@@ -1,0 +1,40 @@
+import type { Tokens } from 'marked'
+import { expect, test } from 'vitest'
+import { codeContent, parseMarkdown, safeLink } from '../../src/ui/markdown.ts'
+
+test('lexes headings, nested formatting, GFM tables and lists', () => {
+  const tokens = parseMarkdown('# Heading\n\n2. **bold and *italic***\n   - nested\n\n| A | B |\n| - | - |\n| ~~strike~~ | value |')
+  expect(tokens.filter(token => token.type !== 'space').map(token => token.type)).toEqual(['heading', 'list', 'table'])
+  expect(tokens.find(token => token.type === 'list')).toMatchObject({
+    ordered: true, start: 2, items: [{ tokens: [{ tokens: [{ type: 'strong' }] }, { type: 'list' }] }],
+  })
+})
+
+test('allows ordinary links and rejects executable and local-file schemes', () => {
+  const base = 'https://webui.example/app/'
+  expect(safeLink('../help#more', base)).toBe('https://webui.example/help#more')
+  expect(safeLink('mailto:help@example.org', base)).toBe('mailto:help@example.org')
+  for (const href of ['javascript:alert(1)', 'JaVa\tscript:alert(1)', 'data:text/html,example',
+    'vbscript:example', 'file:///secret', 'blob:https://webui.example/example', 'https://[bad']) {
+    expect(safeLink(href, base)).toBeUndefined()
+  }
+})
+
+test('preserves code indentation, whitespace and final line boundaries', () => {
+  const read = (source: string) => codeContent(parseMarkdown(source)[0] as Tokens.Code)
+  expect(read('```ts example\n\tconst a = "<b>";  \n```')).toEqual({
+    language: 'ts', text: '\tconst a = "<b>";  \n',
+  })
+  expect(read('~~~\n    indented\n\n~~~').text).toBe('    indented\n\n')
+  expect(read('```\n```').text).toBe('')
+  expect(read('```js\n  partial').text).toBe('  partial')
+  expect(read('```js\n  partial\n').text).toBe('  partial\n')
+  expect(read('```js\n  partial\n```').text).toBe('  partial\n')
+  expect(read('```js\n     ```').text).toBe('     ```')
+})
+
+test('accepts incomplete links, emphasis and tables as readable tokens', () => {
+  for (const source of ['[partial](https://', '**bold *nested', '| A | B |\n| --', '```ts\nconst result']) {
+    expect(parseMarkdown(source).some(token => token.raw.includes(source))).toBe(true)
+  }
+})

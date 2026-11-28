@@ -2,7 +2,7 @@
 
 A static, vanilla TypeScript client for Codex App Server. Open and resume threads, send prompts, follow output, interrupt turns, and answer approvals.
 
-The conversation timeline shows reasoning summaries, plans, command details, and file diffs when App Server provides them.
+The conversation timeline renders agent replies as Markdown with copyable code blocks. It shows reasoning summaries, plans, command details, and file diffs when App Server provides them.
 
 Use Node.js 22.12+ on the 22.x line, Node.js 24.x, or Node.js 26+. Browser tests use Google Chrome.
 

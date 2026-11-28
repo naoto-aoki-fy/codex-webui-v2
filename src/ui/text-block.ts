@@ -48,7 +48,9 @@ export async function copyText(text: string) {
   }
 }
 
-export function copyableBlock(label: string, text: HTMLElement, value: () => string, signal: AbortSignal) {
+export function copyableBlock(
+  label: string, text: HTMLElement, value: () => string, signal: AbortSignal, actionLabel = `Copy ${label}`,
+) {
   const node = element('div', 'text-block')
   const bar = element('div', 'text-block-bar')
   const title = element('span')
@@ -58,7 +60,7 @@ export function copyableBlock(label: string, text: HTMLElement, value: () => str
   feedback.setAttribute('role', 'status')
   button.type = 'button'
   button.textContent = 'Copy'
-  button.setAttribute('aria-label', `Copy ${label}`)
+  button.setAttribute('aria-label', actionLabel)
   button.onclick = async () => {
     const copied = await copyText(value())
     if (!signal.aborted && node.isConnected) {
