@@ -13,9 +13,12 @@ const awaitingApproval = {
   status: { type: 'active', activeFlags: ['waitingOnApproval'] },
 }
 const created = { ...alpha, id: 'new', name: null, cwd: '/workspace/new', createdAt: 3 }
+const pinId = '01984de2-8f74-7c91-a3b2-5c5e937cf318'
+const pin = { id: pinId, name: 'Pinned', appearance: null }
+const gamma = { ...beta, id: 'gamma', name: 'Gamma', cwd: '/workspace/gamma' }
 const pageOf = <T>(data: T[], nextCursor: string | null = null) => ({ data, nextCursor })
 
-async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/ws', remote = false) {
+async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/ws', remote = false, manage = false) {
   const sockets: WebSocketRoute[] = []
   const closed: WebSocketRoute[] = []
   const frames: Frame[] = []
@@ -32,6 +35,14 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
   let firstThread = remote
     ? { ...alpha, name: 'Remote Alpha' }
     : alpha
+
+  const managed = new Map([alpha, beta, gamma].map(row => [row.id, { ...row, section: null as typeof pin | null }]))
+  const archivedIds = new Set(['gamma'])
+  const pinnedIds: string[] = []
+  const readStates: Record<string, { firstUnread: { type: 'threadStart' } | null; revision: string }> = {
+    alpha: { firstUnread: { type: 'threadStart' }, revision: 'alpha-r1' },
+    beta: { firstUnread: null, revision: 'beta-r1' },
+  }
 
   function send(socket: WebSocketRoute, data: object) { socket.send(JSON.stringify(data)) }
   function notify(method: string, params: object) { send(sockets.at(-1)!, { method, params }) }
@@ -57,24 +68,78 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
           break
         case 'collaborationMode/list': reply({ data: remote ? [] : modes }); break
         case 'experimentalFeature/list': reply(pageOf([{ name: 'fast_mode', enabled: !remote }])); break
+        case 'threadSection/list': reply(pageOf(manage ? [pin] : [])); break
         case 'thread/list':
-          reply(mobileThreads ? pageOf(mobileThreads) : frame.params?.cursor === 'more'
+          if (manage) {
+            const params = frame.params ?? {}
+            const ids = params.ancestorThreadId ? [] : params.sectionId === pinId ? pinnedIds : [...managed.keys()]
+            const data = ids.map(id => managed.get(id)!).filter(row =>
+              archivedIds.has(row.id) === !!params.archived
+              && (!Array.isArray(params.includedThreadIds) || params.includedThreadIds.includes(row.id))
+              && (!params.searchTerm || row.name.includes(String(params.searchTerm))))
+            const offset = params.cursor === 'page-two' ? 1 : 0
+            reply({ ...pageOf(data.slice(offset, offset + 1), data.length > offset + 1 ? 'page-two' : null), readStates })
+          } else reply(mobileThreads ? pageOf([...mobileThreads].sort((a, b) => b.createdAt - a.createdAt)) : frame.params?.cursor === 'more'
             ? pageOf(remote ? [beta, awaitingApproval] : [beta]) : pageOf([firstThread], 'more'))
           break
+        case 'thread/search':
+          reply(pageOf(!frame.params?.archived && frame.params?.searchTerm === 'message needle'
+            ? [{ thread: managed.get('beta'), snippet: 'message needle' }] : []))
+          break
+        case 'thread/name/set': {
+          const thread = managed.get(threadId)!
+          thread.name = String(frame.params?.name).trim()
+          reply({})
+          notify('thread/name/updated', { threadId, threadName: thread.name })
+          break
+        }
+        case 'thread/section/move': {
+          const thread = managed.get(threadId)!
+          const pinned = frame.params?.sectionId === pinId
+          thread.section = pinned ? pin : null
+          if (pinned) pinnedIds.push(threadId)
+          else pinnedIds.splice(pinnedIds.indexOf(threadId), 1)
+          reply({})
+          notify('thread/section/changed', { threadId, sectionId: thread.section?.id ?? null })
+          break
+        }
+        case 'thread/archive':
+          archivedIds.add(threadId)
+          reply({})
+          notify('thread/archived', { threadId })
+          break
+        case 'thread/unarchive':
+          archivedIds.delete(threadId)
+          reply({ thread: managed.get(threadId) })
+          notify('thread/unarchived', { threadId })
+          break
+        case 'thread/readState/update': {
+          if (frame.params?.expectedRevision !== readStates[threadId].revision) throw new Error('Stale fixture revision')
+          const readState = { firstUnread: null, revision: `${threadId}-r2` }
+          readStates[threadId] = readState
+          notify('thread/readState/changed', { threadId, readState })
+          reply({ readState })
+          break
+        }
         case 'thread/loaded/list':
           reply(!remote ? pageOf([]) : frame.params?.cursor === 'loaded-more'
             ? pageOf([awaitingApproval.id]) : pageOf([firstThread.id], 'loaded-more'))
           break
         case 'thread/read':
-          reply({ thread: threadId === awaitingApproval.id ? awaitingApproval : firstThread })
+          reply(manage ? { thread: managed.get(threadId), readState: readStates[threadId] ?? null }
+            : { thread: threadId === awaitingApproval.id ? awaitingApproval : firstThread })
           break
         case 'fs/getMetadata': reply({ isDirectory: frame.params?.path === created.cwd }); break
         case 'thread/start': reply({ thread: created, model: fastModel.model, reasoningEffort: 'medium' }); break
         case 'thread/resume': {
+          if (manage && (!managed.has(threadId) || archivedIds.has(threadId))) {
+            send(socket, { id: frame.id, error: { code: -32600, message: 'Fixture cannot resume this thread' } })
+            break
+          }
           const respond = () => reply({
             model: remote ? remoteModel.model : fastModel.model, reasoningEffort: 'medium',
             collaborationMode: { mode: 'default' },
-            thread: [firstThread, beta, awaitingApproval].find(thread => thread.id === threadId) ?? created,
+            thread: managed.get(threadId) && manage ? managed.get(threadId) : [firstThread, beta, awaitingApproval].find(thread => thread.id === threadId) ?? created,
             initialTurnsPage: threadId === 'alpha'
               ? pageOf([turn('recent', 'completed', recentItems ?? [
                 agent(mobileThreads ? 'Recent history\n' + 'History line\n'.repeat(120) : 'Recent history'),
@@ -95,6 +160,10 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
           break
         }
         case 'thread/turns/list':
+          if (manage && !managed.has(threadId)) {
+            send(socket, { id: frame.id, error: { code: -32600, message: 'Fixture thread unavailable' } })
+            break
+          }
           reply(pageOf([turn('old', 'completed', [agent('Older history')])]))
           break
         case 'turn/start':
@@ -441,7 +510,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }
       for (const { content, width } of sizes) expect(content).toBeLessThanOrEqual(width)
     }
 
-    await expect(list.getByRole('button')).toHaveCount(12)
+    await expect(list.locator('[data-thread-id]')).toHaveCount(12)
     await expect(history).toBeHidden()
     await expect(alphaButton.getByText(alpha.cwd)).toBeVisible()
     await expectNoHorizontalScroll('html, body, .layout, .sidebar, #threads')
@@ -1202,4 +1271,183 @@ test('opens compact execution settings by keyboard at a narrow viewport', async 
   await expect(dialog).toBeHidden()
   await expect(settings).toBeFocused()
   await expect(page.getByRole('textbox', { name: 'Message' })).toBeInViewport()
+})
+
+test('manages names, native pins, receipts and archived history without losing the draft', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true)
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Pinned' })).toBeVisible()
+  const alphaRow = page.locator('.thread-row').filter({ has: page.locator('[data-thread-id=alpha]') })
+  await alphaRow.locator('.thread').click()
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  await draft.fill('Keep this draft through archive')
+  const actions = page.locator('#thread-actions-dialog')
+  const open = page.getByRole('button', { name: 'Conversation actions' })
+
+  await open.focus()
+  await page.keyboard.press('Enter')
+  await actions.getByRole('button', { name: 'Rename' }).click()
+  await expect(actions.getByRole('textbox', { name: 'Thread name' })).toHaveValue('Alpha')
+  await actions.getByRole('textbox', { name: 'Thread name' }).fill('Cancel this name')
+  await page.keyboard.press('Escape')
+  expect(fixture.frames.some(frame => frame.method === 'thread/name/set')).toBe(false)
+  await actions.getByRole('button', { name: 'Rename' }).click()
+  await actions.getByRole('textbox', { name: 'Thread name' }).fill('  Renamed <thread>  ')
+  await actions.getByRole('button', { name: 'Save name' }).click()
+  await expect(page.locator('#title')).toHaveText('Renamed <thread>')
+  await expect(alphaRow.locator('.thread')).toContainText('Unread')
+  await actions.getByRole('button', { name: 'Mark as read' }).click()
+  await expect(alphaRow.locator('.thread')).not.toContainText('Unread')
+  await actions.getByRole('button', { name: 'Pin', exact: true }).click()
+  await expect(page.locator('#threads > h3 + .thread-row [data-thread-id=alpha]')).toBeVisible()
+  await actions.getByRole('button', { name: 'Close' }).click()
+  await page.reload()
+  await expect(page.locator('#title')).toHaveText('Renamed <thread>')
+  await expect(page.locator('#threads > h3 + .thread-row [data-thread-id=alpha]')).toBeVisible()
+  await expect(alphaRow).not.toContainText('Unread')
+  await open.click()
+  await actions.getByRole('button', { name: 'Unpin' }).click()
+  await expect(actions.getByRole('button', { name: 'Pin', exact: true })).toBeVisible()
+  await actions.getByRole('button', { name: 'Archive', exact: true }).click()
+  await expect(actions).toContainText('Their history remains available')
+  await actions.getByRole('button', { name: 'Archive', exact: true }).click()
+  await expect(actions.getByRole('button', { name: 'Restore' })).toBeVisible()
+  await actions.getByRole('button', { name: 'Close' }).click()
+  await expect(alphaRow).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
+  await expect(page.locator('#thread-status')).toContainText('Archived conversation')
+  await expect(draft).toHaveValue('Keep this draft through archive')
+
+  await page.getByRole('button', { name: 'Archived conversations', exact: true }).click()
+  await expect(alphaRow).toBeVisible()
+  await page.getByRole('button', { name: 'More archived conversations' }).click()
+  await expect(page.locator('[data-thread-id=gamma]')).toBeVisible()
+  await page.reload()
+  await expect(page.locator('#thread-status')).toContainText('Archived conversation')
+  await expect(page.getByLabel('Conversation history')).toContainText('Older history')
+  expect(fixture.frames.filter(frame => frame.method === 'thread/unarchive')).toHaveLength(0)
+  await open.click()
+  await actions.getByRole('button', { name: 'Restore' }).click()
+  await actions.getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
+  await expect(draft).toHaveValue('Keep this draft through archive')
+  expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
+})
+
+test('searches native titles and messages, then returns to the original page and cursor', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true)
+  await page.goto('/')
+  const search = page.getByRole('searchbox', { name: 'Search threads' })
+  await search.fill('Beta')
+  await expect(page.locator('[data-thread-id=beta]')).toBeVisible()
+  await expect(page.locator('[data-thread-id=alpha]')).toHaveCount(0)
+  await search.fill('a')
+  await expect(page.getByRole('button', { name: 'More results' })).toBeEnabled()
+  await page.getByRole('button', { name: 'More results' }).click()
+  await expect(page.locator('[data-thread-id=beta]')).toBeVisible()
+  await search.fill('missing query')
+  await expect(page.getByText('No matching threads.')).toBeVisible()
+  await page.getByLabel('Search scope').selectOption('messages')
+  await search.fill('message needle')
+  await page.locator('[data-thread-id=beta]').click()
+  await expect(page.locator('#title')).toHaveText('Beta')
+  await search.clear()
+  await expect(page.locator('[data-thread-id=beta]')).toHaveCount(0)
+  await page.getByRole('button', { name: 'More threads' }).click()
+  await expect(page.locator('[data-thread-id=beta]')).toBeVisible()
+  expect(fixture.frames.some(frame => frame.method === 'thread/search'
+    && frame.params?.searchTerm === 'message needle')).toBe(true)
+})
+
+test('opens deep links on a Pages path and navigates Back and Forward on mobile', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 760 })
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const fixture = await installFixture(page, '**/codex/ws', false, true)
+  await page.goto('/codex-webui-v2/#/thread/beta')
+  await expect(page.locator('#title')).toHaveText('Beta')
+  await expect(page.locator('#threads')).toBeHidden()
+  expect(fixture.frames.some(frame => frame.params?.cursor === 'page-two')).toBe(false)
+  await page.getByRole('textbox', { name: 'Message' }).fill('Beta draft')
+  await page.getByRole('button', { name: 'Conversation actions' }).click()
+  await page.getByRole('button', { name: 'Copy thread link' }).click()
+  await expect(page.locator('#thread-action-notice')).toHaveText('Thread link copied.')
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(page.url())
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Threads', exact: true }).click()
+  await expect(page).toHaveURL(/\/codex-webui-v2\/#\/$/)
+  await page.locator('[data-thread-id=alpha]').click()
+  await expect(page).toHaveURL(/\/codex-webui-v2\/#\/thread\/alpha$/)
+  await page.goBack()
+  await expect(page.locator('#threads')).toBeVisible()
+  await page.goBack()
+  await expect(page.locator('#title')).toHaveText('Beta')
+  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('Beta draft')
+  await page.reload()
+  await page.goForward()
+  await expect(page.locator('#threads')).toBeVisible()
+  await page.goForward()
+  await expect(page.locator('#title')).toHaveText('Alpha')
+  await page.goto('/codex-webui-v2/#/thread/unknown')
+  await expect(page.locator('#error')).toContainText('Could not synchronize conversation history.')
+  await page.getByRole('button', { name: 'Threads', exact: true }).click()
+  await expect(page.locator('[data-thread-id=alpha]')).toBeVisible()
+})
+
+test('pending work survives search and archive actions stay disabled while a thread is running', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true)
+  await page.goto('/')
+  await page.locator('[data-thread-id=alpha]').click()
+  await page.getByRole('textbox', { name: 'Message' }).fill('Run in Alpha')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Stop' })).toBeEnabled()
+  fixture.request('command', 'item/commandExecution/requestApproval', {
+    threadId: 'alpha', turnId: 'live', itemId: 'cmd', command: 'echo fixture',
+  })
+  await page.getByRole('button', { name: 'Conversation actions' }).click()
+  await expect(page.locator('#thread-actions-dialog').getByRole('button', { name: 'Archive' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await page.getByRole('searchbox').fill('Beta')
+  await page.locator('[data-thread-id=beta]').click()
+  await expect(page.getByRole('region', { name: 'Pending approvals' })).toContainText('echo fixture')
+  expect(fixture.frames.filter(frame => frame.method === 'thread/archive')).toHaveLength(0)
+  expect(fixture.responses.size).toBe(0)
+})
+
+test('retired endpoint history and search never open threads on the replacement socket', async ({ page, baseURL }) => {
+  const remoteEndpoint = 'wss://replacement.example.test/codex/ws'
+  const local = await installFixture(page, new URL('/codex/ws', baseURL!.replace(/^http/, 'ws')).href, false, true)
+  const remote = await installFixture(page, remoteEndpoint, false, true)
+  await page.goto('/#/thread/alpha')
+  await expect(page.locator('#title')).toHaveText('Alpha')
+  await page.getByRole('button', { name: 'More threads' }).click()
+  await page.locator('[data-thread-id=beta]').click()
+  await expect(page.locator('#title')).toHaveText('Beta')
+  const search = page.getByRole('searchbox', { name: 'Search threads' })
+  await search.fill('local query')
+  await expect.poll(() => local.frames.some(frame => frame.params?.searchTerm === 'local query')).toBe(true)
+  await page.getByRole('button', { name: 'Connection Settings' }).click()
+  await page.getByLabel('WebSocket URL').fill(remoteEndpoint)
+  await page.getByRole('button', { name: 'Save and Connect' }).click()
+  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(search).toHaveValue('')
+  await page.goBack()
+  await expect(page).toHaveURL(/#\/$/)
+  await expect(page.locator('#title')).toHaveText('Conversation')
+  expect(remote.frames.some(frame => frame.method === 'thread/resume' || frame.params?.searchTerm)).toBe(false)
+})
+
+test('keeps pending approvals accessible in a mobile sidebar with no search results', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 760 })
+  const fixture = await installFixture(page, '**/codex/ws', false, true)
+  await page.goto('/#/thread/alpha')
+  await expect(page.locator('#title')).toHaveText('Alpha')
+  fixture.request('command', 'item/commandExecution/requestApproval', {
+    threadId: 'alpha', turnId: 'recent', itemId: 'cmd', command: 'echo pending in sidebar',
+  })
+  await page.getByRole('button', { name: 'Threads', exact: true }).click()
+  await page.getByRole('searchbox').fill('no match')
+  await expect(page.getByText('No matching threads.')).toBeVisible()
+  await page.getByRole('button', { name: 'Pending approvals' }).click()
+  await expect(page.getByRole('dialog', { name: 'Command approval' })).toContainText('echo pending in sidebar')
+  expect(fixture.responses.size).toBe(0)
 })

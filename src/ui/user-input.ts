@@ -5,11 +5,16 @@ import { element } from './items.ts'
 
 export function mountUserInput(app: AppState) {
   const trigger = byId<HTMLButtonElement>('user-input-summary')
+  const sidebar = byId<HTMLButtonElement>('sidebar-questions')
   const dialog = byId<HTMLDialogElement>('user-input-dialog')
   const list = byId('user-input-requests')
   const forms = new Map<UserInputRequest, { form: HTMLFormElement; submit: HTMLButtonElement; title: HTMLHeadingElement }>()
 
-  trigger.onclick = () => dialog.showModal()
+  let opener: HTMLButtonElement | undefined
+  for (const button of [trigger, sidebar]) button.onclick = () => {
+    opener = button
+    dialog.showModal()
+  }
 
   function createForm(request: UserInputRequest) {
     const form = element('form', 'user-input-request')
@@ -93,10 +98,10 @@ export function mountUserInput(app: AppState) {
       forms.delete(request)
       form.remove()
     }
-    trigger.hidden = !pending.length
+    sidebar.hidden = trigger.hidden = !pending.length
     if (!pending.length && dialog.open) {
       dialog.close()
-      byId('title').focus({ preventScroll: true })
+      byId(opener === sidebar ? 'threads-heading' : 'title').focus({ preventScroll: true })
     } else if (removedFocused) byId('user-input-heading').focus({ preventScroll: true })
     trigger.textContent = pending.length === 1 ? '1 pending question request' : `${pending.length} pending question requests`
     for (const request of pending) {

@@ -1,0 +1,130 @@
+import type { Thread } from '../protocol/generated/v2/Thread.ts'
+import type { ThreadReadState } from '../protocol/generated/v2/ThreadReadState.ts'
+
+// The built-in identity is fixed by the pinned Codex state API. Discover support
+// through threadSection/list because custom sections can also be named Pinned.
+export const pinnedSectionId = '01984de2-8f74-7c91-a3b2-5c5e937cf318'
+export type ListKind = 'ordinary' | 'pinned' | 'archived' | 'search'
+export type SearchScope = 'titles' | 'messages'
+
+export class ThreadPage {
+  ids = new Set<string>()
+  private readonly cursors = new Set<string>()
+  cursor: string | null = null
+  loaded = false
+  loading = false
+  error = ''
+
+  append(ids: string[], cursor: string | null) {
+    for (const id of ids) this.ids.add(id)
+    this.loaded = true
+    this.cursor = cursor ?? null
+    if (this.cursor !== null) {
+      if (this.cursors.has(this.cursor)) {
+        this.cursor = null
+        this.error = 'App Server repeated a page cursor. Refresh this list to continue.'
+      } else this.cursors.add(this.cursor)
+    }
+  }
+}
+
+type Change<T> = { value: T; revision: number }
+
+export class ThreadLists {
+  readonly metadata = new Map<string, Thread>()
+  readonly pages = {
+    ordinary: new ThreadPage(), pinned: new ThreadPage(), archived: new ThreadPage(), search: new ThreadPage(),
+  }
+  private readonly snapshots = new Map<string, number>()
+  private readonly names = new Map<string, Change<Thread['name']>>()
+  private readonly statuses = new Map<string, Change<Thread['status']>>()
+  private readonly sections = new Map<string, Change<string | null>>()
+  private readonly archiveEvents = new Map<string, number>()
+  private readonly archives = new Map<string, Change<boolean>>()
+  private readonly receipts = new Map<string, Change<ThreadReadState | null>>()
+  private readonly deleted = new Set<string>()
+  revision = 0
+
+  begin() { return ++this.revision }
+
+  merge(thread: Thread, revision: number, receipt?: ThreadReadState | null) {
+    const { id } = thread
+    if (this.deleted.has(id)) return
+    if (receipt !== undefined && (this.receipts.get(id)?.revision ?? 0) <= revision) {
+      this.receipts.set(id, { value: receipt, revision })
+    }
+    if ((this.snapshots.get(id) ?? 0) > revision) return
+    const name = this.names.get(id)
+    const status = this.statuses.get(id)
+    const current = this.metadata.get(id)
+    this.snapshots.set(id, revision)
+    this.metadata.set(id, {
+      ...thread,
+      turns: [],
+      name: name && name.revision > revision ? name.value : thread.name,
+      status: status && status.revision > revision ? status.value : thread.status,
+      preview: thread.preview || current?.preview || '',
+    })
+  }
+
+  setName(id: string, value: Thread['name']) {
+    this.names.set(id, { value, revision: this.begin() })
+    const thread = this.metadata.get(id)
+    if (thread) this.metadata.set(id, { ...thread, name: value })
+  }
+
+  setStatus(id: string, value: Thread['status']) {
+    this.statuses.set(id, { value, revision: this.begin() })
+    const thread = this.metadata.get(id)
+    if (thread) this.metadata.set(id, { ...thread, status: value })
+  }
+
+  nameChangedAfter(id: string, revision: number) { return (this.names.get(id)?.revision ?? 0) > revision }
+  sectionChangedAfter(id: string, revision: number) { return (this.sections.get(id)?.revision ?? 0) > revision }
+  setSection(id: string, value: string | null) { this.sections.set(id, { value, revision: this.begin() }) }
+
+  sectionId(id: string) {
+    const section = this.sections.get(id)
+    return section && section.revision > (this.snapshots.get(id) ?? 0) ? section.value : this.metadata.get(id)?.section?.id ?? null
+  }
+
+  isPinned(id: string) { return this.sectionId(id) === pinnedSectionId }
+  archiveState(id: string) { return this.archives.get(id)?.value }
+  archiveChangedAfter(id: string, revision: number) { return (this.archives.get(id)?.revision ?? 0) > revision }
+  archiveEventAfter(id: string, revision: number) { return (this.archiveEvents.get(id) ?? 0) > revision }
+
+  applyArchiveEvent(id: string, value: boolean) {
+    const revision = this.begin()
+    this.archiveEvents.set(id, revision)
+    this.setArchived(id, value, revision)
+  }
+
+  setArchived(id: string, value: boolean, revision: number) {
+    if (!this.deleted.has(id) && !this.archiveChangedAfter(id, revision)) this.archives.set(id, { value, revision })
+  }
+
+  isDeleted(id: string) { return this.deleted.has(id) }
+  delete(id: string) {
+    this.deleted.add(id)
+    this.metadata.delete(id)
+    this.receipts.delete(id)
+    for (const page of Object.values(this.pages)) page.ids.delete(id)
+  }
+
+  readState(id: string) { return this.receipts.get(id)?.value }
+  setReadState(id: string, value: ThreadReadState, revision = this.begin()) {
+    if (!this.deleted.has(id) && (this.receipts.get(id)?.revision ?? 0) <= revision) {
+      this.receipts.set(id, { value, revision })
+    }
+  }
+
+  ids(kind: ListKind, searchArchived: boolean, showPinned = true) {
+    return [...this.pages[kind].ids].filter(id => {
+      if (!this.metadata.has(id)) return false
+      const archived = this.archiveState(id) === true
+      if (kind === 'pinned') return !archived && this.isPinned(id)
+      if (kind === 'ordinary') return !archived && (!showPinned || !this.isPinned(id))
+      return archived === (kind === 'archived' || searchArchived)
+    })
+  }
+}

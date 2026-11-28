@@ -20,6 +20,19 @@
           </div>
         </div>
         <p id="list-error" class="error mobile-only" role="alert" hidden></p>
+        <div class="thread-search">
+          <input id="thread-search" type="search" aria-label="Search threads" placeholder="Search threads">
+          <select id="thread-search-scope" aria-label="Search scope">
+            <option value="titles">Titles</option>
+            <option value="messages">Messages</option>
+          </select>
+        </div>
+        <button id="archived-view" type="button">Archived conversations</button>
+        <div class="sidebar-requests mobile-only">
+          <button id="sidebar-approvals" type="button" aria-haspopup="dialog" hidden>Pending approvals</button>
+          <button id="sidebar-questions" type="button" aria-haspopup="dialog" hidden>Pending questions</button>
+        </div>
+        <p id="thread-list-feedback" role="status" hidden></p>
         <nav id="threads" aria-labelledby="threads-heading"></nav>
         <button id="more-threads" type="button" hidden>More threads</button>
       </aside>
@@ -30,6 +43,7 @@
             <h2 id="title" tabindex="-1">Conversation</h2>
             <p id="cwd"></p>
           </div>
+          <button id="active-thread-actions" type="button" class="thread-actions" aria-label="Conversation actions" aria-haspopup="dialog" hidden>⋯</button>
           <div class="connection desktop-only">
             <span id="status" data-connection-status role="status">Disconnected</span>
             <button id="connection-settings" type="button" data-settings>Connection Settings</button>
@@ -72,6 +86,20 @@
         </form>
       </main>
     </div>
+    <dialog id="thread-actions-dialog" aria-labelledby="thread-actions-heading" aria-describedby="thread-action-notice">
+      <form id="thread-action-form">
+        <h2 id="thread-actions-heading" tabindex="-1">Thread actions</h2>
+        <p id="thread-action-notice" role="status"></p>
+        <div id="thread-action-buttons"></div>
+        <label id="thread-name-label" for="thread-name" hidden>Thread name</label>
+        <input id="thread-name" type="text" required hidden>
+        <p id="thread-action-error" class="error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button id="close-thread-actions" type="button">Close</button>
+          <button id="confirm-thread-action" class="primary" type="submit" hidden>Confirm</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="composer-dialog" aria-labelledby="composer-heading">
       <div class="execution-settings">
         <h2 id="composer-heading" tabindex="-1" autofocus>Execution settings</h2>

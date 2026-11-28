@@ -44,8 +44,6 @@ export class Conversation {
   fastModeEnabled?: boolean
   steerUnconfirmed = false
   status?: ThreadStatus
-  nameObserved = false
-  name: string | null = null
 
   get running(): TurnView | undefined {
     let running: TurnView | undefined

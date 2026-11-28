@@ -44,6 +44,7 @@ export function mountApprovals(
 ) {
   const approvals = byId('approvals')
   const summary = byId<HTMLButtonElement>('approval-summary')
+  const sidebar = byId<HTMLButtonElement>('sidebar-approvals')
   const summaryRequest = byId('approval-summary-request')
   const summaryThread = byId('approval-summary-thread')
   const dialog = byId<HTMLDialogElement>('approval-dialog')
@@ -53,6 +54,7 @@ export function mountApprovals(
   const actions = byId('approval-decisions')
   const navigation = byId('approval-navigation')
   const position = byId('approval-index')
+  let opener: HTMLButtonElement | undefined
   let selected: Approval | undefined
   let previousDecisions = ''
   let previousOrder: RequestId[] = []
@@ -123,7 +125,7 @@ export function mountApprovals(
     approvals.replaceChildren(...(mobile.matches ? [] : pending.map(desktopCard)))
 
     const first = pending[0]
-    summary.hidden = !first
+    sidebar.hidden = summary.hidden = !first
     if (first) {
       summaryRequest.textContent = `${pending.length} pending · ${approvalTitle(first)}`
       summaryThread.textContent = target(first)
@@ -132,7 +134,8 @@ export function mountApprovals(
     if (!mobile.matches || !first) {
       dialog.close()
       selected = undefined
-      conversationHeading.focus({ preventScroll: true })
+      const fallback = opener === sidebar && mobile.matches ? byId('threads-heading') : conversationHeading
+      fallback.focus({ preventScroll: true })
       return
     }
 
@@ -147,9 +150,10 @@ export function mountApprovals(
     showRequest(pending[index]!, index, pending.length)
   }
 
-  summary.onclick = () => {
+  for (const button of [summary, sidebar]) button.onclick = () => {
     const pending = Array.from(app.approvals.values())
     if (!pending.length) return
+    opener = button
     selected = undefined
     previousOrder = pending.map(approval => approval.id)
     showRequest(pending[0]!, 0, pending.length)

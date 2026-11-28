@@ -3,7 +3,7 @@ import { isRecord, isRpcId } from '../rpc/client.ts'
 const optionalText = (value: unknown) => value == null || typeof value === 'string'
 const optionalNumber = (value: unknown) => value == null || (typeof value === 'number' && Number.isFinite(value))
 const id = (value: unknown) => typeof value === 'string' && value.length > 0
-const threadId = (value: unknown) => typeof value === 'string' && /^[A-Za-z0-9_-]+$/.test(value)
+export const isThreadId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]+$/.test(value)
 const index = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
 function status(value: unknown) {
@@ -29,7 +29,7 @@ function readState(value: unknown) {
 }
 
 function thread(value: unknown) {
-  return isRecord(value) && threadId(value.id) && status(value.status)
+  return isRecord(value) && isThreadId(value.id) && status(value.status)
     && optionalText(value.name) && optionalText(value.preview) && optionalText(value.cwd)
     && optionalNumber(value.createdAt) && optionalNumber(value.updatedAt)
     && optionalText(value.parentThreadId) && (value.ephemeral == null || typeof value.ephemeral === 'boolean')
@@ -108,7 +108,7 @@ export function validResult(method: string, value: unknown) {
     case 'thread/section/move': return Object.keys(value).length === 0
     case 'thread/unarchive': return thread(value.thread)
     case 'thread/readState/update': return readState(value.readState)
-    case 'thread/loaded/list': return page(value, threadId)
+    case 'thread/loaded/list': return page(value, isThreadId)
     case 'thread/turns/list': return page(value, turn)
     case 'thread/read':
       return thread(value.thread) && (value.readState == null || readState(value.readState))
@@ -129,7 +129,7 @@ export function validResult(method: string, value: unknown) {
 
 export function validNotification(method: string, value: unknown): boolean | undefined {
   const params = isRecord(value) ? value : {}
-  const hasThread = threadId(params.threadId)
+  const hasThread = isThreadId(params.threadId)
   const turnId = hasThread && id(params.turnId)
   switch (method) {
     case 'thread/started': return thread(params.thread)
@@ -164,7 +164,7 @@ export function validNotification(method: string, value: unknown): boolean | und
 }
 
 export function validServerRequest(method: string, value: unknown) {
-  if (!isRecord(value) || !threadId(value.threadId) || !id(value.turnId) || !id(value.itemId)) return false
+  if (!isRecord(value) || !isThreadId(value.threadId) || !id(value.turnId) || !id(value.itemId)) return false
   if (method === 'item/tool/requestUserInput') {
     const seen = new Set<string>()
     return typeof value.isBlocking === 'boolean' && Array.isArray(value.questions) && value.questions.length > 0

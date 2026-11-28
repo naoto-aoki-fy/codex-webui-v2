@@ -340,3 +340,36 @@ select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   #composer-settings { grid-area: 1 / 2; padding-inline: .5rem; }
   #composer-settings, #user-input-summary, #user-input-dialog button { min-height: 44px; }
 }
+
+.thread-search, .thread-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: .35rem;
+}
+.thread-search input, .thread-search select { min-width: 0; }
+.thread-search select {
+  font: inherit;
+  font-size: .875rem;
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: .45rem;
+  padding: .5rem .25rem;
+}
+.thread-row { flex: none; }
+.thread-actions { padding-inline: .45rem; }
+.thread-activity { color: var(--accent); }
+#thread-list-feedback { color: var(--muted); overflow-wrap: anywhere; }
+#thread-action-buttons:not([hidden]) { display: grid; gap: .35rem; }
+#thread-action-buttons button { text-align: start; }
+#thread-actions-heading { overflow-wrap: anywhere; }
+#thread-action-notice:empty { display: none; }
+#thread-action-notice { color: var(--muted); }
+.thread-search select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (max-width: 40rem) {
+  .thread-search input, .thread-search select { min-height: 44px; }
+  .sidebar-requests:has(button:not([hidden])) { display: flex; flex-wrap: wrap; gap: .35rem; }
+  .sidebar-requests:not(:has(button:not([hidden]))) { display: none; }
+}

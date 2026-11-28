@@ -30,13 +30,14 @@ function setup(preferences?: Preferences) {
     await tick()
     await tick()
     socket.reply('thread/list', {
-      data: listed, nextCursor: null,
+      data: listed, nextCursor: null, readStates: null,
     })
     if (app.activeId) socket.reply('thread/resume', resume(app.activeId))
     socket.reply('thread/loaded/list', { data: loadedIds, nextCursor: null })
     socket.reply('collaborationMode/list', { data: modes })
     if (!deferCatalog) socket.reply('model/list', { data: [fastModel, otherModel], nextCursor: null })
     await connecting
+    socket.reply('threadSection/list', { data: [], nextCursor: null })
     return socket
   }
   return { app, initialize, sockets }
@@ -78,7 +79,7 @@ test('reconnect restores selection and draft, and drops stale responses and appr
   expect(app.draft).toBe('Keep this prompt')
   expect(replacement.sent.map(frame => frame.method)).toEqual([
     'initialize', 'initialized', 'thread/list', 'thread/resume', 'thread/loaded/list',
-    'model/list', 'collaborationMode/list', 'experimentalFeature/list',
+    'model/list', 'collaborationMode/list', 'experimentalFeature/list', 'threadSection/list',
   ])
 })
 
@@ -90,6 +91,8 @@ test('shows stored history when resume fails and makes it writable after an expl
     id: socket.sent.at(-1)?.id,
     error: { code: -32600, message: 'Model provider mismatch' },
   })
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.params).toMatchObject({ archived: true, includedThreadIds: ['a'] }))
+  socket.reply('thread/list', { data: [], nextCursor: null })
   await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/turns/list'))
   socket.reply('thread/turns/list', {
     data: [{ id: 'stored', status: 'completed', error: null, items: [] }],
@@ -430,7 +433,7 @@ test('handles remote resolution, pending replay and retired request objects', as
   expect(app.requests.size).toBe(0)
   const connecting = initialize({ loaded: ['a'] })
   const replacement = sockets.at(-1)!
-  await vi.waitFor(() => expect(replacement.sent.at(-1)?.method).toBe('thread/read'))
+  await vi.waitFor(() => expect(replacement.sent.some(frame => frame.method === 'thread/read')).toBe(true))
   replacement.reply('thread/read', { thread: {
     ...thread('a'), status: { type: 'active', activeFlags: ['waitingOnUserInput'] },
   } })
@@ -484,4 +487,128 @@ test('connects the selected composer without waiting for an unrelated pending-qu
   } finally {
     socket.disconnect()
   }
+})
+
+test('sends one rename, preserves the notification name and reconciles an uncertain outcome', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const pending = app.manageThread('a', 'rename', '  Requested  ')
+  expect(socket.sent.at(-1)).toMatchObject({ method: 'thread/name/set', params: { threadId: 'a', name: '  Requested  ' } })
+  await app.manageThread('a', 'archive')
+  socket.receive({ method: 'thread/name/updated', params: { threadId: 'a', threadName: 'Exact server name' } })
+  socket.reply('thread/name/set', {})
+  await pending
+  expect(app.threads.get('a')?.name).toBe('Exact server name')
+  expect(socket.sent.filter(frame => frame.method === 'thread/name/set')).toHaveLength(1)
+
+  const uncertain = app.manageThread('a', 'rename', 'Maybe saved')
+  socket.reply('thread/name/set', { malformed: true })
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/read'))
+  expect(app.pendingThreadActions.has('a')).toBe(true)
+  socket.reply('thread/read', { thread: { ...thread('a'), name: 'Maybe saved' }, readState: null })
+  await uncertain
+  expect(app.threads.get('a')?.name).toBe('Maybe saved')
+  expect(app.threadActionError).toContain('Check the refreshed state')
+  expect(socket.sent.filter(frame => frame.method === 'thread/name/set')).toHaveLength(2)
+
+  const unconfirmed = app.manageThread('a', 'rename', 'Check later')
+  socket.reply('thread/name/set', { malformed: true })
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/read'))
+  socket.reply('thread/read', { malformed: true })
+  await unconfirmed
+  expect(app.blockedThreadActions.get('a')).toBe('rename')
+  await app.manageThread('a', 'rename', 'Duplicate')
+  expect(socket.sent.filter(frame => frame.method === 'thread/name/set')).toHaveLength(3)
+})
+
+test('discards retired search responses and leaves other list memberships intact', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  app.setSearch('old', 'messages')
+  const old = app.listThreads('search')
+  const retired = socket.sent.at(-1)!
+  app.setSearch('new', 'titles')
+  const current = app.listThreads('search')
+  expect(socket.sent.at(-1)).toMatchObject({ method: 'thread/list', params: { searchTerm: 'new', cursor: null } })
+  socket.reply('thread/list', { data: [thread('new')], nextCursor: 'search-more' })
+  await current
+  socket.receive({ id: retired.id, result: { data: [{ thread: thread('stale'), snippet: 'old' }], nextCursor: null } })
+  await old
+  expect(app.threadLists.ids('search', false)).toEqual(['new'])
+  expect(app.threadLists.ids('ordinary', false)).toEqual(['a', 'b'])
+  expect(app.threadLists.pages.search.cursor).toBe('search-more')
+  expect(app.threads.has('stale')).toBe(false)
+})
+
+test('uses the native receipt revision and preserves a newer other-client update', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  socket.receive({ method: 'thread/readState/changed', params: { threadId: 'a', readState: {
+    firstUnread: { type: 'threadStart' }, revision: 'seen',
+  } } })
+  const marking = app.manageThread('a', 'read')
+  expect(socket.sent.at(-1)).toMatchObject({ method: 'thread/readState/update',
+    params: { threadId: 'a', operation: { type: 'read' }, expectedRevision: 'seen' },
+  })
+  socket.receive({ method: 'thread/readState/changed', params: {
+    threadId: 'a', readState: { firstUnread: { type: 'turn', turnId: 'new' }, revision: 'fresh' },
+  } })
+  socket.reply('thread/readState/update', { readState: { firstUnread: null, revision: 'older' } })
+  await marking
+  expect(app.threadLists.readState('a')?.revision).toBe('fresh')
+})
+
+test('retiring an endpoint drops pending management and search state', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  app.setSearch('private query', 'messages')
+  const pending = app.manageThread('a', 'rename', 'Private name')
+  const request = socket.sent.at(-1)!
+  const replacement = await initialize({ endpoint: 'ws://remote.example/' })
+  socket.receive({ id: request.id, result: {} })
+  await pending
+  expect(app.threads.get('a')?.name).toBe('a')
+  expect(app.pendingThreadActions.size).toBe(0)
+  expect(app.search.term).toBe('')
+  expect(replacement.sent.some(frame => frame.method === 'thread/search')).toBe(false)
+})
+
+test('checks descendant activity and reconciles archive and restore around a concurrent ordinary list read', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const preflight = async (active: boolean) => {
+    for (const frame of socket.sent.filter(frame =>
+      frame.method === 'thread/list' && (frame.params as { ancestorThreadId?: string }).ancestorThreadId === 'a').slice(-2)) {
+      socket.receive({ id: frame.id, result: { nextCursor: null, data: active
+        ? [{ ...thread('child'), status: { type: 'active', activeFlags: [] } }] : [] } })
+    }
+    await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/read'))
+    socket.reply('thread/read', { thread: thread('a'), readState: null })
+  }
+
+  const blocked = app.manageThread('a', 'archive')
+  await preflight(true)
+  await blocked
+  expect(socket.sent.some(frame => frame.method === 'thread/archive')).toBe(false)
+  expect(app.threadActionError).toContain('Wait for active turns')
+
+  const archiving = app.manageThread('a', 'archive')
+  await preflight(false)
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/archive'))
+  const refreshing = app.refreshThreadList('ordinary')
+  socket.reply('thread/list', { data: [thread('a'), thread('b')], nextCursor: null })
+  await refreshing
+  socket.reply('thread/archive', {})
+  await archiving
+  expect(app.threadLists.ids('ordinary', false)).toEqual(['b'])
+
+  app.setArchivedView(true)
+  socket.reply('thread/list', { data: [thread('a')], nextCursor: null })
+  await vi.waitFor(() => expect(app.threadLists.ids('archived', true)).toEqual(['a']))
+  const restoring = app.manageThread('a', 'restore')
+  expect(socket.sent.at(-1)).toMatchObject({ method: 'thread/unarchive', params: { threadId: 'a' } })
+  socket.reply('thread/unarchive', { thread: thread('a') })
+  await restoring
+  expect(app.threadLists.ids('archived', true)).toEqual([])
+  expect(app.threadLists.ids('ordinary', false)).toEqual(['a', 'b'])
 })

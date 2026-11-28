@@ -1,6 +1,7 @@
 import {
   CodexClient, userInputAnswers, type Approval, type ApprovalDecision, type UserInputAnswers, type UserInputRequest,
 } from '../codex/client.ts'
+import { isThreadId } from '../codex/wire.ts'
 import type { RequestId, ServerNotification, ServerRequest } from '../protocol/generated/mvp.ts'
 import type { CollaborationModeMask } from '../protocol/generated/v2/CollaborationModeMask.ts'
 import type { Model } from '../protocol/generated/v2/Model.ts'
@@ -9,6 +10,7 @@ import { RpcRemoteError } from '../rpc/client.ts'
 import { Preferences } from '../storage/preferences.ts'
 import { parseWebSocketEndpoint, type Transport } from '../transport/websocket.ts'
 import { readComposerPreferences, resolveComposer, type ComposerPreferences, type EffectiveSettings } from './composer.ts'
+import { pinnedSectionId, ThreadLists, ThreadPage, type ListKind, type SearchScope } from './thread-lists.ts'
 import { Conversation } from './conversation.ts'
 
 type Status = 'disconnected' | 'connecting' | 'connected'
@@ -18,6 +20,8 @@ type Change =
   | { type: 'turn'; threadId: string; turnId: string }
   | { type: 'plan'; threadId: string; turnId: string }
   | { type: 'item'; threadId: string; turnId: string; itemId: string; streaming?: boolean }
+
+export type ThreadAction = 'rename' | 'archive' | 'restore' | 'pin' | 'unpin' | 'read' | 'unread'
 
 type Catalog = { status: 'loading' | 'ready' | 'error'; models: Model[] }
 
@@ -31,10 +35,17 @@ export class AppState {
   error = ''
   server = ''
   activeId: string | null
-  threadCursor: string | null = null
-  listing = false
   creating = false
-  readonly threads = new Map<string, Thread>()
+  threadLists = new ThreadLists()
+  pinnedAvailable = false
+  pinnedError = ''
+  archivedView = false
+  search = { term: '', scope: 'titles' as SearchScope }
+  threadActionError = ''
+  private readonly acknowledgedSectionMoves = new Map<string, string | null>()
+  readonly pendingThreadActions = new Map<string, ThreadAction>()
+  readonly blockedThreadActions = new Map<string, ThreadAction>()
+  get threads() { return this.threadLists.metadata }
   readonly requests = new Map<RequestId, ServerRequest>()
   private readonly catalogs = new Map<string | undefined, Catalog>()
   private modes: CollaborationModeMask[] = []
@@ -55,17 +66,27 @@ export class AppState {
     private readonly defaultEndpoint = '/codex/ws',
   ) {
     this.endpoint = preferences.get('endpoint')
-    this.activeId = preferences.get(this.preferenceKey('selected')) || null
+    this.activeId = this.savedSelection()
   }
 
   get customEndpoint() { return this.endpoint }
   get connectionEndpoint() { return this.endpoint || this.defaultEndpoint }
 
   saveEndpoint(input: string) {
-    this.endpoint = parseWebSocketEndpoint(input)
-    this.preferences.set('endpoint', this.endpoint)
-    this.activeId = this.preferences.get(this.preferenceKey('selected')) || null
+    const endpoint = parseWebSocketEndpoint(input)
+    if (endpoint !== this.endpoint) {
+      this.endpoint = endpoint
+      this.preferences.set('endpoint', endpoint)
+      this.activeId = this.savedSelection()
+      this.archivedView = false
+      this.search = { term: '', scope: 'titles' }
+    }
     return this.connect()
+  }
+
+  private savedSelection() {
+    const id = this.preferences.get(this.preferenceKey('selected'))
+    return isThreadId(id) ? id : null
   }
 
   private preferenceKey(key: string) {
@@ -94,6 +115,11 @@ export class AppState {
 
   get active() {
     return this.activeId ? this.conversations.get(this.activeId) : undefined
+  }
+
+  isRunning(id: string) {
+    const live = this.conversations.get(id)
+    return !!(live?.running || live?.serverActive || this.submitting.has(id) || this.steering.has(id))
   }
 
   get approvals() {
@@ -199,7 +225,7 @@ export class AppState {
     const id = this.activeId
     const active = this.active
     return !!id && this.connection === 'connected' && !!active?.ready
-      && active.acceptsInput && !active.serverActive && !active.running
+      && !this.inputLocked(id) && active.acceptsInput && !active.serverActive && !active.running
       && !this.submitting.has(id) && !this.steering.has(id)
   }
 
@@ -218,7 +244,7 @@ export class AppState {
   get canSteer() {
     const id = this.activeId
     const active = this.active
-    return !!id && this.connection === 'connected' && !!active?.ready && active.acceptsInput
+    return !!id && this.connection === 'connected' && !!active?.ready && !this.inputLocked(id) && active.acceptsInput
       && !!active.running?.started && !this.interrupting.has(id) && !this.submitting.has(id)
       && !this.steering.has(id) && !this.uncertainSubmission && !!this.draft.trim()
   }
@@ -252,10 +278,14 @@ export class AppState {
     this.connection = 'connecting'
     this.error = ''
     this.server = ''
-    this.listing = false
     this.creating = false
-    this.threadCursor = null
-    this.threads.clear()
+    this.threadLists = new ThreadLists()
+    this.pinnedAvailable = false
+    this.pinnedError = ''
+    this.threadActionError = ''
+    this.pendingThreadActions.clear()
+    this.acknowledgedSectionMoves.clear()
+    this.blockedThreadActions.clear()
     this.conversations.clear()
     this.requests.clear()
     this.settledRequests.clear()
@@ -303,10 +333,11 @@ export class AppState {
         this.modesStatus = 'unavailable'
         this.interrupting.clear()
         this.emit({ type: 'composer' })
-        this.listing = false
         this.creating = false
+        this.pendingThreadActions.clear()
+        for (const page of Object.values(this.threadLists.pages)) page.loading = false
         this.emit({ type: 'requests' })
-        this.emit({ type: 'controls' })
+        this.emit({ type: 'threads' })
       },
       warning: error => { if (this.client === client) this.report(error) },
     })
@@ -337,6 +368,9 @@ export class AppState {
     if (this.client === client) {
       this.connection = 'connected'
       this.emit({ type: 'threads' })
+      void this.discoverPinned(client)
+      if (this.archivedView) void this.listThreads('archived')
+      if (this.search.term) void this.listThreads('search')
     }
     await requests
   }
@@ -352,8 +386,8 @@ export class AppState {
         for (let index = 0; index < page.data.length; index += 8) {
           if (this.client !== client) return
           await Promise.all(page.data.slice(index, index + 8).map(async id => {
-            const result = await client.readThread(id).catch(() => undefined)
-            if (this.client === client && result && awaitsRequest(result.thread)) await this.resume(id)
+            const thread = await this.refreshThread(client, id).catch(() => undefined)
+            if (this.client === client && thread && awaitsRequest(thread)) await this.resume(id)
           }))
         }
         cursor = page.nextCursor ?? null
@@ -365,73 +399,393 @@ export class AppState {
     }
   }
 
-  async listThreads() {
-    const client = this.client
-    if (!client || !this.server || this.listing) return
-    this.listing = true
-    this.emit({ type: 'threads' })
-    let awaitingRequests: Thread[] = []
+  private async discoverPinned(client: CodexClient) {
     try {
-      const page = await client.listThreads(this.threadCursor)
+      const section = await client.pinnedSection(pinnedSectionId)
       if (this.client !== client) return
-      for (const thread of page.data) {
-        if (this.threads.has(thread.id)) continue
-        const live = this.conversations.get(thread.id)
-        this.threads.set(thread.id, {
-          ...thread, status: live?.status ?? thread.status,
-          name: live?.nameObserved ? live.name : thread.name,
-        })
-      }
-      this.threadCursor = page.nextCursor
-      awaitingRequests = page.data.filter(awaitsRequest)
+      this.pinnedAvailable = !!section
+      if (section) await this.listThreads('pinned')
+      else this.emit({ type: 'threads' })
     } catch (error) {
-      if (this.client === client) this.report(`Could not refresh threads. ${this.message(error)}`)
-    } finally {
-      if (this.client === client) {
-        this.listing = false
-        this.emit({ type: 'threads' })
+      if (this.client !== client) return
+      if (!(error instanceof RpcRemoteError && error.code === -32601)) {
+        this.pinnedError = `Could not discover the Pinned section. Reconnect to retry. ${this.message(error)}`
       }
-    }
-    // Resuming a thread subscribes this session and lets Codex replay outstanding requests.
-    if (this.client === client) {
-      for (const thread of awaitingRequests) void this.resume(thread.id)
+      this.emit({ type: 'threads' })
     }
   }
 
-  private setSelection(id: string) {
+  async listThreads(kind: ListKind = 'ordinary') {
+    const client = this.client
+    const store = this.threadLists
+    const page = store.pages[kind]
+    if (!client || !this.server || page.loading || (page.loaded && page.cursor === null)) return
+    const archived = kind === 'archived' || (kind === 'search' && this.archivedView)
+    const { term, scope } = this.search
+    if (kind === 'search' && !term) return
+    const revision = store.begin()
+    page.loading = true
+    page.error = ''
+    this.emit({ type: 'threads' })
+    let awaitingRequests: Thread[] = []
+    const current = () => this.client === client && store.pages[kind] === page
+    try {
+      const result = kind === 'search' && scope === 'messages'
+        ? await client.searchMessages(term, archived, page.cursor)
+        : await client.listThreads(page.cursor, {
+          archived,
+          ...(kind === 'pinned' && { sectionId: pinnedSectionId, sortKey: 'section_position', sortDirection: 'asc' }),
+          ...(kind === 'search' && { searchTerm: term, modelProviders: [] }),
+        })
+      if (!current()) return
+      const threads = result.data.map(row => 'thread' in row ? row.thread : row)
+      for (const thread of threads) {
+        const receipt = 'readStates' in result
+          ? Object.hasOwn(result.readStates ?? {}, thread.id) ? result.readStates![thread.id] : null
+          : undefined
+        store.merge(thread, revision, receipt)
+        store.setArchived(thread.id, archived, revision)
+      }
+      page.append(threads.map(thread => thread.id), result.nextCursor)
+      if (!archived) awaitingRequests = threads.flatMap(({ id }) => {
+        const thread = this.threads.get(id)
+        return thread && !store.archiveState(id) && awaitsRequest(thread) ? [thread] : []
+      })
+    } catch (error) {
+      if (current()) page.error = `Could not load threads. ${this.message(error)}`
+    } finally {
+      if (current()) {
+        page.loading = false
+        this.emit({ type: 'threads' })
+      }
+    }
+    for (const thread of awaitingRequests) void this.resume(thread.id)
+  }
+
+  refreshThreadList(kind: ListKind) {
+    this.threadLists.pages[kind] = new ThreadPage()
+    return this.listThreads(kind)
+  }
+
+  setArchivedView(value: boolean) {
+    if (value === this.archivedView) return
+    this.archivedView = value
+    this.threadLists.pages.search = new ThreadPage()
+    this.emit({ type: 'threads' })
+    if (value && !this.threadLists.pages.archived.loaded) void this.listThreads('archived')
+    if (this.search.term) void this.listThreads('search')
+  }
+
+  setSearch(term: string, scope: SearchScope) {
+    this.search = { term: term.trim(), scope }
+    this.threadLists.pages.search = new ThreadPage()
+    this.emit({ type: 'threads' })
+  }
+
+  private refreshSearch(titlesOnly = false) {
+    const page = this.threadLists.pages.search
+    if ((page.loading || page.loaded || page.error) && (!titlesOnly || this.search.scope === 'titles')) {
+      void this.refreshThreadList('search')
+    }
+  }
+
+  private setSelection(id: string | null) {
     this.activeId = id
-    this.preferences.set(this.preferenceKey('selected'), id)
+    if (!id || this.threads.has(id)) this.preferences.set(this.preferenceKey('selected'), id ?? '')
     this.error = ''
     this.emit({ type: 'selection' })
     void this.refreshModels(this.active?.execution.modelProvider)
   }
 
-  async select(id: string) {
+  async select(id: string | null) {
     if (this.activeId !== id) this.setSelection(id)
+    if (!id) return
+    if (this.threadLists.isDeleted(id)) {
+      this.report('This conversation was deleted. Select a different thread.')
+      return
+    }
+    const client = this.client
+    if (client && this.active?.ready && this.threadLists.readState(id) === undefined) {
+      void this.refreshThread(client, id).catch(() => {})
+    }
     await this.resume(id)
+  }
+
+  private async refreshThread(client: CodexClient, id: string) {
+    const revision = this.threadLists.begin()
+    const { thread, readState } = await client.readThread(id)
+    if (this.client !== client) return
+    this.threadLists.merge(thread, revision, readState ?? null)
+    this.emit({ type: 'threads' })
+    return this.threads.get(id)
+  }
+
+  private async lookupArchive(client: CodexClient, id: string, archived: boolean) {
+    const revision = this.threadLists.begin()
+    const { data, readStates } = await client.listThreadByArchive(id, archived)
+    if (this.client !== client) return false
+    const thread = data.find(thread => thread.id === id)
+    if (!thread) return false
+    this.threadLists.merge(thread, revision, Object.hasOwn(readStates ?? {}, id) ? readStates![id] : null)
+    if (!this.threadLists.archiveChangedAfter(id, revision)) this.applyArchive(id, archived, revision)
+    return true
+  }
+
+  private inputLocked(id: string) {
+    return this.threadLists.archiveState(id) === true || this.pendingThreadActions.get(id) === 'archive'
+      || this.blockedThreadActions.get(id) === 'archive'
+  }
+
+  archiveUnsafe(id: string) {
+    const affected = new Set([id])
+    for (const thread of this.threads.values()) {
+      let parent = thread.parentThreadId
+      const seen = new Set<string>()
+      while (parent && !seen.has(parent)) {
+        if (parent === id) {
+          affected.add(thread.id)
+          break
+        }
+        seen.add(parent)
+        parent = this.threads.get(parent)?.parentThreadId ?? null
+      }
+    }
+    for (const candidate of affected) {
+      const live = this.conversations.get(candidate)
+      if (live?.running || live?.serverActive || live?.loading
+        || this.threads.get(candidate)?.status.type === 'active'
+        || this.submitting.has(candidate) || this.steering.has(candidate)) return true
+    }
+    return [...this.requests.values()].some(request => affected.has(request.params.threadId))
+  }
+
+  private applyArchive(id: string, archived: boolean, snapshotRevision?: number) {
+    const store = this.threadLists
+    if (store.isDeleted(id)) return
+    const changed = store.archiveState(id) !== archived
+    const { ordinary, pinned, archived: archivePage } = store.pages
+    const previousList = archived ? ordinary.ids.has(id) || pinned.ids.has(id) : archivePage.ids.has(id)
+    if (snapshotRevision === undefined) store.applyArchiveEvent(id, archived)
+    else store.setArchived(id, archived, snapshotRevision)
+    if (archived) {
+      const live = this.conversations.get(id)
+      if (live) live.ready = false
+    }
+    if (!changed) return
+    if (archived) {
+      ordinary.ids.delete(id)
+      pinned.ids.delete(id)
+    } else archivePage.ids.delete(id)
+    if (!archived || this.archivedView || archivePage.loaded) {
+      const page = archived ? archivePage : ordinary
+      if (previousList) page.ids = new Set([id, ...page.ids])
+      else if (this.client) void this.refreshLifecycleRow(this.client, id, archived)
+    }
+    if (this.pinnedAvailable && store.isPinned(id)) void this.refreshThreadList('pinned')
+    this.refreshSearch()
+    this.emit({ type: 'threads' })
+  }
+
+  private async refreshLifecycleRow(client: CodexClient, id: string, archived: boolean) {
+    const store = this.threadLists
+    const revision = store.begin()
+    // Use ordinary listing filters when adding a lifecycle event's ID. Archive
+    // and restore can also emit events for children excluded from sidebar lists.
+    const result = await client.listThreads(null, { archived, includedThreadIds: [id] }).catch(() => undefined)
+    if (this.client !== client || store.archiveState(id) !== archived || store.isDeleted(id)) return
+    const thread = result?.data.find(thread => thread.id === id)
+    if (!thread) return
+    store.merge(thread, revision, Object.hasOwn(result?.readStates ?? {}, id) ? result!.readStates![id] : null)
+    const page = archived ? store.pages.archived : store.pages.ordinary
+    page.ids = new Set([id, ...page.ids])
+    if (!archived && this.pinnedAvailable && store.isPinned(id)) void this.refreshThreadList('pinned')
+    this.emit({ type: 'threads' })
+  }
+
+  private applySection(id: string, section: string | null, notified = false) {
+    const store = this.threadLists
+    const wasPinned = store.isPinned(id) || store.pages.pinned.ids.has(id)
+    store.setSection(id, section)
+    if (wasPinned && section !== pinnedSectionId && !store.archiveState(id)) {
+      store.pages.ordinary.ids = new Set([id, ...store.pages.ordinary.ids])
+    }
+    // A notification can describe a move within the same section. Only the
+    // ordering read includes the native position and pagination anchor.
+    const refresh = this.pinnedAvailable && (wasPinned || section === pinnedSectionId || (notified && !this.threads.has(id)))
+      ? this.refreshThreadList('pinned') : undefined
+    this.emit({ type: 'threads' })
+    return refresh
+  }
+
+  threadActions(id: string): ThreadAction[] {
+    const thread = this.threads.get(id)
+    if (!thread || this.connection !== 'connected' || this.blockedThreadActions.has(id)) return []
+    const actions: ThreadAction[] = []
+    if (this.threadLists.archiveState(id)) actions.push('restore')
+    else if (!thread.ephemeral) {
+      actions.push('rename')
+      if (this.pinnedAvailable) actions.push(this.threadLists.isPinned(id) ? 'unpin' : 'pin')
+      actions.push('archive')
+    }
+    const receipt = this.threadLists.readState(id)
+    if (receipt) actions.push(receipt.firstUnread ? 'read' : 'unread')
+    return actions
+  }
+
+  async manageThread(id: string, action: ThreadAction, name = '') {
+    const client = this.client
+    const store = this.threadLists
+    if (!client || this.pendingThreadActions.has(id) || !this.threadActions(id).includes(action)) return
+    if (action === 'archive' && this.archiveUnsafe(id)) return
+    const receipt = store.readState(id)
+    if (action === 'rename' && !/[^\p{White_Space}]/u.test(name)) {
+      this.threadActionError = 'Enter a non-empty thread name.'
+      this.emit({ type: 'threads' })
+      return this.threadActionError
+    }
+
+    const revision = store.begin()
+    this.pendingThreadActions.set(id, action)
+    this.threadActionError = ''
+    this.emit({ type: 'threads' })
+    let sent = false
+    let acknowledged = false
+    try {
+      if (action === 'archive') {
+        const descendantsActive = await client.hasActiveDescendants(id)
+        if (this.client !== client) return
+        const current = await this.refreshThread(client, id)
+        if (this.client !== client) return
+        if (!current || descendantsActive || store.archiveState(id) || this.archiveUnsafe(id)) {
+          throw new Error('Wait for active turns and pending requests to finish before archiving.')
+        }
+      }
+      sent = true
+      switch (action) {
+        case 'rename':
+          await client.renameThread(id, name)
+          acknowledged = true
+          if (this.client === client && !store.nameChangedAfter(id, revision)) {
+            await this.refreshThread(client, id)
+            if (this.client === client && !store.nameChangedAfter(id, revision)) this.refreshSearch(true)
+          }
+          break
+        case 'archive':
+          await client.archiveThread(id)
+          if (this.client === client && !store.archiveEventAfter(id, revision)) this.applyArchive(id, true)
+          break
+        case 'restore': {
+          const result = await client.restoreThread(id)
+          if (this.client !== client) return
+          store.merge(result.thread, revision)
+          if (!store.archiveEventAfter(id, revision)) this.applyArchive(id, false)
+          if (this.activeId === id && !store.archiveState(id)) void this.resume(id)
+          break
+        }
+        case 'pin':
+        case 'unpin': {
+          const section = action === 'pin' ? pinnedSectionId : null
+          await client.moveThread(id, section)
+          if (this.client === client && !store.sectionChangedAfter(id, revision)) {
+            this.acknowledgedSectionMoves.set(id, section)
+            await this.applySection(id, section)
+            if (this.client === client) this.acknowledgedSectionMoves.delete(id)
+          }
+          break
+        }
+        case 'read':
+        case 'unread': {
+          const result = await client.updateReadState(id, action, receipt!.revision)
+          if (this.client === client) store.setReadState(id, result.readState, revision)
+          break
+        }
+      }
+    } catch (error) {
+      if (this.client !== client) return
+      const refreshed = !sent || await this.reconcileThreadAction(client, id, action)
+      if (this.client !== client) return
+      if (!refreshed) this.blockedThreadActions.set(id, action)
+      if (!sent) this.threadActionError = this.message(error)
+      else if (acknowledged) {
+        this.threadActionError = refreshed ? '' : 'App Server saved the name. Reconnect to refresh the displayed name.'
+      } else {
+        const instruction = refreshed ? 'Check the refreshed state before trying again.'
+          : 'Reconnect to check the server state before trying again.'
+        this.threadActionError = `Could not confirm the thread change. ${this.message(error)} ${instruction}`
+      }
+      return this.threadActionError
+    } finally {
+      if (this.client === client) {
+        this.pendingThreadActions.delete(id)
+        this.emit({ type: 'threads' })
+      }
+    }
+  }
+
+  private async reconcileThreadAction(client: CodexClient, id: string, action: ThreadAction) {
+    try {
+      if (action === 'archive' || action === 'restore') {
+        const archived = await this.lookupArchive(client, id, true)
+        if (this.client !== client) return false
+        if (!archived && !await this.lookupArchive(client, id, false)) return false
+        if (this.client === client && this.activeId === id && !this.threadLists.archiveState(id)) void this.resume(id)
+        return true
+      }
+      const section = action === 'pin' || action === 'unpin'
+      const wasPinned = section && this.threadLists.isPinned(id)
+      const thread = await this.refreshThread(client, id)
+      if (this.client !== client || !thread) return false
+      if (section && this.pinnedAvailable) {
+        if (wasPinned && !this.threadLists.isPinned(id)) {
+          this.threadLists.pages.ordinary.ids = new Set([id, ...this.threadLists.pages.ordinary.ids])
+        }
+        await this.refreshThreadList('pinned')
+      }
+      this.refreshSearch(true)
+      return true
+    } catch {
+      return false
+    }
   }
 
   private async resume(id: string) {
     const client = this.client
     const conversation = this.conversation(id)
-    if (!client || !this.server || conversation.ready || conversation.loading) return
+    if (!client || !this.server || conversation.ready || conversation.loading
+      || this.threadLists.isDeleted(id)) return
+    const revision = this.threadLists.begin()
     const statusRevision = conversation.statusRevision
     const executionRevision = conversation.executionRevision
     conversation.loading = true
     if (this.activeId === id) this.error = ''
     this.emit({ type: 'controls' })
     try {
-      const result = await client.resumeThread(id).catch(error => {
-        if (this.client === client && this.activeId === id) {
-          this.report(`Could not resume the thread. ${this.message(error)}`)
+      let result
+      let resumeError: unknown
+      if (!this.threadLists.archiveState(id)) {
+        try {
+          result = await client.resumeThread(id)
+        } catch (error) {
+          resumeError = error
         }
-        return undefined
-      })
-      if (this.client !== client) return
+      }
+      if (this.client !== client || this.threadLists.isDeleted(id)) return
+      if (result) {
+        this.threadLists.merge(result.thread, revision)
+        this.threadLists.setArchived(id, false, revision)
+      }
+      if (!result && !this.threadLists.archiveState(id)) {
+        // Thread has no archive field. Use a server-filtered ID lookup after a failed resume.
+        await this.lookupArchive(client, id, true).catch(() => false)
+        if (this.client !== client || this.threadLists.isDeleted(id)) return
+        if (this.activeId === id && !this.threadLists.archiveState(id)) {
+          this.report(`Could not resume the thread. ${this.message(resumeError)}`)
+        }
+      }
       if (!result && conversation.historyLoaded) return
       const page = result?.initialTurnsPage ?? await client.listTurns(id, null)
-      if (this.client !== client) return
-      if (result) {
+      if (this.client !== client || this.threadLists.isDeleted(id)) return
+      if (result && !this.threadLists.archiveState(id)) {
         if (conversation.executionRevision === executionRevision) {
           this.setExecution(id, {
             model: result.model, modelProvider: result.modelProvider, effort: result.reasoningEffort,
@@ -439,24 +793,21 @@ export class AppState {
           })
         }
         void this.refreshFastMode(client, id, conversation)
-        const current = this.threads.get(id)
         if (conversation.statusRevision === statusRevision) {
           conversation.serverActive = result.thread.status.type === 'active'
           conversation.status = result.thread.status
         }
-        this.threads.set(id, {
-          ...result.thread,
-          name: conversation.nameObserved ? conversation.name : result.thread.name,
-          preview: result.thread.preview || current?.preview || '',
-          status: conversation.status ?? result.thread.status,
-        })
         conversation.acceptsInput = result.thread.canAcceptDirectInput !== false
           && result.thread.canAcceptDirectInput !== null
       }
       // The fresh page and its cursor must stay together when resuming after a read-only view.
       conversation.refreshHistory(page.data, page.nextCursor)
-      conversation.ready = !!result
-      if (result) conversation.steerUnconfirmed = false
+      conversation.ready = !!result && !this.threadLists.archiveState(id)
+      if (conversation.ready) conversation.steerUnconfirmed = false
+      if (this.activeId === id && this.threads.has(id)) this.preferences.set(this.preferenceKey('selected'), id)
+      if (result && this.activeId === id && this.threadLists.readState(id) === undefined) {
+        void this.refreshThread(client, id).catch(() => {})
+      }
       this.emit({ type: 'history', threadId: id })
       this.emit({ type: 'threads' })
     } catch (error) {
@@ -467,6 +818,8 @@ export class AppState {
       if (this.client === client) {
         conversation.loading = false
         this.emit({ type: 'controls' })
+        if (this.activeId === id && !conversation.ready && this.threadLists.archiveState(id) === false
+          && this.threadLists.archiveEventAfter(id, revision)) void this.resume(id)
       }
     }
   }
@@ -498,6 +851,7 @@ export class AppState {
     const client = this.client
     if (!client || this.connection !== 'connected' || this.creating || !cwd.trim()) return
     const originalSelection = this.activeId
+    const revision = this.threadLists.begin()
     this.creating = true
     this.error = ''
     this.emit({ type: 'controls' })
@@ -506,10 +860,9 @@ export class AppState {
       const { thread } = result
       if (this.client !== client) return
       const conversation = this.conversation(thread.id)
-      this.threads.set(thread.id, {
-        ...thread, status: conversation.status ?? thread.status,
-        name: conversation.nameObserved ? conversation.name : thread.name,
-      })
+      this.threadLists.merge(thread, revision)
+      this.threadLists.setArchived(thread.id, false, revision)
+      this.threadLists.pages.ordinary.ids = new Set([thread.id, ...this.threadLists.pages.ordinary.ids])
       if (!conversation.statusRevision) conversation.serverActive = thread.status.type === 'active'
       if (!conversation.executionRevision) {
         this.setExecution(thread.id, {
@@ -680,21 +1033,46 @@ export class AppState {
 
   private notify(event: ServerNotification) {
     switch (event.method) {
-      case 'thread/started':
-        this.threads.set(event.params.thread.id, event.params.thread)
+      case 'thread/started': {
+        const { thread } = event.params
+        const revision = this.threadLists.begin()
+        this.threadLists.merge(thread, revision)
+        this.threadLists.setArchived(thread.id, false, revision)
+        if (!thread.parentThreadId && !thread.attachedToThreadId) {
+          this.threadLists.pages.ordinary.ids = new Set([thread.id, ...this.threadLists.pages.ordinary.ids])
+        }
         this.emit({ type: 'threads' })
         break
-      case 'thread/name/updated': {
-        const conversation = this.conversation(event.params.threadId)
-        conversation.nameObserved = true
-        conversation.name = event.params.threadName ?? null
-        const thread = this.threads.get(event.params.threadId)
-        if (thread) {
-          this.threads.set(thread.id, { ...thread, name: event.params.threadName ?? null })
-          this.emit({ type: 'threads' })
-        }
+      }
+      case 'thread/name/updated':
+        this.threadLists.setName(event.params.threadId, event.params.threadName ?? null)
+        this.refreshSearch(true)
+        this.emit({ type: 'threads' })
+        break
+      case 'thread/archived':
+      case 'thread/unarchived': {
+        const { threadId } = event.params
+        const archived = event.method === 'thread/archived'
+        this.applyArchive(threadId, archived)
+        if (!archived && this.activeId === threadId) void this.resume(threadId)
         break
       }
+      case 'thread/deleted':
+        this.threadLists.delete(event.params.threadId)
+        if (this.activeId === event.params.threadId) this.setSelection(null)
+        this.emit({ type: 'threads' })
+        break
+      case 'thread/section/changed': {
+        const { threadId, sectionId } = event.params
+        if (this.acknowledgedSectionMoves.get(threadId) === sectionId) {
+          this.acknowledgedSectionMoves.delete(threadId)
+        } else void this.applySection(threadId, sectionId, true)
+        break
+      }
+      case 'thread/readState/changed':
+        this.threadLists.setReadState(event.params.threadId, event.params.readState)
+        this.emit({ type: 'threads' })
+        break
       case 'thread/settings/updated': {
         const { threadId, threadSettings } = event.params
         this.conversation(threadId).executionRevision++
@@ -711,9 +1089,8 @@ export class AppState {
         conversation.status = status
         conversation.statusRevision++
         conversation.serverActive = status.type === 'active'
-        const thread = this.threads.get(threadId)
-        if (thread) this.threads.set(thread.id, { ...thread, status })
-        if (this.activeId === threadId) this.emit({ type: 'controls' })
+        this.threadLists.setStatus(threadId, status)
+        this.emit({ type: 'threads' })
         break
       }
       case 'turn/started':
