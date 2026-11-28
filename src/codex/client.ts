@@ -1,3 +1,4 @@
+import { CommandExecution, type ClientParams } from './command-exec.ts'
 import type {
   ServerRequestResults, ClientRequest, Results, ServerNotification, ServerRequest,
 } from '../protocol/generated/mvp.ts'
@@ -56,11 +57,17 @@ const history = { limit: 25, itemsView: 'full', sortDirection: 'desc' } as const
 
 export class CodexClient {
   private readonly rpc: RpcClient
+  readonly commands = new CommandExecution((method, params, signal) => this.call(method, params, signal))
 
   constructor(transport: Transport, events: Events) {
     this.rpc = new RpcClient(transport, {
-      notification(event) {
+      notification: event => {
         const valid = validNotification(event.method, event.params)
+        if (event.method === 'command/exec/outputDelta') {
+          if (valid) this.commands.output(event.params as Extract<ServerNotification, { method: 'command/exec/outputDelta' }>['params'])
+          else this.commands.invalidOutput(event.params)
+          return
+        }
         if (valid) events.notification(event as ServerNotification)
         else if (valid === false) events.warning('App Server sent an invalid notification. Check the Codex version.')
       },
@@ -82,7 +89,10 @@ export class CodexClient {
           events.warning('Could not reply to an App Server request. Reconnect to refresh server state.')
         }
       },
-      disconnected: events.disconnected,
+      disconnected: error => {
+        this.commands.retire(error)
+        events.disconnected(error)
+      },
       protocolError: error => events.warning(error.message),
     })
   }
@@ -303,9 +313,10 @@ export class CodexClient {
 
   private async call<M extends ClientRequest['method']>(
     method: M,
-    params: Extract<ClientRequest, { method: M }>['params'],
+    params: ClientParams[M],
+    signal?: AbortSignal,
   ): Promise<Results[M]> {
-    const result = await this.rpc.call(method, params)
+    const result = await this.rpc.call(method, params, signal)
     if (!validResult(method, result)) {
       throw new RpcProtocolError(`Invalid ${method} response. Check the Codex version.`)
     }

@@ -107,6 +107,9 @@ function executionSettings(value: unknown) {
 export function validResult(method: string, value: unknown) {
   if (!isRecord(value)) return false
   switch (method) {
+    case 'command/exec': return Number.isSafeInteger(value.exitCode) && value.stdout === '' && value.stderr === ''
+    case 'command/exec/write':
+    case 'command/exec/terminate': return Object.keys(value).length === 0
     case 'initialize': return id(value.userAgent) && optionalText(value.platformFamily)
     case 'fs/getMetadata': return typeof value.isDirectory === 'boolean'
       && typeof value.isFile === 'boolean' && typeof value.isSymlink === 'boolean'
@@ -165,6 +168,9 @@ export function validNotification(method: string, value: unknown): boolean | und
   const hasThread = isThreadId(params.threadId)
   const turnId = hasThread && id(params.turnId)
   switch (method) {
+    case 'command/exec/outputDelta': return id(params.processId)
+      && (params.stream === 'stdout' || params.stream === 'stderr')
+      && typeof params.deltaBase64 === 'string' && typeof params.capReached === 'boolean'
     case 'thread/started': return thread(params.thread)
     case 'thread/name/updated': return hasThread && optionalText(params.threadName)
     case 'thread/archived':
