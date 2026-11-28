@@ -29,6 +29,12 @@ export async function copyText(text: string) {
   const focused = document.activeElement
   field.value = text
   field.readOnly = true
+  // The textarea normalizes newlines. Use the original payload for the copy event.
+  field.addEventListener('copy', event => {
+    if (!event.clipboardData) return
+    event.clipboardData.setData('text/plain', text)
+    event.preventDefault()
+  }, { once: true })
   document.body.append(field)
   field.focus({ preventScroll: true })
   field.select()
