@@ -21,6 +21,14 @@ function section(value: unknown) {
   return isRecord(value) && id(value.id) && id(value.name)
 }
 
+function projectId(value: unknown) { return value === null || id(value) }
+
+function project(value: unknown) {
+  return isRecord(value) && id(value.id) && id(value.name) && Array.isArray(value.roots)
+    && value.roots.every(root => isRecord(root) && id(root.path))
+    && isRecord(value.metadata) && Object.values(value.metadata).every(entry => typeof entry === 'string')
+}
+
 function readState(value: unknown) {
   if (!isRecord(value) || !id(value.revision)) return false
   const position = value.firstUnread
@@ -31,6 +39,7 @@ function readState(value: unknown) {
 function thread(value: unknown) {
   return isRecord(value) && isThreadId(value.id) && status(value.status)
     && optionalText(value.name) && optionalText(value.preview) && optionalText(value.cwd)
+    && (value.projectId === undefined || projectId(value.projectId))
     && optionalNumber(value.createdAt) && optionalNumber(value.updatedAt)
     && optionalText(value.parentThreadId) && (value.ephemeral == null || typeof value.ephemeral === 'boolean')
     && (value.section == null || section(value.section))
@@ -96,8 +105,15 @@ function executionSettings(value: unknown) {
 export function validResult(method: string, value: unknown) {
   if (!isRecord(value)) return false
   switch (method) {
-    case 'initialize': return id(value.userAgent)
+    case 'initialize': return id(value.userAgent) && optionalText(value.platformFamily)
     case 'fs/getMetadata': return typeof value.isDirectory === 'boolean'
+    case 'fs/readDirectory': return Array.isArray(value.entries) && value.entries.every(entry =>
+      isRecord(entry) && id(entry.fileName) && typeof entry.isDirectory === 'boolean')
+    case 'environment/info': return value.cwd === null || id(value.cwd)
+    case 'project/list': return page(value, project)
+    case 'project/read':
+    case 'project/create':
+    case 'project/update': return project(value.project)
     case 'thread/list': return page(value, thread) && (value.readStates == null
       || (isRecord(value.readStates) && Object.values(value.readStates).every(readState)))
     case 'threadSection/list': return page(value, section)
@@ -105,7 +121,10 @@ export function validResult(method: string, value: unknown) {
       isRecord(entry) && thread(entry.thread) && typeof entry.snippet === 'string')
     case 'thread/name/set':
     case 'thread/archive':
+    case 'project/delete':
+    case 'project/move':
     case 'thread/section/move': return Object.keys(value).length === 0
+    case 'thread/metadata/update':
     case 'thread/unarchive': return thread(value.thread)
     case 'thread/readState/update': return readState(value.readState)
     case 'thread/loaded/list': return page(value, isThreadId)
@@ -138,6 +157,9 @@ export function validNotification(method: string, value: unknown): boolean | und
     case 'thread/unarchived':
     case 'thread/deleted': return hasThread
     case 'thread/section/changed': return hasThread && (params.sectionId === null || id(params.sectionId))
+    case 'thread/project/updated': return hasThread && projectId(params.projectId)
+    case 'project/changed': return id(params.projectId)
+      && (params.changeType === 'created' || params.changeType === 'updated' || params.changeType === 'deleted')
     case 'thread/readState/changed': return hasThread && readState(params.readState)
     case 'thread/settings/updated': return hasThread && executionSettings(params.threadSettings)
     case 'thread/status/changed': return hasThread && status(params.status)
