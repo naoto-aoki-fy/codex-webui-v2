@@ -6,6 +6,8 @@ import { byId, threadTitle } from './elements.ts'
 import { mountThreadSidebar } from './threads.ts'
 import { mountThreadNavigation } from './thread-navigation.ts'
 import { Timeline } from './timeline.ts'
+import { projectOptions, workspaceStarts } from './projects.ts'
+import { mountWorkspace } from './workspace.ts'
 
 export function mount(app: AppState) {
   const layout = document.querySelector<HTMLElement>('.layout')!
@@ -23,6 +25,7 @@ export function mount(app: AppState) {
   const listError = byId('list-error')
   const heading = byId('title')
   const cwd = byId('cwd')
+  const projectLabel = byId('conversation-project')
   const older = byId<HTMLButtonElement>('older')
   const empty = byId('empty')
   const composer = byId<HTMLFormElement>('composer')
@@ -35,6 +38,11 @@ export function mount(app: AppState) {
   const threadStatus = byId('thread-status')
   const dialog = byId<HTMLDialogElement>('new-thread-dialog')
   const directory = byId<HTMLInputElement>('directory')
+  const newThreadProject = byId<HTMLSelectElement>('new-thread-project')
+  const workspace = mountWorkspace(app, byId('thread-workspace'), directory)
+  let createOwner = app.projects
+  let createTrigger: HTMLElement | undefined
+  let optionsSignature = ''
   const createForm = byId<HTMLFormElement>('new-thread-form')
   const createButton = byId<HTMLButtonElement>('create-thread')
   const createError = byId('new-thread-error')
@@ -53,7 +61,7 @@ export function mount(app: AppState) {
 
   const renderComposerSettings = mountComposerSettings(app)
   const renderUserInput = mountUserInput(app)
-  const renderThreads = mountThreadSidebar(app, selectThread)
+  const renderThreads = mountThreadSidebar(app, selectThread, openNewThread)
 
   function setScreen(next: 'threads' | 'conversation') {
     if (screen === next) return
@@ -122,8 +130,11 @@ export function mount(app: AppState) {
       button.disabled = app.connection === 'connecting'
       button.hidden = button.id !== 'reconnect' && app.connection !== 'disconnected'
     }
-    create.disabled = !connected || app.creating
+    create.disabled = !connected || app.creating || app.threadStartUnconfirmed
     createButton.disabled = create.disabled
+      || !!(newThreadProject.value && (app.projects.status !== 'ready' || !app.projects.records.has(newThreadProject.value)))
+    if (dialog.open && createOwner !== app.projects) dialog.close()
+    if (dialog.open) renderProjectOptions(newThreadProject.value)
     const message = routeError || app.error || app.threadActionError
     for (const alert of [error, listError]) {
       if (alert.textContent !== message) alert.textContent = message
@@ -133,6 +144,9 @@ export function mount(app: AppState) {
     if (heading.textContent !== name) heading.textContent = name
     heading.title = name
     cwd.textContent = thread?.cwd ?? ''
+    projectLabel.textContent = thread?.projectId ? app.projects.records.get(thread.projectId)?.name ?? 'Project unavailable' : ''
+    projectLabel.title = projectLabel.textContent
+    projectLabel.hidden = !projectLabel.textContent
     older.hidden = !active?.cursor
     older.disabled = !connected || !!active?.loading
     older.textContent = active?.loading ? 'Loading turns…' : 'Load older turns'
@@ -313,21 +327,60 @@ export function mount(app: AppState) {
   composer.onsubmit = event => event.preventDefault()
   send.onclick = () => { void app.submit() }
   steer.onclick = () => { void app.steer() }
-  create.onclick = () => {
+  function renderProjectOptions(value: string) {
+    const options = projectOptions(app, 'Unassigned', value)
+    const signature = JSON.stringify(options.map(option => [option.value, option.text]))
+    if (signature !== optionsSignature) {
+      optionsSignature = signature
+      newThreadProject.replaceChildren(...options)
+    }
+    newThreadProject.value = value
+    newThreadProject.hidden = byId('new-thread-project-label').hidden = options.length === 1
+  }
+
+  function openNewThread(projectId = '', source: HTMLElement = create) {
+    if (create.disabled || dialog.open) return
+    createOwner = app.projects
+    createTrigger = source
+    renderProjectOptions(projectId)
+    directory.value = app.projects.records.get(projectId)?.roots[0]?.path ?? app.lastWorkspace
+    workspace.reset(workspaceStarts(app, projectId), true)
     createError.hidden = true
+    renderControls()
     dialog.showModal()
     if (!mobile.matches) directory.focus()
   }
+
+  newThreadProject.onchange = () => {
+    const id = newThreadProject.value
+    const root = app.projects.records.get(id)?.roots[0]?.path
+    if (root) directory.value = root
+    workspace.reset(workspaceStarts(app, id))
+    renderControls()
+  }
+  create.onclick = () => openNewThread()
   byId('cancel-thread').onclick = () => dialog.close()
+  dialog.onclose = () => {
+    workspace.reset([])
+    if (mobile.matches && screen === 'conversation') return
+    const key = createTrigger?.dataset.projectControl
+    const destination = createTrigger?.isConnected ? createTrigger
+      : [...document.querySelectorAll<HTMLButtonElement>('[data-project-control]')]
+        .find(node => node.dataset.projectControl === key)
+    const focusTarget = destination ?? create
+    focusTarget.focus({ preventScroll: true })
+  }
   createForm.onsubmit = async event => {
     event.preventDefault()
+    if (!dialog.open || createOwner !== app.projects || createButton.disabled) return
+    const owner = createOwner
     createError.hidden = true
-    const created = await app.create(directory.value)
+    const created = await app.create(directory.value, newThreadProject.value || undefined)
+    if (!dialog.open || owner !== app.projects) return
     if (!created) {
       createError.textContent = app.error || 'Enter a working directory.'
       createError.hidden = false
     } else {
-      directory.value = ''
       dialog.close()
       if (app.activeId === created.id) {
         setScreen('conversation')

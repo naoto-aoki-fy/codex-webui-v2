@@ -11,6 +11,7 @@
         <div class="sidebar-title">
           <h1>Codex WebUI</h1>
           <button id="new-thread" type="button">New thread</button>
+          <button id="new-project" type="button" aria-haspopup="dialog" hidden>New project</button>
         </div>
         <div class="sidebar-title">
           <h2 id="threads-heading" tabindex="-1">Threads</h2>
@@ -27,6 +28,7 @@
             <option value="messages">Messages</option>
           </select>
         </div>
+        <select id="thread-search-project" aria-label="Title search project" hidden></select>
         <button id="archived-view" type="button">Archived conversations</button>
         <div class="sidebar-requests mobile-only">
           <button id="sidebar-approvals" type="button" aria-haspopup="dialog" hidden>Pending approvals</button>
@@ -41,6 +43,7 @@
           <button id="show-threads" class="mobile-only" type="button">Threads</button>
           <div class="conversation-heading">
             <h2 id="title" tabindex="-1">Conversation</h2>
+            <p id="conversation-project" hidden></p>
             <p id="cwd"></p>
           </div>
           <button id="active-thread-actions" type="button" class="thread-actions" aria-label="Conversation actions" aria-haspopup="dialog" hidden>⋯</button>
@@ -92,7 +95,9 @@
         <p id="thread-action-notice" role="status"></p>
         <div id="thread-action-buttons"></div>
         <label id="thread-name-label" for="thread-name" hidden>Thread name</label>
-        <input id="thread-name" type="text" required hidden>
+        <input id="thread-name" type="text" hidden>
+        <label id="move-project-label" for="move-project" hidden>Destination project</label>
+        <select id="move-project" hidden></select>
         <p id="thread-action-error" class="error" role="alert" hidden></p>
         <div class="dialog-actions">
           <button id="close-thread-actions" type="button">Close</button>
@@ -153,12 +158,40 @@
     <dialog id="new-thread-dialog" aria-labelledby="new-thread-heading">
       <form id="new-thread-form">
         <h2 id="new-thread-heading" tabindex="-1" autofocus>New thread</h2>
+        <label id="new-thread-project-label" for="new-thread-project" hidden>Project</label>
+        <select id="new-thread-project" hidden></select>
         <label for="directory">Working directory on the App Server host</label>
         <input id="directory" name="directory" placeholder="/path/to/workspace" required>
+        <div id="thread-workspace"></div>
         <p id="new-thread-error" class="error" role="alert" hidden></p>
         <div class="dialog-actions">
           <button id="cancel-thread" type="button">Cancel</button>
           <button id="create-thread" type="submit" class="primary">Create thread</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="project-dialog" aria-labelledby="project-dialog-title">
+      <form id="project-form">
+        <h2 id="project-dialog-title" tabindex="-1" autofocus></h2>
+        <div id="project-edit-fields">
+          <label for="project-name">Project name</label>
+          <input id="project-name" type="text">
+          <div id="project-roots"></div>
+          <label for="project-root">Workspace root on the App Server host</label>
+          <input id="project-root" type="text" spellcheck="false">
+          <div id="project-workspace"></div>
+          <button id="add-project-root" type="button">Add workspace root</button>
+          <details>
+            <summary>Project metadata</summary>
+            <label for="project-metadata">Metadata as a JSON object with string values</label>
+            <textarea id="project-metadata" rows="3" spellcheck="false"></textarea>
+          </details>
+        </div>
+        <p id="project-delete-notice" hidden>Delete this project? Its conversations stay available and its workspace files are preserved.</p>
+        <p id="project-dialog-error" class="error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button id="close-project-dialog" type="button">Cancel</button>
+          <button id="save-project" class="primary" type="submit">Save project</button>
         </div>
       </form>
     </dialog>

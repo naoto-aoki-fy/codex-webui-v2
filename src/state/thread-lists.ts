@@ -37,6 +37,8 @@ export class ThreadLists {
   }
   private readonly snapshots = new Map<string, number>()
   private readonly names = new Map<string, Change<Thread['name']>>()
+  private readonly projects = new Map<string, Change<string | null>>()
+  private readonly deletedProjects = new Set<string>()
   private readonly statuses = new Map<string, Change<Thread['status']>>()
   private readonly sections = new Map<string, Change<string | null>>()
   private readonly archiveEvents = new Map<string, number>()
@@ -56,15 +58,38 @@ export class ThreadLists {
     if ((this.snapshots.get(id) ?? 0) > revision) return
     const name = this.names.get(id)
     const status = this.statuses.get(id)
+    const project = this.projects.get(id)
+    const projectId = project && (project.revision > revision || thread.projectId === undefined)
+      ? project.value : thread.projectId ?? null
     const current = this.metadata.get(id)
     this.snapshots.set(id, revision)
     this.metadata.set(id, {
       ...thread,
       turns: [],
+      projectId: projectId && !this.deletedProjects.has(projectId) ? projectId : null,
       name: name && name.revision > revision ? name.value : thread.name,
       status: status && status.revision > revision ? status.value : thread.status,
       preview: thread.preview || current?.preview || '',
     })
+  }
+
+  projectChangedAfter(id: string, revision: number) { return (this.projects.get(id)?.revision ?? 0) > revision }
+
+  setProject(id: string, value: string | null, revision = this.begin()) {
+    if (this.deleted.has(id) || (this.projects.get(id)?.revision ?? 0) > revision
+      || (this.snapshots.get(id) ?? 0) > revision) return
+    const projectId = value && !this.deletedProjects.has(value) ? value : null
+    this.projects.set(id, { value: projectId, revision })
+    const thread = this.metadata.get(id)
+    if (thread) this.metadata.set(id, { ...thread, projectId })
+  }
+
+  removeProject(projectId: string) {
+    this.deletedProjects.add(projectId)
+    const revision = this.begin()
+    for (const [id, thread] of this.metadata) {
+      if (thread.projectId === projectId) this.setProject(id, null, revision)
+    }
   }
 
   setName(id: string, value: Thread['name']) {
@@ -118,12 +143,17 @@ export class ThreadLists {
     }
   }
 
+  ordinaryIds(ids: Iterable<string>, showPinned: boolean) {
+    return [...ids].filter(id => this.metadata.has(id) && this.archiveState(id) !== true
+      && (!showPinned || !this.isPinned(id)))
+  }
+
   ids(kind: ListKind, searchArchived: boolean, showPinned = true) {
+    if (kind === 'ordinary') return this.ordinaryIds(this.pages.ordinary.ids, showPinned)
     return [...this.pages[kind].ids].filter(id => {
       if (!this.metadata.has(id)) return false
       const archived = this.archiveState(id) === true
       if (kind === 'pinned') return !archived && this.isPinned(id)
-      if (kind === 'ordinary') return !archived && (!showPinned || !this.isPinned(id))
       return archived === (kind === 'archived' || searchArchived)
     })
   }

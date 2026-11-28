@@ -3,10 +3,11 @@ import type { ListKind, SearchScope } from '../state/thread-lists.ts'
 import { threadHash } from '../state/thread-route.ts'
 import { byId, threadTitle } from './elements.ts'
 import { copyText, element } from './text-block.ts'
+import { mountProjectDialog, projectOptions } from './projects.ts'
 
 const actions: Record<ThreadAction, string> = {
   rename: 'Rename', archive: 'Archive', restore: 'Restore', pin: 'Pin', unpin: 'Unpin',
-  read: 'Mark as read', unread: 'Mark as unread',
+  read: 'Mark as read', unread: 'Mark as unread', project: 'Move to Project',
 }
 
 function button(label: string, click: () => void) {
@@ -17,12 +18,21 @@ function button(label: string, click: () => void) {
   return node
 }
 
-export function mountThreadSidebar(app: AppState, select: (id: string) => void) {
+export function mountThreadSidebar(
+  app: AppState, select: (id: string) => void, newThread: (projectId: string, source: HTMLElement) => void,
+) {
+  const projectDialog = mountProjectDialog(app)
   const threads = byId('threads')
   const more = byId<HTMLButtonElement>('more-threads')
   const archived = byId<HTMLButtonElement>('archived-view')
   const search = byId<HTMLInputElement>('thread-search')
   const scope = byId<HTMLSelectElement>('thread-search-scope')
+  const searchProject = byId<HTMLSelectElement>('thread-search-project')
+  const moveProject = byId<HTMLSelectElement>('move-project')
+  const moveLabel = byId('move-project-label')
+  let projectMessage = ''
+  let searchProjectSignature = ''
+  let moveProjectSignature = ''
   const feedback = byId('thread-list-feedback')
   const activeActions = byId<HTMLButtonElement>('active-thread-actions')
   const dialog = byId<HTMLDialogElement>('thread-actions-dialog')
@@ -46,7 +56,7 @@ export function mountThreadSidebar(app: AppState, select: (id: string) => void) 
 
   function scheduleSearch() {
     window.clearTimeout(timer)
-    app.setSearch(search.value, scope.value as SearchScope)
+    app.setSearch(search.value, scope.value as SearchScope, searchProject.value || undefined)
     if (!app.search.term) return
     const page = app.threadLists.pages.search
     timer = window.setTimeout(() => {
@@ -55,7 +65,7 @@ export function mountThreadSidebar(app: AppState, select: (id: string) => void) 
   }
 
   search.oninput = scheduleSearch
-  scope.onchange = scheduleSearch
+  scope.onchange = searchProject.onchange = scheduleSearch
   archived.onclick = () => app.setArchivedView(!app.archivedView)
   const mainList = () => app.search.term ? 'search' : app.archivedView ? 'archived' : 'ordinary'
   more.onclick = () => { void app.listThreads(mainList()) }
@@ -75,12 +85,17 @@ export function mountThreadSidebar(app: AppState, select: (id: string) => void) 
   function ask(action: ThreadAction) {
     confirmation = action
     message = ''
+    if (action === 'project') {
+      const projectId = app.threads.get(dialogId!)?.projectId ?? ''
+      moveProjectSignature = updateOptions(moveProject, 'Unassigned', projectId, moveProjectSignature)
+    }
     renderDialog()
     if (action === 'rename') {
       name.value = app.threads.get(dialogId!)?.name ?? ''
       name.focus()
       name.select()
-    } else close.focus()
+    } else if (action === 'project') moveProject.focus()
+    else close.focus()
   }
 
   async function run(action: ThreadAction) {
@@ -88,7 +103,8 @@ export function mountThreadSidebar(app: AppState, select: (id: string) => void) 
     if (!id) return
     const lists = app.threadLists
     message = ''
-    const result = await app.manageThread(id, action, action === 'rename' ? name.value : undefined)
+    const value = action === 'rename' ? name.value : action === 'project' ? moveProject.value : undefined
+    const result = await app.manageThread(id, action, value)
     if (!dialog.open || dialogId !== id || app.threadLists !== lists) return
     message = result ?? ''
     if (!message || !app.threadActions(id).includes(action)) confirmation = undefined
@@ -119,15 +135,23 @@ export function mountThreadSidebar(app: AppState, select: (id: string) => void) 
         : 'Archiving removes this conversation and its spawned threads from the ordinary list. Their history remains available in Archived conversations. Wait for work on these threads to finish before archiving.'
       : confirmation === 'pin' ? 'Pinning replaces this conversation’s current section.'
       : confirmation === 'rename' ? 'Enter a name for this conversation.'
+      : confirmation === 'project' ? 'Choose a project or remove the assignment. The working directory stays the same.'
       : !isArchived && unsafe ? 'Archiving is unavailable while the conversation has active work or pending requests.'
       : ''
     choices.hidden = !!confirmation
     name.hidden = nameLabel.hidden = confirmation !== 'rename'
     name.disabled = name.hidden || !canConfirm || !!pending
+    moveProject.hidden = moveLabel.hidden = confirmation !== 'project'
+    moveProject.disabled = moveProject.hidden || !canConfirm || !!pending
+    if (!moveProject.hidden) {
+      moveProjectSignature = updateOptions(moveProject, 'Unassigned', moveProject.value, moveProjectSignature)
+    }
     close.textContent = confirmation ? 'Cancel' : 'Close'
     confirm.hidden = !confirmation
     confirm.textContent = confirmation === 'rename' ? 'Save name' : confirmation ? actions[confirmation] : ''
     confirm.disabled = !canConfirm || !!pending
+      || (confirmation === 'project' && !!moveProject.value && !app.projects.records.has(moveProject.value))
+    moveProject.onchange = renderDialog
     error.textContent = message
     error.hidden = !message
 
@@ -137,7 +161,7 @@ export function mountThreadSidebar(app: AppState, select: (id: string) => void) 
     const focused = (document.activeElement as HTMLElement | null)?.dataset.action
     const buttons = available.map(action => {
       const node = button(actions[action], () => {
-        if (action === 'rename' || action === 'archive' || (action === 'pin' && section && !isPinned)) {
+        if (action === 'rename' || action === 'archive' || action === 'project' || (action === 'pin' && section && !isPinned)) {
           ask(action)
         } else void run(action)
       })
@@ -195,7 +219,7 @@ export function mountThreadSidebar(app: AppState, select: (id: string) => void) 
     dialogId = undefined
   }
 
-  function renderRow(id: string) {
+  function renderRow(id: string, showProject = true) {
     const thread = app.threads.get(id)!
     const title = threadTitle(thread)
     const row = element('div', 'thread-row')
@@ -208,6 +232,11 @@ export function mountThreadSidebar(app: AppState, select: (id: string) => void) 
     const path = element('small')
     path.textContent = thread.cwd
     openThread.append(label, path)
+    if (showProject && thread.projectId) {
+      const project = element('small')
+      project.textContent = app.projects.records.get(thread.projectId)?.name ?? 'Project unavailable'
+      openThread.append(project)
+    }
     const requests = [...app.requests.values()].filter(request => request.params.threadId === id)
     const flags = thread.status.type === 'active' ? thread.status.activeFlags : []
     const activity = requests.some(request => request.method === 'item/tool/requestUserInput')
@@ -243,7 +272,109 @@ export function mountThreadSidebar(app: AppState, select: (id: string) => void) 
     }
   }
 
-  return function renderThreads() {
+  function updateOptions(select: HTMLSelectElement, blank: string, value: string, previous: string) {
+    const options = projectOptions(app, blank, value)
+    const signature = JSON.stringify(options.map(option => [option.value, option.text]))
+    if (signature !== previous) select.replaceChildren(...options)
+    select.value = value
+    return signature
+  }
+
+  function renderProjects(ids: string[]) {
+    const nodes: HTMLElement[] = []
+    const { projects } = app
+    const grouped = new Map<string, string[]>()
+    for (const id of ids) {
+      const projectId = app.threads.get(id)?.projectId
+      if (!projectId || !projects.records.has(projectId)) continue
+      const group = grouped.get(projectId) ?? []
+      group.push(id)
+      grouped.set(projectId, group)
+    }
+    if (app.connection === 'connecting' && !projects.records.size) return nodes
+    const title = element('h3')
+    title.textContent = 'Projects'
+    nodes.push(title)
+    const status = element('p', 'project-status')
+    status.setAttribute('role', 'status')
+    status.textContent = projectMessage || (app.connection !== 'connected' ? ''
+      : projects.status === 'loading' ? 'Loading projects…'
+      : projects.error ? projects.error
+      : projects.records.size ? '' : 'No projects.')
+    if (status.textContent) nodes.push(status)
+    if (app.connection === 'connected' && (projects.status === 'error' || projects.status === 'unsupported')) {
+      nodes.push(button('Retry loading projects', () => { void app.loadProjects() }))
+    }
+    const ordered = [...projects.records.values()]
+    const canManage = app.connection === 'connected' && projects.status === 'ready' && !projects.pending
+    ordered.forEach((project, index) => {
+      const group = element('section', 'project-group')
+      group.dataset.projectId = project.id
+      group.setAttribute('aria-label', project.name)
+      const collapsed = app.projectCollapsed(project.id)
+      const control = (label: string, key: string, click: () => void) => {
+        const node = button(label, click)
+        node.dataset.projectControl = JSON.stringify([project.id, key])
+        return node
+      }
+      const header = element('h4')
+      const toggle = control(project.name, 'toggle', () => app.toggleProject(project.id))
+      toggle.className = 'project-toggle'
+      toggle.setAttribute('aria-expanded', String(!collapsed))
+      toggle.setAttribute('aria-label', project.name)
+      toggle.title = project.name
+      header.append(toggle)
+      group.append(header)
+      if (!collapsed) {
+        const actions = element('div', 'project-actions')
+        const create = control('New thread', 'new', () => newThread(project.id, create))
+        create.setAttribute('aria-label', `New thread in ${project.name}`)
+        create.disabled = !canManage || app.creating || app.threadStartUnconfirmed
+        const edit = control('Edit', 'edit', () => projectDialog.open('edit', edit, project))
+        edit.setAttribute('aria-label', `Edit project ${project.name}`)
+        edit.disabled = !canManage
+        const remove = control('Delete', 'delete', () => projectDialog.open('delete', remove, project))
+        remove.setAttribute('aria-label', `Delete project ${project.name}`)
+        remove.disabled = !canManage
+        const move = async (direction: -1 | 1) => {
+          const owner = app.projects
+          projectMessage = ''
+          const error = await app.manageProject({ type: 'move', projectId: project.id, direction })
+          if (owner !== app.projects) return
+          projectMessage = error ?? ''
+          renderThreads()
+          const focusTarget = [...threads.querySelectorAll('button')]
+            .find(node => node.dataset.projectControl === toggle.dataset.projectControl)
+          focusTarget?.focus({ preventScroll: true })
+        }
+        const up = control('↑', 'up', () => { void move(-1) })
+        up.setAttribute('aria-label', `Move ${project.name} up`)
+        up.disabled = !canManage || index === 0
+        const down = control('↓', 'down', () => { void move(1) })
+        down.setAttribute('aria-label', `Move ${project.name} down`)
+        down.disabled = !canManage || index === ordered.length - 1
+        actions.append(create, edit, up, down, remove)
+        const members = grouped.get(project.id) ?? []
+        const page = projects.pages.get(project.id)
+        const load = control(page?.error ? 'Retry project threads' : page?.loading ? 'Loading project threads…'
+          : page?.loaded ? 'More project threads' : 'Load project threads', 'load',
+        () => { void app.listProjectThreads(project.id, !!page?.error) })
+        load.disabled = app.connection !== 'connected' || !!page?.loading
+        const listStatus = element('p', 'empty')
+        listStatus.textContent = page?.error ?? ''
+        if (!listStatus.textContent && !members.length && page?.loaded && page.cursor === null) {
+          listStatus.textContent = 'No conversations in this project.'
+        }
+        group.append(actions, ...members.map(id => renderRow(id, false)))
+        if (listStatus.textContent) group.append(listStatus)
+        if (!page?.loaded || page.cursor !== null || page.error || page.loading) group.append(load)
+      }
+      nodes.push(group)
+    })
+    return nodes
+  }
+
+  function renderThreads() {
     if (endpoint !== app.connectionEndpoint) {
       endpoint = app.connectionEndpoint
       search.value = app.search.term
@@ -251,8 +382,12 @@ export function mountThreadSidebar(app: AppState, select: (id: string) => void) 
     }
     if (currentLists !== app.threadLists) {
       currentLists = app.threadLists
+      projectMessage = ''
       if (dialog.open) dialog.close()
     }
+    projectDialog.refresh()
+    searchProjectSignature = updateOptions(searchProject, 'All projects', app.search.projectId ?? '', searchProjectSignature)
+    searchProject.hidden = app.search.scope !== 'titles' || !app.projects.records.size
     const store = app.threadLists
     const focus = document.activeElement as HTMLElement
     const scrollTop = threads.scrollTop
@@ -264,7 +399,7 @@ export function mountThreadSidebar(app: AppState, select: (id: string) => void) 
       const pinnedPage = store.pages.pinned
       const title = element('h3')
       title.textContent = 'Pinned'
-      nodes.push(title, ...pinned.map(renderRow))
+      nodes.push(title, ...pinned.map(id => renderRow(id)))
       const status = pageStatus('pinned', pinned.length)
       if (status) nodes.push(status)
       if (pinnedPage.cursor !== null || pinnedPage.loading) {
@@ -273,19 +408,40 @@ export function mountThreadSidebar(app: AppState, select: (id: string) => void) 
         load.disabled = pinnedPage.loading || app.connection !== 'connected'
         nodes.push(load)
       }
-      const ordinaryTitle = element('h3')
-      ordinaryTitle.textContent = 'Threads'
-      nodes.push(ordinaryTitle)
     }
-    const ids = store.ids(kind, app.archivedView, app.pinnedAvailable)
-    nodes.push(...ids.map(renderRow))
+    const ids = kind === 'ordinary'
+      ? store.ordinaryIds(new Set([...store.pages.ordinary.ids, ...[...app.projects.pages.values()].flatMap(page => [...page.ids])]),
+        app.pinnedAvailable)
+      : store.ids(kind, app.archivedView, app.pinnedAvailable)
+    if (kind === 'ordinary') {
+      nodes.push(...renderProjects(ids))
+      const unassigned = []
+      const unknown = []
+      for (const id of ids) {
+        const projectId = app.threads.get(id)?.projectId
+        if (!projectId) unassigned.push(id)
+        else if (!app.projects.records.has(projectId)) unknown.push(id)
+      }
+      if (app.projects.records.size) {
+        const title = element('h3')
+        title.textContent = 'Unassigned'
+        nodes.push(title)
+      }
+      nodes.push(...unassigned.map(id => renderRow(id)))
+      if (unknown.length) {
+        const title = element('h3')
+        title.textContent = 'Other conversations'
+        nodes.push(title, ...unknown.map(id => renderRow(id)))
+      }
+    } else nodes.push(...ids.map(id => renderRow(id)))
     const status = pageStatus(kind, ids.length)
     if (status) nodes.push(status)
     threads.replaceChildren(...nodes)
-    const { threadId, actionThread } = focus.dataset
-    if (threadId || actionThread) {
+    const { threadId, actionThread, projectControl } = focus.dataset
+    if (threadId || actionThread || projectControl) {
       const buttons = Array.from(threads.querySelectorAll('button'))
-      buttons.find(node => threadId ? node.dataset.threadId === threadId : node.dataset.actionThread === actionThread)
+      buttons.find(node => threadId ? node.dataset.threadId === threadId
+        : actionThread ? node.dataset.actionThread === actionThread : node.dataset.projectControl === projectControl)
         ?.focus({ preventScroll: true })
     }
     threads.scrollTop = scrollTop
@@ -303,4 +459,5 @@ export function mountThreadSidebar(app: AppState, select: (id: string) => void) 
     activeActions.hidden = !app.activeId || !app.threads.has(app.activeId)
     if (dialog.open) renderDialog()
   }
+  return renderThreads
 }
