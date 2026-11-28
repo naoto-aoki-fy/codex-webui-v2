@@ -1112,6 +1112,10 @@ test('requires the final item of a completed full turn and checks the destinatio
   const operation = app.fork('a', { turnId: 'first', itemId: 'first-answer' })
   await checkSource()
   await vi.waitFor(() => expect(sentForks()[0]?.params).toMatchObject({ lastTurnId: 'first' }))
+  socket.receive({ method: 'thread/started', params: { thread: forkDestination } })
+  await app.select('forked')
+  expect(app.active?.ready).toBe(false)
+  expect(socket.sent.filter(frame => frame.method === 'thread/resume')).toHaveLength(1)
   socket.reply('thread/fork', forkResult)
   await operation
   socket.reply('thread/turns/list', historyPage(forkHistory('second'), forkHistory('first')))
@@ -1141,6 +1145,16 @@ test('keeps a valid destination discoverable after newer navigation, including l
   socket.reply('thread/turns/list', historyPage(forkHistory('second')))
   await opening
   expect(app.active?.ready).toBe(true)
+})
+
+test('rechecks navigation ownership before sending a fork mutation after preflight reads', async () => {
+  const { app, sentForks, checkSource } = await setupFork()
+  const operation = app.fork('a')
+  await app.select(null)
+  await app.select('a')
+  await checkSource()
+  await operation
+  expect(sentForks()).toHaveLength(0)
 })
 
 test('requires a deliberate repeat after a malformed acknowledgment and preserves separately known IDs', async () => {
