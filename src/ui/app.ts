@@ -186,6 +186,12 @@ export function mount(app: AppState) {
     }
   }
 
+  function cancelStreamingFrame() {
+    if (streamingFrame !== undefined) cancelAnimationFrame(streamingFrame)
+    streamingFrame = undefined
+    streamingItems.clear()
+  }
+
   function renderStreamingItems() {
     if (streamingFrame !== undefined) cancelAnimationFrame(streamingFrame)
     streamingFrame = undefined
@@ -198,9 +204,7 @@ export function mount(app: AppState) {
   app.subscribe(change => {
     switch (change.type) {
       case 'selection':
-        if (streamingFrame !== undefined) cancelAnimationFrame(streamingFrame)
-        streamingFrame = undefined
-        streamingItems.clear()
+        cancelStreamingFrame()
         if (mobile.matches && renderedThread && restoreTop === undefined) {
           historyPositions.set(renderedThread, scroll.scrollTop)
         }
@@ -222,6 +226,7 @@ export function mount(app: AppState) {
         renderApprovals()
         break
       case 'controls':
+        if (app.connection === 'disconnected') cancelStreamingFrame()
         renderControls()
         break
       case 'history':
@@ -232,6 +237,13 @@ export function mount(app: AppState) {
           restoreHistoryPosition()
         }
         break
+      case 'plan': {
+        if (change.threadId !== app.activeId) break
+        const turn = app.active?.turns.get(change.turnId)
+        if (turn) timeline.updatePlan(turn, conversationVisible())
+        if (!empty.hidden) renderControls()
+        break
+      }
       case 'turn':
       case 'item': {
         if (change.type === 'item' && !change.streaming && Array.from(app.approvals.values()).some(

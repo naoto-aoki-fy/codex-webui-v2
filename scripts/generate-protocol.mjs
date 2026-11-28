@@ -26,7 +26,9 @@ const notifications = [
   'error', 'thread/started', 'thread/name/updated', 'thread/status/changed',
   'turn/started', 'turn/completed', 'item/started', 'item/completed',
   'item/agentMessage/delta', 'item/commandExecution/outputDelta',
-  'item/fileChange/patchUpdated', 'serverRequest/resolved',
+  'item/fileChange/patchUpdated', 'turn/plan/updated', 'item/plan/delta',
+  'item/reasoning/summaryPartAdded', 'item/reasoning/summaryTextDelta',
+  'serverRequest/resolved',
 ]
 const approvals = {
   'item/commandExecution/requestApproval': 'CommandExecutionRequestApprovalResponse',

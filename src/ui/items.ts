@@ -1,58 +1,220 @@
-import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
-import { commandOutputNotice, commandOutputTail, type ItemView } from '../state/conversation.ts'
+import type { TurnPlanUpdatedNotification } from '../protocol/generated/v2/TurnPlanUpdatedNotification.ts'
+import type { FileUpdateChange } from '../protocol/generated/v2/FileUpdateChange.ts'
+import { commandOutputLimit, type ItemView } from '../state/conversation.ts'
+import { diffText } from './diff.ts'
+import { copyableBlock, element, scrollableText, setText } from './text-block.ts'
 
-type ItemType = ThreadItem['type']
-type Display = { label: string; body: string }
-type Renderers = { [Kind in ItemType]?: (view: ItemView) => Display }
+export { element }
 
-const renderers: Renderers = {
-  userMessage: ({ item }) => ({
-    label: 'You',
-    body: item?.type === 'userMessage'
-      ? item.content.map(input => input.type === 'text' ? input.text : `[${input.type}]`).join('\n')
-      : '',
-  }),
-  agentMessage: ({ item, delta }) => ({
-    label: 'Codex',
-    body: (item?.type === 'agentMessage' ? item.text : '') + delta,
-  }),
-  commandExecution: ({ item, delta }) => ({
-    label: item?.type === 'commandExecution' ? `Command · ${item.status}` : 'Command',
-    body: item?.type === 'commandExecution'
-      ? [item.command, delta.startsWith(commandOutputNotice) ? delta : commandOutputTail(item.aggregatedOutput ?? '', delta),
-        item.exitCode == null ? '' : `Exit code ${item.exitCode}`].filter(Boolean).join('\n')
-      : delta,
-  }),
-  fileChange: ({ item, changes }) => ({
-    label: item?.type === 'fileChange' ? `Files · ${item.status}` : 'Files',
-    body: (changes ?? (item?.type === 'fileChange' ? item.changes : [])).map(
-      change => `${change.kind.type} ${change.path}`,
-    ).join('\n'),
-  }),
+type Renderer = (view: ItemView) => void
+
+const executionStatuses: Record<string, string> = {
+  inProgress: 'Running',
+  completed: 'Completed',
+  failed: 'Failed',
+  declined: 'Declined',
 }
 
-export function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string) {
-  const node = document.createElement(tag)
-  if (className) node.className = className
-  return node
+export function executionStatus(status?: string | null) {
+  if (!status) return ''
+  return Object.hasOwn(executionStatuses, status) ? executionStatuses[status] : status
+}
+
+function titled(node: HTMLElement, title: string) {
+  const heading = element('h4')
+  heading.textContent = title
+  node.append(heading)
+}
+
+function disclosure(node: HTMLElement, title: string) {
+  const details = element('details', 'item-details')
+  const summary = element('summary')
+  summary.textContent = title
+  details.append(summary)
+  node.append(details)
+  return { details, summary }
+}
+
+function userMessage(node: HTMLElement): Renderer {
+  titled(node, 'You')
+  const text = element('pre', 'user-text')
+  node.append(text)
+  return ({ item }) => {
+    if (item?.type === 'userMessage') {
+      setText(text, item.content.map(input => input.type === 'text' ? input.text : `[${input.type}]`).join('\n'))
+    }
+  }
+}
+
+function message(node: HTMLElement, kind: 'agentMessage' | 'plan'): Renderer {
+  titled(node, kind === 'agentMessage' ? 'Codex' : 'Proposed plan')
+  const text = element('pre', 'message-text')
+  node.append(text)
+  return ({ item, delta }) => setText(text, (item?.type === kind ? item.text : '') + delta)
+}
+
+export function reasoningParts({ item, summaryDeltas }: ItemView) {
+  const parts = new Map((item?.type === 'reasoning' ? item.summary : []).map((text, index) => [index, text]))
+  for (const [index, delta] of summaryDeltas ?? []) parts.set(index, (parts.get(index) ?? '') + delta)
+  return Array.from(parts).sort(([a], [b]) => a - b).map(([, text]) => text).filter(Boolean)
+}
+
+function reasoning(node: HTMLElement): Renderer {
+  const { details } = disclosure(node, 'Reasoning summary')
+  const text = element('pre', 'message-text')
+  details.append(text)
+  const unavailable = element('p', 'execution-metadata')
+  unavailable.textContent = 'Reasoning summary unavailable.'
+  node.append(unavailable)
+  return view => {
+    const parts = reasoningParts(view)
+    setText(text, parts.join('\n\n'))
+    node.hidden = !parts.length && !view.completed
+    details.hidden = !parts.length
+    unavailable.hidden = !!parts.length
+  }
+}
+
+export function executionPlan(node: HTMLElement, { explanation, plan }: TurnPlanUpdatedNotification) {
+  const heading = element('h4')
+  heading.textContent = 'Execution plan'
+  const description = element('p', 'message-text')
+  description.textContent = explanation ?? ''
+  description.hidden = !explanation
+  const steps = element('ol', 'plan-steps')
+  steps.hidden = !plan.length
+  for (const step of plan) {
+    const row = element('li')
+    const status = element('span', 'plan-status')
+    status.dataset.status = step.status
+    status.textContent = { pending: 'Pending', inProgress: 'In progress', completed: 'Completed' }[step.status]
+    row.append(step.step, ' ', status)
+    steps.append(row)
+  }
+  node.replaceChildren(heading, description, steps)
+}
+
+function commandExecution(node: HTMLElement, signal: AbortSignal): Renderer {
+  const { details, summary } = disclosure(node, 'Command')
+  const preview = element('code', 'command-preview')
+  const status = element('span', 'execution-status')
+  summary.append(status, preview)
+  const command = scrollableText('Command')
+  const metadata = element('p', 'execution-metadata')
+  const output = scrollableText('Command output')
+  const omission = element('p', 'execution-metadata')
+  omission.textContent = 'Earlier command output omitted'
+  const rendered = document.createTextNode('')
+  output.append(rendered)
+  let fullOutput = ''
+  const block = copyableBlock('command output', output, () => fullOutput, signal)
+  details.append(command, metadata, omission, block)
+
+  return ({ item, delta, outputOmitted }) => {
+    const execution = item?.type === 'commandExecution' ? item : undefined
+    setText(preview, execution?.command ?? '')
+    setText(status, executionStatus(execution?.status))
+    setText(command, execution?.command ?? '')
+    command.hidden = !execution?.command
+    const info = [
+      execution?.cwd && `Working directory ${execution.cwd}`,
+      execution?.exitCode != null && `Exit code ${execution.exitCode}`,
+      execution?.durationMs != null && `Duration ${execution.durationMs} ms`,
+    ].filter(Boolean).join('\n')
+    setText(metadata, info)
+    metadata.hidden = !info
+    fullOutput = outputOmitted ? delta : (execution?.aggregatedOutput ?? '') + delta
+    const tail = fullOutput.slice(-commandOutputLimit)
+    omission.hidden = !outputOmitted && fullOutput.length <= commandOutputLimit
+    block.hidden = !tail
+    if (tail === rendered.data) return
+    if (tail.startsWith(rendered.data)) rendered.appendData(tail.slice(rendered.length))
+    else rendered.data = tail
+  }
+}
+
+function fileChanges(node: HTMLElement, signal: AbortSignal): Renderer {
+  const { details, summary } = disclosure(node, 'Files')
+  const list = element('ul', 'changed-files')
+  const empty = element('p', 'execution-metadata')
+  empty.textContent = 'File change details unavailable.'
+  details.append(list, empty)
+  let previous: ItemView['changes']
+  type FileRow = { change: FileUpdateChange; row: HTMLLIElement }
+  let fileViews = new Map<string, FileRow>()
+  return ({ item, changes }) => {
+    const file = item?.type === 'fileChange' ? item : undefined
+    const entries = changes ?? file?.changes
+    const status = executionStatus(file?.status)
+    setText(summary, [entries?.length ? `${entries.length} ${entries.length === 1 ? 'file' : 'files'}` : 'Files', status]
+      .filter(Boolean).join(' · '))
+    empty.hidden = !!entries?.length
+    list.hidden = !entries?.length
+    if (entries === previous) return
+    previous = entries
+    const next = new Map<string, FileRow>()
+    const occurrences = new Map<string, number>()
+    for (const change of entries ?? []) {
+      const { path, kind, diff } = change
+      const move = kind.type === 'update' ? kind.move_path : undefined
+      const occurrence = occurrences.get(path) ?? 0
+      occurrences.set(path, occurrence + 1)
+      const key = JSON.stringify([path, occurrence])
+      const old = fileViews.get(key)
+      const row = old?.row ?? element('li')
+      const oldKind = old?.change.kind
+      if (old?.change.diff !== diff || oldKind?.type !== kind.type
+        || (oldKind?.type === 'update' && oldKind.move_path !== move)) {
+        const label = element('p', 'file-path')
+        label.textContent = `${kind.type} ${path}${move ? ` → ${move}` : ''}`
+        row.replaceChildren(label)
+        if (diff) row.append(copyableBlock('diff', diffText(diff), () => diff, signal))
+        else {
+          const unavailable = element('p', 'execution-metadata')
+          unavailable.textContent = 'Detailed diff unavailable.'
+          row.append(unavailable)
+        }
+      }
+      next.set(key, { change, row })
+    }
+    for (const [key, { row }] of fileViews) if (!next.has(key)) row.remove()
+    let cursor = list.firstElementChild
+    for (const { row } of next.values()) {
+      if (row !== cursor) list.insertBefore(row, cursor)
+      cursor = row.nextElementSibling
+    }
+    fileViews = next
+  }
 }
 
 export class ItemElement {
   readonly node = element('article', 'item')
-  private readonly label = element('h4')
-  private readonly text = element('pre')
+  private renderer?: Renderer
+  private events?: AbortController
 
-  constructor() {
-    this.node.append(this.label, this.text)
-  }
+  dispose() { this.events?.abort() }
 
   update(view: ItemView) {
-    const type = view.item?.type ?? view.stream ?? (view.changes ? 'fileChange' : undefined)
-    const render = type && Object.hasOwn(renderers, type) ? renderers[type] : undefined
-    const display = render?.(view) ?? { label: type ?? 'Item', body: '' }
-    this.node.dataset.type = type ?? 'unknown'
-    this.label.textContent = display.label
-    this.text.textContent = display.body
-    this.text.hidden = !display.body
+    const type = view.item?.type ?? view.stream ?? 'unknown'
+    if (!this.renderer || type !== this.node.dataset.type) {
+      this.dispose()
+      this.events = new AbortController()
+      this.node.hidden = false
+      this.node.dataset.type = type
+      this.node.replaceChildren()
+      const { signal } = this.events
+      switch (type) {
+        case 'userMessage': this.renderer = userMessage(this.node); break
+        case 'agentMessage':
+        case 'plan': this.renderer = message(this.node, type); break
+        case 'reasoning': this.renderer = reasoning(this.node); break
+        case 'commandExecution': this.renderer = commandExecution(this.node, signal); break
+        case 'fileChange': this.renderer = fileChanges(this.node, signal); break
+        default:
+          titled(this.node, type === 'unknown' ? 'Item' : type)
+          this.renderer = () => {}
+      }
+    }
+    this.renderer(view)
   }
 }

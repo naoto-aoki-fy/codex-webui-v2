@@ -3,12 +3,15 @@ import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
 import type { ThreadStatus } from '../protocol/generated/v2/ThreadStatus.ts'
 import type { Turn } from '../protocol/generated/v2/Turn.ts'
 import type { TurnError } from '../protocol/generated/v2/TurnError.ts'
+import type { TurnPlanUpdatedNotification } from '../protocol/generated/v2/TurnPlanUpdatedNotification.ts'
 
 export type ItemView = {
   id: string
   item?: ThreadItem
-  stream?: 'agentMessage' | 'commandExecution'
+  stream?: 'agentMessage' | 'commandExecution' | 'plan' | 'reasoning' | 'fileChange'
   delta: string
+  outputOmitted?: boolean
+  summaryDeltas?: Map<number, string>
   changes?: FileUpdateChange[]
   live: boolean
   completed: boolean
@@ -23,6 +26,7 @@ export type TurnView = {
   terminalEventObserved?: boolean
   failed?: boolean
   items: Map<string, ItemView>
+  plan?: TurnPlanUpdatedNotification
 }
 
 export class Conversation {
@@ -77,8 +81,7 @@ export class Conversation {
         if (finished || !view.live || !view.item) view.item = item
         if (finished) {
           view.completed = true
-          view.delta = ''
-          view.changes = undefined
+          clearStream(view)
         }
       }
       ordered.set(item.id, view)
@@ -124,41 +127,67 @@ export class Conversation {
   updateItem(turnId: string, item: ThreadItem, completed: boolean) {
     const view = this.item(turnId, item.id)
     if (completed || !view.completed) {
+      if (completed || (view.stream && view.stream !== item.type)) clearStream(view)
       view.item = item
       view.live = true
       view.completed = completed
-      if (completed) {
-        view.delta = ''
-        view.changes = undefined
-      }
     }
   }
 
-  append(turnId: string, itemId: string, stream: NonNullable<ItemView['stream']>, text: string) {
-    const view = this.item(turnId, itemId)
-    if (view.completed) return
-    view.stream = stream
-    view.live = true
-    view.delta = stream === 'commandExecution' ? commandOutputTail(view.delta, text) : view.delta + text
+  append(turnId: string, itemId: string, stream: 'agentMessage' | 'commandExecution' | 'plan', text: string) {
+    const view = this.streamingItem(turnId, itemId, stream)
+    if (!view) return false
+    const delta = view.delta + text
+    if (stream === 'commandExecution' && delta.length > commandOutputLimit) {
+      view.delta = delta.slice(-commandOutputLimit)
+      view.outputOmitted = true
+    } else view.delta = delta
+    return true
+  }
+
+  updateSummary(turnId: string, itemId: string, index: number, delta = '') {
+    const view = this.streamingItem(turnId, itemId, 'reasoning')
+    if (!view) return false
+    const parts = view.summaryDeltas ??= new Map()
+    parts.set(index, (parts.get(index) ?? '') + delta)
+    return true
   }
 
   updatePatch(turnId: string, itemId: string, changes: FileUpdateChange[]) {
-    const view = this.item(turnId, itemId)
-    if (view.completed) return
-    view.live = true
+    const view = this.streamingItem(turnId, itemId, 'fileChange')
+    if (!view) return false
     view.changes = changes
+    return true
+  }
+
+  updatePlan(plan: TurnPlanUpdatedNotification) {
+    const turn = this.getOrCreateTurn(plan.turnId)
+    if (turn.status !== 'inProgress') return false
+    turn.observed = true
+    turn.plan = plan
+    return true
+  }
+
+  private streamingItem(turnId: string, itemId: string, stream: NonNullable<ItemView['stream']>) {
+    const turn = this.turns.get(turnId)
+    const existing = turn?.items.get(itemId)
+    const type = existing?.item?.type ?? existing?.stream
+    if (existing?.completed || (type && type !== stream) || (!existing && turn?.terminalEventObserved)) return
+    const view = this.item(turnId, itemId)
+    view.live = true
+    view.stream = stream
+    return view
   }
 }
 
-const commandOutputLimit = 64 * 1024
-export const commandOutputNotice = '[Earlier command output omitted]\n'
+export const commandOutputLimit = 64 * 1024
 
-export function commandOutputTail(prefix: string, suffix = '') {
-  if (suffix.length >= commandOutputLimit && prefix.length + suffix.length > commandOutputLimit) {
-    return commandOutputNotice + suffix.slice(-commandOutputLimit)
-  }
-  if (prefix.length + suffix.length <= commandOutputLimit) return prefix + suffix
-  return commandOutputNotice + prefix.slice(suffix.length - commandOutputLimit) + suffix
+function clearStream(view: ItemView) {
+  view.stream = undefined
+  view.delta = ''
+  view.changes = undefined
+  view.summaryDeltas = undefined
+  view.outputOmitted = undefined
 }
 
 function newItem(id: string): ItemView {

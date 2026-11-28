@@ -1,7 +1,9 @@
 import { isRecord, isRpcId } from '../rpc/client.ts'
 
 const optionalText = (value: unknown) => value == null || typeof value === 'string'
+const optionalNumber = (value: unknown) => value == null || (typeof value === 'number' && Number.isFinite(value))
 const id = (value: unknown) => typeof value === 'string' && value.length > 0
+const index = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
 function status(value: unknown) {
   if (!isRecord(value)) return false
@@ -22,7 +24,8 @@ function thread(value: unknown) {
 
 function changes(value: unknown) {
   return Array.isArray(value) && value.every(change => isRecord(change) && typeof change.path === 'string'
-    && typeof change.diff === 'string' && isRecord(change.kind) && typeof change.kind.type === 'string')
+    && optionalText(change.diff) && isRecord(change.kind) && typeof change.kind.type === 'string'
+    && optionalText(change.kind.move_path))
 }
 
 function item(value: unknown) {
@@ -31,9 +34,13 @@ function item(value: unknown) {
     case 'userMessage':
       return Array.isArray(value.content) && value.content.every(input => isRecord(input) && id(input.type)
         && (input.type !== 'text' || typeof input.text === 'string'))
-    case 'agentMessage': return typeof value.text === 'string'
+    case 'agentMessage':
+    case 'plan': return typeof value.text === 'string'
+    case 'reasoning': return Array.isArray(value.summary) && value.summary.every(part => typeof part === 'string')
     case 'commandExecution': return typeof value.command === 'string' && optionalText(value.aggregatedOutput)
-    case 'fileChange': return changes(value.changes)
+      && optionalText(value.cwd) && optionalText(value.status) && optionalNumber(value.exitCode)
+      && optionalNumber(value.durationMs)
+    case 'fileChange': return optionalText(value.status) && changes(value.changes)
     default: return true
   }
 }
@@ -81,8 +88,17 @@ export function validNotification(method: string, value: unknown): boolean | und
     case 'item/started':
     case 'item/completed': return turnId && item(params.item)
     case 'item/agentMessage/delta':
+    case 'item/plan/delta':
     case 'item/commandExecution/outputDelta':
       return turnId && id(params.itemId) && typeof params.delta === 'string'
+    case 'item/reasoning/summaryPartAdded':
+    case 'item/reasoning/summaryTextDelta':
+      return turnId && id(params.itemId) && index(params.summaryIndex)
+        && (method === 'item/reasoning/summaryPartAdded' || typeof params.delta === 'string')
+    case 'turn/plan/updated':
+      return turnId && optionalText(params.explanation) && Array.isArray(params.plan)
+        && params.plan.every(step => isRecord(step) && typeof step.step === 'string'
+          && (step.status === 'pending' || step.status === 'inProgress' || step.status === 'completed'))
     case 'item/fileChange/patchUpdated': return turnId && id(params.itemId) && changes(params.changes)
     case 'serverRequest/resolved': return threadId && isRpcId(params.requestId)
     case 'error': return turnId && typeof params.willRetry === 'boolean' && isRecord(params.error)

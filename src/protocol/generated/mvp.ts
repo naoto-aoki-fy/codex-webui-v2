@@ -20,6 +20,10 @@ import type { ItemCompletedNotification } from "./v2/ItemCompletedNotification"
 import type { AgentMessageDeltaNotification } from "./v2/AgentMessageDeltaNotification"
 import type { CommandExecutionOutputDeltaNotification } from "./v2/CommandExecutionOutputDeltaNotification"
 import type { FileChangePatchUpdatedNotification } from "./v2/FileChangePatchUpdatedNotification"
+import type { TurnPlanUpdatedNotification } from "./v2/TurnPlanUpdatedNotification"
+import type { PlanDeltaNotification } from "./v2/PlanDeltaNotification"
+import type { ReasoningSummaryPartAddedNotification } from "./v2/ReasoningSummaryPartAddedNotification"
+import type { ReasoningSummaryTextDeltaNotification } from "./v2/ReasoningSummaryTextDeltaNotification"
 import type { ServerRequestResolvedNotification } from "./v2/ServerRequestResolvedNotification"
 import type { CommandExecutionRequestApprovalParams } from "./v2/CommandExecutionRequestApprovalParams"
 import type { FileChangeRequestApprovalParams } from "./v2/FileChangeRequestApprovalParams"
@@ -61,6 +65,10 @@ export type ServerNotification =
   | { "method": "item/agentMessage/delta", "params": AgentMessageDeltaNotification }
   | { "method": "item/commandExecution/outputDelta", "params": CommandExecutionOutputDeltaNotification }
   | { "method": "item/fileChange/patchUpdated", "params": FileChangePatchUpdatedNotification }
+  | { "method": "turn/plan/updated", "params": TurnPlanUpdatedNotification }
+  | { "method": "item/plan/delta", "params": PlanDeltaNotification }
+  | { "method": "item/reasoning/summaryPartAdded", "params": ReasoningSummaryPartAddedNotification }
+  | { "method": "item/reasoning/summaryTextDelta", "params": ReasoningSummaryTextDeltaNotification }
   | { "method": "serverRequest/resolved", "params": ServerRequestResolvedNotification }
 export type ServerRequest =
   | { "method": "item/commandExecution/requestApproval", id: RequestId, params: CommandExecutionRequestApprovalParams, }

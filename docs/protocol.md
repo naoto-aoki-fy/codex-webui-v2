@@ -10,6 +10,7 @@ The supported baseline is **Codex CLI and App Server 0.171.0**. The browser conn
 | Thread list and subscription | `thread/list`, `thread/loaded/list`, `thread/read`, `thread/start`, `thread/resume`, thread started, name and status notifications |
 | Directory validation | `fs/getMetadata` for the working directory before thread creation |
 | History and execution | `thread/turns/list`, `turn/start`, `turn/interrupt`, turn lifecycle, item start and completion, assistant and command deltas, file patch updates and execution errors |
+| Plans and reasoning summaries | `turn/plan/updated`, `item/plan/delta`, `item/reasoning/summaryPartAdded`, `item/reasoning/summaryTextDelta` |
 | Approval | `item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, `serverRequest/resolved` |
 
 The generator lists the exact methods and retained definitions. Runtime checks at the client boundary cover fields consumed by the app. Unknown notification methods are ignored, and unknown item kinds render their type as text. Unsupported server requests receive a method-not-found error. Malformed supported requests receive an invalid-parameters error.
@@ -32,6 +33,7 @@ An initialization or response-shape failure can indicate an incompatible version
 ## Known limits
 
 - App Server is the authority on execution and stored history. Snapshots and deltas have no common item revision or delta offset. A partial stream after reconnect can be incomplete or overlap its snapshot. A final item replaces the partial view. If resume fails, stored history may be available read-only and the thread can be retried.
+- Structured execution plans are live, turn-scoped notifications in 0.171.0. Historical proposed plan items carry their own text. Reasoning uses the summary field and summary notifications.
 - A lost or invalid reply is an ambiguous outcome. The client has no native prompt idempotency key or lookup for an unacknowledged `turn/start`. It keeps the draft, refreshes the selected thread and requires explicit history review before another send. Users should similarly check server state before repeating an uncertain thread creation, interrupt or approval.
 - Reconnect creates a new connection and resumes the selected thread. Loaded threads reported as waiting for approval are also resumed so the server can reissue eligible outstanding requests. Old request objects are invalid. A response has no separate RPC acknowledgment. A request already resolved, canceled, or lost on server restart can only be reviewed through the state the server still exposes.
 - An empty newly created thread may have no stored rollout and may disappear after restart. An acknowledgment can also arrive before execution begins. The Stop control waits for an active history turn or live execution evidence.

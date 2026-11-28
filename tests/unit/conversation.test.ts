@@ -71,8 +71,43 @@ test('bounds temporary command output while keeping its latest text', () => {
   const conversation = new Conversation()
   conversation.append('turn', 'command', 'commandExecution', 'a'.repeat(100_000))
   conversation.append('turn', 'command', 'commandExecution', 'last line')
-  const { delta } = conversation.item('turn', 'command')
-  expect(delta.length).toBeLessThan(66_000)
-  expect(delta).toMatch(/^\[Earlier command output omitted\]\n/)
+  const { delta, outputOmitted } = conversation.item('turn', 'command')
+  expect(delta).toHaveLength(64 * 1024)
+  expect(outputOmitted).toBe(true)
   expect(delta.endsWith('last line')).toBe(true)
+})
+
+test('uses native snapshots to replace streamed reasoning, proposed plans and file changes', () => {
+  const conversation = new Conversation()
+  conversation.updateSummary('turn', 'reasoning', 3, 'Last')
+  conversation.updateSummary('turn', 'reasoning', 0)
+  conversation.updateSummary('turn', 'reasoning', 0, 'First')
+  expect(conversation.item('turn', 'reasoning').summaryDeltas?.get(0)).toBe('First')
+  expect(conversation.append('turn', 'reasoning', 'agentMessage', 'Wrong kind')).toBe(false)
+  conversation.updateItem('turn', { type: 'reasoning', id: 'reasoning', summary: ['Final'], content: ['Private'] }, true)
+  expect(conversation.updateSummary('turn', 'reasoning', 0, 'Late')).toBe(false)
+  expect(conversation.item('turn', 'reasoning').summaryDeltas).toBeUndefined()
+
+  conversation.append('turn', 'proposal', 'plan', 'Draft')
+  conversation.updateItem('turn', { type: 'plan', id: 'proposal', text: 'Final proposal' }, true)
+  expect(conversation.item('turn', 'proposal')).toMatchObject({ item: { text: 'Final proposal' }, delta: '' })
+
+  const changes = [{ path: 'notes', kind: { type: 'add' as const }, diff: '+draft' }]
+  conversation.updatePatch('turn', 'patch', changes)
+  conversation.updateItem('turn', { type: 'fileChange', id: 'patch', status: 'completed', changes: [] }, true)
+  expect(conversation.item('turn', 'patch').changes).toBeUndefined()
+  expect(conversation.updatePatch('turn', 'patch', changes)).toBe(false)
+})
+
+test('retains the last live plan on its turn independently of history items', () => {
+  const conversation = new Conversation()
+  const plan = {
+    threadId: 'thread', turnId: 'turn', explanation: null,
+    plan: [{ step: 'Review', status: 'completed' as const }],
+  }
+  expect(conversation.updatePlan(plan)).toBe(true)
+  conversation.updateTurn(turn('turn', 'completed', [{ id: 'proposal', type: 'plan', text: 'Stored plan' }]), 'event')
+  expect(conversation.updatePlan({ ...plan, plan: [] })).toBe(false)
+  expect(conversation.turns.get('turn')?.plan).toEqual(plan)
+  expect(conversation.turns.get('turn')?.items.get('proposal')?.item).toHaveProperty('text', 'Stored plan')
 })
