@@ -96,7 +96,7 @@ export function mountWorkspace(app: AppState, target: HTMLElement, input: HTMLIn
       if (!owns(request)) return
       const children = workspaceEntries(entries, path, app.platformFamily).filter(entry => entry.isDirectory)
         .map(entry => button(entry.fileName, () => { void load(entry.path) }))
-      directories.append(...children)
+      for (const child of children) directories.append(child)
       status.textContent = children.length ? '' : 'No child directories.'
       select.disabled = false
       restoreFocus(select)
@@ -143,6 +143,7 @@ export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement) {
   const location = byId('workspace-location')
   const list = byId('workspace-files-list')
   const status = byId('workspace-status')
+  const pages = byId('workspace-pages')
   const detail = byId('workspace-detail')
   const results = byId('workspace-search-results')
   const query = byId<HTMLInputElement>('workspace-search')
@@ -186,6 +187,7 @@ export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement) {
     parent.disabled = !workspaceParent(path, app.platformFamily)
     refresh.disabled = !path
     list.replaceChildren()
+    pages.replaceChildren()
     status.textContent = path ? 'Loading directory…' : 'Enter an absolute path on the App Server host.'
     if (!path) return
     if (focused && !focused.isConnected) location.focus()
@@ -193,21 +195,33 @@ export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement) {
       const { entries } = await app.browseWorkspace(path)
       if (!current()) return
       const rows = workspaceEntries(entries, path, app.platformFamily)
-      list.append(...rows.map(entry => {
-        const kind = entry.isDirectory ? 'Directory' : entry.isFile ? 'File' : 'Other entry'
-        const row = element('div', 'workspace-entry')
-        row.append(button(`${kind} · ${entry.fileName}`, () => {
-          if (entry.isDirectory) void load(entry.path)
-          else void inspect(entry.path)
+      const pageSize = 100
+      function showPage(start: number, moveFocus = false) {
+        if (!current()) return
+        list.replaceChildren(...rows.slice(start, start + pageSize).map(entry => {
+          const kind = entry.isDirectory ? 'Directory' : entry.isFile ? 'File' : 'Other entry'
+          const row = element('div', 'workspace-entry')
+          row.append(button(`${kind} · ${entry.fileName}`, () => {
+            if (entry.isDirectory) void load(entry.path)
+            else void inspect(entry.path)
+          }))
+          if (entry.isDirectory) {
+            const info = button('Details', () => { void inspect(entry.path) })
+            info.setAttribute('aria-label', `Details for ${entry.fileName}`)
+            row.append(info)
+          }
+          return row
         }))
-        if (entry.isDirectory) {
-          const info = button('Details', () => { void inspect(entry.path) })
-          info.setAttribute('aria-label', `Details for ${entry.fileName}`)
-          row.append(info)
-        }
-        return row
-      }))
-      status.textContent = rows.length ? '' : 'No entries.'
+        const end = Math.min(rows.length, start + pageSize)
+        status.textContent = rows.length > pageSize ? `Entries ${start + 1}–${end} of ${rows.length}`
+          : rows.length ? '' : 'No entries.'
+        pages.replaceChildren()
+        if (start) pages.append(button('Previous entries', () => showPage(start - pageSize, true)))
+        if (end < rows.length) pages.append(button('Next entries', () => showPage(end, true)))
+        list.scrollTop = 0
+        if (moveFocus) list.querySelector('button')?.focus()
+      }
+      showPage(0)
     } catch (error) {
       if (current()) status.textContent = workspaceError(error, 'the directory')
     }
@@ -301,6 +315,7 @@ export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement) {
     detail.replaceChildren()
     list.replaceChildren()
     results.replaceChildren()
+    pages.replaceChildren()
     if (!inserted && !opener.disabled && (document.activeElement === document.body || dialog.contains(document.activeElement))) {
       opener.focus()
     }

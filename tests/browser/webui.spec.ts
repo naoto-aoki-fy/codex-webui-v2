@@ -139,6 +139,9 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
             { fileName: '<img src=x>.html', isDirectory: false, isFile: true },
           ] })
           else if (params.path === '/workspace/alpha/assets') reply({ entries: [] })
+          else if (params.path === '/workspace/large') reply({ entries: Array.from({ length: 201 }, (_, index) => ({
+            fileName: `file-${index}.txt`, isDirectory: false, isFile: true,
+          })) })
           else if (params.path === '/workspace/alpha/denied') send(socket, {
             id: frame.id, error: { code: -32603, message: 'Permission denied (os error 13)' },
           })
@@ -2256,4 +2259,24 @@ test('isolates pending images across threads and endpoints and preserves uncerta
   await expect(draft).toHaveValue('Keep this text')
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
+})
+
+test('keeps large directories navigable without rendering every entry at once', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/#/thread/alpha')
+  await page.getByRole('button', { name: 'Workspace files' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Workspace files' })
+  await dialog.getByLabel('Absolute directory path').fill('/workspace/large')
+  await dialog.getByRole('button', { name: 'Go to directory' }).click()
+  await expect(dialog.getByText('Entries 1–100 of 201')).toBeVisible()
+  await expect(dialog.locator('#workspace-files-list button')).toHaveCount(100)
+  await dialog.getByRole('button', { name: 'Next entries' }).click()
+  await expect(dialog.getByRole('button', { name: 'File · file-100.txt' })).toBeFocused()
+  await dialog.getByRole('button', { name: 'Next entries' }).click()
+  await expect(dialog.getByRole('button', { name: 'File · file-200.txt' })).toBeFocused()
+  await expect(dialog.getByRole('button', { name: 'Next entries' })).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Previous entries' }).click()
+  await expect(dialog.getByText('Entries 101–200 of 201')).toBeVisible()
+  expect(fixture.frames.filter(frame => frame.method === 'fs/readDirectory'
+    && frame.params?.path === '/workspace/large')).toHaveLength(1)
 })
