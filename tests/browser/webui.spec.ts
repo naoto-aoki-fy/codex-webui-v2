@@ -30,7 +30,7 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
   let rejectSteering: (() => void) | undefined
   const remoteModel = model('Remote fixture', { isDefault: true })
   let disconnectSubmit = false
-  let mobileThreads: typeof alpha[] | undefined
+  let longThreads: typeof alpha[] | undefined
   let recentItems: object[] | undefined
   let firstThread = remote
     ? { ...alpha, name: 'Remote Alpha' }
@@ -153,7 +153,9 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
               && (!params.searchTerm || row.name?.includes(String(params.searchTerm))))
             const offset = params.cursor === 'page-two' ? 1 : 0
             reply({ ...pageOf(data.slice(offset, offset + 1), data.length > offset + 1 ? 'page-two' : null), readStates })
-          } else reply(mobileThreads ? pageOf([...mobileThreads].sort((a, b) => b.createdAt - a.createdAt)) : frame.params?.cursor === 'more'
+          } else if (longThreads) {
+            reply(params.cursor === 'more' ? pageOf([gamma]) : pageOf(longThreads, 'more'))
+          } else reply(params.cursor === 'more'
             ? pageOf(remote ? [beta, awaitingApproval] : [beta]) : pageOf([firstThread], 'more'))
           break
         case 'thread/search':
@@ -224,7 +226,7 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
             thread: managed.get(threadId) && manage ? managed.get(threadId) : [firstThread, beta, awaitingApproval].find(thread => thread.id === threadId) ?? created,
             initialTurnsPage: threadId === 'alpha'
               ? pageOf([turn('recent', 'completed', recentItems ?? [
-                agent(mobileThreads ? 'Recent history\n' + 'History line\n'.repeat(120) : 'Recent history'),
+                agent(longThreads ? 'Recent history\n' + 'History line\n'.repeat(120) : 'Recent history'),
               ])], 'older')
               : threadId === 'new' ? pageOf([turn('live', 'interrupted', [agent('Streamed <b>text</b>')])])
                 : pageOf([]),
@@ -292,15 +294,15 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
     releaseAlpha() { pendingResumes.get('alpha')?.() },
     disconnectSubmit() { disconnectSubmit = true },
     setRecentItems(items: object[]) { recentItems = items },
-    populateMobileLayout() {
+    populateLongLists() {
       firstThread = { ...alpha, name: 'Alpha ' + 'Long conversation title '.repeat(10) }
-      mobileThreads = [
+      longThreads = [
         firstThread, beta,
         ...Array.from({ length: 10 }, (_, i) => ({
           ...alpha, id: `thread-${i}`, name: `Thread ${i}`, createdAt: 10 + i,
           cwd: '/workspace/' + 'long-directory-name'.repeat(i * 3),
         })),
-      ]
+      ].sort((a, b) => b.createdAt - a.createdAt)
     },
     request(id: string, method: string, params: object) {
       send(sockets.at(-1)!, { id, method, params })
@@ -579,8 +581,12 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }
   test(`fits a 12-thread list and a compact conversation at ${viewport.width} × ${viewport.height}`, async ({ page }) => {
     await page.setViewportSize(viewport)
     const fixture = await installFixture(page)
-    fixture.populateMobileLayout()
+    fixture.populateLongLists()
     await page.goto('/')
+    const sidebar = page.locator('.sidebar')
+    const threadsHeading = sidebar.getByRole('heading', { name: 'Threads', exact: true })
+    const search = sidebar.getByRole('searchbox', { name: 'Search threads' })
+    const more = sidebar.getByRole('button', { name: 'More threads', exact: true })
     const list = page.getByRole('navigation', { name: 'Threads' })
     const history = page.getByLabel('Conversation history')
     const draft = page.getByRole('textbox', { name: 'Message' })
@@ -598,11 +604,17 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }
     await expect(history).toBeHidden()
     await expect(alphaButton.getByText(alpha.cwd)).toBeVisible()
     await expectNoHorizontalScroll('html, body, .layout, .sidebar, #threads')
-    const listTop = await list.evaluate(node => {
+    await expect(threadsHeading).toBeInViewport({ ratio: 1 })
+    await expect(search).toBeInViewport({ ratio: 1 })
+    const listTop = await sidebar.evaluate(node => {
       node.scrollTop = node.scrollHeight
       return node.scrollTop
     })
     expect(listTop).toBeGreaterThan(0)
+    await expect(threadsHeading).not.toBeInViewport()
+    await expect(search).not.toBeInViewport()
+    await expect(more).toBeInViewport({ ratio: 1 })
+    await expect(alphaButton).toBeInViewport({ ratio: 1 })
 
     await alphaButton.click()
     const title = page.getByRole('heading', { name: /^Alpha / })
@@ -625,13 +637,16 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }
     await page.setViewportSize(viewport)
     expect(await history.evaluate(node => node.scrollTop)).toBe(250)
     await showThreads.click()
-    await expect(page.getByRole('heading', { name: 'Threads', exact: true })).toBeFocused()
+    await expect(threadsHeading).toBeFocused()
+    expect(await sidebar.evaluate(node => node.scrollTop)).toBe(listTop)
+    await expect(threadsHeading).not.toBeInViewport()
+    await expect(more).toBeInViewport({ ratio: 1 })
     fixture.notify('thread/name/updated', { threadId: 'thread-0', threadName: 'Updated thread' })
     await expect(list.getByRole('button', { name: /^Updated thread/ })).toBeVisible()
     fixture.notify('item/agentMessage/delta', {
       threadId: 'alpha', turnId: 'live-while-list-open', itemId: 'live-response', delta: 'While the list is open',
     })
-    expect(await list.evaluate(node => node.scrollTop)).toBe(listTop)
+    expect(await sidebar.evaluate(node => node.scrollTop)).toBe(listTop)
     await alphaButton.click()
     await expect(history).toContainText('While the list is open')
     expect(await history.evaluate(node => node.scrollTop)).toBe(250)
@@ -670,6 +685,37 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }
     await expect(draft).toHaveValue('')
   })
 }
+
+test('scrolls the entire desktop sidebar independently of conversation history', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 550 })
+  const fixture = await installFixture(page)
+  fixture.populateLongLists()
+  await page.goto('/#/thread/alpha')
+  const sidebar = page.getByRole('complementary', { name: 'Threads' })
+  const heading = sidebar.getByRole('heading', { name: 'Threads', exact: true })
+  const search = sidebar.getByRole('searchbox', { name: 'Search threads' })
+  const more = sidebar.getByRole('button', { name: 'More threads', exact: true })
+  const history = page.getByLabel('Conversation history')
+  await expect(sidebar.locator('[data-thread-id]')).toHaveCount(12)
+  await expect(history).toContainText('Recent history')
+  await expect(heading).toBeInViewport({ ratio: 1 })
+  await expect(search).toBeInViewport({ ratio: 1 })
+  await expect(more).not.toBeInViewport()
+
+  await history.hover()
+  await page.mouse.wheel(0, 250)
+  await expect.poll(() => history.evaluate(node => node.scrollTop)).toBeGreaterThan(0)
+  expect(await sidebar.evaluate(node => node.scrollTop)).toBe(0)
+  const historyTop = await history.evaluate(node => node.scrollTop)
+
+  await sidebar.getByRole('button', { name: /^Thread 9 / }).hover()
+  await page.mouse.wheel(0, 2000)
+  await expect(more).toBeInViewport({ ratio: 1 })
+  await expect(heading).not.toBeInViewport()
+  await expect(search).not.toBeInViewport()
+  expect(await sidebar.evaluate(node => node.scrollTop)).toBeGreaterThan(0)
+  expect(await history.evaluate(node => node.scrollTop)).toBe(historyTop)
+})
 
 test('recovers a failed initial connection from the list and keeps it open on reconnect', async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 320, height: 568 })
@@ -752,7 +798,7 @@ test('resizes the mobile draft on newline and paste, and sends only from the but
 test('keeps mobile approval details and decision destinations aligned through queue changes', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 })
   const fixture = await installFixture(page)
-  fixture.populateMobileLayout()
+  fixture.populateLongLists()
   await page.goto('/')
   await page.getByRole('button', { name: /^Alpha / }).click()
   const title = page.getByRole('heading', { name: /^Alpha / })
