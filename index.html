@@ -24,6 +24,7 @@
           </div>
           <div class="connection">
             <span id="status" role="status">Disconnected</span>
+            <button id="connection-settings" type="button">Connection Settings</button>
             <button id="reconnect" type="button">Reconnect</button>
           </div>
         </header>
@@ -55,6 +56,22 @@
         <div class="dialog-actions">
           <button id="cancel-thread" type="button">Cancel</button>
           <button id="create-thread" type="submit" class="primary">Create thread</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="connection-dialog" aria-labelledby="connection-heading">
+      <form id="connection-form">
+        <h2 id="connection-heading">Connection Settings</h2>
+        <p class="connection-endpoint">Current destination <code id="connection-endpoint"></code></p>
+        <label for="endpoint">WebSocket URL</label>
+        <input id="endpoint" name="endpoint" inputmode="url" autocomplete="off"
+          autocapitalize="off" spellcheck="false" placeholder="wss://pc.example.ts.net/codex/ws"
+          aria-describedby="endpoint-help endpoint-error">
+        <p id="endpoint-help">Leave blank to use the default same-origin connection.</p>
+        <p id="endpoint-error" class="error" role="alert"></p>
+        <div class="dialog-actions">
+          <button id="cancel-connection" type="button">Cancel</button>
+          <button type="submit" class="primary">Save and Connect</button>
         </div>
       </form>
     </dialog>

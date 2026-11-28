@@ -1,8 +1,8 @@
 import { AppState } from './state/app.ts'
-import { WebSocketTransport } from './transport/websocket.ts'
+import { defaultWebSocketEndpoint, WebSocketTransport } from './transport/websocket.ts'
 import { mount } from './ui/app.ts'
 import './style.css'
 
-const app = new AppState(() => new WebSocketTransport())
+const app = new AppState(endpoint => new WebSocketTransport(endpoint), undefined, defaultWebSocketEndpoint(location))
 mount(app)
 void app.connect()

@@ -9,19 +9,40 @@ export interface Transport {
   close(): void
 }
 
+export function defaultWebSocketEndpoint(page: Location): string {
+  const url = new URL('/codex/ws', page.href)
+  url.protocol = page.protocol === 'https:' ? 'wss:' : 'ws:'
+  return url.href
+}
+
+export function parseWebSocketEndpoint(input: string): string {
+  const value = input.trim()
+  if (!value) return ''
+  if (!/^wss?:\/\/[^/\\?#]/i.test(value)) {
+    throw new Error('Enter an absolute URL starting with ws:// or wss:// and including a hostname.')
+  }
+  if (/[\s\\]/.test(value)) throw new Error('The WebSocket URL cannot contain whitespace or backslashes.')
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    throw new Error('The WebSocket URL has an invalid hostname, port, or address.')
+  }
+  if (value.includes('#')) throw new Error('The WebSocket URL cannot contain a fragment (#).')
+  if (url.username || url.password) throw new Error('The WebSocket URL cannot contain a username or password.')
+  return url.href
+}
+
 export class WebSocketTransport implements Transport {
   private socket?: WebSocket
   private retire?: (error: Error) => void
 
-  constructor(private readonly endpoint = '/codex/ws', private readonly timeoutMs = 10_000) {}
+  constructor(private readonly endpoint: string, private readonly timeoutMs = 10_000) {}
 
   connect(events: TransportEvents): Promise<void> {
     if (this.socket) return Promise.reject(new Error('WebSocket already in use.'))
     return new Promise((resolve, reject) => {
-      const url = new URL(this.endpoint, location.href)
-      if (url.protocol === 'https:') url.protocol = 'wss:'
-      if (url.protocol === 'http:') url.protocol = 'ws:'
-      const socket = new WebSocket(url)
+      const socket = new WebSocket(this.endpoint)
       this.socket = socket
 
       const retire = (error: Error) => {

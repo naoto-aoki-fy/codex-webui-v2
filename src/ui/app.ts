@@ -23,6 +23,10 @@ export function mount(app: AppState) {
   const more = byId<HTMLButtonElement>('more-threads')
   const create = byId<HTMLButtonElement>('new-thread')
   const reconnect = byId<HTMLButtonElement>('reconnect')
+  const connectionDialog = byId<HTMLDialogElement>('connection-dialog')
+  const connectionForm = byId<HTMLFormElement>('connection-form')
+  const endpoint = byId<HTMLInputElement>('endpoint')
+  const endpointError = byId('endpoint-error')
   const status = byId('status')
   const error = byId('error')
   const heading = byId('title')
@@ -193,6 +197,30 @@ export function mount(app: AppState) {
   })
 
   reconnect.onclick = () => { void app.connect() }
+  function clearEndpointError() {
+    endpointError.textContent = ''
+    endpoint.removeAttribute('aria-invalid')
+  }
+  byId('connection-settings').onclick = () => {
+    byId('connection-endpoint').textContent = app.connectionEndpoint
+    endpoint.value = app.customEndpoint
+    clearEndpointError()
+    connectionDialog.showModal()
+    endpoint.focus()
+  }
+  byId('cancel-connection').onclick = () => connectionDialog.close()
+  endpoint.oninput = clearEndpointError
+  connectionForm.onsubmit = event => {
+    event.preventDefault()
+    try {
+      void app.saveEndpoint(endpoint.value)
+      connectionDialog.close()
+    } catch (error) {
+      endpointError.textContent = error instanceof Error ? error.message : String(error)
+      endpoint.setAttribute('aria-invalid', 'true')
+      endpoint.focus()
+    }
+  }
   more.onclick = () => { void app.listThreads() }
   older.onclick = () => { void app.loadOlder() }
   retry.onclick = () => { if (app.activeId) void app.select(app.activeId) }

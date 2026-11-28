@@ -73,9 +73,9 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, .scroll:focus
 }
 .thread small, #cwd, #status, #thread-status, .empty { color: var(--muted); }
 main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.toolbar { padding: .85rem 1.25rem; border-bottom: 1px solid var(--line); background: var(--panel); }
+.toolbar { flex-wrap: wrap; padding: .85rem 1.25rem; border-bottom: 1px solid var(--line); background: var(--panel); }
 .conversation-heading { min-width: 0; }
-.connection { flex-shrink: 0; }
+.connection { flex-wrap: wrap; }
 #status { font-size: .8rem; }
 #status[data-state="connected"] { color: var(--accent); }
 .error { color: var(--error); overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -107,6 +107,8 @@ dialog { max-width: calc(100vw - 2rem); background: var(--panel); color: inherit
 dialog::backdrop { background: #0007; }
 dialog form { display: grid; gap: .65rem; width: min(25rem, calc(100vw - 5rem)); }
 .dialog-actions { justify-content: flex-end; }
+.connection-endpoint { overflow-wrap: anywhere; }
+#endpoint-error:empty { display: none; }
 @media (max-width: 40rem) {
   .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .sidebar { max-height: 29dvh; padding: .6rem .75rem; gap: .4rem; border-inline-end: 0; border-bottom: 1px solid var(--line); }

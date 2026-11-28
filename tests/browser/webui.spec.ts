@@ -9,19 +9,24 @@ const beta = { ...alpha, id: 'beta', name: 'Beta', cwd: '/workspace/beta', creat
 const created = { ...alpha, id: 'new', name: null, cwd: '/workspace/new', createdAt: 3 }
 const pageOf = (data: object[], nextCursor: string | null = null) => ({ data, nextCursor })
 
-async function installFixture(page: Page) {
+async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/ws', remote = false) {
   const sockets: WebSocketRoute[] = []
+  const closed: WebSocketRoute[] = []
   const frames: Frame[] = []
   const pendingResumes = new Map<string, () => void>()
   const responses = new Map<string, unknown>()
   let deferAlpha = false
   let disconnectSubmit = false
+  const firstThread = remote
+    ? { ...alpha, name: 'Remote Alpha', status: { type: 'active', activeFlags: ['waitingOnApproval'] } }
+    : alpha
 
   function send(socket: WebSocketRoute, data: object) { socket.send(JSON.stringify(data)) }
   function notify(method: string, params: object) { send(sockets.at(-1)!, { method, params }) }
 
-  await page.routeWebSocket('**/codex/ws', socket => {
+  await page.routeWebSocket(endpoint, socket => {
     sockets.push(socket)
+    socket.onClose(() => closed.push(socket))
     socket.onMessage(raw => {
       const frame = JSON.parse(String(raw)) as Frame
       frames.push(frame)
@@ -31,13 +36,13 @@ async function installFixture(page: Page) {
         case 'initialize': reply({ userAgent: 'fixture/0.171.0' }); break
         case 'thread/list':
           reply(frame.params?.cursor === 'more'
-            ? pageOf([beta]) : pageOf([alpha], 'more'))
+            ? pageOf([beta]) : pageOf([firstThread], 'more'))
           break
         case 'fs/getMetadata': reply({ isDirectory: frame.params?.path === created.cwd }); break
         case 'thread/start': reply({ thread: created }); break
         case 'thread/resume': {
           const respond = () => reply({
-            thread: threadId === 'alpha' ? alpha : threadId === 'beta' ? beta : created,
+            thread: threadId === 'alpha' ? firstThread : threadId === 'beta' ? beta : created,
             initialTurnsPage: threadId === 'alpha'
               ? pageOf([turn('recent', 'completed', [agent('Recent history')])], 'older')
               : threadId === 'new' ? pageOf([turn('live', 'interrupted', [agent('Streamed <b>text</b>')])])
@@ -45,6 +50,14 @@ async function installFixture(page: Page) {
           })
           if (threadId === 'alpha' && deferAlpha) pendingResumes.set(threadId, respond)
           else respond()
+          if (remote && threadId === 'alpha') {
+            send(socket, {
+              id: 'approval', method: 'item/commandExecution/requestApproval',
+              params: {
+                threadId, turnId: 'recent', itemId: 'remote-command', command: 'remote pending command',
+              },
+            })
+          }
           break
         }
         case 'thread/turns/list':
@@ -79,7 +92,7 @@ async function installFixture(page: Page) {
   })
 
   return {
-    frames, sockets, responses, notify,
+    frames, sockets, closed, responses, notify,
     deferAlpha() { deferAlpha = true },
     releaseAlpha() { pendingResumes.get('alpha')?.() },
     disconnectSubmit() { disconnectSubmit = true },
@@ -88,6 +101,103 @@ async function installFixture(page: Page) {
     },
   }
 }
+
+test('switches servers, restores endpoint-specific drafts and recovers from a failed URL', async ({ page, baseURL }) => {
+  const defaultEndpoint = new URL('/codex/ws', baseURL!.replace(/^http/, 'ws')).href
+  const remoteEndpoint = 'wss://pc.example.test/codex/ws'
+  const failedEndpoint = 'wss://unreachable.example.test/codex/ws'
+  const local = await installFixture(page, defaultEndpoint)
+  const remote = await installFixture(page, remoteEndpoint, true)
+  await page.routeWebSocket(failedEndpoint, socket => socket.close({ code: 1011 }))
+  await page.addInitScript(() => {
+    // Seed the preference keys used before Connection Settings existed.
+    if (localStorage.getItem('seeded')) return
+    localStorage.setItem('seeded', 'true')
+    localStorage.setItem('codex-webui.v2.selected', 'alpha')
+    localStorage.setItem('codex-webui.v2.draft.alpha', 'Legacy local draft')
+  })
+
+  const status = page.locator('#status')
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  const url = page.getByLabel('WebSocket URL')
+  const save = page.getByRole('button', { name: 'Save and Connect' })
+  const settings = page.getByRole('button', { name: 'Connection Settings' })
+  const destination = page.locator('#connection-endpoint')
+  const dialog = page.getByRole('dialog', { name: 'Connection Settings' })
+  const approvals = page.getByRole('region', { name: 'Pending approvals' })
+
+  await page.goto('/')
+  await expect(status).toHaveText('Connected')
+  await expect(page.getByRole('heading', { name: 'Alpha' })).toBeVisible()
+  await expect(draft).toHaveValue('Legacy local draft')
+  local.request('approval', 'item/commandExecution/requestApproval', {
+    threadId: 'alpha', turnId: 'recent', itemId: 'old-command', command: 'local pending command',
+  })
+  await expect(approvals).toContainText('local pending command')
+
+  await settings.click()
+  await expect(destination).toHaveText(defaultEndpoint)
+  for (const [invalid, reason] of [
+    ['/codex/ws', 'absolute URL'],
+    ['https://pc.example.test/codex/ws', 'absolute URL'],
+    ['ws:///codex/ws', 'absolute URL'],
+    ['ws://pc.example.test:99999/codex/ws', 'invalid hostname, port, or address'],
+    ['wss://pc.example.test/codex/ws#', 'cannot contain a fragment'],
+    ['wss://user:password@pc.example.test/codex/ws', 'cannot contain a username or password'],
+  ]) {
+    await url.fill(invalid)
+    await save.click()
+    await expect(dialog.getByRole('alert')).toContainText(reason)
+    await expect(url).toHaveAttribute('aria-invalid', 'true')
+    await expect(destination).toHaveText(defaultEndpoint)
+  }
+
+  await url.fill(`  ${remoteEndpoint}  `)
+  await save.click()
+  await expect.poll(() => local.closed.length).toBe(1)
+  await expect(approvals).toContainText('remote pending command')
+  await expect(approvals).not.toContainText('local pending command')
+  await expect(page.getByRole('heading', { name: 'Conversation' })).toBeVisible()
+  await expect(draft).toBeDisabled()
+  await page.getByRole('button', { name: /^Remote Alpha/ }).click()
+  await expect(draft).toHaveValue('')
+  await draft.fill('Remote draft for the same thread ID')
+
+  await page.reload()
+  await expect(status).toHaveText('Connected')
+  await expect(page.getByRole('heading', { name: 'Remote Alpha' })).toBeVisible()
+  await expect(draft).toHaveValue('Remote draft for the same thread ID')
+  expect(remote.sockets).toHaveLength(2)
+  expect(local.sockets).toHaveLength(1)
+
+  await page.getByRole('button', { name: 'Reconnect' }).click()
+  await expect(status).toHaveText('Connected')
+  expect(remote.sockets).toHaveLength(3)
+
+  await settings.click()
+  await expect(destination).toHaveText(remoteEndpoint)
+  await expect(url).toHaveValue(remoteEndpoint)
+  await url.fill(failedEndpoint)
+  await save.click()
+  await expect(status).toHaveText('Disconnected')
+  await settings.click()
+  await expect(destination).toHaveText(failedEndpoint)
+  await url.fill(remoteEndpoint)
+  await save.click()
+  await expect(status).toHaveText('Connected')
+  await expect(draft).toHaveValue('Remote draft for the same thread ID')
+
+  await settings.click()
+  await url.fill('')
+  await save.click()
+  await expect(status).toHaveText('Connected')
+  await expect(page.getByRole('heading', { name: 'Alpha', exact: true })).toBeVisible()
+  await expect(draft).toHaveValue('Legacy local draft')
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Alpha', exact: true })).toBeVisible()
+  await expect(draft).toHaveValue('Legacy local draft')
+  expect(local.sockets).toHaveLength(3)
+})
 
 test('creates, streams, handles both approvals, interrupts and restores the thread', async ({ page }) => {
   const fixture = await installFixture(page)

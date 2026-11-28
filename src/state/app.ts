@@ -2,7 +2,7 @@ import { CodexClient, type Approval, type ApprovalDecision } from '../codex/clie
 import type { RequestId, ServerNotification } from '../protocol/generated/mvp.ts'
 import type { Thread } from '../protocol/generated/v2/Thread.ts'
 import { Preferences } from '../storage/preferences.ts'
-import type { Transport } from '../transport/websocket.ts'
+import { parseWebSocketEndpoint, type Transport } from '../transport/websocket.ts'
 import { Conversation } from './conversation.ts'
 
 type Status = 'disconnected' | 'connecting' | 'connected'
@@ -27,12 +27,31 @@ export class AppState {
   private readonly conversations = new Map<string, Conversation>()
   private readonly listeners = new Set<(change: Change) => void>()
   private client?: CodexClient
+  private endpoint: string
 
   constructor(
-    private readonly transport: () => Transport,
+    private readonly transport: (endpoint: string) => Transport,
     private readonly preferences = new Preferences(),
+    private readonly defaultEndpoint = '/codex/ws',
   ) {
-    this.activeId = preferences.get('selected') || null
+    this.endpoint = preferences.get('endpoint')
+    this.activeId = preferences.get(this.preferenceKey('selected')) || null
+  }
+
+  get customEndpoint() { return this.endpoint }
+  get connectionEndpoint() { return this.endpoint || this.defaultEndpoint }
+
+  saveEndpoint(input: string) {
+    this.endpoint = parseWebSocketEndpoint(input)
+    this.preferences.set('endpoint', this.endpoint)
+    this.activeId = this.preferences.get(this.preferenceKey('selected')) || null
+    return this.connect()
+  }
+
+  private preferenceKey(key: string) {
+    // Keep the existing keys for the same-origin endpoint.
+    return this.connectionEndpoint === this.defaultEndpoint ? key
+      : `endpoint:${encodeURIComponent(this.connectionEndpoint)}:${key}`
   }
 
   subscribe(listener: (change: Change) => void) {
@@ -62,11 +81,11 @@ export class AppState {
   }
 
   set draft(value: string) {
-    if (this.activeId) this.preferences.set(`draft.${this.activeId}`, value)
+    if (this.activeId) this.preferences.set(this.preferenceKey(`draft.${this.activeId}`), value)
     this.emit({ type: 'controls' })
   }
 
-  private draftFor(id: string) { return this.preferences.get(`draft.${id}`) }
+  private draftFor(id: string) { return this.preferences.get(this.preferenceKey(`draft.${id}`)) }
 
   get canSend() {
     const id = this.activeId
@@ -91,7 +110,7 @@ export class AppState {
     this.approvals.clear()
     this.submitting.clear()
     this.interrupting.clear()
-    const client = new CodexClient(this.transport(), {
+    const client = new CodexClient(this.transport(this.connectionEndpoint), {
       notification: event => { if (this.client === client) this.notify(event) },
       approval: request => {
         if (this.client !== client) return
@@ -138,6 +157,7 @@ export class AppState {
     if (!client || this.connection !== 'connected' || this.listing) return
     this.listing = true
     this.emit({ type: 'threads' })
+    let awaitingApproval: Thread[] = []
     try {
       const page = await client.listThreads(this.threadCursor)
       if (this.client !== client) return
@@ -145,6 +165,8 @@ export class AppState {
         if (!this.threads.has(thread.id)) this.threads.set(thread.id, thread)
       }
       this.threadCursor = page.nextCursor
+      awaitingApproval = page.data.filter(({ status }) =>
+        status.type === 'active' && status.activeFlags.includes('waitingOnApproval'))
     } catch (error) {
       if (this.client === client) this.report(error)
     } finally {
@@ -153,17 +175,23 @@ export class AppState {
         this.emit({ type: 'threads' })
       }
     }
+    // Resuming a thread subscribes this session and lets Codex replay pending approvals.
+    await Promise.all(awaitingApproval.map(thread => this.resume(thread.id)))
   }
 
   private setSelection(id: string) {
     this.activeId = id
-    this.preferences.set('selected', id)
+    this.preferences.set(this.preferenceKey('selected'), id)
     this.error = ''
     this.emit({ type: 'selection' })
   }
 
   async select(id: string) {
     if (this.activeId !== id) this.setSelection(id)
+    await this.resume(id)
+  }
+
+  private async resume(id: string) {
     const client = this.client
     const conversation = this.conversation(id)
     if (!client || this.connection !== 'connected' || conversation.ready || conversation.loading) return
@@ -261,7 +289,7 @@ export class AppState {
       const { turn } = await client.startTurn(id, draft)
       if (this.client !== client) return
       this.conversation(id).updateTurn(turn)
-      if (this.draftFor(id) === draft) this.preferences.set(`draft.${id}`, '')
+      if (this.draftFor(id) === draft) this.preferences.set(this.preferenceKey(`draft.${id}`), '')
       this.emit({ type: 'turn', threadId: id, turnId: turn.id })
     } catch (error) {
       if (this.client === client) this.report(error)
