@@ -78,11 +78,11 @@ export class Conversation {
       if (!view.completed || (source === 'event' && snapshot.status !== 'inProgress' && !view.live)) {
         const finished = item.completedAtMs != null || (snapshot.status !== 'inProgress'
           && (source === 'event' || snapshot.itemsView === 'full' || !view.live))
-        if (finished || !view.live || !view.item) view.item = item
-        if (finished) {
-          view.completed = true
-          clearStream(view)
+        if (finished || !view.live || !view.item) {
+          if (finished || (view.stream && view.stream !== item.type)) clearStream(view)
+          view.item = item
         }
+        if (finished) view.completed = true
       }
       ordered.set(item.id, view)
     }
@@ -172,7 +172,7 @@ export class Conversation {
     const turn = this.turns.get(turnId)
     const existing = turn?.items.get(itemId)
     const type = existing?.item?.type ?? existing?.stream
-    if (existing?.completed || (type && type !== stream) || (!existing && turn?.terminalEventObserved)) return
+    if (existing?.completed || (type && type !== stream) || (!existing && turn && turn.status !== 'inProgress')) return
     const view = this.item(turnId, itemId)
     view.live = true
     view.stream = stream
