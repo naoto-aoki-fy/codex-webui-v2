@@ -240,7 +240,7 @@ test('creates, streams, handles both approvals, interrupts and restores the thre
   await draft.fill('Hello from the browser')
   await page.getByRole('button', { name: 'Send' }).click()
   await expect(page.locator('[data-type=userMessage] pre')).toHaveText('Hello from the browser')
-  const message = page.locator('[data-type=agentMessage] pre')
+  const message = page.locator('[data-type=agentMessage] .markdown')
   await expect(message).toHaveText('Streamed')
   await message.evaluate(node => node.dataset.sameNode = 'yes')
   fixture.notify('item/agentMessage/delta', {
@@ -307,7 +307,7 @@ test('paginates native history and ignores a delayed resume after switching thre
   await page.getByRole('button', { name: /Alpha/ }).click()
   await expect(page.getByText('Recent history')).toBeVisible()
   await page.getByRole('button', { name: 'Load older turns' }).click()
-  await expect(page.locator('[data-type=agentMessage] pre')).toHaveText(['Older history', 'Recent history'])
+  await expect(page.locator('[data-type=agentMessage] .markdown')).toHaveText(['Older history', 'Recent history'])
 })
 
 test('keeps a failed submission draft and reconnects without replay on mobile', async ({ page }) => {
@@ -754,13 +754,14 @@ test('renders native historical and live reasoning, plan, command and file chang
   await expect(page.getByText(/Late Alpha content|Review Completed|Authoritative summary/)).toHaveCount(0)
 })
 
-test('keeps long commands and diffs inside a mobile conversation', async ({ page }) => {
+test('keeps long code, commands and diffs inside a mobile conversation', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 740 })
   const fixture = await installFixture(page)
   await page.goto('/')
   await page.getByRole('button', { name: /Alpha/ }).click()
   const base = { threadId: 'alpha', turnId: 'overflow' }
   const long = 'long-text-'.repeat(140)
+  fixture.notify('item/completed', { ...base, item: agent(`\`\`\`txt\n${long}\n\`\`\``) })
   fixture.notify('item/completed', { ...base, item: {
     id: 'command', type: 'commandExecution', command: long, cwd: '/' + long, status: 'declined', aggregatedOutput: long,
   } })
@@ -774,6 +775,7 @@ test('keeps long commands and diffs inside a mobile conversation', async ({ page
   await command.locator('summary').click()
   const files = page.locator('[data-type=fileChange]')
   await files.locator('summary').click()
+  await expect(page.getByRole('button', { name: 'Copy code (txt)' })).toBeVisible()
   for (const pre of await page.locator('.scrollable-text').all()) {
     expect(await pre.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true)
   }
@@ -834,4 +836,145 @@ test('supports the selection clipboard fallback and reports when copying is unav
   await button.click()
   await expect(execution.getByRole('status')).toHaveText('Could not copy. Select the text to copy manually.')
   expect(await execution.getByLabel('Command output', { exact: true }).textContent()).toBe(output)
+})
+
+test('renders historical Markdown with safe links and without active HTML or embedded requests', async ({ page }) => {
+  const fixture = await installFixture(page)
+  const remote = 'https://markdown-test.invalid'
+  const externalRequests: string[] = []
+  await page.route(`${remote}/**`, route => {
+    externalRequests.push(route.request().url())
+    return route.abort()
+  })
+  fixture.setRecentItems([
+    { id: 'from-user', type: 'userMessage', content: [{ type: 'text', text: '  # Original\n  **literal**' }] },
+    agent([
+      '# Rendered heading',
+      '',
+      'A **bold and *italic*** paragraph with `a < b` and ~~removed~~.',
+      'A second line.',
+      '',
+      '2. Ordered',
+      '   - Nested',
+      '',
+      '> Quoted paragraph',
+      '',
+      '| Name | Result |',
+      '| :--- | ---: |',
+      '| Build | **Pass** |',
+      '',
+      '---',
+      '',
+      `[Safe link](${remote}/help) [Relative](./help) [Unsafe](javascript:document.title=1)`,
+      '[Entity link](javascript&colon;example) [Numeric link](jav&#97;script:example) [Data](data:text/html,example)',
+      '',
+      `![Remote image](${remote}/markdown.png) <img src="${remote}/html.png" onerror="window.renderedUnsafe=true">`,
+      `<iframe src="${remote}/frame"></iframe>`,
+      '<script>window.renderedUnsafe=true</script>',
+      '',
+      '&lt;literal&gt; &copy;',
+    ].join('\n')),
+  ])
+  await page.goto('/')
+  await page.getByRole('button', { name: /Alpha/ }).click()
+  const body = page.locator('[data-type=agentMessage] .markdown')
+  await expect(body.getByRole('heading', { name: 'Rendered heading' })).toBeVisible()
+  await expect(body.locator('strong em')).toHaveText('italic')
+  await expect(body.locator('code')).toHaveText('a < b')
+  await expect(body.locator('del')).toHaveText('removed')
+  await expect(body.locator('br').first()).toBeAttached()
+  await expect(body.locator('ol')).toHaveAttribute('start', '2')
+  await expect(body.locator('ol ul li')).toHaveText('Nested')
+  await expect(body.locator('blockquote')).toHaveText('Quoted paragraph')
+  await expect(body.getByRole('columnheader')).toHaveText(['Name', 'Result'])
+  await expect(body.getByRole('cell')).toHaveText(['Build', 'Pass'])
+  await expect(body.getByRole('separator')).toHaveCount(1)
+  const safe = body.getByRole('link', { name: 'Safe link' })
+  await expect(safe).toHaveAttribute('href', `${remote}/help`)
+  await expect(safe).toHaveAttribute('target', '_blank')
+  await expect(safe).toHaveAttribute('rel', 'noopener noreferrer')
+  await expect(body.getByRole('link')).toHaveCount(2)
+  await expect(body.getByText('Entity link', { exact: true })).toBeVisible()
+  await expect(body.getByText('Remote image', { exact: false })).toBeVisible()
+  await expect(body.getByText('<literal> ©')).toBeVisible()
+  await expect(body.locator('img, iframe, script, [onerror]')).toHaveCount(0)
+  expect(await page.evaluate(() => Reflect.get(window, 'renderedUnsafe'))).toBeUndefined()
+  expect(externalRequests).toEqual([])
+  expect(await page.locator('[data-type=userMessage] pre').textContent()).toBe('  # Original\n  **literal**')
+})
+
+test('streams incomplete Markdown, reuses stable blocks and copies fenced code', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.addInitScript(() => {
+    const copied: string[] = []
+    Reflect.set(window, 'copiedMarkdown', copied)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { copied.push(text) } } })
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: /Alpha/ }).click()
+  await expect(page.getByText('Recent history')).toBeVisible()
+  const base = { threadId: 'alpha', turnId: 'markdown', itemId: 'response' }
+  const sendDelta = (delta: string) => fixture.notify('item/agentMessage/delta', { ...base, delta })
+  sendDelta('# Stable heading\n\n**bold *nested')
+  const body = page.locator('[data-type=agentMessage] .markdown').last()
+  const heading = body.getByRole('heading', { name: 'Stable heading' })
+  await expect(heading).toBeVisible()
+  await heading.evaluate(node => node.dataset.retained = 'yes')
+  await expect(body).toContainText('**bold *nested')
+  sendDelta('***\n\n[Link](https://example.org')
+  await expect(body.locator('strong em')).toHaveText('nested')
+  await expect(body).toContainText('[Link](https://example.org')
+  await expect(body.getByRole('link', { name: 'Link', exact: true })).toHaveCount(0)
+  sendDelta(')\n\n| A | B |\n| --')
+  await expect(body.getByRole('link', { name: 'Link' })).toBeVisible()
+  await expect(body.getByRole('table')).toHaveCount(0)
+  sendDelta(' | -- |\n| left | right |\n\n' + '```ts\n  const greeting')
+  await expect(body.getByRole('table')).toBeVisible()
+  const ts = body.getByRole('button', { name: 'Copy code (ts)' })
+  await expect(ts).toBeVisible()
+  await ts.evaluate(node => node.dataset.retained = 'yes')
+  sendDelta(' = "<b>";  \n```\n\n~~~\n\tsecond\n~~~')
+  await expect(body.getByRole('button', { name: 'Copy code', exact: true })).toBeVisible()
+  await expect(ts).toHaveAttribute('data-retained', 'yes')
+  await expect(heading).toHaveAttribute('data-retained', 'yes')
+
+  fixture.notify('item/completed', { ...base, item: agent([
+    '# Stable heading', '', 'Authoritative **reply**.', '',
+    '```ts', '  const greeting = "<b>";  ', '```', '',
+    '~~~', '\tsecond', '~~~',
+  ].join('\n')) })
+  await expect(body.locator('strong')).toHaveText('reply')
+  sendDelta('late duplicate')
+  await expect(body).not.toContainText(/nested|late duplicate|right/)
+  await expect(heading).toHaveAttribute('data-retained', 'yes')
+  await ts.click()
+  await body.getByRole('button', { name: 'Copy code', exact: true }).click()
+  await expect(body.getByRole('status')).toHaveText(['Copied', 'Copied'])
+  expect(await page.evaluate(() => Reflect.get(window, 'copiedMarkdown'))).toEqual([
+    '  const greeting = "<b>";  \n', '\tsecond\n',
+  ])
+})
+
+test('resolves references from later deltas and keeps pending content scoped to its thread', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: /Alpha/ }).click()
+  await expect(page.getByText('Recent history')).toBeVisible()
+  const base = { threadId: 'alpha', turnId: 'reference', itemId: 'response' }
+  const source = 'See [streaming reference][guide].\n\nA separate paragraph.'
+  fixture.notify('item/agentMessage/delta', { ...base, delta: source })
+  await expect(page.getByText('See [streaming reference][guide].')).toBeVisible()
+  fixture.notify('item/agentMessage/delta', { ...base, delta: '\n\n[guide]: https://example.org/guide' })
+  await expect(page.getByRole('link', { name: 'streaming reference' })).toHaveAttribute('href', 'https://example.org/guide')
+  fixture.notify('item/completed', { ...base, item: agent(source) })
+  await expect(page.getByRole('link', { name: 'streaming reference' })).toHaveCount(0)
+  await expect(page.getByText('See [streaming reference][guide].')).toBeVisible()
+
+  await page.getByRole('button', { name: 'More threads' }).click()
+  fixture.notify('item/agentMessage/delta', {
+    ...base, turnId: 'next', delta: '**Alpha only**',
+  })
+  await page.getByRole('button', { name: /Beta/ }).click()
+  await expect(page.locator('#title')).toHaveText('Beta')
+  await expect(page.locator('#timeline')).not.toContainText(/Alpha only|streaming reference/)
 })

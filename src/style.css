@@ -107,6 +107,23 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .approval pre { font: .83rem/1.5 ui-monospace, monospace; }
 .item { overflow-wrap: anywhere; }
 .user-text, .message-text { white-space: pre-wrap; line-height: 1.55; }
+.markdown { display: grid; grid-template-columns: minmax(0, 1fr); gap: .7rem; line-height: 1.55; }
+.markdown p { font-size: inherit; }
+.markdown :is(h1, h2, h3, h4, h5, h6) { font-size: 1rem; line-height: 1.35; margin: 0; }
+.markdown h1 { font-size: 1.2rem; }
+.markdown h2 { font-size: 1.1rem; }
+.markdown a { color: var(--accent); text-underline-offset: .15em; }
+.markdown ul, .markdown ol { margin: 0; padding-inline-start: 1.5rem; }
+.markdown li + li, .markdown li > :is(ul, ol, p):not(:first-child) { margin-block-start: .25rem; }
+.markdown blockquote { margin: 0; padding-inline: .8rem 0; border-inline-start: .2rem solid var(--line); color: var(--muted); }
+.markdown blockquote > * + * { margin-block-start: .6rem; }
+.markdown hr { margin: 0; border: 0; border-block-start: 1px solid var(--line); }
+.markdown :not(pre) > code { font: .9em ui-monospace, monospace; background: var(--sidebar); border-radius: .2rem; padding: .1em .25em; }
+.markdown pre > code { font: inherit; }
+.markdown-table { max-width: 100%; overflow: auto; }
+.markdown table { border-collapse: collapse; font-size: .9rem; }
+.markdown :is(th, td) { border: 1px solid var(--line); padding: .3rem .55rem; min-width: 3.5rem; text-align: start; }
+.markdown th { background: var(--sidebar); }
 .item[data-type="commandExecution"], .item[data-type="fileChange"], .item[data-type="reasoning"], .execution-plan {
   background: var(--sidebar);
 }
