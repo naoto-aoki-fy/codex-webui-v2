@@ -12,20 +12,32 @@
           <h1>Codex WebUI</h1>
           <button id="new-thread" type="button">New thread</button>
         </div>
-        <h2 id="threads-heading">Threads</h2>
+        <div class="sidebar-title">
+          <h2 id="threads-heading" tabindex="-1">Threads</h2>
+          <div class="connection mobile-only">
+            <button type="button" data-settings aria-label="Connection Settings"><span data-connection-status role="status">Disconnected</span></button>
+            <button type="button" data-reconnect>Reconnect</button>
+          </div>
+        </div>
+        <p id="list-error" class="error mobile-only" role="alert" hidden></p>
         <nav id="threads" aria-labelledby="threads-heading"></nav>
         <button id="more-threads" type="button" hidden>More threads</button>
       </aside>
       <main>
         <header class="toolbar">
+          <button id="show-threads" class="mobile-only" type="button">Threads</button>
           <div class="conversation-heading">
-            <h2 id="title">Conversation</h2>
+            <h2 id="title" tabindex="-1">Conversation</h2>
             <p id="cwd"></p>
           </div>
-          <div class="connection">
-            <span id="status" role="status">Disconnected</span>
-            <button id="connection-settings" type="button">Connection Settings</button>
-            <button id="reconnect" type="button">Reconnect</button>
+          <div class="connection desktop-only">
+            <span id="status" data-connection-status role="status">Disconnected</span>
+            <button id="connection-settings" type="button" data-settings>Connection Settings</button>
+            <button id="reconnect" type="button" data-reconnect>Reconnect</button>
+          </div>
+          <div class="connection mobile-only">
+            <button type="button" data-settings aria-label="Connection Settings"><span data-connection-status role="status">Disconnected</span></button>
+            <button type="button" data-reconnect>Reconnect</button>
           </div>
         </header>
         <p id="error" class="error" role="alert" hidden></p>
@@ -35,21 +47,40 @@
           <div id="timeline"></div>
         </div>
         <section id="approvals" aria-label="Pending approvals" hidden></section>
+        <button id="approval-summary" class="mobile-only" type="button" aria-haspopup="dialog" hidden></button>
         <form id="composer">
           <label for="draft">Message</label>
           <textarea id="draft" rows="3" placeholder="Write a prompt"></textarea>
           <div class="composer-actions">
-            <p id="thread-status" role="status"></p>
-            <button id="retry-thread" type="button" hidden>Retry opening thread</button>
+            <div class="composer-feedback" hidden>
+              <p id="thread-status" role="status"></p>
+              <button id="retry-thread" type="button" hidden>Retry opening thread</button>
+            </div>
             <button id="stop" type="button" hidden>Stop</button>
-            <button id="send" type="submit" class="primary">Send</button>
+            <button id="send" type="button" class="primary">Send</button>
           </div>
         </form>
       </main>
     </div>
+    <dialog id="approval-dialog" aria-labelledby="approval-heading" aria-describedby="approval-thread">
+      <div class="approval-header">
+        <div>
+          <h2 id="approval-heading" tabindex="-1" autofocus></h2>
+          <p id="approval-thread"></p>
+        </div>
+        <button id="close-approval" type="button">Close</button>
+      </div>
+      <nav id="approval-navigation" aria-label="Switch approval request" hidden>
+        <button id="previous-approval" type="button">Previous</button>
+        <p id="approval-index" role="status"></p>
+        <button id="next-approval" type="button">Next</button>
+      </nav>
+      <pre id="approval-details" tabindex="0" aria-label="Approval details"></pre>
+      <div id="approval-decisions" class="approval-actions"></div>
+    </dialog>
     <dialog id="new-thread-dialog" aria-labelledby="new-thread-heading">
       <form id="new-thread-form">
-        <h2 id="new-thread-heading">New thread</h2>
+        <h2 id="new-thread-heading" tabindex="-1" autofocus>New thread</h2>
         <label for="directory">Working directory on the App Server host</label>
         <input id="directory" name="directory" placeholder="/path/to/workspace" required>
         <p id="new-thread-error" class="error" role="alert" hidden></p>
@@ -61,7 +92,7 @@
     </dialog>
     <dialog id="connection-dialog" aria-labelledby="connection-heading">
       <form id="connection-form">
-        <h2 id="connection-heading">Connection Settings</h2>
+        <h2 id="connection-heading" tabindex="-1" autofocus>Connection Settings</h2>
         <p class="connection-endpoint">Current destination <code id="connection-endpoint"></code></p>
         <label for="endpoint">WebSocket URL</label>
         <input id="endpoint" name="endpoint" inputmode="url" autocomplete="off"

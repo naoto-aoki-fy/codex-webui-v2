@@ -21,7 +21,8 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
   const responses = new Map<string, unknown>()
   let deferAlpha = false
   let disconnectSubmit = false
-  const firstThread = remote
+  let mobileThreads: typeof alpha[] | undefined
+  let firstThread = remote
     ? { ...alpha, name: 'Remote Alpha' }
     : alpha
 
@@ -39,7 +40,7 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
       switch (frame.method) {
         case 'initialize': reply({ userAgent: 'fixture/0.171.0' }); break
         case 'thread/list':
-          reply(frame.params?.cursor === 'more'
+          reply(mobileThreads ? pageOf(mobileThreads) : frame.params?.cursor === 'more'
             ? pageOf(remote ? [beta, awaitingApproval] : [beta]) : pageOf([firstThread], 'more'))
           break
         case 'thread/loaded/list':
@@ -54,7 +55,9 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
           const respond = () => reply({
             thread: [firstThread, beta, awaitingApproval].find(thread => thread.id === threadId) ?? created,
             initialTurnsPage: threadId === 'alpha'
-              ? pageOf([turn('recent', 'completed', [agent('Recent history')])], 'older')
+              ? pageOf([turn('recent', 'completed', [
+                agent(mobileThreads ? 'Recent history\n' + 'History line\n'.repeat(120) : 'Recent history'),
+              ])], 'older')
               : threadId === 'new' ? pageOf([turn('live', 'interrupted', [agent('Streamed <b>text</b>')])])
                 : pageOf([]),
           })
@@ -106,6 +109,16 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
     deferAlpha() { deferAlpha = true },
     releaseAlpha() { pendingResumes.get('alpha')?.() },
     disconnectSubmit() { disconnectSubmit = true },
+    populateMobileLayout() {
+      firstThread = { ...alpha, name: 'Alpha ' + 'Long conversation title '.repeat(10) }
+      mobileThreads = [
+        firstThread, beta,
+        ...Array.from({ length: 10 }, (_, i) => ({
+          ...alpha, id: `thread-${i}`, name: `Thread ${i}`, createdAt: 10 + i,
+          cwd: '/workspace/' + 'long-directory-name'.repeat(i * 3),
+        })),
+      ]
+    },
     request(id: string, method: string, params: object) {
       send(sockets.at(-1)!, { id, method, params })
     },
@@ -298,14 +311,260 @@ test('keeps a failed submission draft and reconnects without replay on mobile', 
   await page.getByRole('button', { name: /Alpha/ }).click()
   await expect(page.getByText('Recent history')).toBeVisible()
   const draft = page.getByRole('textbox', { name: 'Message' })
-  await draft.fill('Recover this draft')
+  const text = 'Recover this draft\n'.repeat(20)
+  await draft.fill(text)
+  const expandedHeight = await draft.evaluate(node => node.clientHeight)
   await page.getByRole('button', { name: 'Send' }).click()
-  await expect(page.locator('#status')).toHaveText('Disconnected')
-  await expect(draft).toHaveValue('Recover this draft')
+  const status = page.locator('main .mobile-only [data-connection-status]')
+  await expect(status).toHaveText('Disconnected')
+  await expect(draft).toHaveValue(text)
+  expect(await draft.evaluate(node => node.clientHeight)).toBe(expandedHeight)
   await page.getByRole('button', { name: 'Reconnect' }).click()
-  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(status).toHaveText('Connected')
   await expect(page.getByText('Recent history')).toBeVisible()
-  await expect(draft).toHaveValue('Recover this draft')
+  await expect(draft).toHaveValue(text)
+  expect(await draft.evaluate(node => node.clientHeight)).toBe(expandedHeight)
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+})
+
+for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }]) {
+  test(`fits a 12-thread list and a compact conversation at ${viewport.width} × ${viewport.height}`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    const fixture = await installFixture(page)
+    fixture.populateMobileLayout()
+    await page.goto('/')
+    const list = page.getByRole('navigation', { name: 'Threads' })
+    const history = page.getByLabel('Conversation history')
+    const draft = page.getByRole('textbox', { name: 'Message' })
+    const showThreads = page.getByRole('button', { name: 'Threads', exact: true })
+    const alphaButton = list.getByRole('button', { name: /^Alpha / })
+
+    async function expectNoHorizontalScroll(selectors: string) {
+      const sizes = await page.locator(selectors).evaluateAll(nodes => nodes.map(
+        node => ({ content: node.scrollWidth, width: node.clientWidth }),
+      ))
+      for (const { content, width } of sizes) expect(content).toBeLessThanOrEqual(width)
+    }
+
+    await expect(list.getByRole('button')).toHaveCount(12)
+    await expect(history).toBeHidden()
+    await expect(alphaButton.getByText(alpha.cwd)).toBeVisible()
+    await expectNoHorizontalScroll('html, body, .layout, .sidebar, #threads')
+    const listTop = await list.evaluate(node => {
+      node.scrollTop = node.scrollHeight
+      return node.scrollTop
+    })
+    expect(listTop).toBeGreaterThan(0)
+
+    await alphaButton.click()
+    const title = page.getByRole('heading', { name: /^Alpha / })
+    await expect(title).toBeFocused()
+    await expect(history).toContainText('Recent history')
+    await expect(list).toBeHidden()
+    await expect(draft).toHaveValue('')
+    const historyHeight = await history.evaluate(node => node.clientHeight)
+    test.info().annotations.push({ type: 'history height', description: `${historyHeight}px` })
+    expect(historyHeight).toBeGreaterThanOrEqual(284)
+    expect(await title.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true)
+    await expectNoHorizontalScroll('html, body, .layout, main, .toolbar, #scroll, #composer')
+
+    const text = 'Draft line\n'.repeat(25)
+    await draft.fill(text)
+    await history.evaluate(node => { node.scrollTop = 250 })
+    await page.setViewportSize({ ...viewport, height: 300 })
+    await expect(page.getByRole('button', { name: 'Send' })).toBeInViewport({ ratio: 1 })
+    await draft.blur()
+    await page.setViewportSize(viewport)
+    expect(await history.evaluate(node => node.scrollTop)).toBe(250)
+    await showThreads.click()
+    await expect(page.getByRole('heading', { name: 'Threads', exact: true })).toBeFocused()
+    fixture.notify('thread/name/updated', { threadId: 'thread-0', threadName: 'Updated thread' })
+    await expect(list.getByRole('button', { name: /^Updated thread/ })).toBeVisible()
+    fixture.notify('item/agentMessage/delta', {
+      threadId: 'alpha', turnId: 'recent', itemId: 'live-response', delta: 'While the list is open',
+    })
+    expect(await list.evaluate(node => node.scrollTop)).toBe(listTop)
+    await alphaButton.click()
+    await expect(history).toContainText('While the list is open')
+    expect(await history.evaluate(node => node.scrollTop)).toBe(250)
+    await expect(draft).toHaveValue(text)
+    await expect(title).toBeFocused()
+
+    await showThreads.click()
+    await list.getByRole('button', { name: /^Beta / }).click()
+    await expect(page.getByRole('heading', { name: 'Beta' })).toBeFocused()
+    await expect(draft).toHaveValue('')
+    await showThreads.click()
+    await alphaButton.click()
+    expect(await history.evaluate(node => node.scrollTop)).toBe(250)
+    await page.reload()
+    await expect(title).toBeVisible()
+    await expect(list).toBeHidden()
+    await expect(draft).toHaveValue(text)
+    const { height, overflowing } = await draft.evaluate(node => ({
+      height: node.getBoundingClientRect().height,
+      overflowing: node.scrollHeight > node.clientHeight,
+    }))
+    expect(height).toBe(viewport.height / 4)
+    expect(overflowing).toBe(true)
+
+    await showThreads.click()
+    await page.getByRole('button', { name: 'New thread' }).click()
+    const create = page.getByRole('dialog', { name: 'New thread' })
+    await expect(create.getByRole('heading')).toBeFocused()
+    await create.getByLabel(/Working directory/).fill('/missing-folder')
+    await create.getByRole('button', { name: 'Create thread' }).click()
+    await expect(create.getByRole('alert')).toBeVisible()
+    await create.getByLabel(/Working directory/).fill(created.cwd)
+    await create.getByRole('button', { name: 'Create thread' }).click()
+    await expect(page.getByRole('heading', { name: 'New thread', exact: true })).toBeFocused()
+    await expect(history).toBeVisible()
+    await expect(draft).toHaveValue('')
+  })
+}
+
+test('recovers a failed initial connection from the list and keeps it open on reconnect', async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  const remoteEndpoint = 'wss://pc.example.test/codex/ws'
+  const defaultEndpoint = new URL('/codex/ws', baseURL!.replace(/^http/, 'ws')).href
+  await page.routeWebSocket(defaultEndpoint, socket => socket.close({ code: 1011 }))
+  const fixture = await installFixture(page, remoteEndpoint)
+  await page.goto('/')
+  const sidebar = page.getByRole('complementary', { name: 'Threads' })
+  const settings = sidebar.getByRole('button', { name: 'Connection Settings' })
+  const reconnect = sidebar.getByRole('button', { name: 'Reconnect' })
+  await expect(sidebar.getByRole('alert')).toBeVisible()
+  await expect(reconnect).toBeVisible()
+  await settings.click()
+  const dialog = page.getByRole('dialog', { name: 'Connection Settings' })
+  await expect(dialog.getByRole('heading')).toBeFocused()
+  await dialog.getByLabel('WebSocket URL').fill(remoteEndpoint)
+  await dialog.getByRole('button', { name: 'Save and Connect' }).click()
+  const alphaButton = page.getByRole('button', { name: /^Alpha / })
+  await alphaButton.click()
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  await draft.fill('Draft before disconnect')
+  const conversationSettings = page.getByRole('main').getByRole('button', { name: 'Connection Settings' })
+  await expect(conversationSettings).toHaveText('Connected')
+  await conversationSettings.click()
+  await expect(dialog.getByLabel('WebSocket URL')).toHaveValue(remoteEndpoint)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await page.getByRole('button', { name: 'Threads', exact: true }).click()
+  await fixture.sockets.at(-1)!.close({ code: 1011 })
+  await reconnect.click()
+  await expect(settings).toHaveText('Connected')
+  await expect(draft).toBeHidden()
+  await alphaButton.click()
+  await expect(draft).toHaveValue('Draft before disconnect')
+})
+
+test('resizes the mobile draft on newline and paste, and sends only from the button', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 760 })
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const fixture = await installFixture(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Alpha / }).click()
+  await expect(page.getByText('Recent history')).toBeVisible()
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  const send = page.getByRole('button', { name: 'Send' })
+  const height = () => draft.evaluate(node => node.getBoundingClientRect().height)
+  const oneLine = await height()
+  await draft.click()
+  const chrome = await context.newCDPSession(page)
+  await chrome.send('Input.imeSetComposition', { text: 'にほん', selectionStart: 3, selectionEnd: 3 })
+  await draft.dispatchEvent('keydown', { key: 'Enter', isComposing: true, keyCode: 229 })
+  await chrome.send('Input.insertText', { text: '日本' })
+  await expect(draft).toHaveValue('日本')
+  await draft.press('Enter')
+  await expect(draft).toHaveValue('日本\n')
+  expect(await height()).toBeGreaterThan(oneLine)
+
+  const pasted = 'Pasted content\n'.repeat(30)
+  await page.evaluate(text => navigator.clipboard.writeText(text), pasted)
+  await draft.press('Control+V')
+  await expect(draft).toHaveValue('日本\n' + pasted)
+  expect(await height()).toBe(760 / 4)
+  expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
+  const sendBox = (await send.boundingBox())!
+  const draftBox = (await draft.boundingBox())!
+  expect(sendBox.x).toBeGreaterThanOrEqual(draftBox.x + draftBox.width)
+  expect(sendBox.width).toBeGreaterThanOrEqual(44)
+  expect(sendBox.height).toBeGreaterThanOrEqual(44)
+  await send.click()
+  await expect(draft).toHaveValue('')
+  expect(await height()).toBe(oneLine)
+  const stop = page.getByRole('button', { name: 'Stop', exact: true })
+  await expect(stop).toBeEnabled()
+  const stopBox = (await stop.boundingBox())!
+  expect(stopBox.width).toBeGreaterThanOrEqual(44)
+  expect(stopBox.height).toBeGreaterThanOrEqual(44)
+  expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
+})
+
+test('keeps mobile approval details and decision destinations aligned through queue changes', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  const fixture = await installFixture(page)
+  fixture.populateMobileLayout()
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Alpha / }).click()
+  const title = page.getByRole('heading', { name: /^Alpha / })
+  const base = { threadId: 'beta', turnId: 'other-turn' }
+  const requestCommand = (id: string, availableDecisions: string[]) => {
+    fixture.request(id, 'item/commandExecution/requestApproval', {
+      ...base, itemId: id, command: `Command for ${id}`, availableDecisions,
+    })
+  }
+  requestCommand('first', ['decline'])
+  const changes = [{
+    path: '/workspace/beta/note.txt', kind: { type: 'add' },
+    diff: '+very-long-line'.repeat(75) + '\n' + '+diff line\n'.repeat(120) + '+last diff line',
+  }]
+  fixture.notify('item/fileChange/patchUpdated', { ...base, itemId: 'file-item', changes })
+  fixture.request('file', 'item/fileChange/requestApproval', { ...base, itemId: 'file-item', reason: 'File reason' })
+  requestCommand('third', ['decline'])
+  const summary = page.getByRole('button', { name: '3 pending · Command approval · Beta' })
+  const dialog = page.locator('#approval-dialog')
+  const details = dialog.getByLabel('Approval details')
+
+  await summary.click()
+  await expect(details).toContainText('Command for first')
+  await expect(dialog.getByRole('button', { name: 'Approve once' })).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(summary).toBeFocused()
+  expect(fixture.responses.size).toBe(0)
+  await summary.click()
+  await dialog.getByRole('button', { name: 'Next' }).click()
+  await dialog.getByRole('button', { name: 'Previous' }).click()
+  await expect(details).toContainText('Command for first')
+  await dialog.getByRole('button', { name: 'Next' }).click()
+  await expect(dialog.getByRole('heading')).toHaveText('File change approval')
+  await expect(dialog.getByText('Beta', { exact: true })).toBeVisible()
+  await expect(details).toContainText('File reason')
+  await expect(details).toContainText('+last diff line')
+  expect(await details.evaluate(node => node.scrollWidth)).toBe(await details.evaluate(node => node.clientWidth))
+  await details.evaluate(node => { node.scrollTop = node.scrollHeight })
+  const detailTop = await details.evaluate(node => node.scrollTop)
+  expect(detailTop).toBeGreaterThan(0)
+  for (const control of [dialog.getByText('Beta', { exact: true }), dialog.getByRole('button', { name: 'Approve once' })]) {
+    await expect(control).toBeInViewport({ ratio: 1 })
+  }
+
+  requestCommand('fourth', ['cancel'])
+  fixture.notify('serverRequest/resolved', { requestId: 'first', threadId: 'beta' })
+  await expect(dialog.getByRole('status')).toHaveText('1 of 3')
+  await expect(details).toContainText('+last diff line')
+  expect(await details.evaluate(node => node.scrollTop)).toBe(detailTop)
+
+  fixture.notify('serverRequest/resolved', { requestId: 'file', threadId: 'beta' })
+  await expect(details).toHaveText('Command for third')
+  await expect(dialog.getByRole('button', { name: 'Approve once' })).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Decline' }).click()
+  await expect.poll(() => fixture.responses.get('third')).toEqual({ decision: 'decline' })
+  await expect(details).toHaveText('Command for fourth')
+  await dialog.getByRole('button', { name: 'Cancel turn' }).click()
+  await expect.poll(() => fixture.responses.get('fourth')).toEqual({ decision: 'cancel' })
+  expect([...fixture.responses.keys()]).toEqual(['third', 'fourth'])
+  await expect(dialog).toBeHidden()
+  await expect(title).toBeFocused()
 })

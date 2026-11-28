@@ -76,8 +76,8 @@ export class Timeline {
       : this.scroll.scrollHeight
   }
 
-  update(turn: TurnView, itemId?: string) {
-    const stickToBottom = this.scroll.scrollHeight - this.scroll.scrollTop - this.scroll.clientHeight < 80
+  update(turn: TurnView, itemId?: string, follow = true) {
+    const stickToBottom = follow && this.scroll.scrollHeight - this.scroll.scrollTop - this.scroll.clientHeight < 80
     const view = this.turn(turn)
     if (itemId === undefined) view.update(turn)
     else view.updateItem(turn, itemId)

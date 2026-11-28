@@ -1,39 +1,29 @@
-import type { Approval, ApprovalDecision } from '../codex/client.ts'
-import type { Thread } from '../protocol/generated/v2/Thread.ts'
 import type { AppState } from '../state/app.ts'
+import { mountApprovals } from './approvals.ts'
+import { byId, threadTitle } from './elements.ts'
 import { element } from './items.ts'
 import { Timeline } from './timeline.ts'
 
-function byId<T extends HTMLElement>(id: string) {
-  const node = document.getElementById(id)
-  if (!node) throw new Error(`Missing #${id}`)
-  return node as T
-}
-
-function title(thread?: Thread) {
-  return thread?.name || thread?.preview || (thread ? 'New thread' : 'Conversation')
-}
-
-const decisions: [ApprovalDecision, string][] = [
-  ['accept', 'Approve once'], ['decline', 'Decline'], ['cancel', 'Cancel turn'],
-]
-
 export function mount(app: AppState) {
+  const layout = document.querySelector<HTMLElement>('.layout')!
+  const mobile = matchMedia('(max-width: 40rem)')
+  const threadsHeading = byId('threads-heading')
   const threads = byId('threads')
   const more = byId<HTMLButtonElement>('more-threads')
   const create = byId<HTMLButtonElement>('new-thread')
-  const reconnect = byId<HTMLButtonElement>('reconnect')
+  const reconnect = document.querySelectorAll<HTMLButtonElement>('[data-reconnect]')
+  const settings = document.querySelectorAll<HTMLButtonElement>('[data-settings]')
   const connectionDialog = byId<HTMLDialogElement>('connection-dialog')
   const connectionForm = byId<HTMLFormElement>('connection-form')
   const endpoint = byId<HTMLInputElement>('endpoint')
   const endpointError = byId('endpoint-error')
-  const status = byId('status')
+  const statuses = document.querySelectorAll<HTMLElement>('[data-connection-status]')
   const error = byId('error')
+  const listError = byId('list-error')
   const heading = byId('title')
   const cwd = byId('cwd')
   const older = byId<HTMLButtonElement>('older')
   const empty = byId('empty')
-  const approvals = byId('approvals')
   const composer = byId<HTMLFormElement>('composer')
   const draft = byId<HTMLTextAreaElement>('draft')
   const send = byId<HTMLButtonElement>('send')
@@ -45,11 +35,69 @@ export function mount(app: AppState) {
   const createForm = byId<HTMLFormElement>('new-thread-form')
   const createButton = byId<HTMLButtonElement>('create-thread')
   const createError = byId('new-thread-error')
-  const timeline = new Timeline(byId('timeline'), byId('scroll'))
+  const scroll = byId('scroll')
+  const timeline = new Timeline(byId('timeline'), scroll)
+  let screen = app.activeId ? 'conversation' : 'threads'
+  const historyPositions = new Map<string, number>()
+  let renderedThread: string | undefined
+  let restoreTop: number | undefined
+  layout.dataset.screen = screen
+  const conversationVisible = () => !mobile.matches || screen === 'conversation'
+  const renderApprovals = mountApprovals(app, mobile, heading, selectThread)
+
+  function setScreen(next: 'threads' | 'conversation') {
+    if (screen === next) return
+    screen = next
+    layout.dataset.screen = screen
+    if (mobile.matches) (next === 'threads' ? threadsHeading : heading).focus({ preventScroll: true })
+  }
+
+  function selectThread(id: string) {
+    void app.select(id)
+    setScreen('conversation')
+  }
+
+  function resizeComposer() {
+    if (!mobile.matches) return
+    const draftTop = draft.scrollTop
+    draft.style.setProperty('--draft-height', '0px')
+    const border = draft.offsetHeight - draft.clientHeight
+    draft.style.setProperty('--draft-height', `${draft.scrollHeight + border}px`)
+    draft.scrollTop = draftTop
+  }
+
+  function updateViewport() {
+    const viewport = window.visualViewport
+    if (mobile.matches && viewport?.scale === 1) {
+      layout.style.setProperty('--visual-height', `${viewport.height}px`)
+      layout.style.setProperty('--visual-top', `${viewport.offsetTop}px`)
+    } else {
+      layout.style.removeProperty('--visual-height')
+      layout.style.removeProperty('--visual-top')
+    }
+    resizeComposer()
+  }
+
+  function preserveBottom(update: () => void) {
+    const atBottom = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= 1
+    update()
+    if (atBottom) scroll.scrollTop = scroll.scrollHeight
+  }
+
+  const resize = () => preserveBottom(updateViewport)
+  window.addEventListener('resize', resize)
+  window.visualViewport?.addEventListener('resize', resize)
+  window.visualViewport?.addEventListener('scroll', resize)
+  mobile.addEventListener('change', () => {
+    resize()
+    renderControls()
+    renderApprovals()
+  })
 
   function renderThreads() {
     const focused = threads.contains(document.activeElement)
       ? (document.activeElement as HTMLElement).dataset.threadId : undefined
+    const scrollTop = threads.scrollTop
     const ordered = Array.from(app.threads.values()).sort((a, b) => b.createdAt - a.createdAt)
     const buttons = ordered.map(thread => {
       const button = element('button', 'thread')
@@ -57,15 +105,16 @@ export function mount(app: AppState) {
       button.dataset.threadId = thread.id
       if (thread.id === app.activeId) button.setAttribute('aria-current', 'true')
       const label = element('span')
-      label.textContent = title(thread)
+      label.textContent = threadTitle(thread)
       const path = element('small')
       path.textContent = thread.cwd
       button.append(label, path)
-      button.onclick = () => { void app.select(thread.id) }
+      button.onclick = () => selectThread(thread.id)
       return button
     })
     threads.replaceChildren(...buttons)
-    buttons.find(button => focused && button.dataset.threadId === focused)?.focus()
+    buttons.find(button => focused && button.dataset.threadId === focused)?.focus({ preventScroll: true })
+    threads.scrollTop = scrollTop
     more.hidden = app.threadCursor === null && !app.listing
     more.disabled = app.listing || app.connection !== 'connected'
     more.textContent = app.listing ? 'Loading threads…' : 'More threads'
@@ -76,15 +125,28 @@ export function mount(app: AppState) {
     const id = app.activeId
     const thread = id ? app.threads.get(id) : undefined
     const connected = app.connection === 'connected'
-    status.textContent = { connected: 'Connected', connecting: 'Connecting…', disconnected: 'Disconnected' }[app.connection]
-    status.dataset.state = app.connection
-    status.title = app.server
-    reconnect.disabled = app.connection === 'connecting'
+    const connectionLabel = { connected: 'Connected', connecting: 'Connecting…', disconnected: 'Disconnected' }[app.connection]
+    for (const status of statuses) {
+      if (status.textContent !== connectionLabel) {
+        status.textContent = connectionLabel
+        status.closest('button')?.setAttribute('aria-label', `${connectionLabel} · Connection Settings`)
+      }
+      status.dataset.state = app.connection
+      status.title = app.server
+    }
+    for (const button of reconnect) {
+      button.disabled = app.connection === 'connecting'
+      button.hidden = button.id !== 'reconnect' && app.connection !== 'disconnected'
+    }
     create.disabled = !connected || app.creating
     createButton.disabled = create.disabled
-    error.textContent = app.error
-    error.hidden = !app.error
-    heading.textContent = title(thread)
+    for (const alert of [error, listError]) {
+      if (alert.textContent !== app.error) alert.textContent = app.error
+      alert.hidden = !app.error
+    }
+    const name = threadTitle(thread)
+    if (heading.textContent !== name) heading.textContent = name
+    heading.title = name
     cwd.textContent = thread?.cwd ?? ''
     older.hidden = !active?.cursor
     older.disabled = !connected || !!active?.loading
@@ -95,79 +157,49 @@ export function mount(app: AppState) {
       : active?.historyLoaded ? 'This conversation has no stored turns.'
       : id ? 'Conversation history is unavailable.' : 'Select or create a thread.'
     draft.disabled = !id
-    if (draft.value !== app.draft) draft.value = app.draft
+    const value = app.draft
+    const draftChanged = draft.value !== value
+    const stopHidden = !active?.running
+    const draftWidthChanged = stop.hidden !== stopHidden
+    if (draftChanged) draft.value = value
     send.disabled = !app.canSend
-    stop.hidden = !active?.running
+    stop.hidden = stopHidden
     stop.disabled = !connected || !id || !active?.ready || !active.running?.started || app.interrupting.has(id)
     retry.hidden = !connected || !id || !!active?.ready || !!active?.loading
     threadStatus.textContent = id && app.submitting.has(id) ? 'Submitting…'
       : connected && active?.running && !active.running.started ? 'Turn queued'
       : connected && (active?.running || active?.serverActive) ? 'Turn running'
       : connected && active?.ready && !active.acceptsInput ? 'Direct input is unavailable' : ''
+    threadStatus.parentElement!.hidden = retry.hidden && !threadStatus.textContent
+    if (mobile.matches && (draftChanged || draftWidthChanged)) preserveBottom(resizeComposer)
   }
 
-  function renderApproval(approval: Approval) {
-    const { threadId, turnId, itemId, reason } = approval.params
-    const card = element('article', 'approval')
-    const label = element('h3')
-    const details = element('pre')
-    const buttons = element('div', 'approval-actions')
-    const item = app.conversation(threadId).turns.get(turnId)?.items.get(itemId)
-    if (approval.method === 'item/commandExecution/requestApproval') {
-      const { command, cwd, kind, networkApprovalContext, additionalPermissions } = approval.params
-      label.textContent = kind === 'writeStdin' ? 'Command input approval' : 'Command approval'
-      details.textContent = [
-        command ?? (item?.item?.type === 'commandExecution' ? item.item.command : undefined),
-        cwd, reason,
-        networkApprovalContext && `${networkApprovalContext.protocol} · ${networkApprovalContext.host}`,
-        additionalPermissions && JSON.stringify(additionalPermissions, null, 2),
-      ].filter(Boolean).join('\n')
-    } else {
-      label.textContent = 'File change approval'
-      const paths = item?.changes ?? (item?.item?.type === 'fileChange' ? item.item.changes : [])
-      details.textContent = [reason, approval.params.grantRoot,
-        ...paths.map(change => [change.path, change.diff].filter(Boolean).join('\n')),
-      ].filter(Boolean).join('\n')
+  function restoreHistoryPosition() {
+    if (restoreTop !== undefined && app.active?.historyLoaded) {
+      scroll.scrollTop = restoreTop
+      restoreTop = undefined
     }
-    if (threadId !== app.activeId) {
-      const open = element('button')
-      open.type = 'button'
-      open.textContent = `Open thread · ${title(app.threads.get(threadId))}`
-      open.onclick = () => { void app.select(threadId) }
-      buttons.append(open)
-    }
-    const allowed = approval.method === 'item/commandExecution/requestApproval'
-      ? approval.params.availableDecisions : null
-    const basic = decisions.filter(([decision]) => !allowed || allowed.includes(decision))
-    for (const [decision, name] of basic) {
-      const button = element('button')
-      button.type = 'button'
-      button.textContent = name
-      button.onclick = () => app.decide(approval, decision)
-      buttons.append(button)
-    }
-    if (!basic.length) details.textContent += '\nThis request requires a decision from another Codex client.'
-    card.append(label, details, buttons)
-    return card
-  }
-
-  function renderApprovals() {
-    approvals.hidden = !app.approvals.size
-    approvals.replaceChildren(...Array.from(app.approvals.values(), renderApproval))
   }
 
   app.subscribe(change => {
     switch (change.type) {
       case 'selection':
+        if (mobile.matches && renderedThread && restoreTop === undefined) {
+          historyPositions.set(renderedThread, scroll.scrollTop)
+        }
+        renderedThread = app.activeId ? JSON.stringify([app.connectionEndpoint, app.activeId]) : undefined
+        restoreTop = mobile.matches && renderedThread ? historyPositions.get(renderedThread) : undefined
         timeline.reset()
         timeline.history(app.active)
         renderThreads()
         renderApprovals()
         renderControls()
+        restoreHistoryPosition()
         break
       case 'threads':
         renderThreads()
         renderControls()
+        renderApprovals()
         break
       case 'approvals':
         renderApprovals()
@@ -176,9 +208,11 @@ export function mount(app: AppState) {
         renderControls()
         break
       case 'history':
+        renderApprovals()
         if (change.threadId === app.activeId) {
           timeline.history(app.active, !older.hidden)
           renderControls()
+          restoreHistoryPosition()
         }
         break
       case 'turn':
@@ -188,7 +222,7 @@ export function mount(app: AppState) {
         )) renderApprovals()
         if (change.threadId !== app.activeId) break
         const turn = app.active?.turns.get(change.turnId)
-        if (turn) timeline.update(turn, change.type === 'item' ? change.itemId : undefined)
+        if (turn) timeline.update(turn, change.type === 'item' ? change.itemId : undefined, conversationVisible())
         if (change.type === 'turn' || !empty.hidden) renderControls()
         else if (turn?.status === 'inProgress' && (stop.hidden || stop.disabled)) renderControls()
         break
@@ -196,17 +230,20 @@ export function mount(app: AppState) {
     }
   })
 
-  reconnect.onclick = () => { void app.connect() }
+  byId('show-threads').onclick = () => setScreen('threads')
+  for (const button of reconnect) button.onclick = () => { void app.connect() }
   function clearEndpointError() {
     endpointError.textContent = ''
     endpoint.removeAttribute('aria-invalid')
   }
-  byId('connection-settings').onclick = () => {
-    byId('connection-endpoint').textContent = app.connectionEndpoint
-    endpoint.value = app.customEndpoint
-    clearEndpointError()
-    connectionDialog.showModal()
-    endpoint.focus()
+  for (const button of settings) {
+    button.onclick = () => {
+      byId('connection-endpoint').textContent = app.connectionEndpoint
+      endpoint.value = app.customEndpoint
+      clearEndpointError()
+      connectionDialog.showModal()
+      if (!mobile.matches) endpoint.focus()
+    }
   }
   byId('cancel-connection').onclick = () => connectionDialog.close()
   endpoint.oninput = clearEndpointError
@@ -225,28 +262,31 @@ export function mount(app: AppState) {
   older.onclick = () => { void app.loadOlder() }
   retry.onclick = () => { if (app.activeId) void app.select(app.activeId) }
   stop.onclick = () => { void app.stop() }
-  draft.oninput = () => { app.draft = draft.value }
-  composer.onsubmit = event => {
-    event.preventDefault()
-    void app.submit()
+  draft.oninput = () => {
+    preserveBottom(resizeComposer)
+    app.draft = draft.value
   }
+  composer.onsubmit = event => event.preventDefault()
+  send.onclick = () => { void app.submit() }
   create.onclick = () => {
     createError.hidden = true
     dialog.showModal()
-    directory.focus()
+    if (!mobile.matches) directory.focus()
   }
   byId('cancel-thread').onclick = () => dialog.close()
   createForm.onsubmit = async event => {
     event.preventDefault()
     createError.hidden = true
-    await app.create(directory.value)
-    if (app.error) {
-      createError.textContent = app.error
+    const created = await app.create(directory.value)
+    if (!created) {
+      createError.textContent = app.error || 'Enter a working directory.'
       createError.hidden = false
     } else {
       directory.value = ''
       dialog.close()
+      setScreen('conversation')
     }
   }
   renderControls()
+  updateViewport()
 }

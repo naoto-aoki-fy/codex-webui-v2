@@ -26,6 +26,7 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+.mobile-only, .connection.mobile-only { display: none; }
 body { margin: 0; }
 h1, h2, h3, h4, p, pre { margin: 0; }
 h1 { font-size: 1.15rem; }
@@ -71,13 +72,13 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, .scroll:focus
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.thread small, #cwd, #status, #thread-status, .empty { color: var(--muted); }
+.thread small, #cwd, [data-connection-status], #thread-status, .empty { color: var(--muted); }
 main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .toolbar { flex-wrap: wrap; padding: .85rem 1.25rem; border-bottom: 1px solid var(--line); background: var(--panel); }
 .conversation-heading { min-width: 0; }
 .connection { flex-wrap: wrap; }
-#status { font-size: .8rem; }
-#status[data-state="connected"] { color: var(--accent); }
+[data-connection-status] { font-size: .8rem; }
+[data-connection-status][data-state="connected"] { color: var(--accent); }
 .error { color: var(--error); overflow-wrap: anywhere; white-space: pre-wrap; }
 #error { padding: .6rem 1.25rem; }
 .scroll { flex: 1; overflow: auto; padding: 1rem 1.25rem; }
@@ -100,7 +101,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 #composer, #approvals { padding: .65rem 1rem; }
 #composer { display: grid; gap: .4rem; border-top: 1px solid var(--line); }
 textarea { width: 100%; min-height: 3.5rem; max-height: 25dvh; resize: vertical; }
-.composer-actions p { flex: 1; }
+.composer-actions { justify-content: flex-end; }
+.composer-feedback { display: flex; align-items: center; gap: .6rem; flex: 1; }
+.composer-feedback p { flex: 1; }
 #approvals { display: grid; gap: .45rem; max-height: 32dvh; overflow: auto; }
 .approval-actions { flex-wrap: wrap; margin-top: .55rem; }
 dialog { max-width: calc(100vw - 2rem); background: var(--panel); color: inherit; border: 1px solid var(--line); border-radius: .65rem; }
@@ -110,9 +113,104 @@ dialog form { display: grid; gap: .65rem; width: min(25rem, calc(100vw - 5rem));
 .connection-endpoint { overflow-wrap: anywhere; }
 #endpoint-error:empty { display: none; }
 @media (max-width: 40rem) {
-  .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .sidebar { max-height: 29dvh; padding: .6rem .75rem; gap: .4rem; border-inline-end: 0; border-bottom: 1px solid var(--line); }
-  .toolbar, .scroll { padding: .65rem .75rem; }
-  #composer, #approvals { padding-inline: .75rem; }
-  #approvals { max-height: 22dvh; }
+  .mobile-only { display: block; }
+  .desktop-only, #cwd, #approvals { display: none; }
+  html, body { overflow: hidden; }
+  .layout {
+    position: fixed;
+    inset: var(--visual-top, 0px) 0 auto;
+    height: var(--visual-height, 100dvh);
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    --composer-max-height: calc(var(--visual-height, 100dvh) / 4);
+  }
+  .sidebar, main { grid-area: 1 / 1; }
+  /* Keep both scroll areas laid out when switching screens. */
+  .layout[data-screen="conversation"] .sidebar,
+  .layout:not([data-screen="conversation"]) main { visibility: hidden; }
+  .sidebar { padding: .6rem .75rem; gap: .4rem; border: 0; }
+  #threads { display: flex; flex-direction: column; }
+  .thread { flex: none; }
+  .thread small { white-space: normal; overflow-wrap: anywhere; overflow: visible; }
+  .toolbar {
+    flex-wrap: nowrap;
+    gap: .35rem;
+    padding: .2rem .5rem;
+  }
+  .conversation-heading { flex: 1; }
+  .connection.mobile-only { display: flex; flex-wrap: nowrap; gap: .25rem; }
+  .connection button, #show-threads { padding-inline: .45rem; white-space: nowrap; }
+  button { min-width: 44px; min-height: 44px; }
+  #error, #list-error { max-height: 25dvh; overflow: auto; }
+  #error, .scroll { padding: .55rem .75rem; }
+  .scroll { min-height: 0; }
+  #approval-summary {
+    margin: 0 .75rem .35rem;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    text-align: start;
+  }
+  #composer {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: end;
+    gap: .3rem;
+    padding: .4rem .75rem;
+  }
+  #composer label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  #draft, #directory, #endpoint { font-size: 1rem; }
+  #draft {
+    grid-area: 1 / 1;
+    height: var(--draft-height, 44px);
+    min-height: 44px;
+    max-height: var(--composer-max-height);
+    padding: .625rem .55rem;
+    line-height: 1.375rem;
+    overflow: auto;
+    resize: none;
+  }
+  .composer-actions { display: contents; }
+  .composer-feedback { grid-area: 2 / 1 / 3 / -1; }
+  #stop { grid-area: 1 / 2; }
+  #send { grid-area: 1 / 3; }
+
+  #approval-dialog[open] {
+    display: flex;
+    flex-direction: column;
+    gap: .5rem;
+    width: calc(100% - 1rem);
+    max-width: none;
+    height: calc(100dvh - 1rem);
+    max-height: none;
+    padding: .65rem;
+  }
+  .approval-header, #approval-navigation {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .5rem;
+  }
+  .approval-header > div { min-width: 0; }
+  #approval-thread {
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #approval-details {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: .5rem;
+    border: 1px solid var(--line);
+    border-radius: .45rem;
+    font: .83rem/1.5 ui-monospace, monospace;
+  }
+  #approval-decisions { margin: 0; gap: .35rem; }
 }

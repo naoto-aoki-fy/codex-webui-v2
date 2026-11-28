@@ -1,0 +1,163 @@
+import type { Approval, ApprovalDecision } from '../codex/client.ts'
+import type { RequestId } from '../protocol/generated/mvp.ts'
+import type { AppState } from '../state/app.ts'
+import { byId, threadTitle } from './elements.ts'
+import { element } from './items.ts'
+
+const decisions: [ApprovalDecision, string][] = [
+  ['accept', 'Approve once'], ['decline', 'Decline'], ['cancel', 'Cancel turn'],
+]
+
+function approvalTitle(approval: Approval) {
+  if (approval.method === 'item/fileChange/requestApproval') return 'File change approval'
+  return approval.params.kind === 'writeStdin' ? 'Command input approval' : 'Command approval'
+}
+
+function allowedDecisions(approval: Approval) {
+  const allowed = approval.method === 'item/commandExecution/requestApproval'
+    ? approval.params.availableDecisions : null
+  return decisions.filter(([decision]) => !allowed || allowed.includes(decision))
+}
+
+function approvalDetails(app: AppState, approval: Approval) {
+  const { threadId, turnId, itemId, reason } = approval.params
+  const item = app.conversation(threadId).turns.get(turnId)?.items.get(itemId)
+  let parts
+  if (approval.method === 'item/commandExecution/requestApproval') {
+    const { command, cwd, networkApprovalContext, additionalPermissions } = approval.params
+    parts = [
+      command ?? (item?.item?.type === 'commandExecution' ? item.item.command : undefined),
+      cwd, reason,
+      networkApprovalContext && `${networkApprovalContext.protocol} · ${networkApprovalContext.host}`,
+      additionalPermissions && JSON.stringify(additionalPermissions, null, 2),
+    ]
+  } else {
+    const changes = item?.changes ?? (item?.item?.type === 'fileChange' ? item.item.changes : [])
+    parts = [reason, approval.params.grantRoot,
+      ...changes.map(change => [change.path, change.diff].filter(Boolean).join('\n')),
+    ]
+  }
+  if (!allowedDecisions(approval).length) parts.push('This request requires a decision from another Codex client.')
+  return parts.filter(Boolean).join('\n')
+}
+
+export function mountApprovals(
+  app: AppState, mobile: MediaQueryList, conversationHeading: HTMLElement, selectThread: (id: string) => void,
+) {
+  const approvals = byId('approvals')
+  const summary = byId<HTMLButtonElement>('approval-summary')
+  const dialog = byId<HTMLDialogElement>('approval-dialog')
+  const heading = byId('approval-heading')
+  const thread = byId('approval-thread')
+  const details = byId('approval-details')
+  const actions = byId('approval-decisions')
+  const navigation = byId('approval-navigation')
+  const position = byId('approval-index')
+  let selected: Approval | undefined
+  let previousOrder: RequestId[] = []
+
+  function target(approval: Approval) {
+    const { threadId } = approval.params
+    return threadTitle(app.threads.get(threadId), threadId)
+  }
+
+  function buttons(approval: Approval) {
+    return allowedDecisions(approval).map(([decision, label]) => {
+      const button = element('button')
+      button.type = 'button'
+      button.textContent = label
+      button.onclick = () => app.decide(approval, decision)
+      return button
+    })
+  }
+
+  function desktopCard(approval: Approval) {
+    const card = element('article', 'approval')
+    const label = element('h3')
+    const text = element('pre')
+    const controls = element('div', 'approval-actions')
+    label.textContent = approvalTitle(approval)
+    text.textContent = approvalDetails(app, approval)
+    const { threadId } = approval.params
+    if (threadId !== app.activeId) {
+      const open = element('button')
+      open.type = 'button'
+      open.textContent = `Open thread · ${target(approval)}`
+      open.onclick = () => selectThread(threadId)
+      controls.append(open)
+    }
+    controls.append(...buttons(approval))
+    card.append(label, text, controls)
+    return card
+  }
+
+  function showRequest(approval: Approval, index: number, count: number) {
+    const changed = selected !== approval
+    const lostFocus = actions.contains(document.activeElement) || (navigation.contains(document.activeElement) && count < 2)
+    selected = approval
+    heading.textContent = approvalTitle(approval)
+    thread.textContent = target(approval)
+    thread.title = thread.textContent
+    navigation.hidden = count < 2
+    const requestPosition = `${index + 1} of ${count}`
+    if (position.textContent !== requestPosition) position.textContent = requestPosition
+    const text = approvalDetails(app, approval)
+    if (details.textContent !== text) details.textContent = text
+    if (changed) {
+      details.scrollTop = 0
+      actions.replaceChildren(...buttons(approval))
+      if (lostFocus) heading.focus({ preventScroll: true })
+    }
+  }
+
+  function render() {
+    const pending = Array.from(app.approvals.values())
+    approvals.hidden = mobile.matches || !pending.length
+    if (!mobile.matches) approvals.replaceChildren(...pending.map(desktopCard))
+
+    const first = pending[0]
+    summary.hidden = !first
+    if (first) {
+      summary.textContent = `${pending.length} pending · ${approvalTitle(first)} · ${target(first)}`
+      summary.title = summary.textContent
+    }
+    if (!dialog.open) return
+    if (!mobile.matches || !first) {
+      dialog.close()
+      selected = undefined
+      conversationHeading.focus({ preventScroll: true })
+      return
+    }
+
+    let index = pending.findIndex(approval => approval.id === selected?.id)
+    if (index === -1) {
+      // Keep the current request through arrivals and advance only when it is resolved.
+      const resolved = previousOrder.findIndex(id => id === selected?.id)
+      const successors = [...previousOrder.slice(resolved + 1), ...previousOrder.slice(0, resolved)]
+      index = successors.map(id => pending.findIndex(approval => approval.id === id)).find(i => i >= 0) ?? 0
+    }
+    previousOrder = pending.map(approval => approval.id)
+    showRequest(pending[index]!, index, pending.length)
+  }
+
+  summary.onclick = () => {
+    const pending = Array.from(app.approvals.values())
+    if (!pending.length) return
+    selected = undefined
+    previousOrder = pending.map(approval => approval.id)
+    showRequest(pending[0]!, 0, pending.length)
+    dialog.showModal()
+    details.scrollTop = 0
+  }
+  byId('close-approval').onclick = () => dialog.close()
+  function move(offset: number) {
+    const pending = Array.from(app.approvals.values())
+    const current = pending.findIndex(approval => approval.id === selected?.id)
+    const index = (current + offset + pending.length) % pending.length
+    if (pending[index]) showRequest(pending[index], index, pending.length)
+  }
+  byId('previous-approval').onclick = () => move(-1)
+  byId('next-approval').onclick = () => move(1)
+
+  return render
+}

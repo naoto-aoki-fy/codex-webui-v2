@@ -288,6 +288,7 @@ export class AppState {
       conversation.acceptsInput = thread.canAcceptDirectInput !== false
       this.emit({ type: 'threads' })
       if (this.activeId === originalSelection) this.setSelection(thread.id)
+      return thread
     } catch (error) {
       if (this.client === client) this.report(error)
     } finally {
