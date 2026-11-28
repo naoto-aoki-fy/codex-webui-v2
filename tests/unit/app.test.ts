@@ -615,3 +615,47 @@ test('checks descendant activity and reconciles archive and restore around a con
   expect(app.threadLists.ids('archived', true)).toEqual([])
   expect(app.threadLists.ids('ordinary', false)).toEqual(['a', 'b'])
 })
+
+test('lists ordinary, pinned, and archived threads across model providers', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  expect(socket.sent.find(frame => frame.method === 'thread/list')?.params)
+    .toMatchObject({ archived: false, modelProviders: [] })
+  const pins = app.listThreads('pinned')
+  expect(socket.sent.at(-1)?.params).toMatchObject({ sortKey: 'section_position', modelProviders: [] })
+  socket.reply('thread/list', { data: [], nextCursor: null })
+  await pins
+  const archive = app.listThreads('archived')
+  expect(socket.sent.at(-1)?.params).toMatchObject({ archived: true, modelProviders: [] })
+  socket.reply('thread/list', { data: [], nextCursor: null })
+  await archive
+})
+
+test('blocks new input on a known descendant until its parent archive settles', async () => {
+  const { app, initialize } = setup()
+  const child = { ...thread('child'), parentThreadId: 'a' }
+  const socket = await initialize({ listed: [thread('a'), child] })
+  const opening = app.select('child')
+  socket.reply('thread/resume', { ...resume('child'), thread: child })
+  await opening
+  app.draft = 'Keep this draft'
+  expect(app.canSend).toBe(true)
+
+  const archiving = app.manageThread('a', 'archive')
+  expect(app.canSend).toBe(false)
+  await app.submit()
+  expect(socket.sent.some(frame => frame.method === 'turn/start')).toBe(false)
+  for (const frame of socket.sent.filter(frame =>
+    frame.method === 'thread/list' && (frame.params as { ancestorThreadId?: string }).ancestorThreadId === 'a')) {
+    socket.receive({ id: frame.id, result: { data: [], nextCursor: null } })
+  }
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/read'))
+  socket.reply('thread/read', { thread: thread('a'), readState: null })
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/archive'))
+  expect(app.canSend).toBe(false)
+  socket.receive({ method: 'thread/archived', params: { threadId: 'child' } })
+  socket.reply('thread/archive', {})
+  await archiving
+  expect(app.canSend).toBe(false)
+  expect(app.draft).toBe('Keep this draft')
+})
