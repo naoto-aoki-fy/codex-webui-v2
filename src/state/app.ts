@@ -382,8 +382,14 @@ export class AppState {
       case 'error': {
         const { threadId, turnId, error, willRetry } = event.params
         if (!willRetry) {
-          this.conversation(threadId).getOrCreateTurn(turnId).error = error
-          this.emit({ type: 'turn', threadId, turnId })
+          const turn = this.conversations.get(threadId)?.turns.get(turnId)
+          if (turn) {
+            turn.error = error
+            this.emit({ type: 'turn', threadId, turnId })
+          } else if (this.activeId === threadId) {
+            // A turn can fail before Codex reports that execution began.
+            this.report(error.message)
+          }
         }
         break
       }

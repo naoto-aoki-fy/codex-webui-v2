@@ -97,3 +97,19 @@ test('shows stored history when resume fails and makes it writable after an expl
   expect(app.active?.turns.has('stored')).toBe(true)
   expect(app.canSend).toBe(true)
 })
+
+test('reports an error before a turn starts without blocking the composer', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const opening = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await opening
+  app.draft = 'Keep this draft'
+  socket.receive({
+    method: 'error',
+    params: { threadId: 'a', turnId: 'unstarted', willRetry: false, error: { message: 'Failed to start' } },
+  })
+  expect(app.error).toBe('Failed to start')
+  expect(app.active?.turns.size).toBe(0)
+  expect(app.canSend).toBe(true)
+})
