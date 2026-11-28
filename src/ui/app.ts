@@ -9,6 +9,7 @@ import { mountThreadNavigation } from './thread-navigation.ts'
 import { Timeline } from './timeline.ts'
 import { projectOptions, workspaceStarts } from './projects.ts'
 import { mountWorkspace } from './workspace.ts'
+import { threadHash } from '../state/thread-route.ts'
 
 export function mount(app: AppState) {
   const layout = document.querySelector<HTMLElement>('.layout')!
@@ -27,6 +28,18 @@ export function mount(app: AppState) {
   const heading = byId('title')
   const cwd = byId('cwd')
   const projectLabel = byId('conversation-project')
+  const forkButton = byId<HTMLButtonElement>('fork-thread')
+  const forkSource = byId<HTMLAnchorElement>('fork-source')
+  const forkDialog = byId<HTMLDialogElement>('fork-dialog')
+  const forkWarning = byId('fork-warning')
+  const confirmFork = byId<HTMLButtonElement>('confirm-fork')
+  const forkFeedback = [...document.querySelectorAll<HTMLElement>('.fork-feedback')].map(region => ({
+    region, status: region.querySelector('p')!, link: region.querySelector('a')!,
+  }))
+  let forkIntent: {
+    id: string; trigger: HTMLButtonElement; owner: AppState['threadLists']
+    cutoff?: { turnId: string; itemId: string }; repeat: boolean
+  } | undefined
   const older = byId<HTMLButtonElement>('older')
   const empty = byId('empty')
   const composer = byId<HTMLFormElement>('composer')
@@ -48,7 +61,8 @@ export function mount(app: AppState) {
   const createButton = byId<HTMLButtonElement>('create-thread')
   const createError = byId('new-thread-error')
   const scroll = byId('scroll')
-  const timeline = new Timeline(byId('timeline'), scroll)
+  const timeline = new Timeline(byId('timeline'), scroll,
+    (trigger, turnId, itemId) => openFork(trigger, { turnId, itemId }))
   let screen = app.activeId ? 'conversation' : 'threads'
   const historyPositions = new Map<string, number>()
   let renderedThread: string | undefined
@@ -148,6 +162,23 @@ export function mount(app: AppState) {
     projectLabel.textContent = thread?.projectId ? app.projects.records.get(thread.projectId)?.name ?? 'Project unavailable' : ''
     projectLabel.title = projectLabel.textContent
     projectLabel.hidden = !projectLabel.textContent
+    const forkAvailable = app.canFork
+    forkButton.hidden = !forkAvailable
+    timeline.setForkAvailable(forkAvailable)
+    const sourceId = thread?.forkedFromId
+    forkSource.hidden = !sourceId || sourceId === id
+    if (sourceId) forkSource.href = threadHash(sourceId)
+    if (forkDialog.open && (!forkAvailable || forkIntent?.id !== id || forkIntent.owner !== app.threadLists)) {
+      forkDialog.close('cancel')
+    }
+    for (const { region, status, link } of forkFeedback) {
+      const message = app.forking ? 'Creating conversation fork…' : app.forkFeedback?.message ?? ''
+      region.hidden = !message
+      if (status.textContent !== message) status.textContent = message
+      const destination = app.forking ? undefined : app.forkFeedback?.destinationId
+      link.hidden = !destination || destination === id
+      if (destination) link.href = threadHash(destination)
+    }
     older.hidden = !active?.cursor
     older.disabled = !connected || !!active?.loading
     older.textContent = active?.loading ? 'Loading turns…' : 'Load older turns'
@@ -238,6 +269,7 @@ export function mount(app: AppState) {
         renderThreads()
         renderApprovals()
         renderUserInput()
+        renderControls()
         break
       case 'controls':
         if (app.connection === 'disconnected') cancelStreamingFrame()
@@ -288,6 +320,44 @@ export function mount(app: AppState) {
     routeError = message
     setScreen(id ? 'conversation' : 'threads')
     renderControls()
+  })
+  function openFork(trigger: HTMLButtonElement, cutoff?: { turnId: string; itemId: string }) {
+    const id = app.activeId
+    if (!id || !app.canFork || forkDialog.open) return
+    const repeat = app.forkUnconfirmed(id)
+    forkIntent = { id, trigger, owner: app.threadLists, cutoff, repeat }
+    byId('fork-heading').textContent = cutoff ? 'Fork from Here' : 'Fork conversation'
+    byId('fork-description').textContent = cutoff
+      ? 'Create a separate conversation with history through this response. The original conversation will remain unchanged.'
+      : 'Create a separate conversation with the current conversation history. The original conversation will remain unchanged.'
+    forkWarning.hidden = !repeat
+    forkWarning.textContent = repeat ? 'App Server may have created an earlier fork. Check the thread list before creating another.' : ''
+    confirmFork.textContent = repeat ? 'Fork again' : 'Create fork'
+    forkDialog.returnValue = ''
+    forkDialog.showModal()
+  }
+  forkButton.onclick = () => openFork(forkButton)
+  forkDialog.addEventListener('close', () => {
+    // A queued close event may arrive after keyboard focus has reopened the dialog.
+    if (forkDialog.open) return
+    const intent = forkIntent
+    forkIntent = undefined
+    if (!intent || intent.owner !== app.threadLists || intent.id !== app.activeId) return
+    if (!intent.trigger.hidden && intent.trigger.isConnected) intent.trigger.focus({ preventScroll: true })
+    else heading.focus({ preventScroll: true })
+  })
+  forkDialog.addEventListener('submit', event => {
+    if (event.submitter !== confirmFork) return
+    event.preventDefault()
+    const intent = forkIntent
+    forkDialog.close()
+    if (!intent || intent.owner !== app.threadLists || intent.id !== app.activeId) return
+    void app.fork(intent.id, intent.cutoff, intent.repeat).then(() => {
+      if (intent.owner !== app.threadLists || document.activeElement !== document.body || !conversationVisible()) return
+      const target = app.activeId === intent.id && !intent.trigger.hidden && intent.trigger.isConnected
+        ? intent.trigger : heading
+      target.focus({ preventScroll: true })
+    })
   })
   byId('show-threads').onclick = () => { void app.select(null); setScreen('threads') }
   for (const button of reconnect) button.onclick = () => { void app.connect() }

@@ -32,6 +32,10 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
   let disconnectSubmit = false
   let longThreads: typeof alpha[] | undefined
   let recentItems: object[] | undefined
+  let forkHistory: ReturnType<typeof turn>[] | undefined
+  const forkHistories = new Map<string, ReturnType<typeof turn>[]>()
+  let forkMode: 'normal' | 'defer' | 'uncertain' = 'normal'
+  let pendingFork: (() => void) | undefined
   let firstThread = remote
     ? { ...alpha, name: 'Remote Alpha' }
     : alpha
@@ -228,6 +232,28 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
           reply({ thread, model: fastModel.model, reasoningEffort: 'medium' })
           break
         }
+        case 'thread/fork': {
+          const source = managed.get(threadId)!
+          const sourceHistory = forkHistories.get(threadId) ?? forkHistory
+          const cutoff = params.lastTurnId === undefined ? 0
+            : sourceHistory?.findIndex(turn => turn.id === params.lastTurnId)
+          if (!sourceHistory || cutoff === undefined || cutoff < 0) { rejected(-32600); break }
+          const id = `fork-${forkHistories.size + 1}`
+          const thread = {
+            ...source, id, name: `Conversation ${id}`, updatedAt: 10 + forkHistories.size,
+            path: `/rollouts/${id}`, ephemeral: false, forkedFromId: threadId, section: null,
+            canAcceptDirectInput: true, modelProvider: 'fixture-provider',
+          }
+          forkHistories.set(id, sourceHistory.slice(cutoff))
+          managed.set(id, thread)
+          notify('thread/started', { thread })
+          const acknowledge = () => reply({ thread, model: fastModel.model, modelProvider: thread.modelProvider,
+            reasoningEffort: 'medium' })
+          if (forkMode === 'defer') pendingFork = acknowledge
+          else if (forkMode === 'uncertain') rejected(-32603)
+          else acknowledge()
+          break
+        }
         case 'thread/resume': {
           if (manage && (!managed.has(threadId) || archivedIds.has(threadId))) {
             send(socket, { id: frame.id, error: { code: -32600, message: 'Fixture cannot resume this thread' } })
@@ -237,7 +263,9 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
             model: remote ? remoteModel.model : fastModel.model, reasoningEffort: 'medium',
             collaborationMode: { mode: 'default' },
             thread: managed.get(threadId) && manage ? managed.get(threadId) : [firstThread, beta, awaitingApproval].find(thread => thread.id === threadId) ?? created,
-            initialTurnsPage: threadId === 'alpha'
+            initialTurnsPage: forkHistories.has(threadId) ? pageOf(forkHistories.get(threadId)!)
+              : threadId === 'alpha' && forkHistory ? pageOf(forkHistory)
+              : threadId === 'alpha'
               ? pageOf([turn('recent', 'completed', recentItems ?? [
                 agent(longThreads ? 'Recent history\n' + 'History line\n'.repeat(120) : 'Recent history'),
               ])], 'older')
@@ -261,7 +289,7 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
             send(socket, { id: frame.id, error: { code: -32600, message: 'Fixture thread unavailable' } })
             break
           }
-          reply(pageOf([turn('old', 'completed', [agent('Older history')])]))
+          reply(pageOf(forkHistories.get(threadId) ?? [turn('old', 'completed', [agent('Older history')])]))
           break
         case 'turn/start':
           if (disconnectSubmit) {
@@ -307,6 +335,20 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
     releaseAlpha() { pendingResumes.get('alpha')?.() },
     disconnectSubmit() { disconnectSubmit = true },
     setRecentItems(items: object[]) { recentItems = items },
+    enableForks(mode: typeof forkMode = 'normal') {
+      forkMode = mode
+      Object.assign(managed.get('alpha')!, {
+        path: '/rollouts/alpha', modelProvider: 'fixture-provider', canAcceptDirectInput: true,
+      })
+      const reply = (id: string, text: string, phase: string) => ({ ...agent(text), id, phase })
+      const full = (id: string, items: object[]) => ({ ...turn(id, 'completed', items), itemsView: 'full' })
+      forkHistory = [
+        full('later', [reply('later-answer', 'Later answer', 'final_answer'), { type: 'plan', id: 'plan', text: 'Later plan' }]),
+        full('middle', [reply('commentary', 'Working on it', 'commentary'), reply('middle-answer', 'Middle answer', 'final_answer')]),
+        full('first', [reply('first-answer', 'First answer', 'final_answer')]),
+      ]
+    },
+    releaseFork() { pendingFork?.() },
     populateSidebarViews() {
       regularPageSize = 2
       const first = managed.get('alpha')!
@@ -1885,4 +1927,113 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   await expect(view.getByRole('radio', { name: 'Working directories' })).toBeChecked()
   await expect(cwdOrder).toHaveValue('path-desc')
   await expect(sort).toHaveValue('title-desc')
+})
+
+test('forks full native history into its project and preserves back, forward, reload, and source composer preferences', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.enableForks()
+  await page.goto('/#/thread/alpha')
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  await draft.fill('Source draft')
+  const settings = page.getByRole('button', { name: 'Execution settings' })
+  await settings.click()
+  const modelSelect = page.locator('#composer-dialog').getByLabel('Model', { exact: true })
+  await modelSelect.selectOption(otherModel.id)
+  await page.keyboard.press('Escape')
+
+  const fork = page.getByRole('button', { name: 'Fork', exact: true })
+  await fork.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Fork conversation' })
+  await expect(dialog).toContainText('Forking leaves workspace files as they are.')
+  await page.keyboard.press('Escape')
+  await expect(fork).toBeFocused()
+  await fork.press('Enter')
+  await dialog.getByRole('button', { name: 'Create fork' }).click()
+  await expect(page).toHaveURL(/#\/thread\/fork-1$/)
+  await expect(page.getByText('Later answer', { exact: true })).toBeVisible()
+  await expect(page.getByText('First answer', { exact: true })).toBeVisible()
+  await expect(page.locator('#conversation-project')).toHaveText('Project A')
+  await expect(page.getByRole('region', { name: 'Project A' }).locator('[data-thread-id=fork-1]')).toHaveCount(1)
+  await expect(draft).toHaveValue('')
+  await expect(page.getByRole('link', { name: 'Open source conversation' })).toHaveAttribute('href', '#/thread/alpha')
+  await settings.click()
+  await expect(modelSelect).not.toHaveValue(otherModel.id)
+  await page.keyboard.press('Escape')
+
+  await page.goBack()
+  await expect(page).toHaveURL(/#\/thread\/alpha$/)
+  await expect(draft).toHaveValue('Source draft')
+  await settings.click()
+  await expect(modelSelect).toHaveValue(otherModel.id)
+  await page.keyboard.press('Escape')
+  await page.goForward()
+  await expect(page).toHaveURL(/#\/thread\/fork-1$/)
+  await page.reload()
+  await expect(page.getByText('Later answer', { exact: true })).toBeVisible()
+  await expect(draft).toHaveValue('')
+  expect(fixture.frames.filter(frame => frame.method === 'thread/fork').map(frame => frame.params)).toEqual([
+    { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true },
+  ])
+  expect(fixture.frames.some(frame => frame.method === 'turn/start')).toBe(false)
+})
+
+test('forks through the final assistant response on mobile and excludes later history', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 750 })
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.enableForks()
+  await page.goto('/#/thread/alpha')
+  const article = (text: string) => page.locator('article').filter({ hasText: text })
+  const action = (text: string) => article(text).getByRole('button', { name: 'Fork from Here' })
+  await expect(action('Middle answer')).toBeVisible()
+  await expect(action('Working on it')).toHaveCount(0)
+  await expect(action('Later answer')).toHaveCount(0)
+  await action('Middle answer').click()
+  const dialog = page.getByRole('dialog', { name: 'Fork from Here' })
+  await expect(dialog).toContainText('history through this response')
+  await dialog.getByRole('button', { name: 'Create fork' }).click()
+  await expect(page).toHaveURL(/#\/thread\/fork-1$/)
+  await expect(article('Middle answer')).toBeVisible()
+  await expect(article('First answer')).toBeVisible()
+  await expect(article('Later answer')).toHaveCount(0)
+  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360)
+  await page.getByRole('link', { name: 'Open source conversation' }).click()
+  await expect(article('Later answer')).toBeVisible()
+  expect(fixture.frames.filter(frame => frame.method === 'thread/fork')[0]?.params?.lastTurnId).toBe('middle')
+  expect(fixture.frames.some(frame => frame.method === 'turn/start')).toBe(false)
+})
+
+test('keeps the destination accessible when navigation changes during a pending fork', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 740 })
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.enableForks('defer')
+  await page.goto('/#/thread/alpha')
+  await page.getByRole('button', { name: 'Fork', exact: true }).click()
+  await page.getByRole('button', { name: 'Create fork' }).click()
+  await expect(page.getByText('Creating conversation fork…').filter({ visible: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Threads', exact: true }).click()
+  await expect(page).toHaveURL(/#\/$/)
+  fixture.releaseFork()
+  const open = page.getByRole('link', { name: 'Open fork' })
+  await expect(open).toBeVisible()
+  await expect(page).toHaveURL(/#\/$/)
+  await open.click()
+  await expect(page.getByText('Middle answer', { exact: true })).toBeVisible()
+  expect(fixture.frames.filter(frame => frame.method === 'thread/fork')).toHaveLength(1)
+})
+
+test('reconciles an ambiguous fork and requires explicit confirmation to create another', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.enableForks('uncertain')
+  await page.goto('/#/thread/alpha')
+  await page.getByRole('button', { name: 'Fork', exact: true }).click()
+  await page.getByRole('button', { name: 'Create fork' }).click()
+  await expect(page.getByText('App Server may have created the fork.', { exact: false }).filter({ visible: true }).first()).toBeVisible()
+  await expect(page).toHaveURL(/#\/thread\/alpha$/)
+  await expect(page.locator('[data-thread-id=fork-1]')).toHaveCount(1)
+  await page.reload()
+  await page.getByRole('button', { name: 'Fork', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Fork again' })).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  expect(fixture.frames.filter(frame => frame.method === 'thread/fork')).toHaveLength(1)
 })

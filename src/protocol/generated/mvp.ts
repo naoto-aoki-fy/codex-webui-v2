@@ -21,6 +21,7 @@ import type { ThreadListParams } from "./v2/ThreadListParams"
 import type { ThreadLoadedListParams } from "./v2/ThreadLoadedListParams"
 import type { ThreadReadParams } from "./v2/ThreadReadParams"
 import type { ThreadStartParams } from "./v2/ThreadStartParams"
+import type { ThreadForkParams } from "./v2/ThreadForkParams"
 import type { ThreadResumeParams } from "./v2/ThreadResumeParams"
 import type { ThreadTurnsListParams } from "./v2/ThreadTurnsListParams"
 import type { ModelListParams } from "./v2/ModelListParams"
@@ -78,6 +79,7 @@ import type { ThreadListResponse } from "./v2/ThreadListResponse"
 import type { ThreadLoadedListResponse } from "./v2/ThreadLoadedListResponse"
 import type { ThreadReadResponse } from "./v2/ThreadReadResponse"
 import type { ThreadStartResponse } from "./v2/ThreadStartResponse"
+import type { ThreadForkResponse } from "./v2/ThreadForkResponse"
 import type { ThreadResumeResponse } from "./v2/ThreadResumeResponse"
 import type { ThreadTurnsListResponse } from "./v2/ThreadTurnsListResponse"
 import type { ModelListResponse } from "./v2/ModelListResponse"
@@ -115,6 +117,7 @@ export type ClientRequest =
   | { "method": "thread/loaded/list", id: RequestId, params: ThreadLoadedListParams, }
   | { "method": "thread/read", id: RequestId, params: ThreadReadParams, }
   | { "method": "thread/start", id: RequestId, params: ThreadStartParams, }
+  | { "method": "thread/fork", id: RequestId, params: ThreadForkParams, }
   | { "method": "thread/resume", id: RequestId, params: ThreadResumeParams, }
   | { "method": "thread/turns/list", id: RequestId, params: ThreadTurnsListParams, }
   | { "method": "model/list", id: RequestId, params: ModelListParams, }
@@ -175,6 +178,7 @@ export type Results = {
   "thread/loaded/list": ThreadLoadedListResponse
   "thread/read": ThreadReadResponse
   "thread/start": ThreadStartResponse
+  "thread/fork": ThreadForkResponse
   "thread/resume": ThreadResumeResponse
   "thread/turns/list": ThreadTurnsListResponse
   "model/list": ModelListResponse

@@ -1,4 +1,5 @@
 import type { Conversation, TurnView } from '../state/conversation.ts'
+import { finalForkResponse } from '../state/conversation.ts'
 import { element, executionPlan, ItemElement } from './items.ts'
 import { setText } from './text-block.ts'
 
@@ -17,11 +18,17 @@ class TurnElement {
   private lastPlan?: TurnView['plan']
   private readonly content = element('div', 'turn-items')
   private readonly items = new Map<string, ItemElement>()
+  private readonly fork = element('button', 'fork-response')
+  private forkItem?: string
 
-  constructor() {
+  constructor(onFork: (trigger: HTMLButtonElement, itemId: string) => void) {
     this.plan.hidden = true
     this.error.textContent = 'App Server reported an execution error.'
     this.node.append(this.heading, this.error, this.plan, this.content)
+    this.fork.type = 'button'
+    this.fork.textContent = 'Fork from Here'
+    this.fork.setAttribute('aria-haspopup', 'dialog')
+    this.fork.onclick = () => { if (this.forkItem) onFork(this.fork, this.forkItem) }
   }
 
   dispose() {
@@ -64,12 +71,34 @@ class TurnElement {
       cursor = node.nextElementSibling
     }
   }
+
+  updateFork(turn: TurnView, available: boolean) {
+    const id = finalForkResponse(turn)
+    if (this.forkItem !== id || (id && !this.fork.isConnected)) {
+      this.fork.remove()
+      this.forkItem = id
+      if (id) this.items.get(id)?.node.append(this.fork)
+    }
+    this.fork.hidden = !available
+  }
 }
 
 export class Timeline {
   private readonly turns = new Map<string, TurnElement>()
 
-  constructor(private readonly root: HTMLElement, private readonly scroll: HTMLElement) {}
+  private forksAvailable = false
+
+  constructor(
+    private readonly root: HTMLElement,
+    private readonly scroll: HTMLElement,
+    private readonly onFork: (trigger: HTMLButtonElement, turnId: string, itemId: string) => void,
+  ) {}
+
+  setForkAvailable(available: boolean) {
+    if (this.forksAvailable === available) return
+    this.forksAvailable = available
+    for (const button of this.root.querySelectorAll<HTMLButtonElement>('.fork-response')) button.hidden = !available
+  }
 
   reset() {
     for (const turn of this.turns.values()) turn.dispose()
@@ -93,6 +122,7 @@ export class Timeline {
       view.update(turn)
       if (view.node !== cursor) this.root.insertBefore(view.node, cursor)
       cursor = view.node.nextElementSibling
+      view.updateFork(turn, this.forksAvailable)
     }
     this.scroll.scrollTop = keepPosition
       ? previousTop + this.scroll.scrollHeight - previousHeight
@@ -104,6 +134,7 @@ export class Timeline {
     const view = this.turn(turn)
     if (itemId === undefined) view.update(turn)
     else view.updateItem(turn, itemId)
+    view.updateFork(turn, this.forksAvailable)
     if (stickToBottom) this.scroll.scrollTop = this.scroll.scrollHeight
   }
 
@@ -131,7 +162,8 @@ export class Timeline {
   private turn(turn: TurnView) {
     let view = this.turns.get(turn.id)
     if (!view) {
-      view = new TurnElement()
+      const id = turn.id
+      view = new TurnElement((trigger, itemId) => this.onFork(trigger, id, itemId))
       view.updateHeader(turn)
       this.turns.set(turn.id, view)
       this.root.append(view.node)

@@ -85,6 +85,10 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, .scroll:focus
 main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .toolbar { flex-wrap: wrap; padding: .85rem 1.25rem; border-bottom: 1px solid var(--line); background: var(--panel); }
 .conversation-heading { min-width: 0; }
+.conversation-heading a, .fork-feedback { overflow-wrap: anywhere; }
+.fork-feedback { padding: .4rem .85rem; }
+.fork-feedback a { display: inline-block; padding-block: .3rem; }
+.fork-response { margin-block-start: .55rem; justify-self: start; }
 .connection { flex-wrap: wrap; }
 [data-connection-status] { font-size: .8rem; }
 [data-connection-status][data-state="connected"] { color: var(--accent); }

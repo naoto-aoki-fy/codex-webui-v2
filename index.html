@@ -61,6 +61,7 @@
           </div>
         </div>
         <p id="thread-list-feedback" role="status" hidden></p>
+        <div class="fork-feedback" hidden><p role="status"></p><a hidden>Open fork</a></div>
         <nav id="threads" aria-labelledby="threads-heading"></nav>
         <button id="more-threads" type="button" hidden>More threads</button>
       </aside>
@@ -71,7 +72,9 @@
             <h2 id="title" tabindex="-1">Conversation</h2>
             <p id="conversation-project" hidden></p>
             <p id="cwd"></p>
+            <a id="fork-source" hidden>Open source conversation</a>
           </div>
+          <button id="fork-thread" type="button" aria-haspopup="dialog" hidden>Fork</button>
           <button id="active-thread-actions" type="button" class="thread-actions" aria-label="Conversation actions" aria-haspopup="dialog" hidden>⋯</button>
           <div class="connection desktop-only">
             <span id="status" data-connection-status role="status">Disconnected</span>
@@ -84,6 +87,7 @@
           </div>
         </header>
         <p id="error" class="error" role="alert" hidden></p>
+        <div class="fork-feedback" hidden><p role="status"></p><a hidden>Open fork</a></div>
         <div id="scroll" class="scroll" aria-label="Conversation history" tabindex="0">
           <button id="older" type="button" hidden>Load older turns</button>
           <p id="empty" class="empty">Select or create a thread.</p>
@@ -115,6 +119,18 @@
         </form>
       </main>
     </div>
+    <dialog id="fork-dialog" aria-labelledby="fork-heading" aria-describedby="fork-description fork-workspace">
+      <form method="dialog">
+        <h2 id="fork-heading"></h2>
+        <p id="fork-description"></p>
+        <p id="fork-workspace">Both conversations use the same working directory. Forking leaves workspace files as they are.</p>
+        <p id="fork-warning" hidden></p>
+        <div class="dialog-actions">
+          <button value="cancel" autofocus>Cancel</button>
+          <button id="confirm-fork" value="fork">Create fork</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="thread-actions-dialog" aria-labelledby="thread-actions-heading" aria-describedby="thread-action-notice">
       <form id="thread-action-form">
         <h2 id="thread-actions-heading" tabindex="-1">Thread actions</h2>

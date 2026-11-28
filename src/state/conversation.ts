@@ -27,7 +27,19 @@ export type TurnView = {
   terminalEventObserved?: boolean
   failed?: boolean
   items: Map<string, ItemView>
+  itemsView?: Turn['itemsView']
   plan?: TurnPlanUpdatedNotification
+}
+
+// The native cutoff retains the entire turn. Offer it only when its last
+// item is a final assistant response and the server supplied the full turn.
+export function finalForkResponse(turn: TurnView) {
+  if (turn.status !== 'completed' || turn.itemsView !== 'full') return
+  let last: ItemView | undefined
+  for (const view of turn.items.values()) last = view
+  if (last?.completed && last.item?.type === 'agentMessage' && last.item.phase === 'final_answer') {
+    return last.id
+  }
 }
 
 export class Conversation {
@@ -64,6 +76,7 @@ export class Conversation {
 
   updateTurn(snapshot: Turn, source: 'ack' | 'event' | 'history' = 'ack') {
     const turn = this.getOrCreateTurn(snapshot.id)
+    if (snapshot.itemsView === 'full') turn.itemsView = 'full'
     turn.started ||= source !== 'ack'
     turn.observed ||= source !== 'history'
     // A delayed turn/start reply may still say inProgress after turn/completed.
