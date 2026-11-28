@@ -1,0 +1,9 @@
+# Codex WebUI v2 development
+
+- Keep the application static and backendless. Use vanilla TypeScript, HTML, CSS and browser APIs with minimal dependencies. Keep compatibility with GitHub Pages, production and rootless Nginx, direct private Tailscale access and Tailscale Serve. Proxies forward the native WebSocket protocol.
+- Prefer native App Server APIs and the pinned generated types. Use native Thread, Turn and Item identifiers and data. Codex owns conversation history and execution state. Keep endpoint preferences and drafts separate from conversation history.
+- Keep raw socket lifecycle in transport, correlation and frame handling in RPC, native operation shapes in the Codex client, reconciliation in state, and rendering in UI. Keep changes incremental and avoid speculative infrastructure or abstractions.
+- Treat server content and stored preferences as untrusted. Render text using DOM text APIs and keep payloads and secrets out of diagnostics. Preserve production Origin and authentication controls and the documented private-only rootless trust boundary.
+- Never automatically replay a mutation or approve a privileged operation. Invalidate stale requests and controls after reconnect, refresh server state before enabling dependent controls, and preserve drafts when an acknowledgment is missing.
+- Inspect the current behavior first. Add focused regressions for defects and run type checking, unit tests, mocked Chrome tests and the production build. Distinguish mocked evidence from native, authenticated and deployment verification.
+- Preserve the user-visible and persistence guarantees in [CAP-001, CAP-002 and CAP-003](docs/product-requirements.md). Update the [roadmap](docs/roadmap.md) when implementation or verification status changes and document protocol or architectural changes in their dedicated guides. Generate protocol changes using the [pinned workflow](docs/protocol.md).

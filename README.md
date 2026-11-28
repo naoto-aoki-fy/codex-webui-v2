@@ -7,9 +7,10 @@ Use Node.js 22.12+ on the 22.x line, Node.js 24.x, or Node.js 26+. Browser tests
 ```sh
 npm ci
 npm run dev
+npm run typecheck
 npm run build
 npm test
 npm run test:browser
 ```
 
-The build writes the site to `dist/`. See [deployment and development](docs/deployment.md) to connect the UI to Codex, including [rootless Nginx with optional Tailscale access](docs/deployment.md#rootless-nginx) and [GitHub Pages with Tailscale Serve](docs/deployment.md#github-pages-with-tailscale-serve). See [architecture and scope](docs/architecture.md) for protocol, testing, and extension details.
+The build writes the site to `dist/`. See [deployment and development](docs/deployment.md) to connect the UI to Codex, including [rootless Nginx with optional Tailscale access](docs/deployment.md#rootless-nginx) and [GitHub Pages with Tailscale Serve](docs/deployment.md#github-pages-with-tailscale-serve). See [architecture and scope](docs/architecture.md), [protocol compatibility](docs/protocol.md), and the [roadmap](docs/roadmap.md).

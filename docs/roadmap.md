@@ -1,0 +1,26 @@
+# Roadmap
+
+P0 covers critical reliability, correctness and security. P1 covers essential daily use. P2 covers important usability and product capabilities. P3 covers advanced or optional work.
+
+Implementation and verification are tracked separately. Implemented indicates a change exists. Verified must name the evidence and its limits. Blocked identifies a specific dependency or environment gap.
+
+| Phase | Task | Priority | Scope | Implementation | Verification |
+| --- | --- | --- | --- | --- | --- |
+| 1.0 | MVP-01 | P1 | Static client, threads, prompts, streaming, interruption and approvals | Implemented | Verified in mocked Chrome. See native fixture scope in the [deployment guide](deployment.md#verification). |
+| 1.0 | MVP-02 | P1 | Production and rootless Nginx, Tailscale and GitHub Pages | Implemented | Rootless Chrome smoke and Pages proxy Origin checks passed locally. Host-specific and remote acceptance pending. |
+| 1.5 | QA-01 | P0 | RPC safety, recovery, draft preservation and approval lifecycle | Implemented | Unit and mocked browser coverage. Native scope recorded separately. |
+| 1.5 | QA-02 | P0 | Review deployment trust boundaries and safe rendering | Implemented | Plain-text rendering exercised in Chrome. Private permissive Origin risk remains. |
+| 1.5 | QA-03 | P1 | History reconciliation, streaming performance and CI | Implemented | Locally verified. Hosted CI and Pages rollout pending. |
+| 1.5 | QA-04 | P1 | Pinned protocol, development guidance and verification record | Implemented | Authenticated model and remote deployment acceptance pending. |
+| 1.5 | QA-05 | P1 | Authenticated provider and remote deployment acceptance | Planned | Blocked locally by the lack of an isolated authenticated fixture and configured Serve endpoint. |
+| 2 | CONV-01 | P1 | Conversation rendering and additional native items | Planned | Verify long transcripts, accessibility and safe rendering. |
+| 3 | COMPOSE-01 | P1 | Composer and native model and reasoning settings | Planned | Verify per-thread capabilities and settings behavior. |
+| 4 | THREAD-01 | P1 | Thread management | Planned | Verify native rename, pin and archive capabilities before implementation. |
+| 5 | PROJECT-01 | P1 | Native Projects and workspace selection | Planned | Investigate project assignment and environment selection on the supported server. |
+| 6 | BRANCH-01 | P1 | Conversation branching and CAP-001 Fork and Revert | Planned | Validate native cutoff semantics and branch and draft persistence. |
+| 7 | WORKSPACE-01 | P2 | Workspace files and attachments | Planned | Investigate native file and attachment APIs and access boundaries. |
+| 8 | PORTABLE-01 | P2 | CAP-002 Portable Fork and Portable Fork and Revert | Planned | Investigate native cross-provider injection, persistence and reopening. |
+| 8 | METADATA-01 | P2 | CAP-003 Historical Response Metadata | Planned | Investigate durable per-response execution evidence. |
+| 9 | ADVANCED-01 | P3 | Advanced capabilities | Planned | Assess native support and user value before choosing scope. |
+
+See [protected product requirements](product-requirements.md) for acceptance criteria. Future feasibility work starts with native APIs and does not authorize an application backend.

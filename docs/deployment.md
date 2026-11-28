@@ -24,7 +24,7 @@ GitHub Pages serves the static UI over HTTPS. The browser connects directly to T
 ### Publish the UI
 
 1. For the first deployment, set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. [GitHub Pages publishing sources](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
-2. Push to `main`, or open **Actions → Deploy WebUI to GitHub Pages → Run workflow** and select `main`. The workflow runs `npm ci`, `npm test`, and `npm run build` in that order and publishes the static WebUI from `dist/` when all three succeed. Follow [Configure the PC](#configure-the-pc) to connect the published UI to the Codex App Server through Tailscale Serve.
+2. Push to `main`. After **WebUI CI** passes, **Deploy WebUI to GitHub Pages** builds and publishes the checked commit from `dist/`. For a manual deployment, open the Pages workflow, select **Run workflow**, and choose `main`. The manual run installs the locked dependencies, runs unit tests, and builds before publishing. Follow [Configure the PC](#configure-the-pc) to connect the published UI to the Codex App Server through Tailscale Serve.
 3. Open the public URL shown in the successful Actions run's `github-pages` deployment. Confirm that the WebUI appears, then reload with the browser's Network panel open and check that the JavaScript and CSS requests return HTTP 200. Vite's relative asset URLs resolve under the repository path, for example `/codex-webui-v2/`.
 4. Use just the scheme and hostname from the published URL as the Nginx Origin, for example `https://username.github.io`. Include the port if it is non-default. Every project on the same Pages host shares that Origin. This deployment assumes that every project and all other content on that host are trusted.
 
@@ -96,6 +96,8 @@ The [standalone template](../deploy/nginx.rootless.conf.example) runs a dedicate
 Use this option only in explicitly trusted development or private environments. The template has no authentication or Origin allowlist. It strips the browser's `Origin`, `Authorization`, and `Cookie` headers from the upstream handshake, so the same deployment works across addresses and hostnames. The browser connects to its own origin at `/codex/ws`, and Nginx upgrades the connection to `ws://127.0.0.1:4500/` and forwards the JSON-RPC frames unchanged. Keep the independently running [App Server](#app-server) bound to loopback.
 
 Without Origin validation, a page on another site can attempt to use a reachable browser's connection to open the WebSocket. A successful cross-site WebSocket hijack can expose conversation history and let the page invoke workspace actions with the App Server user's permissions. Tailscale access controls restrict which devices and users can connect, but they do not establish which websites those users' browsers can trust. This risk also applies to browsers on the loopback host. For deployments that require browser-origin validation and authentication, use the [production configuration](#production-nginx).
+
+On GitHub Pages, choose a dedicated origin when other projects on the same host are outside your trust boundary. The allowlist is origin-wide, and endpoint settings and drafts live in browser storage on that origin. Keep tokens and passwords out of endpoint URLs, drafts, and shared diagnostic traces.
 
 ### Build and start
 
@@ -240,3 +242,21 @@ If the connection stays open, curl times out after printing the 101 response. Ch
 ## Automated checks
 
 For automated checks, use `npm run typecheck`, `npm test`, `npm run test:browser` and `npm run build`. Playwright uses an existing stable Google Chrome installation via its `chrome` channel and intercepts browser WebSockets. It starts Vite automatically. No Codex account or Nginx configuration is needed for those tests.
+
+## Verification
+
+| Evidence | Phase 1.5 coverage |
+| --- | --- |
+| Unit and mocked Chrome | Wire validation, stale connections, history/live reconciliation, uncertain sends, approval controls, endpoint-specific storage and streaming responsiveness. |
+| Native App Server 0.171.0 with a local model fixture | Handshake, listing, thread creation, prompt streaming, interruption, reconnect during execution, recovery after server restart, command approval replay with explicit cancel, and file-change approval with explicit decline. The declined file was not created. |
+| Local deployment | Chrome loaded the production build and retrieved native threads through a disposable rootless Nginx proxy. A local Pages proxy accepted the exact configured Origin and rejected a different or absent Origin. |
+| Pending host verification | Authenticated provider execution, a remote tailnet device and Tailscale Serve, configured production TLS/authentication, and an actual GitHub Actions/Pages rollout. The local tailnet had no configured Serve HTTPS handler. |
+
+### Rootless Nginx and Tailscale checklist
+
+1. Start a pinned App Server and validate the chosen Nginx template before enabling it. Use a dedicated workspace and a new test thread with no existing conversations in scope.
+2. Open the static page on loopback, then repeat from an authorized tailnet device through the intended direct listener or Serve URL. Check static assets, WebSocket upgrade and initialization. With Serve the endpoint should use `wss://`.
+3. Submit a harmless prompt with the configured provider, observe incremental output and verify the final item and history after reload. Interrupt a separate turn and confirm its terminal state.
+4. Exercise one command and one file-change approval using disposable inputs. Confirm each approval identifies its thread and action. After disconnect, use the request reissued by the server and verify the old control cannot respond.
+5. Test an idle disconnect, a disconnect during execution and a device sleep or network switch. Reconnect and inspect the selected history and retained draft before making any new submission. Repeat after restarting the disposable App Server.
+6. For Pages or a protected production proxy, verify an expected Origin upgrades and an unexpected Origin is denied. For production also verify TLS and that authentication is required. Keep the intentionally permissive rootless option within the trust boundary above.
