@@ -41,8 +41,8 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
     projectId: projectsEnabled && row.id === 'alpha' ? 'project-a' : null as string | null,
   }]))
   const projects = [
-    { id: 'project-a', name: 'Project A', roots: [{ path: '/workspace' }], metadata: {}, recencyAt: 3 },
     { id: 'project-b', name: 'Project B', roots: [{ path: '/workspace' }], metadata: {}, recencyAt: null },
+    { id: 'project-a', name: 'Project A', roots: [{ path: '/workspace' }], metadata: {}, recencyAt: 3 },
   ]
   let projectListFailure = false
   let deferredDirectory: (() => void) | undefined
@@ -70,12 +70,16 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
       const projectEvent = (projectId: string, changeType: string) => notify('project/changed', { projectId, changeType })
       switch (frame.method) {
         case 'initialize': reply({ userAgent: 'fixture/0.171.0' }); break
-        case 'project/list':
+        case 'project/list': {
+          const ordered = params.sortKey === 'recencyAt'
+            ? [...projects].sort((a, b) => (b.recencyAt ?? -Infinity) - (a.recencyAt ?? -Infinity))
+            : projects
           if (!projectsEnabled) rejected(-32601)
           else if (projectListFailure) { projectListFailure = false; rejected(-32603) }
-          else if (params.cursor === 'next-project') reply(pageOf(projects.slice(1)))
-          else reply(pageOf(projects.slice(0, 1), projects.length > 1 ? 'next-project' : null))
+          else if (params.cursor === 'next-project') reply(pageOf(ordered.slice(1)))
+          else reply(pageOf(ordered.slice(0, 1), ordered.length > 1 ? 'next-project' : null))
           break
+        }
         case 'project/read': reply({ project: projects[projectIndex] }); break
         case 'project/create': {
           const project = { id: 'project-created', name: String(params.name),
@@ -1582,6 +1586,42 @@ test('keeps pending approvals accessible in a mobile sidebar with no search resu
   expect(fixture.responses.size).toBe(0)
 })
 
+test('switches project sort orders, restores the choice on reload and moves projects in manual order', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  await page.goto('/')
+  const sort = page.getByLabel('Project sort order')
+  const projects = page.locator('.project-toggle')
+  const moveUp = page.getByRole('button', { name: 'Move Project A up' })
+  const moveDown = page.getByRole('button', { name: 'Move Project A down' })
+  const b = page.getByRole('button', { name: 'Project B', exact: true })
+  await expect(sort).toHaveValue('recencyAt')
+  await expect(projects).toHaveText(['Project A', 'Project B'])
+  await expect(moveDown).toHaveCount(0)
+  await b.click()
+  await sort.focus()
+  await sort.selectOption('position')
+  await expect(projects).toHaveText(['Project B', 'Project A'])
+  await expect(b).toHaveAttribute('aria-expanded', 'false')
+  await expect(sort).toBeFocused()
+  await expect(moveUp).toBeEnabled()
+  await expect(moveDown).toBeDisabled()
+
+  await page.reload()
+  await expect(sort).toHaveValue('position')
+  await expect(projects).toHaveText(['Project B', 'Project A'])
+  await moveUp.click()
+  await expect(projects).toHaveText(['Project A', 'Project B'])
+  await moveDown.click()
+  await expect(projects).toHaveText(['Project B', 'Project A'])
+  expect(fixture.frames.filter(frame => frame.method === 'project/move').map(frame => frame.params))
+    .toEqual(['project-b', null].map(beforeProjectId => ({ projectId: 'project-a', beforeProjectId })))
+
+  await sort.selectOption('recencyAt')
+  await expect(projects).toHaveText(['Project A', 'Project B'])
+  await expect(moveUp).toHaveCount(0)
+  await expect(moveDown).toHaveCount(0)
+})
+
 test('creates, edits and reorders native projects with a browsable server workspace', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.failProjectList()
@@ -1622,10 +1662,11 @@ test('creates, edits and reorders native projects with a browsable server worksp
   await dialog.getByLabel(/Metadata as a JSON/).fill('{"kind":"fixture"}')
   await dialog.getByRole('button', { name: 'Save project' }).click()
   await expect(dialog).toBeHidden()
+  await page.getByLabel('Project sort order').selectOption('position')
   const changed = page.getByRole('region', { name: 'Renamed project' })
   await changed.getByRole('button', { name: 'Move Renamed project up' }).click()
   await expect.poll(() => page.locator('.project-group').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))))
-    .toEqual(['Project A', 'Renamed project', 'Project B'])
+    .toEqual(['Project B', 'Renamed project', 'Project A'])
   const toggle = a.getByRole('button', { name: 'Project A', exact: true })
   await toggle.focus()
   await page.keyboard.press('Enter')

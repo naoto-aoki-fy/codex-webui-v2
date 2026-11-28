@@ -5,6 +5,7 @@ import type { ThreadListParams } from '../protocol/generated/v2/ThreadListParams
 import type { TurnStartParams } from '../protocol/generated/v2/TurnStartParams.ts'
 import type { ProjectUpdateParams } from '../protocol/generated/v2/ProjectUpdateParams.ts'
 import type { ProjectCreateParams } from '../protocol/generated/v2/ProjectCreateParams.ts'
+import type { ProjectSortKey } from '../protocol/generated/v2/ProjectSortKey.ts'
 import { RpcClient, RpcProtocolError } from '../rpc/client.ts'
 import type { Transport } from '../transport/websocket.ts'
 import { validServerRequest, validNotification, validResult } from './wire.ts'
@@ -164,11 +165,12 @@ export class CodexClient {
     return this.call('thread/read', { threadId })
   }
 
-  async listProjects() {
+  async listProjects(sortKey: ProjectSortKey, current: () => boolean) {
     const projects = new Map<string, Results['project/list']['data'][number]>()
     for await (const page of this.pages(cursor => this.call('project/list', {
-      cursor, limit: 40, sortKey: 'position', sortDirection: 'asc',
+      cursor, limit: 40, sortKey, sortDirection: sortKey === 'position' ? 'asc' : 'desc',
     }))) {
+      if (!current()) return
       for (const project of page.data) projects.set(project.id, project)
     }
     return projects

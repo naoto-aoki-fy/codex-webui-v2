@@ -1,5 +1,6 @@
 import type { CodexClient } from '../codex/client.ts'
 import type { Project } from '../protocol/generated/v2/Project.ts'
+import type { ProjectSortKey } from '../protocol/generated/v2/ProjectSortKey.ts'
 import { RpcRemoteError } from '../rpc/client.ts'
 import { ThreadPage } from './thread-lists.ts'
 
@@ -18,23 +19,39 @@ export class Projects {
   private revision = 0
   private refresh?: Promise<void>
 
+  constructor(private order: ProjectSortKey) {}
+
+  get sortKey() { return this.order }
+  get canMove() { return this.order === 'position' && this.status === 'ready' }
+
+  setSortKey(sortKey: ProjectSortKey) {
+    this.order = sortKey
+    this.refresh = undefined
+    this.status = 'loading'
+    this.error = ''
+  }
+
   invalidate() { this.revision++ }
 
   load(client: CodexClient, current: () => boolean, changed: (deleted: string[]) => void) {
     if (this.refresh) return this.refresh
-    this.refresh = this.read(client, current, changed).finally(() => { this.refresh = undefined })
+    const refresh: Promise<void> = this.read(client, this.order, () => current() && this.refresh === refresh, changed)
+      .finally(() => { if (this.refresh === refresh) this.refresh = undefined })
+    this.refresh = refresh
     changed([])
-    return this.refresh
+    return refresh
   }
 
-  private async read(client: CodexClient, current: () => boolean, changed: (deleted: string[]) => void) {
+  private async read(
+    client: CodexClient, sortKey: ProjectSortKey, current: () => boolean, changed: (deleted: string[]) => void,
+  ) {
     this.status = 'loading'
     this.error = ''
-    while (current()) {
+    do {
       const revision = this.revision
       try {
-        const records = await client.listProjects()
-        if (!current()) return
+        const records = await client.listProjects(sortKey, current)
+        if (!records || !current()) return
         if (revision !== this.revision) continue
         const deleted = [...this.records.keys()].filter(id => !records.has(id))
         this.records = records
@@ -48,7 +65,7 @@ export class Projects {
         changed([])
       }
       return
-    }
+    } while (current())
   }
 
   page(id: string) {
