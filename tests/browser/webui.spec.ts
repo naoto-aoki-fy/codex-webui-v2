@@ -4,6 +4,8 @@ import { fastModel, model, modes, otherModel } from '../fixtures/composer.ts'
 
 type Frame = { id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown }
 
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQMgkDAAD4AJ3MaiF4AAAAAElFTkSuQmCC', 'base64')
+const imageUrl = `data:image/png;base64,${png.toString('base64')}`
 const agent = (text: string) => ({ id: 'response', type: 'agentMessage', text })
 const turn = (id: string, status: string, items: object[] = []) => ({ id, status, items, error: null })
 const alpha = { id: 'alpha', name: 'Alpha', cwd: '/workspace/alpha', createdAt: 2, status: { type: 'idle' } }
@@ -30,6 +32,9 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
   let rejectSteering: (() => void) | undefined
   const remoteModel = model('Remote fixture', { isDefault: true })
   let disconnectSubmit = false
+  let deferSubmit = false
+  let releaseSubmit: (() => void) | undefined
+  let releaseSearch: (() => void) | undefined
   let longThreads: typeof alpha[] | undefined
   let recentItems: object[] | undefined
   let forkHistory: ReturnType<typeof turn>[] | undefined
@@ -128,14 +133,23 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
           else rejected(-32601)
           break
         case 'fs/readDirectory':
-          if (params.path === '/workspace') reply({ entries: [
+          if (params.path === alpha.cwd) reply({ entries: [
+            { fileName: 'assets', isDirectory: true, isFile: false },
+            { fileName: 'space é.txt', isDirectory: false, isFile: true },
+            { fileName: '<img src=x>.html', isDirectory: false, isFile: true },
+          ] })
+          else if (params.path === '/workspace/alpha/assets') reply({ entries: [] })
+          else if (params.path === '/workspace/alpha/denied') send(socket, {
+            id: frame.id, error: { code: -32603, message: 'Permission denied (os error 13)' },
+          })
+          else if (params.path === '/workspace') reply({ entries: [
             { fileName: 'Team ü', isDirectory: true, isFile: false },
             { fileName: 'private', isDirectory: true, isFile: false },
             { fileName: 'ignored.txt', isDirectory: false, isFile: true },
           ] })
           else if (params.path === '/workspace/Team ü') reply({ entries: [] })
           else if (params.path === '/slow') deferredDirectory = () => reply({
-            entries: [{ fileName: 'Late directory', isDirectory: true }],
+            entries: [{ fileName: 'Late directory', isDirectory: true, isFile: false }],
           })
           else rejected(-32603)
           break
@@ -222,9 +236,18 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
           reply(manage ? { thread: managed.get(threadId), readState: readStates[threadId] ?? null }
             : { thread: threadId === awaitingApproval.id ? awaitingApproval : firstThread })
           break
+        case 'fuzzyFileSearch': {
+          const file = (path: string) => ({ root: (params.roots as string[])[0], path, file_name: path,
+            match_type: 'file', score: 34, indices: null })
+          if (params.query === 'old') releaseSearch = () => reply({ files: [file('old.txt')] })
+          else reply({ files: [file('../outside.txt'), file('space é.txt')] })
+          break
+        }
         case 'fs/getMetadata':
           reply({ isDirectory: params.path === created.cwd || (projectsEnabled
-            && (params.path === '/workspace' || params.path === '/workspace/Team ü')) }); break
+            && (params.path === '/workspace' || params.path === '/workspace/Team ü')),
+          isFile: typeof params.path === 'string' && /\.(txt|html)$/.test(params.path),
+          isSymlink: params.path === '/workspace/alpha/space é.txt', createdAtMs: 0, modifiedAtMs: 0 }); break
         case 'thread/start': {
           const thread = projectsEnabled ? { ...created, cwd: String(params.cwd), section: null,
             projectId: String(params.projectId ?? '') || null } : created
@@ -304,7 +327,8 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
           notify('item/agentMessage/delta', {
             threadId, turnId: 'live', itemId: 'response', delta: 'Streamed ',
           })
-          reply({ turn: turn('live', 'inProgress') })
+          if (deferSubmit) releaseSubmit = () => reply({ turn: turn('live', 'inProgress') })
+          else reply({ turn: turn('live', 'inProgress') })
           break
         case 'turn/steer':
           if (deferSteering) {
@@ -333,6 +357,9 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
     deferSteering() { deferSteering = true },
     rejectSteering() { rejectSteering?.() },
     releaseAlpha() { pendingResumes.get('alpha')?.() },
+    deferSubmit() { deferSubmit = true },
+    releaseSubmit() { releaseSubmit?.() },
+    releaseSearch() { releaseSearch?.() },
     disconnectSubmit() { disconnectSubmit = true },
     setRecentItems(items: object[]) { recentItems = items },
     enableForks(mode: typeof forkMode = 'normal') {
@@ -2036,4 +2063,197 @@ test('reconciles an ambiguous fork and requires explicit confirmation to create 
   await expect(page.getByRole('button', { name: 'Fork again' })).toBeVisible()
   await page.getByRole('button', { name: 'Cancel' }).click()
   expect(fixture.frames.filter(frame => frame.method === 'thread/fork')).toHaveLength(1)
+})
+
+test('browses server files and inserts safe path references using native search', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: (text: string) => { document.documentElement.dataset.clipboard = text },
+    } })
+  })
+  await page.goto('/#/thread/alpha')
+  const workspace = page.getByRole('button', { name: 'Workspace files' })
+  await workspace.click()
+  const dialog = page.getByRole('dialog', { name: 'Workspace files' })
+  const path = dialog.getByLabel('Absolute directory path')
+  await expect(path).toHaveValue('/workspace/alpha')
+  await dialog.getByRole('button', { name: 'Directory · assets', exact: true }).click()
+  await expect(dialog.getByText('No entries.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Parent directory' }).click()
+  await dialog.getByRole('button', { name: 'File · <img src=x>.html', exact: true }).click()
+  await expect(dialog.getByText('Regular file', { exact: true })).toBeVisible()
+  await expect(dialog.locator('img')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'File · space é.txt' }).click()
+  await expect(dialog.getByText('Symbolic link · Regular file')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Copy workspace-relative path' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-clipboard', 'space é.txt')
+  await dialog.getByRole('button', { name: 'Copy absolute path' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-clipboard', '/workspace/alpha/space é.txt')
+  await dialog.getByRole('button', { name: 'Insert path reference' }).click()
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  await expect(draft).toBeFocused()
+  await expect(draft).toHaveValue('"/workspace/alpha/space é.txt" ')
+  await workspace.click()
+  await path.fill('/workspace/alpha/denied')
+  await dialog.getByRole('button', { name: 'Go to directory' }).click()
+  await expect(dialog.getByText('Permission denied while reading the directory.')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Refresh directory' }).click()
+  await expect.poll(() => fixture.frames.filter(frame => frame.params?.path === '/workspace/alpha/denied').length).toBe(2)
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(workspace).toBeFocused()
+
+  await draft.fill('Review @old')
+  await expect.poll(() => fixture.frames.some(frame => frame.method === 'fuzzyFileSearch' && frame.params?.query === 'old')).toBe(true)
+  await draft.fill('Review @spa')
+  const completion = page.getByRole('region', { name: 'Workspace path completion' })
+  await expect(completion.getByRole('button', { name: 'space é.txt' })).toBeVisible()
+  fixture.releaseSearch()
+  await draft.press('ArrowDown')
+  await draft.press('Enter')
+  await expect(draft).toHaveValue('Review "/workspace/alpha/space é.txt" ')
+  expect(fixture.frames.findLast(frame => frame.method === 'fuzzyFileSearch')?.params).toMatchObject({
+    roots: ['/workspace/alpha'], query: 'spa',
+  })
+  expect(fixture.frames.some(frame => frame.method === 'fs/readFile' || frame.method === 'fs/writeFile')).toBe(false)
+  await draft.dispatchEvent('compositionstart')
+  await draft.fill('@ime')
+  await expect(completion).toBeHidden()
+  await draft.dispatchEvent('compositionend')
+  await expect(completion.getByRole('button', { name: 'space é.txt' })).toBeVisible()
+})
+
+test('validates picker, drop and paste images and clears only the acknowledged draft inputs', async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.deferSubmit()
+  await page.goto('/#/thread/alpha')
+  await expect(page.getByRole('button', { name: 'Attach images' })).toBeEnabled()
+  const input = page.locator('#attachment-input')
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  const send = page.getByRole('button', { name: 'Send', exact: true })
+  const attachments = page.getByRole('region', { name: 'Draft attachments' })
+  await input.setInputFiles([
+    { name: 'oversized.png', mimeType: 'image/png', buffer: Buffer.alloc(2 * 1024 * 1024 + 1) },
+    { name: '<img src=x>.png', mimeType: 'image/png', buffer: Buffer.from('<svg onload=alert(1)>') },
+  ])
+  await draft.fill('Compare these')
+  await expect(attachments).toContainText('Choose an image between 1 byte and 2 MiB.')
+  await expect(attachments).toContainText('Choose a readable PNG or JPEG')
+  await expect(attachments.locator('img')).toHaveCount(0)
+  await expect(send).toBeDisabled()
+  await page.getByRole('button', { name: 'Remove oversized.png' }).click()
+  await page.getByRole('button', { name: 'Remove <img src=x>.png' }).click()
+  await input.setInputFiles({ name: 'first.png', mimeType: 'application/octet-stream', buffer: png })
+
+  const drop = await page.evaluateHandle(data => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([Uint8Array.from(atob(data), char => char.charCodeAt(0))], 'drop.png', { type: 'image/png' }))
+    return transfer
+  }, png.toString('base64'))
+  await draft.dispatchEvent('dragenter', { dataTransfer: drop })
+  await expect(page.locator('#composer')).toHaveAttribute('data-file-drag', 'true')
+  await draft.dispatchEvent('drop', { dataTransfer: drop })
+  await expect(attachments.getByRole('img')).toHaveCount(2)
+  await send.click()
+  await expect.poll(() => fixture.frames.filter(frame => frame.method === 'turn/start').length).toBe(1)
+  expect(fixture.frames.find(frame => frame.method === 'turn/start')?.params?.input).toEqual([
+    { type: 'text', text: 'Compare these', text_elements: [] },
+    { type: 'image', url: imageUrl }, { type: 'image', url: imageUrl },
+  ])
+  await draft.fill('Future draft')
+  await draft.evaluate((textarea, data) => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([Uint8Array.from(atob(data), char => char.charCodeAt(0))], 'paste.png', { type: 'image/png' }))
+    textarea.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }))
+  }, png.toString('base64'))
+  await expect(attachments.getByRole('img')).toHaveCount(3)
+  fixture.releaseSubmit()
+  await expect(attachments.getByRole('img')).toHaveCount(1)
+  await expect(attachments).toContainText('paste.png')
+  await expect(draft).toHaveValue('Future draft')
+  await page.getByRole('button', { name: 'Steer', exact: true }).click()
+  await expect(attachments).toBeHidden()
+  expect(fixture.frames.findLast(frame => frame.method === 'turn/steer')?.params?.input).toEqual([
+    { type: 'text', text: 'Future draft', text_elements: [] }, { type: 'image', url: imageUrl },
+  ])
+})
+
+test('loads only safe inline historical images on demand in a mobile conversation', async ({ page }) => {
+  const fixture = await installFixture(page)
+  const requests: string[] = []
+  await page.route('https://unsafe.example.test/**', route => {
+    requests.push(route.request().url())
+    return route.abort()
+  })
+  fixture.setRecentItems([{ id: 'history', type: 'userMessage', content: [
+    { type: 'text', text: '<script>unsafe</script>' },
+    { type: 'image', url: imageUrl },
+    { type: 'image', url: 'https://unsafe.example.test/image.png' },
+    { type: 'image', url: 'data:image/svg+xml;base64,PHN2Zy8+' },
+    { type: 'image', fileId: 'fixture-file-id' },
+    { type: 'localImage', path: '/server/a.png' },
+    { type: 'mention', name: 'example', path: '/server/é.txt' },
+    { type: 'future' },
+  ] }])
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.goto('/#/thread/alpha')
+  const history = page.locator('#scroll')
+  await expect(page.getByText('<script>unsafe</script>', { exact: true })).toBeVisible()
+  await expect(page.getByText('Server image: /server/a.png · Content unavailable')).toBeVisible()
+  await expect(page.getByText('fixture-file-id', { exact: false })).toBeVisible()
+  await expect(page.getByText('Native mention · example · /server/é.txt')).toBeVisible()
+  await expect(page.getByText('Unsupported native input')).toBeVisible()
+  await expect(history.getByRole('img')).toHaveCount(0)
+  const toggles = history.getByText('Inline image', { exact: true })
+  await toggles.first().click()
+  await expect(history.getByRole('img')).toBeVisible()
+  await toggles.last().click()
+  await expect(history.getByText('Image content is unavailable.', { exact: true })).toBeVisible()
+  expect(requests).toEqual([])
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+})
+
+test('isolates pending images across threads and endpoints and preserves uncertain sends until reload', async ({ page, baseURL }) => {
+  const localEndpoint = new URL('/codex/ws', baseURL!.replace(/^http/, 'ws')).href
+  const remoteEndpoint = 'wss://images-remote.example.test/codex/ws'
+  const fixture = await installFixture(page, localEndpoint)
+  await installFixture(page, remoteEndpoint, true)
+  await page.goto('/#/thread/alpha')
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  const picker = page.getByRole('button', { name: 'Attach images' })
+  const attachments = page.getByRole('region', { name: 'Draft attachments' })
+  await expect(picker).toBeEnabled()
+  await page.locator('#attachment-input').setInputFiles({ name: 'local.png', mimeType: 'image/png', buffer: png })
+  await expect(attachments.getByRole('img')).toBeVisible()
+  await page.evaluate(() => { location.hash = '#/thread/beta' })
+  await expect(page.getByRole('heading', { name: 'Beta' })).toBeVisible()
+  await expect(attachments).toBeHidden()
+  await page.evaluate(() => { location.hash = '#/thread/alpha' })
+  await expect(attachments).toContainText('local.png')
+
+  const settings = page.getByRole('button', { name: 'Connection Settings' })
+  const url = page.getByLabel('WebSocket URL')
+  const save = page.getByRole('button', { name: 'Save and Connect' })
+  await settings.click()
+  await url.fill(remoteEndpoint)
+  await save.click()
+  await page.getByRole('button', { name: /^Remote Alpha/ }).click()
+  await expect(attachments).toBeHidden()
+  await settings.click()
+  await url.fill('')
+  await save.click()
+  await expect(attachments).toContainText('local.png')
+
+  fixture.disconnectSubmit()
+  await draft.fill('Keep this text')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.locator('#status')).toHaveText('Disconnected')
+  await expect(attachments).toContainText('local.png')
+  await expect(draft).toHaveValue('Keep this text')
+  await page.reload()
+  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(attachments).toBeHidden()
+  await expect(draft).toHaveValue('Keep this text')
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
+  expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
 })

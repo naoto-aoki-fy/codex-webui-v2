@@ -15,7 +15,7 @@ export function scrollableText(label: string) {
   return node
 }
 
-export async function copyText(text: string) {
+export async function copyText(text: string, container?: HTMLElement) {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text)
@@ -35,7 +35,8 @@ export async function copyText(text: string) {
     event.clipboardData.setData('text/plain', text)
     event.preventDefault()
   }, { once: true })
-  document.body.append(field)
+  const parent = container ?? document.body
+  parent.append(field)
   field.focus({ preventScroll: true })
   field.select()
   try {

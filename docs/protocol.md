@@ -11,7 +11,7 @@ The supported baseline is **Codex CLI and App Server 0.171.0**. The browser conn
 | Native conversation forks | `thread/fork`, `thread/started`, `thread/turns/list` |
 | Thread management | `thread/name/set`, `thread/archive`, `thread/unarchive`, `threadSection/list`, `thread/section/move`, `thread/search`, `thread/readState/update` and associated notifications |
 | Projects and assignment | `project/list`, `project/read`, `project/create`, `project/update`, `project/move`, `project/delete`, `thread/metadata/update`, `project/changed`, `thread/project/updated` |
-| Workspace selection | `fs/readDirectory`, `fs/getMetadata`, and optional `environment/info` for the local environment’s initial cwd |
+| Workspace selection and file discovery | `fs/readDirectory`, `fs/getMetadata`, `fuzzyFileSearch`, and optional `environment/info` for the local environment’s initial cwd |
 | History and execution | `thread/turns/list`, `turn/start`, `turn/steer`, `turn/interrupt`, turn lifecycle, item start and completion, assistant and command deltas, file patch updates and execution errors |
 | Composer capabilities | `model/list`, `collaborationMode/list`, `experimentalFeature/list`, `thread/settings/updated` |
 | Plans and reasoning summaries | `turn/plan/updated`, `item/plan/delta`, `item/reasoning/summaryPartAdded`, `item/reasoning/summaryTextDelta` |
@@ -72,8 +72,19 @@ The general regular list uses `thread/list` with `sortKey` set to `updated_at` o
 - `thread/start` and `thread/resume` keep their existing server configuration. Composer selections take effect on a subsequent `turn/start`. Automatic model and effort choices normally omit overrides and inherit the thread’s effective values. To choose the advertised server-default model explicitly, select its catalog entry. The model-default effort sends the advertised default. An explicit `none` is a distinct value and is accepted only if advertised. If the model changes or a saved effort becomes incompatible, the composer uses the advertised model default when available. Native model, effort and collaboration mode overrides can become sticky for subsequent turns.
 - `collaborationMode/list` advertises native presets, including `plan` and `default` when available. A selected mode uses `turn/start.collaborationMode` with the resolved model and effort, and `developer_instructions: null` to request the server’s built-in instructions. This native object takes precedence over the standalone model and effort fields. The existing plan timeline renders server-emitted plans.
 - Fast requires the thread’s enabled `fast_mode` feature from `experimentalFeature/list` and the `priority` entry in that model’s provider-scoped `serviceTiers`. The composer sends `serviceTierForTurn: "priority"` for Fast and `"default"` for explicit Standard speed. Automatic omits the field and inherits the thread tier. Per-turn tier settings preserve the sticky thread tier. Catalog and feature metadata describe what the server advertises. Availability, performance and usage depend on the configured provider and account.
-- `turn/steer` sends text input and the running turn’s `expectedTurnId`. The server rejects an ended or superseded turn. A late rejection leaves the draft for an explicit action. An uncertain result also requires history review. The browser never retries steering or converts it to a new turn.
+- `turn/steer` sends text or inline image input and the running turn’s `expectedTurnId`. The server rejects an ended or superseded turn. A late rejection leaves the draft for an explicit action. An uncertain result also requires history review. The browser never retries steering or converts it to a new turn.
 - `item/tool/requestUserInput` uses the normal server-request correlation and resolution flow. The response maps each question ID to an `answers` array. Choices use the native option label. Free-text answers use the pinned client’s `user_note: ` convention. An advertised Other answer uses the native client’s `None of the above` label and the free-text entry. The dialog has no protocol cancellation action. Asynchronous questions carried in agent-message items are a separate native mechanism and are outside this implementation.
+
+## Workspace browsing and image input
+
+| Operation | Pinned native contract |
+| --- | --- |
+| `fs/readDirectory` | Takes an absolute `path` and returns immediate `entries` with child filenames and directory and regular-file flags. It has no pagination parameters. |
+| `fs/getMetadata` | Takes an absolute `path` and returns directory, regular-file and symbolic-link flags and creation and modification times. It reports no file size. Filesystem errors have no portable errno field. |
+| `fuzzyFileSearch` | Takes a `query`, absolute `roots`, and optional cancellation token represented by `cancellationToken: string \| null`. Results carry root, relative path, display filename, match type, score and optional match indices. The app uses one-shot search scoped to conversation cwd. It does not start or keep a search session. |
+| `turn/start`, `turn/steer` | Native image input is `{ type: "image", url: "data:image/png;base64,..." }`, with the equivalent JPEG data URL for JPEG. The same native input variant appears in persisted `userMessage.content`. The app leaves native image detail at its default. |
+
+`fs/readFile` takes an absolute path and returns `dataBase64` for the whole file. The pinned API cannot preflight file size or bound the bytes read. `fs/writeFile` accepts absolute path and base64 data, with no exclusive-create flag or conditional path guarantee. Both were investigated and are outside the generated application slice. The existing turn schema already supplies `UserInput`. Its `mention` variant is not used to represent file transfers. [Workspace behavior and limits](workspace-and-attachments.md)
 
 ## Regeneration and compatibility
 
@@ -126,3 +137,18 @@ Vitest covers native request shape, exact response eligibility, destination hist
 A disposable Linux Codex 0.171.0 App Server with a loopback Responses fixture verified full and inclusive historical forks in paginated and legacy threads. It checked distinct IDs, `forkedFromId`, the creation notification, native project and cwd, provider selection, effective settings, source preservation and durable history through a fresh WebSocket client. A paginated fixture compared emitted user and assistant messages, command and file-change items, reasoning summaries and historical proposed plans to the source history. Source pin membership, read receipts and workspace files remained intact. Forking triggered zero model requests, and an explicit continuation sent the retained context to the fixture. A missing boundary and an unmaterialized source were rejected.
 
 Production Chrome under `/codex-webui-v2/` exercised both forks against the local App Server, including reload, source navigation, original draft preservation, inherited project, and explicit continuation. Authenticated providers, native Windows and remote deployment acceptance remain pending.
+
+
+## Phase 7 verification
+
+Vitest covers filesystem and search result validation, platform paths, raster bytes and limits, unsupported URLs, and attachment ownership and removal. Mocked Chrome covers workspace navigation and permission failure, path copying and insertion, superseded search results, IME and keyboard completion, picker, drop and paste, pending-send edits, steering, endpoint and thread isolation, reload, mobile layout and safe native history rendering.
+
+Run the credential-free Linux integration fixture with the installed Node runtime and the pinned CLI.
+
+```sh
+python3 tests/native/phase7.py /path/to/codex
+npm run build
+python3 tests/native/phase7.py /path/to/codex --browser
+```
+
+The fixture uses an isolated disposable workspace, two App Server processes and fresh loopback WebSockets, with a local Responses fixture. It verifies directory entries, symlink metadata, missing and permission-denied paths, exact text and binary read bytes, and native search. A sacrificial write verifies that the pinned operation follows a symlink and overwrites the target. The fixture verifies image-only PNG submission, steering with mixed text and JPEG, the actual image inputs delivered to the model fixture, and retained inline inputs after restart, full native fork and historical native fork. It also exercises two 2 MiB inline images on a single native WebSocket request. With `--browser`, production Chrome uses the built site and a test-only WebSocket relay to the same server. It verifies workspace browsing, native completion, inline submission to the fixture, and native history after reload. Authenticated provider, native Windows and remote deployment acceptance remain pending for Phase 7. The connection-local historical fork verification limitation remains tracked under Phase 6.

@@ -37,6 +37,12 @@ Project notifications invalidate any in-flight ordering snapshot. A fresh positi
 
 The workspace picker uses the App Server platform family when constructing child and parent paths. It passes manually entered absolute paths through to native checks and accepts the path formats of the connected host. It discards responses from superseded directory requests and validates selections and mutation inputs on the server. The default execution environment stays under native server control. Browser preferences store only the last acknowledged thread workspace and collapsed state keyed by endpoint and project ID. Collapsing a group leaves subscriptions and read receipts alone.
 
+## Workspace files and draft images
+
+The directory picker and conversation file dialog reuse the native client, absolute-path utilities and directory entry rendering rules. The dialog owns navigation, selected metadata and search independently of thread and project records. Directory and metadata responses are matched to the active connection, conversation, workspace and request revision. File search uses the existing socket with native roots and cancellation tokens. The browser holds no workspace content cache or local file index.
+
+Draft attachment state lives in `src/state/attachments.ts` and keeps bounded inline image data separate from stored text drafts. Picker, drop and paste use the same preparation flow. The app sends images through the Codex client and clears only acknowledged attachment identities. Historical attachment views use native user input items and disclose validated raster data on request. The same connection carries all requests. See [workspace files and attachments](workspace-and-attachments.md) for limits and deferred file operations.
+
 ## Composer and pending requests
 
 Execution preferences live in the existing browser storage, keyed by endpoint and native thread ID. New threads inherit their server configuration. The app keeps reported execution settings in memory from start, fork, resume and settings notifications. Preferences describe what to request on a future send. Historical response attribution remains tracked under CAP-003.

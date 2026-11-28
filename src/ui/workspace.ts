@@ -1,6 +1,10 @@
 import type { AppState } from '../state/app.ts'
-import { workspaceChild, workspaceParent } from '../codex/workspace-path.ts'
-import { element } from './text-block.ts'
+import { workspaceChild, workspaceParent, workspaceRelative } from '../codex/workspace-path.ts'
+import { copyText, element } from './text-block.ts'
+import { RpcRemoteError } from '../rpc/client.ts'
+import type { FsReadDirectoryEntry } from '../protocol/generated/v2/FsReadDirectoryEntry.ts'
+import { byId } from './elements.ts'
+import { FileSearch, insertPath, workspaceScope } from './file-search.ts'
 
 function button(label: string, action: () => void) {
   const node = element('button')
@@ -8,6 +12,13 @@ function button(label: string, action: () => void) {
   node.textContent = label
   node.onclick = action
   return node
+}
+
+function workspaceEntries(entries: FsReadDirectoryEntry[], path: string, platform: string) {
+  return entries.flatMap(entry => {
+    const child = workspaceChild(path, entry.fileName, platform)
+    return child ? [{ ...entry, path: child }] : []
+  })
 }
 
 export function mountWorkspace(app: AppState, target: HTMLElement, input: HTMLInputElement) {
@@ -83,10 +94,8 @@ export function mountWorkspace(app: AppState, target: HTMLElement, input: HTMLIn
     try {
       const { entries } = await app.browseWorkspace(path)
       if (!owns(request)) return
-      const children = entries.flatMap(entry => {
-        const child = entry.isDirectory && workspaceChild(path, entry.fileName, app.platformFamily)
-        return child ? [button(entry.fileName, () => { void load(child) })] : []
-      })
+      const children = workspaceEntries(entries, path, app.platformFamily).filter(entry => entry.isDirectory)
+        .map(entry => button(entry.fileName, () => { void load(entry.path) }))
       directories.append(...children)
       status.textContent = children.length ? '' : 'No child directories.'
       select.disabled = false
@@ -118,4 +127,191 @@ export function mountWorkspace(app: AppState, target: HTMLElement, input: HTMLIn
 
   reset([])
   return { reset }
+}
+
+function workspaceError(error: unknown, subject: string) {
+  if (error instanceof RpcRemoteError && error.permissionDenied) return `Permission denied while reading ${subject}.`
+  return error instanceof Error ? error.message : `Could not read ${subject}.`
+}
+
+export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement) {
+  const opener = byId<HTMLButtonElement>('workspace-files')
+  const dialog = byId<HTMLDialogElement>('workspace-files-dialog')
+  const pathForm = byId<HTMLFormElement>('workspace-path-form')
+  const pathInput = byId<HTMLInputElement>('workspace-path')
+  const shortcuts = byId<HTMLSelectElement>('workspace-shortcuts')
+  const location = byId('workspace-location')
+  const list = byId('workspace-files-list')
+  const status = byId('workspace-status')
+  const detail = byId('workspace-detail')
+  const results = byId('workspace-search-results')
+  const query = byId<HTMLInputElement>('workspace-search')
+  const searchStatus = byId('workspace-search-status')
+  let session = app.projects
+  let scope = ''
+  let currentPath = ''
+  let directoryRevision = 0
+  let fileRevision = 0
+  let inserted = false
+  const parent = button('Parent directory', () => {
+    const path = workspaceParent(currentPath, app.platformFamily)
+    if (path) void load(path)
+  })
+  const refresh = button('Refresh directory', () => { void load(currentPath) })
+  byId('workspace-directory-actions').append(parent, refresh)
+
+  const search = new FileSearch(app, (message, files) => {
+    searchStatus.textContent = message
+    results.replaceChildren(...(files ?? []).map(({ label, path }) =>
+      button(label, () => { void inspect(path) })))
+  })
+
+  const owns = () => dialog.open && app.connection === 'connected'
+    && app.projects === session && workspaceScope(app) === scope
+  const copy = (label: string, value: string, feedback: HTMLElement, current: () => boolean) =>
+    button(label, async () => {
+      const copied = await copyText(value, dialog)
+      if (current()) feedback.textContent = copied ? 'Copied' : 'Could not copy. Select the displayed path to copy it.'
+    })
+
+  async function load(path: string) {
+    const request = ++directoryRevision
+    const current = () => request === directoryRevision && owns()
+    const focused = document.activeElement
+    fileRevision++
+    detail.replaceChildren()
+    currentPath = path
+    pathInput.value = path
+    location.textContent = path
+    parent.disabled = !workspaceParent(path, app.platformFamily)
+    refresh.disabled = !path
+    list.replaceChildren()
+    status.textContent = path ? 'Loading directory…' : 'Enter an absolute path on the App Server host.'
+    if (!path) return
+    if (focused && !focused.isConnected) location.focus()
+    try {
+      const { entries } = await app.browseWorkspace(path)
+      if (!current()) return
+      const rows = workspaceEntries(entries, path, app.platformFamily)
+      list.append(...rows.map(entry => {
+        const kind = entry.isDirectory ? 'Directory' : entry.isFile ? 'File' : 'Other entry'
+        const row = element('div', 'workspace-entry')
+        row.append(button(`${kind} · ${entry.fileName}`, () => {
+          if (entry.isDirectory) void load(entry.path)
+          else void inspect(entry.path)
+        }))
+        if (entry.isDirectory) {
+          const info = button('Details', () => { void inspect(entry.path) })
+          info.setAttribute('aria-label', `Details for ${entry.fileName}`)
+          row.append(info)
+        }
+        return row
+      }))
+      status.textContent = rows.length ? '' : 'No entries.'
+    } catch (error) {
+      if (current()) status.textContent = workspaceError(error, 'the directory')
+    }
+  }
+
+  async function inspect(path: string) {
+    const request = ++fileRevision
+    const current = () => request === fileRevision && owns()
+    const heading = element('h3')
+    heading.textContent = 'File details'
+    heading.tabIndex = -1
+    const absolute = element('p')
+    absolute.textContent = path
+    const summary = element('p')
+    summary.setAttribute('role', 'status')
+    summary.textContent = 'Loading metadata…'
+    const feedback = element('p')
+    feedback.setAttribute('role', 'status')
+    const actions = element('div', 'dialog-actions')
+    actions.append(copy('Copy absolute path', path, feedback, current))
+    const relative = workspaceRelative(app.workspaceCwd, path, app.platformFamily)
+    if (relative) actions.append(copy('Copy workspace-relative path', relative, feedback, current))
+    if (app.canAttach) actions.append(button('Insert path reference', () => {
+      if (!current() || !app.canAttach) return
+      inserted = true
+      dialog.close()
+      insertPath(draft, path)
+    }))
+    detail.replaceChildren(heading, absolute, summary, actions, feedback)
+    heading.focus()
+    try {
+      const meta = await app.fileMetadata(path)
+      if (!current()) return
+      const type = meta.isDirectory ? 'Directory' : meta.isFile ? 'Regular file' : 'Other entry'
+      const modified = new Date(meta.modifiedAtMs)
+      const stamp = meta.modifiedAtMs && Number.isFinite(+modified) ? ` · Modified ${modified.toLocaleString()}` : ''
+      summary.textContent = `${meta.isSymlink ? 'Symbolic link · ' : ''}${type}${stamp}`
+      if (meta.isDirectory) actions.append(button('Open directory', () => { void load(path) }))
+      else if (meta.isFile) {
+        const unavailable = element('p')
+        unavailable.textContent = 'File size, content previews, and downloads are unavailable with this App Server protocol.'
+        detail.append(unavailable)
+      }
+    } catch (error) {
+      if (!current()) return
+      summary.textContent = workspaceError(error, 'file metadata')
+      actions.append(button('Retry metadata', () => { void inspect(path) }))
+    }
+  }
+
+  opener.onclick = () => {
+    if (app.connection !== 'connected' || !app.activeId) return
+    scope = workspaceScope(app)
+    session = app.projects
+    const id = app.activeId
+    const project = app.threads.get(id)?.projectId
+    const paths = [app.workspaceCwd, ...(project ? app.projects.records.get(project)?.roots.map(root => root.path) ?? [] : []),
+      app.lastWorkspace]
+    function addShortcut(path: string) {
+      if (path && !Array.from(shortcuts.options).some(option => option.value === path)) {
+        shortcuts.add(new Option(path, path))
+      }
+    }
+    shortcuts.replaceChildren(new Option('Choose a starting location', ''))
+    paths.forEach(addShortcut)
+    query.value = ''
+    query.disabled = !app.workspaceCwd
+    search.search('')
+    dialog.showModal()
+    void load(paths.find(Boolean) ?? '')
+    const request = directoryRevision
+    void app.initialWorkspace().then(path => {
+      if (!path || !owns()) return
+      addShortcut(path)
+      if (request === directoryRevision && !currentPath && !pathInput.value) void load(path)
+    })
+  }
+
+  shortcuts.onchange = () => {
+    if (shortcuts.value) void load(shortcuts.value)
+    shortcuts.selectedIndex = 0
+  }
+  pathForm.onsubmit = event => {
+    event.preventDefault()
+    void load(pathInput.value)
+  }
+  query.oninput = () => search.search(query.value.trim())
+  dialog.onclose = () => {
+    if (dialog.open) return
+    search.retire()
+    detail.replaceChildren()
+    list.replaceChildren()
+    results.replaceChildren()
+    if (!inserted && !opener.disabled && (document.activeElement === document.body || dialog.contains(document.activeElement))) {
+      opener.focus()
+    }
+    inserted = false
+  }
+
+  return () => {
+    opener.disabled = !app.activeId || app.connection !== 'connected'
+    if (dialog.open && !owns()) {
+      search.retire()
+      dialog.close()
+    }
+  }
 }

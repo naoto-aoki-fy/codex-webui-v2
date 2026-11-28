@@ -1,7 +1,9 @@
+import type { UserInput } from '../protocol/generated/v2/UserInput.ts'
 import type { TurnPlanUpdatedNotification } from '../protocol/generated/v2/TurnPlanUpdatedNotification.ts'
 import type { FileUpdateChange } from '../protocol/generated/v2/FileUpdateChange.ts'
 import { commandOutputLimit, type ItemView } from '../state/conversation.ts'
 import { diffText } from './diff.ts'
+import { historicalImageUrl } from '../codex/image-input.ts'
 import { markdownRenderer } from './markdown.ts'
 import { copyableBlock, element, scrollableText, setText } from './text-block.ts'
 
@@ -36,14 +38,79 @@ function disclosure(node: HTMLElement, title: string) {
   return { details, summary }
 }
 
+function sameUserInput(before: UserInput, after: UserInput) {
+  if (before === after) return true
+  const fields = ['type', 'text', 'url', 'fileId', 'name', 'path'] as const
+  const old = before as Partial<Record<(typeof fields)[number], unknown>>
+  const next = after as typeof old
+  return fields.every(field => old[field] === next[field])
+}
+
 function userMessage(node: HTMLElement): Renderer {
   titled(node, 'You')
-  const text = element('pre', 'user-text')
-  node.append(text)
+  const content = element('div', 'user-content')
+  node.append(content)
+  let previous: ItemView['item']
   return ({ item }) => {
-    if (item?.type === 'userMessage') {
-      setText(text, item.content.map(input => input.type === 'text' ? input.text : `[${input.type}]`).join('\n'))
-    }
+    if (item?.type !== 'userMessage' || item === previous) return
+    const old = previous?.type === 'userMessage' ? previous.content : []
+    previous = item
+    if (old.length === item.content.length && old.every((input, index) => sameUserInput(input, item.content[index]))) return
+    content.replaceChildren(...item.content.map(input => {
+      if (input.type === 'text') {
+        const text = element('pre', 'user-text')
+        text.textContent = input.text
+        return text
+      }
+      if (input.type === 'image' && 'url' in input && typeof input.url === 'string' && input.url.startsWith('data:')) {
+        const details = element('details', 'item-details')
+        const summary = element('summary')
+        summary.textContent = 'Inline image'
+        details.append(summary)
+        let loaded = false
+        details.ontoggle = () => {
+          if (!details.open || loaded) return
+          loaded = true
+          const url = historicalImageUrl(input.url)
+          const unavailable = element('p')
+          unavailable.textContent = 'Image content is unavailable.'
+          if (!url) {
+            details.append(unavailable)
+            return
+          }
+          const image = element('img', 'historical-image')
+          image.alt = 'Historical image attachment'
+          image.onerror = () => image.replaceWith(unavailable)
+          image.src = url
+          details.append(image)
+        }
+        return details
+      }
+      const reference = element('p', 'historical-reference')
+      switch (input.type) {
+        case 'image':
+          reference.textContent = 'fileId' in input && typeof input.fileId === 'string'
+            ? `Image file ID: ${input.fileId} · Content unavailable` : 'Image attachment · Content unavailable'
+          break
+        case 'localImage':
+        case 'localAudio':
+          reference.textContent = `${input.type === 'localImage' ? 'Server image' : 'Server audio'}: ${typeof input.path === 'string'
+            ? input.path : 'Path unavailable'} · Content unavailable`
+          break
+        case 'mention':
+        case 'skill':
+          reference.textContent = [input.type === 'mention' ? 'Native mention' : 'Skill',
+            typeof input.name === 'string' ? input.name : '', typeof input.path === 'string' ? input.path : ''].filter(Boolean).join(' · ')
+          break
+        case 'audio':
+          reference.textContent = 'fileId' in input && typeof input.fileId === 'string'
+            ? `Audio file ID: ${input.fileId} · Content unavailable` : 'Audio attachment · Content unavailable'
+          break
+        default:
+          reference.textContent = 'Unsupported native input'
+      }
+      return reference
+    }))
   }
 }
 

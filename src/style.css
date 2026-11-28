@@ -443,3 +443,51 @@ dialog :is(select, summary):focus-visible {
   .project-group button, .workspace-browser button, #thread-search-project, #project-sort { min-height: 44px; }
   .sidebar-views label, #regular-thread-controls select { min-height: 44px; }
 }
+
+.composer-tools, .attachment-chip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem;
+}
+#composer[data-file-drag] { outline: 2px dashed var(--accent); outline-offset: -3px; }
+#composer-attachments, .file-completion { min-width: 0; }
+#composer-attachments p, .file-completion p { margin: .2rem 0; color: var(--muted); }
+.workspace-browser p:empty, #composer-attachments p:empty, .file-completion p:empty,
+.workspace-directories:empty { display: none; }
+.attachment-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+  max-height: 9rem;
+  overflow: auto;
+  list-style: none;
+  margin: 0;
+  padding: .15rem;
+}
+.attachment-chip {
+  padding: .2rem .35rem;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.attachment-chip img { width: 2.5rem; height: 2.5rem; object-fit: contain; }
+.attachment-state:not(:empty) { flex-basis: 100%; }
+.historical-image { display: block; max-width: 100%; max-height: 22rem; object-fit: contain; }
+.historical-reference { overflow-wrap: anywhere; }
+.file-completion .workspace-directories { max-height: 7rem; }
+.file-completion button[data-active] { outline: 2px solid var(--accent); outline-offset: -2px; }
+#workspace-files-dialog { max-height: 90dvh; overflow: auto; }
+#workspace-detail:empty { display: none; }
+#workspace-path, #workspace-shortcuts, #workspace-search { width: 100%; min-width: 0; }
+@media (max-width: 40rem) {
+  .composer-tools, #composer-attachments, .file-completion { grid-column: 1 / -1; }
+  .composer-tools { grid-row: 3; }
+  .file-completion { grid-row: 4; }
+  #composer-attachments { grid-row: 5; }
+  .composer-tools button, .attachment-chip button, .file-completion button { min-height: 44px; }
+  #composer-attachments .attachment-list { max-height: 5rem; }
+}
+.workspace-entry { display: flex; min-width: 0; gap: .3rem; }
+.workspace-entry button:first-child { flex: 1; min-width: 0; }

@@ -2,6 +2,7 @@
 import type { InitializeParams } from "./InitializeParams"
 import type { FsGetMetadataParams } from "./v2/FsGetMetadataParams"
 import type { FsReadDirectoryParams } from "./v2/FsReadDirectoryParams"
+import type { FuzzyFileSearchParams } from "./FuzzyFileSearchParams"
 import type { EnvironmentInfoParams } from "./v2/EnvironmentInfoParams"
 import type { ProjectListParams } from "./v2/ProjectListParams"
 import type { ProjectReadParams } from "./v2/ProjectReadParams"
@@ -60,6 +61,7 @@ import type { ToolRequestUserInputParams } from "./v2/ToolRequestUserInputParams
 import type { InitializeResponse } from "./InitializeResponse"
 import type { FsGetMetadataResponse } from "./v2/FsGetMetadataResponse"
 import type { FsReadDirectoryResponse } from "./v2/FsReadDirectoryResponse"
+import type { FuzzyFileSearchResponse } from "./FuzzyFileSearchResponse"
 import type { EnvironmentInfoResponse } from "./v2/EnvironmentInfoResponse"
 import type { ProjectListResponse } from "./v2/ProjectListResponse"
 import type { ProjectReadResponse } from "./v2/ProjectReadResponse"
@@ -98,6 +100,7 @@ export type ClientRequest =
   | { "method": "initialize", id: RequestId, params: InitializeParams, }
   | { "method": "fs/getMetadata", id: RequestId, params: FsGetMetadataParams, }
   | { "method": "fs/readDirectory", id: RequestId, params: FsReadDirectoryParams, }
+  | { "method": "fuzzyFileSearch", id: RequestId, params: FuzzyFileSearchParams, }
   | { "method": "environment/info", id: RequestId, params: EnvironmentInfoParams, }
   | { "method": "project/list", id: RequestId, params: ProjectListParams, }
   | { "method": "project/read", id: RequestId, params: ProjectReadParams, }
@@ -159,6 +162,7 @@ export type Results = {
   "initialize": InitializeResponse
   "fs/getMetadata": FsGetMetadataResponse
   "fs/readDirectory": FsReadDirectoryResponse
+  "fuzzyFileSearch": FuzzyFileSearchResponse
   "environment/info": EnvironmentInfoResponse
   "project/list": ProjectListResponse
   "project/read": ProjectReadResponse

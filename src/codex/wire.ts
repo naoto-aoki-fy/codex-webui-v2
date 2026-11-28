@@ -109,8 +109,15 @@ export function validResult(method: string, value: unknown) {
   switch (method) {
     case 'initialize': return id(value.userAgent) && optionalText(value.platformFamily)
     case 'fs/getMetadata': return typeof value.isDirectory === 'boolean'
+      && typeof value.isFile === 'boolean' && typeof value.isSymlink === 'boolean'
+      && typeof value.createdAtMs === 'number' && Number.isFinite(value.createdAtMs)
+      && typeof value.modifiedAtMs === 'number' && Number.isFinite(value.modifiedAtMs)
     case 'fs/readDirectory': return Array.isArray(value.entries) && value.entries.every(entry =>
-      isRecord(entry) && id(entry.fileName) && typeof entry.isDirectory === 'boolean')
+      isRecord(entry) && id(entry.fileName) && typeof entry.isDirectory === 'boolean' && typeof entry.isFile === 'boolean')
+    case 'fuzzyFileSearch': return Array.isArray(value.files) && value.files.every(file =>
+      isRecord(file) && id(file.root) && id(file.path) && id(file.file_name) && index(file.score)
+      && (file.match_type === 'file' || file.match_type === 'directory')
+      && (file.indices === null || (Array.isArray(file.indices) && file.indices.every(index))))
     case 'environment/info': return value.cwd === null || id(value.cwd)
     case 'project/list': return page(value, project)
     case 'project/read':

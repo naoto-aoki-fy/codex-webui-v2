@@ -198,8 +198,14 @@ export class CodexClient {
 
   readDirectory(path: string) { return this.call('fs/readDirectory', { path }) }
 
+  fileMetadata(path: string) { return this.call('fs/getMetadata', { path }) }
+
+  searchFiles(root: string, query: string, cancellationToken: string) {
+    return this.call('fuzzyFileSearch', { roots: [root], query, cancellationToken })
+  }
+
   async validateDirectory(path: string) {
-    const metadata = await this.call('fs/getMetadata', { path })
+    const metadata = await this.fileMetadata(path)
     if (!metadata.isDirectory) throw new Error('Working directory must be a directory on the App Server host.')
   }
 
@@ -266,17 +272,20 @@ export class CodexClient {
     } while (cursor !== null)
   }
 
-  startTurn(threadId: string, text: string, settings: TurnSettings) {
-    return this.call('turn/start', { threadId, input: this.textInput(text), ...settings })
+  startTurn(threadId: string, text: string, settings: TurnSettings, images: readonly string[] = []) {
+    return this.call('turn/start', { threadId, input: this.turnInput(text, images), ...settings })
   }
 
-  async steer(threadId: string, expectedTurnId: string, text: string) {
-    const { turnId } = await this.call('turn/steer', { threadId, expectedTurnId, input: this.textInput(text) })
+  async steer(threadId: string, expectedTurnId: string, text: string, images: readonly string[] = []) {
+    const { turnId } = await this.call('turn/steer', { threadId, expectedTurnId, input: this.turnInput(text, images) })
     if (turnId !== expectedTurnId) throw new RpcProtocolError('Unexpected turn in turn/steer response.')
   }
 
-  private textInput(text: string): TurnStartParams['input'] {
-    return [{ type: 'text', text, text_elements: [] }]
+  private turnInput(text: string, images: readonly string[]): TurnStartParams['input'] {
+    const input: TurnStartParams['input'] = []
+    if (text || !images.length) input.push({ type: 'text', text, text_elements: [] })
+    for (const url of images) input.push({ type: 'image', url })
+    return input
   }
 
   interrupt(threadId: string, turnId: string) {
