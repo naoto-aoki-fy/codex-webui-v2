@@ -1,6 +1,7 @@
 import type {
   ServerRequestResults, ClientRequest, Results, ServerNotification, ServerRequest,
 } from '../protocol/generated/mvp.ts'
+import type { ThreadListParams } from '../protocol/generated/v2/ThreadListParams.ts'
 import type { TurnStartParams } from '../protocol/generated/v2/TurnStartParams.ts'
 import { RpcClient, RpcProtocolError } from '../rpc/client.ts'
 import type { Transport } from '../transport/websocket.ts'
@@ -41,6 +42,11 @@ export function userInputAnswers(questions: UserInputRequest['params']['question
   }
   return answers
 }
+
+const allSources = [
+  'cli', 'vscode', 'exec', 'appServer', 'subAgent', 'subAgentReview',
+  'subAgentCompact', 'subAgentThreadSpawn', 'subAgentOther', 'unknown',
+] satisfies NonNullable<ThreadListParams['sourceKinds']>
 
 const history = { limit: 25, itemsView: 'full', sortDirection: 'desc' } as const
 
@@ -90,8 +96,58 @@ export class CodexClient {
 
   close() { this.rpc.close() }
 
-  listThreads(cursor: string | null) {
-    return this.call('thread/list', { cursor, limit: 40 })
+  listThreads(cursor: string | null, filters: ThreadListParams = {}) {
+    return this.call('thread/list', { limit: 40, ...filters, cursor })
+  }
+
+  listThreadByArchive(threadId: string, archived: boolean) {
+    return this.listThreads(null, {
+      archived, includedThreadIds: [threadId], modelProviders: [], sourceKinds: allSources,
+    })
+  }
+
+  async hasActiveDescendants(threadId: string) {
+    const activeIn = async (archived: boolean) => {
+      for await (const page of this.pages(cursor => this.listThreads(cursor, {
+        archived, ancestorThreadId: threadId, modelProviders: [], sourceKinds: allSources,
+      }))) {
+        if (page.data.some(thread => thread.status.type === 'active')) return true
+      }
+      return false
+    }
+    const activity = await Promise.all([activeIn(false), activeIn(true)])
+    return activity.some(Boolean)
+  }
+
+  async pinnedSection(id: string) {
+    for await (const page of this.pages(cursor => this.call('threadSection/list', { cursor, limit: 40 }))) {
+      const section = page.data.find(section => section.id === id)
+      if (section) return section
+    }
+  }
+
+  searchMessages(searchTerm: string, archived: boolean, cursor: string | null) {
+    return this.call('thread/search', { searchTerm, archived, cursor, limit: 40 })
+  }
+
+  renameThread(threadId: string, name: string) {
+    return this.call('thread/name/set', { threadId, name })
+  }
+
+  archiveThread(threadId: string) {
+    return this.call('thread/archive', { threadId })
+  }
+
+  restoreThread(threadId: string) {
+    return this.call('thread/unarchive', { threadId })
+  }
+
+  moveThread(threadId: string, sectionId: string | null) {
+    return this.call('thread/section/move', { threadId, sectionId })
+  }
+
+  updateReadState(threadId: string, type: 'read' | 'unread', expectedRevision: string) {
+    return this.call('thread/readState/update', { threadId, operation: { type }, expectedRevision })
   }
 
   listLoadedThreads(cursor: string | null) {
@@ -188,7 +244,7 @@ export class CodexClient {
     if (!validResult(method, result)) {
       throw new RpcProtocolError(`Invalid ${method} response. Check the Codex version.`)
     }
-    if ('threadId' in params && (method === 'thread/read' || method === 'thread/resume')
+    if ('threadId' in params && (method === 'thread/read' || method === 'thread/resume' || method === 'thread/unarchive')
       && (result as Results['thread/read']).thread.id !== params.threadId) {
       throw new RpcProtocolError(`Unexpected thread in ${method} response.`)
     }
