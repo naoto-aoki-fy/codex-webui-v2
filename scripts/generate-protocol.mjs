@@ -33,6 +33,7 @@ const operations = {
   'thread/loaded/list': 'ThreadLoadedListResponse',
   'thread/read': 'ThreadReadResponse',
   'thread/start': 'ThreadStartResponse',
+  'thread/fork': 'ThreadForkResponse',
   'thread/resume': 'ThreadResumeResponse',
   'thread/turns/list': 'ThreadTurnsListResponse',
   'model/list': 'ModelListResponse',

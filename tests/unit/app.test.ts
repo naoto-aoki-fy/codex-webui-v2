@@ -1029,3 +1029,217 @@ test('keeps newly started threads visible across date sorts until a regular page
   await resorting
   expect(app.ordinaryThreadIds()).toEqual(['newest'])
 })
+
+const forkSource = {
+  ...thread('a'), path: '/rollouts/a', cwd: '/workspace/a', projectId: 'project-a',
+  modelProvider: 'source-provider', canAcceptDirectInput: true, ephemeral: false,
+}
+const forkDestination = {
+  ...forkSource, id: 'forked', path: '/rollouts/forked', forkedFromId: 'a',
+}
+const forkResult = {
+  thread: forkDestination, model: 'native-model', modelProvider: 'source-provider', reasoningEffort: 'high',
+}
+const forkHistory = (id: string) => ({
+  id, status: 'completed', itemsView: 'full',
+  items: [
+    { id: id + '-question', type: 'userMessage', content: [{ type: 'text', text: id }] },
+    { id: id + '-answer', type: 'agentMessage', phase: 'final_answer', text: id },
+  ],
+})
+const historyPage = (...data: object[]) => ({ data, nextCursor: null })
+
+async function setupFork() {
+  const fixture = setup()
+  const { app, initialize } = fixture
+  const socket = await initialize({ listed: [forkSource, thread('b')] })
+  const opening = app.select('a')
+  socket.reply('thread/resume', {
+    ...forkResult, thread: forkSource,
+    initialTurnsPage: historyPage(forkHistory('second'), forkHistory('first')),
+  })
+  await opening
+  socket.reply('model/list', historyPage(fastModel, otherModel))
+  await tick()
+  await tick()
+  const sentForks = () => socket.sent.filter(frame => frame.method === 'thread/fork')
+  const checkSource = async (source: object = forkSource) => {
+    expect(socket.sent.at(-1)?.params).toMatchObject({ archived: false, includedThreadIds: ['a'] })
+    socket.reply('thread/list', historyPage(forkSource))
+    await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/read'))
+    socket.reply('thread/read', { thread: source })
+  }
+  return { ...fixture, socket, sentForks, checkSource }
+}
+
+test('forks stored native history once, merges early notifications, and keeps source-local draft and settings', async () => {
+  const { app, socket, sentForks, checkSource } = await setupFork()
+  app.draft = 'Source-only draft'
+  app.updateComposer({ modelId: otherModel.id })
+  expect(app.canFork).toBe(true)
+  const operation = app.fork('a')
+  expect(app.canSend).toBe(false)
+  await app.fork('a')
+  await checkSource()
+  await vi.waitFor(() => expect(sentForks().map(frame => frame.params)).toEqual([
+    { threadId: 'a', modelProvider: 'source-provider', excludeTurns: true },
+  ]))
+  socket.receive({ method: 'thread/started', params: { thread: forkDestination } })
+  socket.receive({ method: 'thread/project/updated', params: { threadId: 'forked', projectId: 'project-b' } })
+  socket.reply('thread/fork', forkResult)
+  await operation
+  expect(app.activeId).toBe('forked')
+  expect(app.active?.execution).toMatchObject({ model: 'native-model', modelProvider: 'source-provider', effort: 'high' })
+  expect(app.draft).toBe('')
+  expect(app.ordinaryThreadIds().filter(id => id === 'forked')).toEqual(['forked'])
+  expect(app.threads.get('forked')).toMatchObject({ cwd: '/workspace/a', projectId: 'project-b' })
+  expect(app.forkFeedback?.destinationId).toBe('forked')
+  expect(app.active?.ready).toBe(false)
+  socket.reply('thread/turns/list', historyPage(forkHistory('second'), forkHistory('first')))
+  await vi.waitFor(() => expect(app.active?.ready).toBe(true))
+  expect(socket.sent.filter(frame => frame.method === 'thread/resume')).toHaveLength(1)
+  expect(socket.sent.some(frame => frame.method === 'turn/start')).toBe(false)
+  await app.select('a')
+  expect(app.draft).toBe('Source-only draft')
+  expect(app.composerSettings.preferredModel?.id).toBe(otherModel.id)
+  expect([...app.active!.turns.keys()]).toEqual(['first', 'second'])
+})
+
+test('requires the final item of a completed full turn and checks the destination cutoff on history retry', async () => {
+  const { app, socket, sentForks, checkSource } = await setupFork()
+  await app.fork('a', { turnId: 'first', itemId: 'first-question' })
+  expect(sentForks()).toHaveLength(0)
+  const operation = app.fork('a', { turnId: 'first', itemId: 'first-answer' })
+  await checkSource()
+  await vi.waitFor(() => expect(sentForks()[0]?.params).toMatchObject({ lastTurnId: 'first' }))
+  socket.reply('thread/fork', forkResult)
+  await operation
+  socket.reply('thread/turns/list', historyPage(forkHistory('second'), forkHistory('first')))
+  await vi.waitFor(() => expect(app.error).toContain('fork was created'))
+  expect(app.activeId).toBe('forked')
+  expect(app.active?.ready).toBe(false)
+  const retry = app.select('forked')
+  socket.reply('thread/turns/list', historyPage(forkHistory('first')))
+  await retry
+  expect([...app.active!.turns.keys()]).toEqual(['first'])
+  expect(app.active?.ready).toBe(true)
+  expect(sentForks()).toHaveLength(1)
+})
+
+test('keeps a valid destination discoverable after newer navigation, including leaving and returning to the source', async () => {
+  const { app, socket, sentForks, checkSource } = await setupFork()
+  const operation = app.fork('a')
+  await checkSource()
+  await vi.waitFor(() => expect(sentForks()).toHaveLength(1))
+  await app.select(null)
+  await app.select('a')
+  socket.reply('thread/fork', forkResult)
+  await operation
+  expect(app.activeId).toBe('a')
+  expect(app.forkFeedback?.destinationId).toBe('forked')
+  const opening = app.select('forked')
+  socket.reply('thread/turns/list', historyPage(forkHistory('second')))
+  await opening
+  expect(app.active?.ready).toBe(true)
+})
+
+test('requires a deliberate repeat after a malformed acknowledgment and preserves separately known IDs', async () => {
+  const { app, socket, sentForks, checkSource } = await setupFork()
+  app.draft = 'Retained draft'
+  const operation = app.fork('a')
+  await checkSource()
+  await vi.waitFor(() => expect(sentForks()).toHaveLength(1))
+  socket.reply('thread/fork', { thread: forkSource })
+  await operation
+  expect(app.forkUnconfirmed('a')).toBe(true)
+  expect(app.forkFeedback?.message).toContain('may have created')
+  socket.reply('thread/list', historyPage(forkSource))
+  await app.fork('a')
+  expect(sentForks()).toHaveLength(1)
+  const repeat = app.fork('a', undefined, true)
+  await checkSource()
+  await vi.waitFor(() => expect(sentForks()).toHaveLength(2))
+  socket.reply('thread/fork', { thread: { id: 'forked' } })
+  await repeat
+  expect(app.activeId).toBe('a')
+  expect(app.draft).toBe('Retained draft')
+  expect(app.forkFeedback?.destinationId).toBe('forked')
+})
+
+test('retires fork responses on endpoint replacement and remembers an uncertain source at the former endpoint', async () => {
+  const { app, initialize, socket, sentForks, checkSource } = await setupFork()
+  const operation = app.fork('a')
+  await checkSource()
+  await vi.waitFor(() => expect(sentForks()).toHaveLength(1))
+  await initialize({ endpoint: 'wss://other.example.test/ws' })
+  socket.reply('thread/fork', forkResult)
+  await operation
+  expect(app.threads.has('forked')).toBe(false)
+  expect(app.forkFeedback).toBeUndefined()
+  expect(app.forkUnconfirmed('a')).toBe(false)
+  await initialize({ endpoint: '' })
+  expect(app.forkUnconfirmed('a')).toBe(true)
+})
+
+test('excludes empty, active, archived and pending-request sources and checks native status before mutating', async () => {
+  const { app, socket, sentForks, checkSource } = await setupFork()
+  const opening = app.select('b')
+  socket.reply('thread/resume', resume('b'))
+  await opening
+  expect(app.canFork).toBe(false)
+  await app.select('a')
+  const status = (value: object) => socket.receive({
+    method: 'thread/status/changed', params: { threadId: 'a', status: value },
+  })
+  status({ type: 'active', activeFlags: ['waitingOnApproval'] })
+  expect(app.canFork).toBe(false)
+  status({ type: 'idle' })
+  socket.receive({
+    id: 'pending', method: 'item/tool/requestUserInput',
+    params: { threadId: 'a', turnId: 'second', itemId: 'question', isBlocking: true,
+      questions: [{ id: 'q', header: 'Question', question: 'Continue?', isOther: false, isSecret: false, options: null }] },
+  })
+  expect(app.canFork).toBe(false)
+  socket.receive({ method: 'serverRequest/resolved', params: { requestId: 'pending', threadId: 'a' } })
+  const operation = app.fork('a')
+  await checkSource({ ...forkSource, status: { type: 'active', activeFlags: ['waitingOnUserInput'] } })
+  await operation
+  expect(sentForks()).toHaveLength(0)
+  socket.receive({ method: 'thread/archived', params: { threadId: 'a' } })
+  expect(app.canFork).toBe(false)
+})
+
+test('refreshes the list after a fork timeout and ignores its late response', async () => {
+  const { app, socket, sentForks, checkSource } = await setupFork()
+  vi.useFakeTimers()
+  try {
+    const operation = app.fork('a')
+    await checkSource()
+    await vi.waitFor(() => expect(sentForks()).toHaveLength(1))
+    await vi.advanceTimersByTimeAsync(30_001)
+    await operation
+    expect(app.forkUnconfirmed('a')).toBe(true)
+    expect(app.forkFeedback?.message).toContain('may have created')
+    expect(socket.sent.at(-1)?.method).toBe('thread/list')
+    socket.reply('thread/fork', forkResult)
+    expect(app.activeId).toBe('a')
+    expect(app.threads.has('forked')).toBe(false)
+    socket.reply('thread/list', historyPage(forkDestination, forkSource))
+    await vi.waitFor(() => expect(app.threads.has('forked')).toBe(true))
+    expect(sentForks()).toHaveLength(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('reports an unsupported native operation without falling back to another mutation', async () => {
+  const { app, socket, sentForks, checkSource } = await setupFork()
+  const operation = app.fork('a', { turnId: 'first', itemId: 'first-answer' })
+  await checkSource()
+  await vi.waitFor(() => expect(sentForks()).toHaveLength(1))
+  socket.receive({ id: sentForks()[0].id, error: { code: -32601, message: 'Unavailable' } })
+  await operation
+  expect(app.forkFeedback?.message).toContain('does not support thread/fork')
+  expect(app.forkUnconfirmed('a')).toBe(false)
+  expect(socket.sent.some(frame => ['thread/start', 'turn/start'].includes(frame.method ?? ''))).toBe(false)
+})

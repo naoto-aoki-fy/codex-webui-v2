@@ -6,9 +6,10 @@ import type { TurnStartParams } from '../protocol/generated/v2/TurnStartParams.t
 import type { ProjectUpdateParams } from '../protocol/generated/v2/ProjectUpdateParams.ts'
 import type { ProjectCreateParams } from '../protocol/generated/v2/ProjectCreateParams.ts'
 import type { ProjectSortKey } from '../protocol/generated/v2/ProjectSortKey.ts'
-import { RpcClient, RpcProtocolError } from '../rpc/client.ts'
+import type { ThreadForkParams } from '../protocol/generated/v2/ThreadForkParams.ts'
+import { isRecord, RpcClient, RpcProtocolError } from '../rpc/client.ts'
 import type { Transport } from '../transport/websocket.ts'
-import { validServerRequest, validNotification, validResult } from './wire.ts'
+import { isThreadId, validServerRequest, validNotification, validResult } from './wire.ts'
 
 type Events = {
   notification(event: ServerNotification): void
@@ -204,6 +205,19 @@ export class CodexClient {
 
   createThread(cwd: string, projectId?: string) {
     return this.call('thread/start', { cwd, projectId, historyMode: 'paginated' })
+  }
+
+  async forkThread(threadId: string, modelProvider: string, lastTurnId?: string) {
+    const params: ThreadForkParams = { threadId, modelProvider, lastTurnId, excludeTurns: true }
+    const value = await this.rpc.call('thread/fork', params)
+    const thread = isRecord(value) && isRecord(value.thread) ? value.thread : undefined
+    if (!isThreadId(thread?.id) || thread.id === threadId
+      || (thread.forkedFromId != null && thread.forkedFromId !== threadId)) {
+      throw new RpcProtocolError('App Server did not confirm a distinct fork destination.')
+    }
+    const result = thread.forkedFromId === threadId && validResult('thread/fork', value)
+      ? value as Results['thread/fork'] : undefined
+    return { id: thread.id, result }
   }
 
   // Resuming subscribes this connection to a thread. The application retains opened

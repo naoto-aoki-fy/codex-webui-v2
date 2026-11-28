@@ -10,6 +10,8 @@ Conversation URLs use `#/thread/<threadId>` and work under a GitHub Pages reposi
 
 The conversation timeline renders agent replies as Markdown with copyable code blocks. It shows reasoning summaries, plans, command details, and file diffs when App Server provides them.
 
+Use **Fork** in an idle, stored conversation to open a separate native conversation with its history. **Fork from Here** is available on a final assistant response that ends a completed turn. The fork keeps history through that response and starts with its own empty draft. The source and its draft stay intact. Both conversations use the same working directory and current files. Forking leaves files unchanged and provides no filesystem isolation. If a fork is unconfirmed, check the thread list before repeating it. See [native conversation forking](docs/protocol.md#native-conversation-forking).
+
 Open **Execution settings** beside the message field to choose a server-advertised model, reasoning effort and collaboration mode. Plan Mode and Fast appear when App Server advertises the relevant support. Settings and drafts are saved independently for each endpoint and thread. Automatic settings retain the thread’s native configuration. During a running turn, use **Steer** to send an additional instruction to that turn. **Pending questions** opens requests from any subscribed thread. See the [protocol guide](docs/protocol.md#composer-and-execution-settings) for capability and recovery details.
 
 Use Node.js 22.12+ on the 22.x line, Node.js 24.x, or Node.js 26+. Browser tests use Google Chrome.

@@ -42,6 +42,8 @@ function thread(value: unknown) {
     && (value.projectId === undefined || projectId(value.projectId))
     && optionalNumber(value.createdAt) && optionalNumber(value.updatedAt)
     && optionalText(value.parentThreadId) && (value.ephemeral == null || typeof value.ephemeral === 'boolean')
+    && (value.forkedFromId == null || isThreadId(value.forkedFromId))
+    && optionalText(value.path) && optionalText(value.modelProvider)
     && (value.section == null || section(value.section))
     && (value.canAcceptDirectInput == null || typeof value.canAcceptDirectInput === 'boolean')
 }
@@ -58,7 +60,7 @@ function item(value: unknown) {
     case 'userMessage':
       return Array.isArray(value.content) && value.content.every(input => isRecord(input) && id(input.type)
         && (input.type !== 'text' || typeof input.text === 'string'))
-    case 'agentMessage':
+    case 'agentMessage': return typeof value.text === 'string' && optionalText(value.phase)
     case 'plan': return typeof value.text === 'string'
     case 'reasoning': return Array.isArray(value.summary) && value.summary.every(part => typeof part === 'string')
     case 'commandExecution': return typeof value.command === 'string' && optionalText(value.aggregatedOutput)
@@ -132,6 +134,11 @@ export function validResult(method: string, value: unknown) {
     case 'thread/read':
       return thread(value.thread) && (value.readState == null || readState(value.readState))
     case 'thread/start': return thread(value.thread) && executionSettings(value)
+    case 'thread/fork':
+      return thread(value.thread) && isRecord(value.thread) && id(value.thread.path)
+        && typeof value.thread.ephemeral === 'boolean' && !value.thread.ephemeral
+        && projectId(value.thread.projectId) && id(value.thread.cwd) && id(value.thread.modelProvider)
+        && id(value.model) && id(value.modelProvider) && executionSettings(value)
     case 'thread/resume':
       return thread(value.thread) && executionSettings(value) && (value.initialTurnsPage == null || page(value.initialTurnsPage, turn))
     case 'model/list': return page(value, model)
