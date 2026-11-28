@@ -1,7 +1,13 @@
 const driveRoot = /^[A-Za-z]:[/\\]/
 const shareRoot = /^[/\\]{2}[^/\\]+[/\\][^/\\]+/
+const windowsDevicePrefix = /^\\\\[?.]\\/
+const deviceDriveRoot = /^\\\\[?.]\\[A-Za-z]:\\/
+const deviceShareRoot = /^\\\\[?.]\\UNC\\[^\\]+\\[^\\]+/i
 
 function windowsRoot(path: string) {
+  if (windowsDevicePrefix.test(path)) {
+    return path.match(deviceDriveRoot)?.[0] ?? path.match(deviceShareRoot)?.[0]
+  }
   return path.match(driveRoot)?.[0] ?? path.match(shareRoot)?.[0]
 }
 
@@ -24,15 +30,21 @@ export function workspaceChild(path: string, name: string, platform: string) {
 }
 
 export function workspaceParent(path: string, platform: string) {
+  if (!isAbsoluteWorkspace(path, platform)) return
   const windows = windowsPath(path, platform)
   const root = windows ? windowsRoot(path) : path.match(/^\/+/)?.[0]
-  const rootLength = root?.length ?? (windows ? 0 : 1)
-  if (!isAbsoluteWorkspace(path, platform)) return
-  const separators = windows ? /[/\\]+$/ : /\/+$/
-  const rest = path.slice(rootLength).replace(separators, '')
-  if (!rest) return
-  const index = windows ? Math.max(rest.lastIndexOf('/'), rest.lastIndexOf('\\')) : rest.lastIndexOf('/')
-  return index < 0 ? path.slice(0, rootLength) : path.slice(0, rootLength + index).replace(separators, '')
+  if (!root) return
+  // App Server resolves dot segments when reading an absolute path. Track
+  // component boundaries so Parent follows that path while preserving its spelling.
+  const ends: number[] = []
+  const components = windows ? /[^/\\]+/g : /[^/]+/g
+  for (const match of path.slice(root.length).matchAll(components)) {
+    if (match[0] === '..') ends.pop()
+    else if (match[0] !== '.') ends.push(root.length + match.index + match[0].length)
+  }
+  if (!ends.length) return
+  ends.pop()
+  return path.slice(0, ends.at(-1) ?? root.length)
 }
 
 export function workspaceFromUri(uri: string, platform: string) {
