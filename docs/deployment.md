@@ -250,7 +250,8 @@ For automated checks, use `npm run typecheck`, `npm test`, `npm run test:browser
 | Unit and mocked Chrome | Wire validation, stale connections, history/live reconciliation, uncertain sends, approval controls, endpoint-specific storage and streaming responsiveness. |
 | Native App Server 0.171.0 with a local model fixture | Handshake, listing, thread creation, prompt streaming, interruption, reconnect during execution, recovery after server restart, command approval replay with explicit cancel, and file-change approval with explicit decline. The declined file was not created. |
 | Local deployment | Chrome loaded the production build and retrieved native threads through a disposable rootless Nginx proxy. A local Pages proxy accepted the exact configured Origin and rejected a different or absent Origin. |
-| Pending host verification | Authenticated provider execution, a remote tailnet device and Tailscale Serve, configured production TLS/authentication, and an actual GitHub Actions/Pages rollout. The local tailnet had no configured Serve HTTPS handler. |
+| Hosted CI and Pages | All CI steps passed for `83ffa45`. The automatic Pages build and deploy jobs succeeded for the same commit, and the public static page returned HTTP 200. [CI run](https://github.com/vast-cow/codex-webui-v2/actions/runs/46126990503) · [Pages run](https://github.com/vast-cow/codex-webui-v2/actions/runs/46127024339) |
+| Pending host verification | Authenticated provider execution, App Server access from a remote tailnet device and through Tailscale Serve, and configured production TLS/authentication. The local tailnet had no configured Serve HTTPS handler. |
 
 ### Rootless Nginx and Tailscale checklist
 

@@ -7,10 +7,10 @@ Implementation and verification are tracked separately. Implemented indicates a 
 | Phase | Task | Priority | Scope | Implementation | Verification |
 | --- | --- | --- | --- | --- | --- |
 | 1.0 | MVP-01 | P1 | Static client, threads, prompts, streaming, interruption and approvals | Implemented | Verified in mocked Chrome. See native fixture scope in the [deployment guide](deployment.md#verification). |
-| 1.0 | MVP-02 | P1 | Production and rootless Nginx, Tailscale and GitHub Pages | Implemented | Rootless Chrome smoke and Pages proxy Origin checks passed locally. Host-specific and remote acceptance pending. |
+| 1.0 | MVP-02 | P1 | Production and rootless Nginx, Tailscale and GitHub Pages | Implemented | Local rootless and Pages proxy checks passed. Hosted Pages publication verified. Production proxy and remote tailnet acceptance pending. |
 | 1.5 | QA-01 | P0 | RPC safety, recovery, draft preservation and approval lifecycle | Implemented | Unit and mocked browser coverage. Native scope recorded separately. |
 | 1.5 | QA-02 | P0 | Review deployment trust boundaries and safe rendering | Implemented | Plain-text rendering exercised in Chrome. Private permissive Origin risk remains. |
-| 1.5 | QA-03 | P1 | History reconciliation, streaming performance and CI | Implemented | Locally verified. Hosted CI and Pages rollout pending. |
+| 1.5 | QA-03 | P1 | History reconciliation, streaming performance and CI | Implemented | Local tests and hosted main-branch CI passed. The resulting Pages deployment succeeded. |
 | 1.5 | QA-04 | P1 | Pinned protocol, development guidance and verification record | Implemented | Authenticated model and remote deployment acceptance pending. |
 | 1.5 | QA-05 | P1 | Authenticated provider and remote deployment acceptance | Planned | Blocked locally by the lack of an isolated authenticated fixture and configured Serve endpoint. |
 | 2 | CONV-01 | P1 | Conversation rendering and additional native items | Planned | Verify long transcripts, accessibility and safe rendering. |
