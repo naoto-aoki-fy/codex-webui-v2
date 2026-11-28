@@ -1,11 +1,47 @@
 import type { Thread } from '../protocol/generated/v2/Thread.ts'
 import type { ThreadReadState } from '../protocol/generated/v2/ThreadReadState.ts'
+import type { SortDirection } from '../protocol/generated/v2/SortDirection.ts'
 
 // The built-in identity is fixed by the pinned Codex state API. Discover support
 // through threadSection/list because custom sections can also be named Pinned.
 export const pinnedSectionId = '01984de2-8f74-7c91-a3b2-5c5e937cf318'
 export type ListKind = 'ordinary' | 'pinned' | 'archived' | 'search'
 export type SearchScope = 'titles' | 'messages'
+export const sidebarViews = ['projects', 'threads', 'cwd'] as const
+export const cwdOrders = ['recent', 'path-asc', 'path-desc'] as const
+export type SidebarView = typeof sidebarViews[number]
+export type CwdOrder = typeof cwdOrders[number]
+
+type ThreadOrderSpec =
+  | { sortKey: 'updated_at' | 'created_at'; sortDirection: SortDirection }
+  | { sortKey: 'title'; sortDirection: SortDirection }
+
+export const threadOrders = {
+  'updated-desc': { sortKey: 'updated_at', sortDirection: 'desc' },
+  'updated-asc': { sortKey: 'updated_at', sortDirection: 'asc' },
+  'created-desc': { sortKey: 'created_at', sortDirection: 'desc' },
+  'created-asc': { sortKey: 'created_at', sortDirection: 'asc' },
+  'title-asc': { sortKey: 'title', sortDirection: 'asc' },
+  'title-desc': { sortKey: 'title', sortDirection: 'desc' },
+} as const satisfies Record<string, ThreadOrderSpec>
+export type ThreadOrder = keyof typeof threadOrders
+
+export function threadListSort(order: ThreadOrder) {
+  const sort = threadOrders[order]
+  return sort.sortKey === 'title' ? undefined : sort
+}
+
+export function threadTitle(thread?: Thread, fallback = 'Conversation') {
+  return thread?.name || thread?.preview || (thread ? 'New thread' : fallback)
+}
+
+function compare<T extends string | number>(a: T, b: T) {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+function updatedAt(thread: Thread) {
+  return thread.updatedAt ?? thread.createdAt ?? -Infinity
+}
 
 export class ThreadPage {
   ids = new Set<string>()
@@ -146,6 +182,36 @@ export class ThreadLists {
   ordinaryIds(ids: Iterable<string>, showPinned: boolean) {
     return [...ids].filter(id => this.metadata.has(id) && this.archiveState(id) !== true
       && (!showPinned || !this.isPinned(id)))
+  }
+
+  sortOrdinary(ids: string[], order: ThreadOrder) {
+    const { sortKey, sortDirection } = threadOrders[order]
+    const direction = sortDirection === 'asc' ? 1 : -1
+    return [...ids].sort((a, b) => {
+      const first = this.metadata.get(a)!
+      const second = this.metadata.get(b)!
+      const primary = sortKey === 'title' ? threadTitle(first).localeCompare(threadTitle(second))
+        : sortKey === 'created_at' ? compare(first.createdAt ?? -Infinity, second.createdAt ?? -Infinity)
+        : compare(updatedAt(first), updatedAt(second))
+      return direction * primary || compare(a, b)
+    })
+  }
+
+  groupByCwd(sortedIds: string[], order: CwdOrder) {
+    const groups = new Map<string, { cwd: string; ids: string[]; latestUpdate: number }>()
+    for (const id of sortedIds) {
+      const thread = this.metadata.get(id)!
+      const cwd = thread.cwd ?? ''
+      let group = groups.get(cwd)
+      if (!group) groups.set(cwd, group = { cwd, ids: [], latestUpdate: -Infinity })
+      group.ids.push(id)
+      group.latestUpdate = Math.max(group.latestUpdate, updatedAt(thread))
+    }
+    return [...groups.values()].sort((a, b) => {
+      const path = compare(a.cwd, b.cwd)
+      if (order === 'recent') return compare(b.latestUpdate, a.latestUpdate) || path
+      return order === 'path-asc' ? path : -path
+    })
   }
 
   ids(kind: ListKind, searchArchived: boolean, showPinned = true) {

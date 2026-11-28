@@ -37,7 +37,7 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
     : alpha
 
   const managed = new Map([alpha, beta, gamma].map(row => [row.id, {
-    ...row, name: row.name as string | null, section: null as typeof pin | null,
+    ...row, updatedAt: row.createdAt, name: row.name as string | null, section: null as typeof pin | null,
     projectId: projectsEnabled && row.id === 'alpha' ? 'project-a' : null as string | null,
   }]))
   const projects = [
@@ -45,6 +45,7 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
     { id: 'project-a', name: 'Project A', roots: [{ path: '/workspace' }], metadata: {}, recencyAt: 3 },
   ]
   let projectListFailure = false
+  let regularPageSize = 1
   let deferredDirectory: (() => void) | undefined
   const archivedIds = new Set(['gamma'])
   const pinnedIds: string[] = []
@@ -155,8 +156,16 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
               && (!Array.isArray(params.includedThreadIds) || params.includedThreadIds.includes(row.id))
               && (!Object.hasOwn(params, 'projectId') || row.projectId === params.projectId)
               && (!params.searchTerm || row.name?.includes(String(params.searchTerm))))
-            const offset = params.cursor === 'page-two' ? 1 : 0
-            reply({ ...pageOf(data.slice(offset, offset + 1), data.length > offset + 1 ? 'page-two' : null), readStates })
+            if (params.sortKey === 'updated_at' || params.sortKey === 'created_at') {
+              const field = params.sortKey === 'updated_at' ? 'updatedAt' : 'createdAt'
+              const direction = params.sortDirection === 'asc' ? 1 : -1
+              data.sort((a, b) => direction * (a[field] - b[field]))
+            }
+            const size = params.sortKey && !params.projectId && !params.sectionId ? regularPageSize : 1
+            const offset = params.cursor === 'page-two' ? size : Number(params.cursor ?? 0)
+            const end = offset + size
+            const next = data.length <= end ? null : offset === 0 ? 'page-two' : String(end)
+            reply({ ...pageOf(data.slice(offset, end), next), readStates })
           } else if (longThreads) {
             reply(params.cursor === 'more' ? pageOf([gamma]) : pageOf(longThreads, 'more'))
           } else reply(params.cursor === 'more'
@@ -215,7 +224,7 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
         case 'thread/start': {
           const thread = projectsEnabled ? { ...created, cwd: String(params.cwd), section: null,
             projectId: String(params.projectId ?? '') || null } : created
-          if (projectsEnabled && 'projectId' in thread) managed.set(thread.id, thread)
+          if (projectsEnabled && 'projectId' in thread) managed.set(thread.id, { ...thread, updatedAt: thread.createdAt })
           reply({ thread, model: fastModel.model, reasoningEffort: 'medium' })
           break
         }
@@ -298,6 +307,16 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
     releaseAlpha() { pendingResumes.get('alpha')?.() },
     disconnectSubmit() { disconnectSubmit = true },
     setRecentItems(items: object[]) { recentItems = items },
+    populateSidebarViews() {
+      regularPageSize = 2
+      const first = managed.get('alpha')!
+      Object.assign(first, { cwd: '/workspace/a/repo', updatedAt: 30 })
+      Object.assign(managed.get('beta')!, { name: 'Aardvark', cwd: '/workspace/b/repo', updatedAt: 25 })
+      managed.set('pinned-sidebar', { ...first, id: 'pinned-sidebar', name: 'Pinned conversation', section: pin, updatedAt: 40 })
+      managed.set('delta', { ...first, id: 'delta', name: 'Middle', updatedAt: 20 })
+      managed.set('project-member', { ...first, id: 'project-member', name: 'Member', projectId: 'project-b', updatedAt: 10 })
+      pinnedIds.push('pinned-sidebar')
+    },
     populateLongLists() {
       firstThread = { ...alpha, name: 'Alpha ' + 'Long conversation title '.repeat(10) }
       longThreads = [
@@ -1812,4 +1831,58 @@ test('uses endpoint-scoped project collapse preferences on a connection change',
   await expect(project.locator('[data-thread-id=alpha]')).toBeVisible()
   expect(oldFixture.closed).toHaveLength(1)
   expect(newFixture.frames.filter(frame => frame.method === 'project/list')).toHaveLength(2)
+})
+
+test('switches regular sidebar views and opens threads from projects, the flat list and exact cwd groups', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.populateSidebarViews()
+  await page.goto('/')
+  const view = page.getByRole('radiogroup', { name: 'Sidebar view' })
+  const rows = page.locator('#threads .thread span')
+  const threads = page.locator('#threads')
+  const title = page.locator('main #title')
+  const sort = page.getByLabel('Thread sort order', { exact: true })
+  const cwdOrder = page.getByLabel('Working directory sort order')
+  const groups = threads.locator('.cwd-group h3')
+  const pinned = threads.locator('[data-thread-id=pinned-sidebar]')
+
+  await expect(view.getByRole('radio', { name: 'Projects' })).toBeChecked()
+  await expect(pinned).toHaveCount(1)
+  await page.getByRole('region', { name: 'Project A' }).locator('[data-thread-id=alpha]').click()
+  await expect(title).toHaveText('Alpha')
+  await page.getByRole('region', { name: 'Project B' }).getByRole('button', { name: 'Load project threads' }).click()
+  await expect(rows).toHaveText(['Pinned conversation', 'Alpha', 'Member'])
+
+  await view.getByRole('radio', { name: 'Threads' }).check()
+  await expect(sort).toHaveValue('updated-desc')
+  await sort.selectOption({ label: 'Title A–Z (retrieved threads)' })
+  await expect(rows).toHaveText(['Pinned conversation', 'Alpha', 'Member'])
+  await threads.locator('[data-thread-id=project-member]').click()
+  await expect(title).toHaveText('Member')
+  await page.getByRole('button', { name: 'More threads', exact: true }).click()
+  await expect(rows).toHaveText(['Pinned conversation', 'Aardvark', 'Alpha', 'Member', 'Middle'])
+  // The same Member also arrives on the regular list's third page.
+  await page.getByRole('button', { name: 'More threads', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'More threads', exact: true })).toBeHidden()
+  await expect(rows).toHaveText(['Pinned conversation', 'Aardvark', 'Alpha', 'Member', 'Middle'])
+
+  await view.getByRole('radio', { name: 'Working directories' }).check()
+  await expect(sort).toHaveValue('title-asc')
+  await expect(groups).toHaveText(['/workspace/a/repo', '/workspace/b/repo'])
+  await expect(pinned).toHaveCount(1)
+  await expect(threads.locator('.cwd-group [data-thread-id=pinned-sidebar]')).toHaveCount(0)
+  const b = threads.getByRole('region', { name: '/workspace/b/repo' })
+  await expect(b.locator('[data-thread-id=beta]')).toBeVisible()
+  await b.locator('[data-thread-id=beta]').click()
+  await expect(title).toHaveText('Aardvark')
+
+  await cwdOrder.selectOption('path-desc')
+  await expect(groups).toHaveText(['/workspace/b/repo', '/workspace/a/repo'])
+  await sort.selectOption('title-desc')
+  await expect(threads.getByRole('region', { name: '/workspace/a/repo' }).locator('.thread span'))
+    .toHaveText(['Middle', 'Member', 'Alpha'])
+  await page.reload()
+  await expect(view.getByRole('radio', { name: 'Working directories' })).toBeChecked()
+  await expect(cwdOrder).toHaveValue('path-desc')
+  await expect(sort).toHaveValue('title-desc')
 })

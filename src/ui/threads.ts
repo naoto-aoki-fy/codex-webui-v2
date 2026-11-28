@@ -1,7 +1,7 @@
 import type { AppState, ThreadAction } from '../state/app.ts'
-import type { ListKind, SearchScope } from '../state/thread-lists.ts'
+import { threadTitle, type CwdOrder, type ListKind, type SearchScope, type SidebarView, type ThreadOrder } from '../state/thread-lists.ts'
 import { threadHash } from '../state/thread-route.ts'
-import { byId, threadTitle } from './elements.ts'
+import { byId } from './elements.ts'
 import { copyText, element } from './text-block.ts'
 import { mountProjectDialog, projectOptions } from './projects.ts'
 
@@ -26,6 +26,12 @@ export function mountThreadSidebar(
   const threads = byId('threads')
   const more = byId<HTMLButtonElement>('more-threads')
   const archived = byId<HTMLButtonElement>('archived-view')
+  const regularControls = byId('regular-thread-controls')
+  const views = regularControls.querySelectorAll<HTMLInputElement>('input[name="sidebar-view"]')
+  const threadOrderField = byId('thread-order-field')
+  const threadOrder = byId<HTMLSelectElement>('thread-order')
+  const cwdOrderField = byId('cwd-order-field')
+  const cwdOrder = byId<HTMLSelectElement>('cwd-order')
   const search = byId<HTMLInputElement>('thread-search')
   const scope = byId<HTMLSelectElement>('thread-search-scope')
   const searchProject = byId<HTMLSelectElement>('thread-search-project')
@@ -68,6 +74,11 @@ export function mountThreadSidebar(
   search.oninput = scheduleSearch
   scope.onchange = searchProject.onchange = scheduleSearch
   archived.onclick = () => app.setArchivedView(!app.archivedView)
+  for (const view of views) {
+    view.onchange = () => { if (view.checked) app.setSidebarView(view.value as SidebarView) }
+  }
+  threadOrder.onchange = () => { void app.setThreadOrder(threadOrder.value as ThreadOrder) }
+  cwdOrder.onchange = () => app.setCwdOrder(cwdOrder.value as CwdOrder)
   const mainList = () => app.search.term ? 'search' : app.archivedView ? 'archived' : 'ordinary'
   more.onclick = () => { void app.listThreads(mainList()) }
   activeActions.onclick = () => { if (app.activeId) open(app.activeId, activeActions) }
@@ -409,6 +420,13 @@ export function mountThreadSidebar(
     const store = app.threadLists
     const focus = document.activeElement as HTMLElement
     const kind = mainList()
+    const view = app.sidebarView
+    regularControls.hidden = kind !== 'ordinary'
+    for (const input of views) input.checked = input.value === view
+    threadOrderField.hidden = view === 'projects'
+    threadOrder.value = app.threadOrder
+    cwdOrderField.hidden = view !== 'cwd'
+    cwdOrder.value = app.cwdOrder
     const page = store.pages[kind]
     const nodes: HTMLElement[] = []
     if (kind === 'ordinary' && app.pinnedAvailable) {
@@ -427,10 +445,9 @@ export function mountThreadSidebar(
       }
     }
     const ids = kind === 'ordinary'
-      ? store.ordinaryIds(new Set([...store.pages.ordinary.ids, ...[...app.projects.pages.values()].flatMap(page => [...page.ids])]),
-        app.pinnedAvailable)
+      ? app.ordinaryThreadIds()
       : store.ids(kind, app.archivedView, app.pinnedAvailable)
-    if (kind === 'ordinary') {
+    if (kind === 'ordinary' && view === 'projects') {
       nodes.push(...renderProjects(ids))
       const unassigned = []
       const unknown = []
@@ -450,6 +467,18 @@ export function mountThreadSidebar(
         title.textContent = 'Other conversations'
         nodes.push(title, ...unknown.map(id => renderRow(id)))
       }
+    } else if (kind === 'ordinary') {
+      const sorted = store.sortOrdinary(ids, app.threadOrder)
+      if (view === 'cwd') {
+        for (const { cwd, ids } of store.groupByCwd(sorted, app.cwdOrder)) {
+          const group = element('section', 'cwd-group')
+          const title = element('h3')
+          title.textContent = cwd || 'Working directory unavailable'
+          group.setAttribute('aria-label', title.textContent)
+          group.append(title, ...ids.map(id => renderRow(id)))
+          nodes.push(group)
+        }
+      } else nodes.push(...sorted.map(id => renderRow(id)))
     } else nodes.push(...ids.map(id => renderRow(id)))
     const status = pageStatus(kind, ids.length)
     if (status) nodes.push(status)

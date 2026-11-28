@@ -75,3 +75,47 @@ test('rejects invalid section, lifecycle, search and read receipt data at the wi
     firstUnread: { type: 'turn', turnId: 'turn' }, revision: 'r1',
   } })).toBe(true)
 })
+
+test('sorts displayed titles and dates as pages are added, resolving ties by native ID', () => {
+  const lists = new ThreadLists()
+  const { ordinary } = lists.pages
+  const add = (threads: Thread[], cursor: string | null) => {
+    for (const thread of threads) lists.merge(thread, lists.begin())
+    ordinary.append(threads.map(thread => thread.id), cursor)
+  }
+  const sorted = (order: Parameters<ThreadLists['sortOrdinary']>[1]) => lists.sortOrdinary(lists.ids('ordinary', false), order)
+  add([
+    thread('z', { name: 'First', preview: 'Ignored preview', updatedAt: 5, createdAt: 1 }),
+    thread('a', { name: '', preview: 'First', updatedAt: 5, createdAt: 1 }),
+  ], 'next')
+  expect(sorted('title-asc')).toEqual(['a', 'z'])
+  add([
+    thread('preview', { name: null, preview: 'Earlier', updatedAt: 3, createdAt: 2 }),
+    thread('unnamed', { name: null, preview: '', updatedAt: 4, createdAt: 3 }),
+  ], null)
+  expect(sorted('title-asc')).toEqual(['preview', 'a', 'z', 'unnamed'])
+  expect(sorted('title-desc')).toEqual(['unnamed', 'a', 'z', 'preview'])
+  expect(sorted('updated-desc')).toEqual(['a', 'z', 'unnamed', 'preview'])
+  expect(sorted('updated-asc')).toEqual(['preview', 'unnamed', 'a', 'z'])
+  expect(sorted('created-desc')).toEqual(['unnamed', 'preview', 'a', 'z'])
+  expect(sorted('created-asc')).toEqual(['a', 'z', 'preview', 'unnamed'])
+})
+
+test('groups exact cwd paths and orders groups independently of their row order', () => {
+  const lists = new ThreadLists()
+  for (const row of [
+    thread('low', { cwd: '/a/repo', name: 'A', updatedAt: 1 }),
+    thread('high', { cwd: '/a/repo', name: 'Z', updatedAt: 8 }),
+    thread('tie', { cwd: '/b/repo', name: 'B', updatedAt: 8 }),
+    thread('latest', { cwd: '/c/repo', name: 'C', updatedAt: 9 }),
+    thread('case', { cwd: '/a/Repo', name: 'D', updatedAt: 2 }),
+  ]) lists.merge(row, lists.begin())
+  const sorted = lists.sortOrdinary([...lists.metadata.keys()], 'title-asc')
+  const groups = (order: Parameters<ThreadLists['groupByCwd']>[1]) =>
+    lists.groupByCwd(sorted, order).map(({ cwd, ids }) => [cwd, ids])
+  expect(groups('recent')).toEqual([
+    ['/c/repo', ['latest']], ['/a/repo', ['low', 'high']], ['/b/repo', ['tie']], ['/a/Repo', ['case']],
+  ])
+  expect(groups('path-asc').map(([path]) => path)).toEqual(['/a/Repo', '/a/repo', '/b/repo', '/c/repo'])
+  expect(groups('path-desc').map(([path]) => path)).toEqual(['/c/repo', '/b/repo', '/a/repo', '/a/Repo'])
+})
