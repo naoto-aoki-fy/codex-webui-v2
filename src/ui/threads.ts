@@ -22,6 +22,7 @@ export function mountThreadSidebar(
   app: AppState, select: (id: string) => void, newThread: (projectId: string, source: HTMLElement) => void,
 ) {
   const projectDialog = mountProjectDialog(app)
+  const sidebar = document.querySelector<HTMLElement>('.sidebar')!
   const threads = byId('threads')
   const more = byId<HTMLButtonElement>('more-threads')
   const archived = byId<HTMLButtonElement>('archived-view')
@@ -375,6 +376,7 @@ export function mountThreadSidebar(
   }
 
   function renderThreads() {
+    const scrollTop = sidebar.scrollTop
     if (endpoint !== app.connectionEndpoint) {
       endpoint = app.connectionEndpoint
       search.value = app.search.term
@@ -390,7 +392,6 @@ export function mountThreadSidebar(
     searchProject.hidden = app.search.scope !== 'titles' || !app.projects.records.size
     const store = app.threadLists
     const focus = document.activeElement as HTMLElement
-    const scrollTop = threads.scrollTop
     const kind = mainList()
     const page = store.pages[kind]
     const nodes: HTMLElement[] = []
@@ -444,7 +445,6 @@ export function mountThreadSidebar(
         : actionThread ? node.dataset.actionThread === actionThread : node.dataset.projectControl === projectControl)
         ?.focus({ preventScroll: true })
     }
-    threads.scrollTop = scrollTop
     more.hidden = page.cursor === null && !page.loading
     more.disabled = page.loading || app.connection !== 'connected'
     more.textContent = page.loading ? 'Loading threads…'
@@ -456,6 +456,7 @@ export function mountThreadSidebar(
       ? app.pinnedError || store.pages.pinned.error : '') || (pendingSearch ? 'Searching…' : '')
     feedback.hidden = !feedback.textContent
     threads.setAttribute('aria-busy', String(page.loading))
+    sidebar.scrollTop = scrollTop
     activeActions.hidden = !app.activeId || !app.threads.has(app.activeId)
     if (dialog.open) renderDialog()
   }

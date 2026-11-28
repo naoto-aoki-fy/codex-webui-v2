@@ -63,15 +63,17 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, .scroll:focus
   border-inline-end: 1px solid var(--line);
   background: var(--sidebar);
   min-height: 0;
+  overflow-y: auto;
   padding: 1rem;
 }
+.sidebar > * { flex-shrink: 0; }
 .sidebar-title, .toolbar, .connection, .composer-actions, .dialog-actions, .approval-actions {
   display: flex;
   align-items: center;
   gap: .6rem;
 }
 .sidebar-title, .toolbar { justify-content: space-between; }
-#threads { overflow: auto; min-height: 0; display: grid; align-content: start; gap: .35rem; }
+#threads { display: grid; align-content: start; gap: .35rem; }
 .thread { width: 100%; display: grid; gap: .15rem; min-width: 0; text-align: start; }
 .thread[aria-current] { background: var(--selected); border-color: var(--accent); }
 .thread span, .thread small, .conversation-heading h2, #cwd {
