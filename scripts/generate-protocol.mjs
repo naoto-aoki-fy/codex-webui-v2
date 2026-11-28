@@ -12,6 +12,9 @@ if (execFileSync(cli, ['--version'], { encoding: 'utf8' }).trim() !== `codex-cli
 
 const operations = {
   initialize: 'InitializeResponse',
+  'command/exec': 'CommandExecResponse',
+  'command/exec/write': 'CommandExecWriteResponse',
+  'command/exec/terminate': 'CommandExecTerminateResponse',
   'fs/getMetadata': 'FsGetMetadataResponse',
   'fs/readDirectory': 'FsReadDirectoryResponse',
   fuzzyFileSearch: 'FuzzyFileSearchResponse',
@@ -45,6 +48,7 @@ const operations = {
   'turn/interrupt': 'TurnInterruptResponse',
 }
 const notifications = [
+  'command/exec/outputDelta',
   'error', 'thread/started', 'thread/name/updated', 'thread/status/changed',
   'thread/archived', 'thread/unarchived', 'thread/deleted',
   'thread/section/changed', 'thread/readState/changed',

@@ -15,6 +15,7 @@ type Events = {
 type Pending = {
   method: string
   timer: ReturnType<typeof setTimeout>
+  detach?: () => void
   resolve(result: unknown): void
   reject(error: unknown): void
 }
@@ -112,23 +113,28 @@ export class RpcClient {
   private finish(id: RpcId, request: Pending) {
     clearTimeout(request.timer)
     this.pending.delete(id)
+    request.detach?.()
     return request
   }
 
-  call(method: string, params: unknown): Promise<unknown> {
+  call(method: string, params: unknown, signal?: AbortSignal): Promise<unknown> {
+    if (signal?.aborted) return Promise.reject(signal.reason)
     const id = ++this.nextId
     return new Promise((resolve, reject) => {
+      const abort = () => this.finish(id, pending).reject(signal?.reason)
       const timer = setTimeout(() => {
-        this.pending.delete(id)
-        reject(new RpcTimeout(`${method} timed out. Check the server state before repeating an action.`))
+        this.finish(id, pending).reject(new RpcTimeout(`${method} timed out. Check the server state before repeating an action.`))
       }, this.timeoutMs)
-      this.pending.set(id, { method, timer, resolve, reject })
+      const pending: Pending = { method, timer, resolve, reject }
+      if (signal) {
+        pending.detach = () => signal.removeEventListener('abort', abort)
+        signal.addEventListener('abort', abort, { once: true })
+      }
+      this.pending.set(id, pending)
       try {
         this.send({ id, method, params })
       } catch (error) {
-        clearTimeout(timer)
-        this.pending.delete(id)
-        reject(error)
+        this.finish(id, pending).reject(error)
       }
     })
   }
@@ -161,6 +167,7 @@ export class RpcClient {
     this.retired = true
     for (const request of this.pending.values()) {
       clearTimeout(request.timer)
+      request.detach?.()
       request.reject(error)
     }
     this.pending.clear()
