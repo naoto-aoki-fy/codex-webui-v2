@@ -12,4 +12,4 @@ npm test
 npm run test:browser
 ```
 
-The build writes the site to `dist/`. See [deployment and development](docs/deployment.md) to connect the UI to Codex, and [architecture and scope](docs/architecture.md) for protocol, testing, and extension details.
+The build writes the site to `dist/`. See [deployment and development](docs/deployment.md) to connect the UI to Codex, including [rootless Nginx with optional Tailscale access](docs/deployment.md#rootless-nginx). See [architecture and scope](docs/architecture.md) for protocol, testing, and extension details.

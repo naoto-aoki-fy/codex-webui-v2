@@ -11,23 +11,160 @@ codex app-server --listen ws://127.0.0.1:4500
 
 Use an absolute workspace path on the App Server host in the New thread dialog. The UI checks the directory using the server's filesystem API.
 
-## Nginx
+## Production Nginx
 
 Build with `npm run build` and copy `dist/` to Nginx's document root. Start with the [example configuration](../deploy/nginx.conf.example) and substitute the hostname, certificates, document root and authentication configuration. Configure the MIME types include in your Nginx `http` block. Validate the config with `nginx -t` before reloading.
 
 Access to the App Server exposes the conversation history and workspace actions available to its OS user. The example uses TLS, HTTP Basic authentication, and an exact Origin allowlist on the upgrade endpoint. Use a dedicated trusted origin and adapt authentication and access control for your environment. The browser connects to its own origin at `/codex/ws`. Nginx checks the browser Origin, removes that header for Codex 0.171.0, and forwards WebSocket frames unchanged. The sample proxies to an unauthenticated Codex listener on loopback. A separate App Server host requires a protected upstream and its own native WebSocket authentication. [Nginx WebSocket proxying](https://nginx.org/en/docs/http/websocket.html) · [Codex 0.171.0 WebSocket transport](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/app-server-transport/src/transport/websocket.rs)
 
-## Local development
+## Rootless Nginx
 
-Use the supported Node versions in `package.json`. Start Vite with `npm run dev`. For live development, use the same Nginx example and temporarily proxy the site location to Vite, keeping the dedicated `/codex/ws` location. Visit the Nginx HTTPS URL.
+The [standalone template](../deploy/nginx.rootless.conf.example) runs a dedicated Nginx process as your normal user. It serves the repository's `dist/` directly and uses `.nginx/` for configuration, the PID and lock paths, logs, and temporary files. It requires no system Nginx service or changes to `/etc/nginx/`.
+
+Use this option only in explicitly trusted development or private environments. The template has no authentication or Origin allowlist. It strips the browser's `Origin`, `Authorization`, and `Cookie` headers from the upstream handshake, so the same deployment works across addresses and hostnames. The browser connects to its own origin at `/codex/ws`, and Nginx upgrades the connection to `ws://127.0.0.1:4500/` and forwards the JSON-RPC frames unchanged. Keep the independently running [App Server](#app-server) bound to loopback.
+
+Without Origin validation, a page on another site can attempt to use a reachable browser's connection to open the WebSocket. A successful cross-site WebSocket hijack can expose conversation history and let the page invoke workspace actions with the App Server user's permissions. Tailscale access controls restrict which devices and users can connect, but they do not establish which websites those users' browsers can trust. This risk also applies to browsers on the loopback host. For deployments that require browser-origin validation and authentication, use the [production configuration](#production-nginx).
+
+### Build and start
+
+Run the following from the repository root with Nginx 1.19.5 or later and a supported Node.js version. The copy preserves any existing local configuration.
+
+```sh
+npm ci
+npm run build
+
+mkdir -p .nginx/logs \
+         .nginx/tmp/client_body \
+         .nginx/tmp/proxy \
+         .nginx/tmp/fastcgi \
+         .nginx/tmp/uwsgi \
+         .nginx/tmp/scgi
+
+cp -n deploy/nginx.rootless.conf.example .nginx/nginx.conf
+nginx -p "$PWD/.nginx/" -c nginx.conf -e stderr -t
+```
+
+Start Nginx in the foreground. The prefix makes `root ../dist` resolve to the repository's build output, even when the packaged Nginx has system-wide defaults.
+
+```sh
+nginx -p "$PWD/.nginx/" \
+  -c nginx.conf \
+  -e stderr \
+  -g 'daemon off;'
+```
+
+Open [http://127.0.0.1:5901](http://127.0.0.1:5901) on the host. To run in the background instead, start Nginx without the foreground directive. Use either startup command once per instance.
+
+```sh
+nginx -p "$PWD/.nginx/" -c nginx.conf -e stderr
+```
+
+Run the following from the repository root as the same user. A reload or graceful shutdown lets existing connections drain, so open WebSockets can keep old workers running until the connections close.
+
+```sh
+# Validate and reload after editing .nginx/nginx.conf
+nginx -p "$PWD/.nginx/" -c nginx.conf -e stderr -t &&
+  nginx -p "$PWD/.nginx/" -c nginx.conf -e stderr -s reload
+
+# Graceful shutdown
+nginx -p "$PWD/.nginx/" -c nginx.conf -e stderr -s quit
+
+# Immediate shutdown
+nginx -p "$PWD/.nginx/" -c nginx.conf -e stderr -s stop
+
+# Follow logs
+tail -f .nginx/logs/error.log .nginx/logs/access.log
+```
+
+### Tailscale access
+
+**Direct HTTP over Tailscale.** On the host, run `tailscale ip -4` to find its Tailscale IPv4 address. Add a second listener in the same `server` block of `.nginx/nginx.conf`, replacing the example IP with yours.
+
+```nginx
+listen 127.0.0.1:5901;
+listen 100.101.102.103:5901;
+```
+
+Validate and reload, then open `http://100.101.102.103:5901` with the actual address from an authorized tailnet device. You can also use the host's MagicDNS name if it resolves to a listening address. Restrict access to TCP port `5901` to authorized devices and users in the tailnet policy.
+
+**HTTPS through Tailscale Serve.** Keep the default loopback-only Nginx listener. Use an existing Tailscale setup with MagicDNS and HTTPS enabled and an account authorized to manage Serve on the host. On Linux this can be an already configured Tailscale operator. Check `tailscale serve status` first so you can avoid replacing an existing route at the HTTPS root. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) · [Linux operator permissions](https://tailscale.com/docs/reference/troubleshooting/linux/linux-operator-permission)
+
+```sh
+tailscale serve --bg http://127.0.0.1:5901
+tailscale serve status
+```
+
+Open the displayed HTTPS URL from an authorized tailnet device. Tailscale terminates TLS and forwards to loopback Nginx. The browser uses `wss://` for `/codex/ws`. Tailnet policy should allow the intended clients to reach Serve on TCP port `443`. [Tailscale Serve CLI](https://tailscale.com/docs/reference/tailscale-cli/serve)
+
+### Live development with Vite
+
+After installing the project's dependencies, run Vite in a separate terminal from the repository root.
+
+```sh
+npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+Add this map inside the `http` block of `.nginx/nginx.conf`, outside the `server` block.
+
+```nginx
+map $http_upgrade $vite_connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+```
+
+Replace only the `location /` block with the Vite proxy. Keep the exact `location = /codex/ws` block for the App Server, so both WebSockets use the origin where you opened the WebUI.
 
 ```nginx
 location / {
     proxy_pass http://127.0.0.1:5173;
     proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
     proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
+    proxy_set_header Connection $vite_connection_upgrade;
+    proxy_read_timeout 3600s;
 }
 ```
+
+Validate and reload Nginx, then continue using port `5901` directly or the Tailscale Serve HTTPS URL in front of it. Vite's HMR client normally derives its WebSocket scheme, hostname, and port from the URL it was loaded through. If Vite rejects the MagicDNS or Serve hostname, restart it with that exact hostname allowed, without a scheme or port. For multiple names, list each explicitly in `server.allowedHosts` in your local Vite config. [Vite server options](https://vite.dev/config/server-options.html#server-allowedhosts)
+
+```sh
+__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=host.example-tailnet.ts.net \
+  npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
+```
+
+If a local Vite config overrides the HMR address, remove that override to let the client use the page's address. For an explicit single entry point, set `server.ws.clientPort` to `5901` for direct HTTP or `443` for Serve HTTPS, and use `server.ws.protocol: 'wss'` for HTTPS if the scheme also needs an override. Keep Vite and its HMR listener on loopback. Restore the template's `location /` and remove the map to return to serving `dist/`. [Vite WebSocket options](https://vite.dev/config/server-options.html#server-ws)
+
+### Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Configuration error | Run the documented `nginx -t` command. Use the file and line number it reports. For development, put `map` in `http` and both locations inside `server`. |
+| Permission denied for PID, log, or temporary files | Check that the prefix is the repository's `.nginx/` and that your user owns and can write its runtime directories and files. Check parent directory traversal permissions and launch with `-e stderr` to direct startup diagnostics to the terminal. |
+| Port already in use | On Linux, inspect listeners with `ss -ltn`. Stop the conflicting instance that you own or choose a free Nginx port and update the browser URL and Serve target accordingly. In Vite mode, `--strictPort` reports a conflict on `5173`. |
+| Static files missing or wrong MIME type | Run `npm run build`, check `dist/index.html` and `dist/assets/`, then inspect the failing asset URL and response `Content-Type` in the browser. JavaScript must have a JavaScript MIME type and CSS must be `text/css`. |
+| HTTP 400 on the WebSocket request | Verify the request uses a WebSocket upgrade. A plain HTTP request to `/codex/ws` can return 400. Check that any proxy in front of Nginx supports WebSocket upgrades. |
+| HTTP 403 | Check the Nginx error log for file permissions or directory index errors. In Vite mode, check whether Vite rejected the hostname. For remote access, confirm which proxy responded and check the tailnet access policy. |
+| HTTP 404 | Check the requested path and the build output. The WebSocket location matches exactly `/codex/ws`, and the trailing slash in `proxy_pass http://127.0.0.1:4500/;` sends it to upstream `/`. |
+| HTTP 502 | Check the Nginx error log and verify the upstream is listening on `127.0.0.1:4500` for Codex or `127.0.0.1:5173` for Vite. |
+| WebSocket upgrades but Codex fails to initialize | Check the WebSocket messages in the browser for the `initialize` response, then check the App Server's terminal for errors. Verify the listener is a compatible Codex App Server started with the documented WebSocket transport and CLI version. |
+| Tailscale access fails | Test loopback on the host first, then use `tailscale status` and `tailscale ip -4` to check connectivity and the listen address. For HTTPS, use `tailscale serve status` to check the URL and loopback target. Check client authorization for the selected access method. |
+| Vite HMR fails | In the browser's Network panel, look for a separate WebSocket with subprotocol `vite-hmr`. Check its upgrade headers and that it connects through the Nginx URL or the Serve HTTPS URL. Check Vite's allowed host and review any `server.ws` overrides if the browser tries to connect directly to `5173`. |
+
+Follow `error.log` and `access.log` using the log command above. In browser developer tools, open the Network panel, filter for WebSockets, and reload. The request to `/codex/ws` should show **HTTP 101 Switching Protocols**. A successful upgrade may appear in the Nginx access log only after the socket closes. You can also check the upgrade from the host without sending RPC messages.
+
+```sh
+curl --http1.1 -i -N --max-time 3 \
+  -H 'Connection: Upgrade' \
+  -H 'Upgrade: websocket' \
+  -H 'Sec-WebSocket-Version: 13' \
+  -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+  -H 'Origin: http://127.0.0.1:5901' \
+  http://127.0.0.1:5901/codex/ws
+```
+
+If the connection stays open, curl times out after printing the 101 response. Check protocol initialization separately in the browser.
+
+## Automated checks
 
 For automated checks, use `npm run typecheck`, `npm test`, `npm run test:browser` and `npm run build`. Playwright uses an existing stable Google Chrome installation via its `chrome` channel and intercepts browser WebSockets. It starts Vite automatically. No Codex account or Nginx configuration is needed for those tests.
