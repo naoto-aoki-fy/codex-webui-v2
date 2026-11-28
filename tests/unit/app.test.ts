@@ -91,11 +91,29 @@ test('shows stored history when resume fails and makes it writable after an expl
   expect(app.canSend).toBe(false)
 
   const retrying = app.select('a')
-  socket.reply('thread/resume', resume('a'))
+  socket.receive({
+    method: 'item/agentMessage/delta',
+    params: { threadId: 'a', turnId: 'live', itemId: 'message', delta: 'Streaming' },
+  })
+  socket.reply('thread/resume', {
+    thread: thread('a'),
+    initialTurnsPage: {
+      data: [{ id: 'newer', status: 'completed', error: null, items: [] }],
+      nextCursor: 'new-cursor',
+    },
+  })
   await retrying
   expect(app.error).toBe('')
+  expect([...app.active!.turns.keys()]).toEqual(['newer', 'live'])
+  expect(app.active?.cursor).toBe('new-cursor')
+  const loading = app.loadOlder()
+  expect(socket.sent.at(-1)?.params).toMatchObject({ cursor: 'new-cursor' })
+  socket.reply('thread/turns/list', {
+    data: [{ id: 'stored', status: 'completed', error: null, items: [] }], nextCursor: null,
+  })
+  await loading
   expect(app.active?.turns.has('stored')).toBe(true)
-  expect(app.canSend).toBe(true)
+  expect(app.active?.ready).toBe(true)
 })
 
 test('reports an error before a turn starts without blocking the composer', async () => {

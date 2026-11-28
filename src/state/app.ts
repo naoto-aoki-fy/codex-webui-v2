@@ -185,14 +185,8 @@ export class AppState {
         conversation.acceptsInput = result.thread.canAcceptDirectInput !== false
         conversation.ready = true
       }
-      // A retry from a read-only view refreshes the recent page and subscription.
-      if (conversation.historyLoaded) {
-        for (const turn of [...page.data].reverse()) conversation.updateTurn(turn, true)
-      } else {
-        conversation.mergePage(page.data)
-        conversation.cursor = page.nextCursor
-        conversation.historyLoaded = true
-      }
+      // The fresh page and its cursor must stay together when resuming after a read-only view.
+      conversation.refreshHistory(page.data, page.nextCursor)
       this.emit({ type: 'history', threadId: id })
       this.emit({ type: 'threads' })
     } catch (error) {
@@ -341,7 +335,7 @@ export class AppState {
         // A native lifecycle event is more recent than an overlapping resume response.
         const conversation = this.conversation(threadId)
         conversation.statusObserved = true
-        const updated = conversation.updateTurn(turn, true)
+        const updated = conversation.updateTurn(turn, 'event')
         conversation.serverActive = updated.status === 'inProgress'
         this.emit({ type: 'turn', threadId, turnId: turn.id })
         if (this.activeId === threadId) this.emit({ type: 'controls' })

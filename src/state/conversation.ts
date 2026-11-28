@@ -18,6 +18,7 @@ export type TurnView = {
   status: Turn['status']
   error: TurnError | null
   started: boolean
+  observed: boolean
   items: Map<string, ItemView>
 }
 
@@ -38,15 +39,16 @@ export class Conversation {
   getOrCreateTurn(id: string): TurnView {
     let turn = this.turns.get(id)
     if (!turn) {
-      turn = { id, status: 'inProgress', error: null, started: false, items: new Map() }
+      turn = { id, status: 'inProgress', error: null, started: false, observed: false, items: new Map() }
       this.turns.set(id, turn)
     }
     return turn
   }
 
-  updateTurn(snapshot: Turn, started = false) {
+  updateTurn(snapshot: Turn, source: 'ack' | 'event' | 'history' = 'ack') {
     const turn = this.getOrCreateTurn(snapshot.id)
-    turn.started ||= started
+    turn.started ||= source !== 'ack'
+    turn.observed ||= source !== 'history'
     // A delayed turn/start reply may still say inProgress after turn/completed.
     if (turn.status === 'inProgress') {
       turn.status = snapshot.status
@@ -74,16 +76,27 @@ export class Conversation {
   }
 
   mergePage(newestFirst: Turn[]) {
-    const olderIds = [...newestFirst].reverse().map(turn => this.updateTurn(turn, true).id)
+    const olderIds = [...newestFirst].reverse().map(turn => this.updateTurn(turn, 'history').id)
     const order = new Set([...olderIds, ...this.turns.keys()])
     const sorted = [...order].map(id => [id, this.turns.get(id)!] as const)
     this.turns.clear()
     for (const [id, turn] of sorted) this.turns.set(id, turn)
   }
 
+  refreshHistory(page: Turn[], cursor: string | null) {
+    const pageIds = new Set(page.map(turn => turn.id))
+    for (const [id, turn] of this.turns) {
+      if (!turn.observed && !pageIds.has(id)) this.turns.delete(id)
+    }
+    this.mergePage(page)
+    this.cursor = cursor
+    this.historyLoaded = true
+  }
+
   item(turnId: string, itemId: string): ItemView {
     const turn = this.getOrCreateTurn(turnId)
     turn.started = true
+    turn.observed = true
     let view = turn.items.get(itemId)
     if (!view) {
       view = newItem(itemId)

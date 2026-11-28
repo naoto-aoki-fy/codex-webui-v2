@@ -60,6 +60,12 @@ export class Timeline {
   history(conversation: Conversation | undefined, keepPosition = false) {
     const previousHeight = this.scroll.scrollHeight
     const previousTop = this.scroll.scrollTop
+    for (const [id, view] of this.turns) {
+      if (!conversation?.turns.has(id)) {
+        view.node.remove()
+        this.turns.delete(id)
+      }
+    }
     for (const turn of conversation?.turns.values() ?? []) {
       const view = this.turn(turn)
       view.update(turn)
