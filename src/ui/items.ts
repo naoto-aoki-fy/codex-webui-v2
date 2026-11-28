@@ -1,3 +1,4 @@
+import { uploadedPaths } from '../codex/workspace-path.ts'
 import type { UserInput } from '../protocol/generated/v2/UserInput.ts'
 import type { TurnPlanUpdatedNotification } from '../protocol/generated/v2/TurnPlanUpdatedNotification.ts'
 import type { FileUpdateChange } from '../protocol/generated/v2/FileUpdateChange.ts'
@@ -46,7 +47,7 @@ function sameUserInput(before: UserInput, after: UserInput) {
   return fields.every(field => old[field] === next[field])
 }
 
-function userMessage(node: HTMLElement): Renderer {
+function userMessage(node: HTMLElement, inspectFile?: (path: string, trigger: HTMLButtonElement) => void): Renderer {
   titled(node, 'You')
   const content = element('div', 'user-content')
   node.append(content)
@@ -60,7 +61,19 @@ function userMessage(node: HTMLElement): Renderer {
       if (input.type === 'text') {
         const text = element('pre', 'user-text')
         text.textContent = input.text
-        return text
+        const paths = inspectFile ? uploadedPaths(input.text) : []
+        if (!paths.length) return text
+        const group = element('div')
+        group.append(text)
+        for (const path of paths) {
+          const inspect = element('button')
+          inspect.type = 'button'
+          inspect.textContent = `Inspect uploaded file · ${path.split('/').at(-1)}`
+          inspect.setAttribute('aria-haspopup', 'dialog')
+          inspect.onclick = () => inspectFile?.(path, inspect)
+          group.append(inspect)
+        }
+        return group
       }
       if (input.type === 'image' && 'url' in input && typeof input.url === 'string' && input.url.startsWith('data:')) {
         const details = element('details', 'item-details')
@@ -268,6 +281,8 @@ export class ItemElement {
   private renderer?: Renderer
   private events?: AbortController
 
+  constructor(private readonly inspectFile?: (path: string, trigger: HTMLButtonElement) => void) {}
+
   dispose() { this.events?.abort() }
 
   update(view: ItemView) {
@@ -280,7 +295,7 @@ export class ItemElement {
       this.node.replaceChildren()
       const { signal } = this.events
       switch (type) {
-        case 'userMessage': this.renderer = userMessage(this.node); break
+        case 'userMessage': this.renderer = userMessage(this.node, this.inspectFile); break
         case 'agentMessage': this.renderer = agentMessage(this.node, signal); break
         case 'plan': this.renderer = proposedPlan(this.node); break
         case 'reasoning': this.renderer = reasoning(this.node); break

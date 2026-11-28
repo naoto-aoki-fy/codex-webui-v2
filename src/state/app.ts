@@ -16,6 +16,8 @@ import {
   type CwdOrder, type ListKind, type SearchScope, type SidebarView, type ThreadOrder,
 } from './thread-lists.ts'
 import { Conversation, finalForkResponse } from './conversation.ts'
+import { absoluteCommandPath, WorkspaceFilesystem } from '../workspace/filesystem.ts'
+import { uploadedPathReference } from '../codex/workspace-path.ts'
 import { Attachments } from './attachments.ts'
 import { Projects, type ProjectAction } from './projects.ts'
 import { isAbsoluteWorkspace, workspaceFromUri } from '../codex/workspace-path.ts'
@@ -66,7 +68,8 @@ export class AppState {
   private modes: CollaborationModeMask[] = []
   modesStatus: 'unavailable' | 'loading' | 'ready' = 'unavailable'
   readonly steering = new Set<string>()
-  private readonly attachmentDrafts = new Attachments(() => this.emit({ type: 'controls' }))
+  private readonly attachmentDrafts: Attachments
+  private filesystem?: WorkspaceFilesystem
   private readonly draftRevisions = new Map<string, number>()
   readonly submitting = new Set<string>()
   readonly interrupting = new Map<string, string>()
@@ -83,6 +86,7 @@ export class AppState {
     private readonly preferences = new Preferences(),
     private readonly defaultEndpoint = '/codex/ws',
   ) {
+    this.attachmentDrafts = new Attachments(() => this.emit({ type: 'controls' }), preferences)
     this.endpoint = preferences.get('endpoint')
     this.activeId = this.savedSelection()
     this.projects = new Projects(this.savedProjectSort())
@@ -91,8 +95,17 @@ export class AppState {
   get customEndpoint() { return this.endpoint }
   get connectionEndpoint() { return this.endpoint || this.defaultEndpoint }
 
-  saveEndpoint(input: string) {
+  get attachmentDirectory() { return this.preferences.get(this.preferenceKey('attachment-directory')) }
+
+  attachmentDirectoryFor(input: string) {
+    try {
+      return this.preferences.get(this.preferenceKey('attachment-directory', parseWebSocketEndpoint(input) || this.defaultEndpoint))
+    } catch { return '' }
+  }
+
+  saveEndpoint(input: string, directory?: string) {
     const endpoint = parseWebSocketEndpoint(input)
+    if (directory && !absoluteCommandPath(directory)) throw new Error('Use a normalized absolute Linux path for the attachment directory.')
     if (endpoint !== this.endpoint) {
       this.endpoint = endpoint
       this.preferences.set('endpoint', endpoint)
@@ -100,6 +113,7 @@ export class AppState {
       this.archivedView = false
       this.search = { term: '', scope: 'titles' }
     }
+    if (directory !== undefined) this.preferences.set(this.preferenceKey('attachment-directory'), directory)
     return this.connect()
   }
 
@@ -158,10 +172,10 @@ export class AppState {
     return this.threadLists.ordinaryIds(ids, this.pinnedAvailable)
   }
 
-  private preferenceKey(key: string) {
+  private preferenceKey(key: string, endpoint = this.connectionEndpoint) {
     // Keep the existing keys for the same-origin endpoint.
-    return this.connectionEndpoint === this.defaultEndpoint ? key
-      : `endpoint:${encodeURIComponent(this.connectionEndpoint)}:${key}`
+    return endpoint === this.defaultEndpoint ? key
+      : `endpoint:${encodeURIComponent(endpoint)}:${key}`
   }
 
   subscribe(listener: (change: Change) => void) {
@@ -300,6 +314,55 @@ export class AppState {
     if (this.activeId && this.canAttach) return this.attachmentDrafts.add(this.attachmentKey(this.activeId), files)
   }
 
+  addGeneralAttachments(files: readonly File[]) {
+    if (!this.activeId || !this.canAttach || !files.length) return
+    const key = this.attachmentKey(this.activeId)
+    const capabilities = this.workspaceFilesystem?.capabilities
+    if (capabilities && !capabilities.upload) {
+      this.attachmentDrafts.warn(key, `${capabilities.message} Recheck Python in Workspace files.`)
+      return
+    }
+    this.attachmentDrafts.addFiles(key, files)
+  }
+
+  dropAttachments(files: FileList) {
+    const images: File[] = []
+    const general: File[] = []
+    for (const file of files) {
+      if (['image/png', 'image/jpeg'].includes(file.type) || /\.(?:png|jpe?g)$/i.test(file.name)) images.push(file)
+      else general.push(file)
+    }
+    if (general.length) this.addGeneralAttachments(general)
+    if (images.length) void this.addAttachments(images)
+  }
+
+  attachmentReady(entry: (typeof this.attachments)[number]) {
+    return !entry.transfer && !entry.error && (entry.kind === 'image'
+      ? !!entry.url : !!entry.reference && !!this.filesystem && entry.verified === this.filesystem.session)
+  }
+
+  async prepareAttachment(id: number) {
+    const fs = this.workspaceFilesystem
+    if (!this.activeId || !this.canAttach || !fs) return
+    const cwd = this.workspaceCwd
+    const directory = this.attachmentDirectory
+    const key = this.attachmentKey(this.activeId)
+    const entry = this.attachmentDrafts.entries(key).find(candidate => candidate.id === id)
+    const capabilities = await fs.check()
+    if (this.workspaceFilesystem !== fs || !entry) return
+    if (entry.reference ? !capabilities.read : !capabilities.upload) return
+    return this.attachmentDrafts.prepare(key, id, fs.session, async (entry, signal, progress) => {
+      if (entry.file) return fs.upload(directory, entry.file, cwd, signal, progress)
+      const reference = entry.reference!
+      await fs.verify(reference.path, entry.size, reference.checksum, cwd, signal)
+      return reference
+    })
+  }
+
+  cancelAttachment(id: number) {
+    if (this.activeId) this.attachmentDrafts.cancel(this.attachmentKey(this.activeId), id)
+  }
+
   removeAttachment(id: number) {
     if (this.activeId) this.attachmentDrafts.remove(this.attachmentKey(this.activeId), new Set([id]))
   }
@@ -310,7 +373,7 @@ export class AppState {
 
   private get preparedInput() {
     const attachments = this.attachments
-    return !this.attachmentError && attachments.every(entry => !!entry.url)
+    return !this.attachmentError && attachments.every(entry => this.attachmentReady(entry))
       && (!!this.draft.trim() || attachments.length > 0)
   }
 
@@ -345,6 +408,7 @@ export class AppState {
     return !!id && this.connection === 'connected' && !!active?.ready && !this.inputLocked(id) && active.acceptsInput
       && !!active.running?.started && !this.interrupting.has(id) && !this.submitting.has(id)
       && !this.steering.has(id) && !this.uncertainSubmission && this.preparedInput
+      && this.attachments.every(entry => entry.kind === 'image')
   }
 
   get canStop() {
@@ -372,6 +436,7 @@ export class AppState {
     }
     const previous = this.client
     this.client = undefined
+    this.filesystem = undefined
     previous?.close()
     this.connection = 'connecting'
     this.error = ''
@@ -422,6 +487,7 @@ export class AppState {
       disconnected: error => {
         if (this.client !== client) return
         this.client = undefined
+        this.filesystem = undefined
         this.connection = 'disconnected'
         const executing = this.submitting.size || this.steering.size || this.active?.serverActive || this.active?.running
         const projectChange = this.projects.pending || [...this.pendingThreadActions.values()].includes('project')
@@ -453,6 +519,9 @@ export class AppState {
       warning: error => { if (this.client === client) this.report(error) },
     })
     this.client = client
+    this.filesystem = new WorkspaceFilesystem(client.commands, () => {
+      if (this.client === client) this.emit({ type: 'controls' })
+    })
     this.emit({ type: 'threads' })
     this.emit({ type: 'selection' })
     try {
@@ -607,6 +676,8 @@ export class AppState {
   }
 
   get workspaceCwd() { return this.activeId ? this.threads.get(this.activeId)?.cwd ?? '' : '' }
+
+  get workspaceFilesystem() { return this.connection === 'connected' ? this.filesystem : undefined }
 
   fileMetadata(path: string) { return this.directoryClient(path).fileMetadata(path) }
 
@@ -1389,7 +1460,7 @@ export class AppState {
     if (!id || !client || !this.canSend) return
     const attachments = this.attachments
     const attachmentKey = this.attachmentKey(id)
-    const images = attachments.map(entry => entry.url!)
+    const images = attachments.flatMap(entry => entry.url ? [entry.url] : [])
     const sentIds = new Set(attachments.map(entry => entry.id))
     const revision = this.draftRevisions.get(id)
     const settings = this.composerSettings.settings
@@ -1399,7 +1470,9 @@ export class AppState {
     this.error = ''
     this.emit({ type: 'controls' })
     try {
-      const { turn } = await client.startTurn(id, draft, settings, images)
+      const paths = attachments.flatMap(entry => entry.reference ? [uploadedPathReference(entry.reference.path)] : [])
+      const text = [draft, ...paths].filter(Boolean).join('\n')
+      const { turn } = await client.startTurn(id, text, settings, images)
       if (this.client !== client) return
       this.conversation(id).updateTurn(turn)
       this.preferences.set(marker, '')
@@ -1427,7 +1500,7 @@ export class AppState {
     const draft = this.draft
     const attachments = this.attachments
     const attachmentKey = this.attachmentKey(id)
-    const images = attachments.map(entry => entry.url!)
+    const images = attachments.flatMap(entry => entry.url ? [entry.url] : [])
     const sentIds = new Set(attachments.map(entry => entry.id))
     const revision = this.draftRevisions.get(id)
     const marker = this.preferenceKey(`unconfirmed.${id}`)

@@ -39,6 +39,18 @@ export function imageType(bytes: Uint8Array) {
   }
 }
 
+let decoding = Promise.resolve()
+
+export function validateRaster(blob: Blob, current: () => boolean = () => true) {
+  const decode = decoding.then(async () => {
+    if (!current()) return
+    const bitmap = await createImageBitmap(blob)
+    bitmap.close()
+  })
+  decoding = decode.catch(() => {})
+  return decode
+}
+
 export function imageDataUrl(bytes: Uint8Array, mime: string) {
   let binary = ''
   for (let start = 0; start < bytes.length; start += 8192) {

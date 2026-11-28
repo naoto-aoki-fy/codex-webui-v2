@@ -21,7 +21,10 @@ class TurnElement {
   private readonly fork = element('button', 'fork-response')
   private forkItem?: string
 
-  constructor(onFork: (trigger: HTMLButtonElement, itemId: string) => void) {
+  constructor(
+    onFork: (trigger: HTMLButtonElement, itemId: string) => void,
+    private readonly inspectFile?: (path: string, trigger: HTMLButtonElement) => void,
+  ) {
     this.plan.hidden = true
     this.error.textContent = 'App Server reported an execution error.'
     this.node.append(this.heading, this.error, this.plan, this.content)
@@ -52,7 +55,7 @@ class TurnElement {
     if (!item) return
     let view = this.items.get(id)
     if (!view) {
-      view = new ItemElement()
+      view = new ItemElement(this.inspectFile)
       this.items.set(id, view)
       this.content.append(view.node)
     }
@@ -92,6 +95,7 @@ export class Timeline {
     private readonly root: HTMLElement,
     private readonly scroll: HTMLElement,
     private readonly onFork: (trigger: HTMLButtonElement, turnId: string, itemId: string) => void,
+    private readonly inspectFile?: (path: string, trigger: HTMLButtonElement) => void,
   ) {}
 
   setForkAvailable(available: boolean) {
@@ -163,7 +167,7 @@ export class Timeline {
     let view = this.turns.get(turn.id)
     if (!view) {
       const id = turn.id
-      view = new TurnElement((trigger, itemId) => this.onFork(trigger, id, itemId))
+      view = new TurnElement((trigger, itemId) => this.onFork(trigger, id, itemId), this.inspectFile)
       view.updateHeader(turn)
       this.turns.set(turn.id, view)
       this.root.append(view.node)

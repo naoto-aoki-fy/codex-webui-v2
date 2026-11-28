@@ -12,7 +12,7 @@ Both actions insert ordinary prompt text containing the absolute server path. Co
 
 ## Image attachments
 
-Use **Attach images**, drop files onto the composer, or paste an image into the message field. Ordinary text paste still works. The file picker remains available when drag-and-drop or clipboard image data is unavailable. Selecting an image never submits the prompt.
+Use **Attach images**, drop PNG or JPEG files onto the composer, or paste an image into the message field. Ordinary text paste still works. The file picker remains available when drag-and-drop or clipboard image data is unavailable. Selecting an image never submits the prompt.
 
 | Limit | Value |
 | --- | --- |
@@ -26,16 +26,42 @@ The browser checks image bytes and dimensions before decoding, then verifies tha
 
 **Send** and **Steer** support image-only and mixed inputs. The native input list contains the draft text when present, followed by the selected images in order. Steer targets the running turn ID. New turns retain the existing execution settings flow. Successful acknowledgment clears only the submitted attachment IDs and the submitted revision of the text. If an outcome is uncertain, review refreshed history before explicitly sending again. The app keeps the draft and images in the page during reconnect and never replays the request.
 
-Draft images live in the current tab, scoped by endpoint and native thread ID. They survive switching between threads or endpoints in the same page. A reload clears unsent image data. Text drafts and unconfirmed-send markers follow their existing persistence rules. The app sends inline image data as part of a turn and creates no workspace attachment files or upload directory. Codex owns storage and retention of the acknowledged inputs in native history.
+Draft images live in the current tab, scoped by endpoint and native thread ID. They survive switching between threads or endpoints in the same page. A reload clears unsent image data. Text drafts and unconfirmed-send markers follow their existing persistence rules. The app sends inline image data as part of a turn without creating a host attachment file. Codex owns storage and retention of the acknowledged inputs in native history.
 
 ## History and limitations
 
 Open an **Inline image** disclosure to view a supported native history image. The original filename may be absent from the native input. Server paths, native file IDs, skill references and mentions are displayed when the item supplies them. Local attachments and remote image URLs get an unavailable representation. A missing file leaves its reference visible. The app never follows a remote history URL or reads a historical server path automatically. A native fork retains the native inputs through its selected boundary and does not need an attachment copy operation.
 
-Workspace content previews, text copying and downloads require a bounded read. In 0.171.0, `fs/getMetadata` gives no byte size and `fs/readFile` returns an entire base64 file with no range or size precondition. The workspace browser therefore uses listing and metadata only, including for text, raster images, HTML and SVG.
+## Command-assisted file operations
 
-Browser-local general file transfers are deferred. The native input union has no generic file input, and a browser-local path cannot identify a file on the host. The available `fs/writeFile` operation accepts an absolute path and base64 bytes, overwrites existing files, and follows symlinks. A metadata check before writing leaves a race. Safe transfer would require a native exclusive, path-safe upload operation and a verified model reference contract. The app exposes no upload directory configuration or cleanup operation.
+Directory listing, initial metadata and search use native filesystem and search RPCs. In 0.171.0, native file metadata lacks byte size, reads return an entire file and writes follow symlinks and overwrite. Phase 7B uses sandboxed `command/exec` with fixed browser-bundled Python source for operations that require bounded reads or non-overwriting creation. It uses the same connection and the configured App Server permissions.
 
-App Server access exposes filesystem capabilities available to the server process’s OS user. Restrict the endpoint with the existing deployment access controls. The browser’s path and content checks validate UI inputs. The host and deployment control access. [Deployment and development](deployment.md)
+Python 3.8 or later on Linux is required, with `/proc/self/fd` and Linux descriptor primitives. The connection checks Python and binary command streaming on first use and caches the result. **Recheck Python** in **Workspace files** reruns the session check. Browsing, search, path insertion and native inline images remain available when the probe fails. Windows and other platforms lack verified equivalent implementations.
 
-See the [native verification record](protocol.md#phase-7-verification) and [roadmap](roadmap.md#roadmap) for platform and deployment coverage.
+| Operation | Limit and behavior |
+| --- | --- |
+| Text preview and copy | Up to 256 KiB of UTF-8. Source, Markdown, common config, log and tabular extensions and extensionless files are supported. File contents appear as literal text. Invalid UTF-8 and binary controls produce an explanation. |
+| Complete text copy | Available when the verified preview covers the entire file within 256 KiB. Larger files offer **Copy visible preview** with a persistent truncation indicator. |
+| Image preview | Static PNG and JPEG up to 5 MiB and 12 megapixels. Validated bytes and dimensions precede serialized raster decoding. HTML, SVG and other active formats receive metadata. |
+| Download | Up to 10 MiB per file. The browser shows received bytes and saves a Blob only after it verifies completion, byte count and CRC-32. |
+| General upload | Up to 10 MiB per file and four files or 20 MiB per draft. The tab can hold up to 32 pending browser files and 40 MiB of original pending bytes across drafts. Inline image limits are separate. |
+
+Metadata includes byte size and modification time for paths supported by the command reader. Reads accept normalized absolute paths, reject symbolic links in any component, and open only regular files using inode-bound descriptors. Byte ranges are capped before data is transmitted. Early EOF inside an expected range or a change in the descriptor's size, modification time or change time invalidates the read. A read can return the inode it opened if the path is replaced after opening. Non-regular files and symlinks remain browsable through native metadata without content actions.
+
+## General file attachments
+
+1. On the App Server host, create a dedicated directory separate from ordinary workspace files. For example, create a private child of an already trusted, absolute server directory with `mkdir -m 700 /trusted/parent/codex-attachments`.
+2. Ensure the App Server OS user owns it and its mode is exactly `0700`. Each ancestor below the filesystem root must be owned by root or that user, with no group or other write bit and no symbolic link. A conventional shared `/tmp` fails this check. The destination filesystem must support `O_TMPFILE` and hard-link publication through the process descriptor.
+3. Have the App Server administrator grant that directory write access under the existing server sandbox and read access in the intended thread/tool environment. For a server configured for workspace-write, a narrowly scoped writable root can point at the dedicated directory. Read-only policy can still support previews and downloads. The WebUI requests no sandbox override. Configure the absolute path under **Connection Settings** for that endpoint.
+4. Choose **Attach files** or drop an ordinary file into the composer. Select **Upload** on its chip. Files are sent as bytes in acknowledged 64 KiB chunks, followed by the CRC-32 and explicit stdin closure. The preparation remains pending until the server confirms publication and the receipt matches.
+5. Send after the chips are ready. The prompt contains the uploaded file's JSON-quoted server path as ordinary text. The model can request a read of that path subject to the thread's permissions. General file chips currently block **Steer**. Existing inline image steering remains available.
+
+The upload script writes an unnamed inode with mode `0600`, validates byte count and CRC-32, then links it into the open directory under a random identity and sanitized filename suffix without overwriting. An incomplete transfer leaves no directory entry. Cancellation and connection loss stop sending and attempt native process termination. If publication raced with a lost acknowledgment, a complete file can remain on the host. Check the directory before submitting the file again. The UI never replays an upload or prompt.
+
+Successful references are saved as lightweight endpoint- and thread-scoped metadata. After reload or reconnect, **Verify file** checks availability and compares the stored byte count and checksum before enabling Send. Unsupported files can be uploaded as opaque bytes. The app does not extract, parse or execute them. It leaves published files in place when a chip is removed, a turn is sent, a thread is archived, a project is deleted, or a conversation is forked. The host owner manages retention and disk capacity. A reference can outlive its file if the owner moves or removes it. A recognized historical upload path offers an explicit **Inspect uploaded file** action without automatic file reads.
+
+## Deployment trust
+
+Command-capable App Server endpoints expose the commands permitted by the server's configured policy and OS identity. The fixed WebUI scripts bound what the UI does. A direct RPC client can submit its own commands. With Origin validation disabled, another website can attempt a cross-site WebSocket connection from a reachable browser and invoke the same privileged RPCs. Tailnet access restrictions control which devices can connect, and the production Origin allowlist controls which browser origins may use that connection. Keep the existing authentication and Origin controls and reserve permissive rootless deployments for their documented private trust boundary. [Deployment and development](deployment.md)
+
+See [native verification](protocol.md#phase-7b-verification) and the [roadmap](roadmap.md) for platform and deployment coverage.
