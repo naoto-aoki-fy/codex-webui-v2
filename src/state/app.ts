@@ -433,9 +433,9 @@ export class AppState {
       const result = kind === 'search' && scope === 'messages'
         ? await client.searchMessages(term, archived, page.cursor)
         : await client.listThreads(page.cursor, {
-          archived,
+          archived, modelProviders: [],
           ...(kind === 'pinned' && { sectionId: pinnedSectionId, sortKey: 'section_position', sortDirection: 'asc' }),
-          ...(kind === 'search' && { searchTerm: term, modelProviders: [] }),
+          ...(kind === 'search' && { searchTerm: term }),
         })
       if (!current()) return
       const threads = result.data.map(row => 'thread' in row ? row.thread : row)
@@ -531,23 +531,33 @@ export class AppState {
     return true
   }
 
+  private *threadAncestry(id: string) {
+    const seen = new Set<string>()
+    let current: string | null = id
+    while (current && !seen.has(current)) {
+      seen.add(current)
+      yield current
+      current = this.threads.get(current)?.parentThreadId ?? null
+    }
+  }
+
   private inputLocked(id: string) {
-    return this.threadLists.archiveState(id) === true || this.pendingThreadActions.get(id) === 'archive'
-      || this.blockedThreadActions.get(id) === 'archive'
+    if (this.threadLists.archiveState(id)) return true
+    for (const ancestor of this.threadAncestry(id)) {
+      if (this.pendingThreadActions.get(ancestor) === 'archive'
+        || this.blockedThreadActions.get(ancestor) === 'archive') return true
+    }
+    return false
   }
 
   archiveUnsafe(id: string) {
     const affected = new Set([id])
     for (const thread of this.threads.values()) {
-      let parent = thread.parentThreadId
-      const seen = new Set<string>()
-      while (parent && !seen.has(parent)) {
-        if (parent === id) {
+      for (const ancestor of this.threadAncestry(thread.id)) {
+        if (ancestor === id) {
           affected.add(thread.id)
           break
         }
-        seen.add(parent)
-        parent = this.threads.get(parent)?.parentThreadId ?? null
       }
     }
     for (const candidate of affected) {
@@ -591,7 +601,7 @@ export class AppState {
     const revision = store.begin()
     // Use ordinary listing filters when adding a lifecycle event's ID. Archive
     // and restore can also emit events for children excluded from sidebar lists.
-    const result = await client.listThreads(null, { archived, includedThreadIds: [id] }).catch(() => undefined)
+    const result = await client.listThreads(null, { archived, includedThreadIds: [id], modelProviders: [] }).catch(() => undefined)
     if (this.client !== client || store.archiveState(id) !== archived || store.isDeleted(id)) return
     const thread = result?.data.find(thread => thread.id === id)
     if (!thread) return
