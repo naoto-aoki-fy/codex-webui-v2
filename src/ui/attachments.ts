@@ -5,6 +5,8 @@ import { element } from './text-block.ts'
 
 export function mountAttachments(app: AppState, composer: HTMLFormElement, draft: HTMLTextAreaElement) {
   const pick = byId<HTMLButtonElement>('attach-images')
+  const pickFiles = byId<HTMLButtonElement>('attach-files')
+  const fileInput = byId<HTMLInputElement>('general-attachment-input')
   const input = byId<HTMLInputElement>('attachment-input')
   const region = byId('composer-attachments')
   const list = byId('attachment-list')
@@ -17,17 +19,19 @@ export function mountAttachments(app: AppState, composer: HTMLFormElement, draft
   const filesInDrag = (event: DragEvent) => event.dataTransfer?.types.includes('Files')
   const stopDrag = () => { depth = 0; delete composer.dataset.fileDrag }
 
-  pick.onclick = () => {
-    picker = { scope: workspaceScope(app), session: app.projects }
-    input.click()
-  }
-  input.onchange = () => {
-    if (input.files && (!picker || (picker.session === app.projects && picker.scope === workspaceScope(app)))) {
-      void app.addAttachments(input.files)
+  function mountPicker(trigger: HTMLButtonElement, field: HTMLInputElement, add: (files: FileList) => void) {
+    trigger.onclick = () => {
+      picker = { scope: workspaceScope(app), session: app.projects }
+      field.click()
     }
-    picker = undefined
-    input.value = ''
+    field.onchange = () => {
+      if (field.files && (!picker || (picker.session === app.projects && picker.scope === workspaceScope(app)))) add(field.files)
+      picker = undefined
+      field.value = ''
+    }
   }
+  mountPicker(pick, input, files => { void app.addAttachments(files) })
+  mountPicker(pickFiles, fileInput, files => app.addGeneralAttachments(Array.from(files)))
   dismiss.onclick = () => { app.dismissAttachmentError(); pick.focus() }
   composer.addEventListener('dragenter', event => {
     if (!filesInDrag(event)) return
@@ -50,7 +54,7 @@ export function mountAttachments(app: AppState, composer: HTMLFormElement, draft
     stopDrag()
     if (!filesInDrag(event) && !event.dataTransfer?.files.length) return
     event.preventDefault()
-    if (event.dataTransfer) void app.addAttachments(event.dataTransfer.files)
+    if (event.dataTransfer) app.dropAttachments(event.dataTransfer.files)
   })
   draft.addEventListener('paste', event => {
     if (!app.canAttach || !event.clipboardData) return
@@ -61,11 +65,15 @@ export function mountAttachments(app: AppState, composer: HTMLFormElement, draft
   })
 
   return () => {
+    const capabilities = app.workspaceFilesystem?.capabilities
     pick.disabled = !app.canAttach
+    pickFiles.disabled = !app.canAttach || capabilities?.upload === false
+    pickFiles.title = capabilities?.upload === false ? 'Recheck Python in Workspace files.' : ''
     if (pick.disabled) stopDrag()
     const entries = app.attachments
     const warning = app.attachmentError ?? ''
-    const next = JSON.stringify([warning, entries.map(entry => [entry.id, !!entry.url, entry.error])])
+    const next = JSON.stringify([warning, app.canAttach, app.attachmentDirectory, capabilities,
+      entries.map(entry => [entry.id, app.attachmentReady(entry), entry.error, entry.progress])])
     if (next === signature) return
     signature = next
     region.hidden = !entries.length && !warning
@@ -84,18 +92,41 @@ export function mountAttachments(app: AppState, composer: HTMLFormElement, draft
         chip.append(preview)
       }
       const state = element('span', 'attachment-state')
-      state.textContent = entry.error ?? (entry.url ? '' : 'Validating image…')
+      const ready = app.attachmentReady(entry)
+      state.textContent = entry.error ?? (entry.kind === 'image' ? (entry.url ? '' : 'Validating image…')
+        : entry.transfer ? (entry.reference ? 'Checking file…' : `${entry.progress ?? 0} of ${entry.size} bytes sent`)
+          : ready ? 'Server path ready'
+            : capabilities && (entry.reference ? !capabilities.read : !capabilities.upload)
+              ? 'File operations unavailable. Recheck Python in Workspace files.'
+            : entry.reference ? 'Verify availability before sending'
+              : app.attachmentDirectory ? 'Ready to upload' : 'Set an attachment directory in Connection Settings.')
+      const action = element('button')
+      action.type = 'button'
+      action.dataset.attachment = `${entry.id}-action`
+      action.hidden = entry.kind === 'image' || ready || (!entry.transfer && !entry.file && !entry.reference)
+      action.textContent = entry.transfer ? 'Cancel' : entry.reference ? 'Verify file' : 'Upload'
+      action.setAttribute('aria-label', `${action.textContent} ${entry.name}`)
+      action.disabled = !entry.transfer && (!app.canAttach || (entry.reference
+        ? capabilities?.read === false : capabilities?.upload === false || !app.attachmentDirectory))
+      action.onclick = () => { if (entry.transfer) app.cancelAttachment(entry.id); else void app.prepareAttachment(entry.id) }
       const remove = element('button')
       remove.type = 'button'
       remove.textContent = 'Remove'
       remove.setAttribute('aria-label', `Remove ${entry.name || 'clipboard image'}`)
       remove.dataset.attachment = String(entry.id)
       remove.onclick = () => app.removeAttachment(entry.id)
-      chip.append(name, remove, state)
+      chip.append(name, action, remove, state)
+      if (entry.transfer && !entry.reference) {
+        const progress = element('progress')
+        progress.max = entry.size || 1
+        progress.value = entry.progress ?? 0
+        progress.setAttribute('aria-label', `Upload progress for ${entry.name}`)
+        chip.append(progress)
+      }
       return chip
     }))
     if (focused) {
-      const buttons = Array.from(list.querySelectorAll('button'))
+      const buttons = Array.from(list.querySelectorAll<HTMLButtonElement>('button:not([hidden]):not(:disabled)'))
       const target = buttons.find(button => button.dataset.attachment === focused) ?? buttons[0] ?? pick
       target.focus()
     }

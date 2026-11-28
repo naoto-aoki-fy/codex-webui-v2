@@ -1,3 +1,4 @@
+import { mountFilePreview } from './file-preview.ts'
 import type { AppState } from '../state/app.ts'
 import { workspaceChild, workspaceParent, workspaceRelative } from '../codex/workspace-path.ts'
 import { copyText, element } from './text-block.ts'
@@ -95,9 +96,18 @@ export function mountWorkspace(app: AppState, target: HTMLElement, input: HTMLIn
       const { entries } = await app.browseWorkspace(path)
       if (!owns(request)) return
       const children = workspaceEntries(entries, path, app.platformFamily).filter(entry => entry.isDirectory)
-        .map(entry => button(entry.fileName, () => { void load(entry.path) }))
-      for (const child of children) directories.append(child)
-      status.textContent = children.length ? '' : 'No child directories.'
+      function showPage(start: number, focus = false) {
+        if (!owns(request)) return
+        const end = Math.min(start + 100, children.length)
+        directories.replaceChildren(...children.slice(start, end)
+          .map(entry => button(entry.fileName, () => { void load(entry.path) })))
+        if (start) directories.append(button('Previous directories', () => showPage(start - 100, true)))
+        if (end < children.length) directories.append(button('Next directories', () => showPage(end, true)))
+        status.textContent = children.length > 100 ? `Directories ${start + 1}–${end} of ${children.length}`
+          : children.length ? '' : 'No child directories.'
+        if (focus) directories.querySelector('button')?.focus()
+      }
+      showPage(0)
       select.disabled = false
       restoreFocus(select)
     } catch (error) {
@@ -154,6 +164,26 @@ export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement) {
   let directoryRevision = 0
   let fileRevision = 0
   let inserted = false
+  let fileOperation: AbortController | undefined
+  let returnFocus: HTMLElement = opener
+  const capabilityStatus = byId('workspace-capability')
+  const recheck = button('Recheck Python', () => {
+    void checkPython(true)
+    if (filePath) void inspect(filePath)
+  })
+  capabilityStatus.after(recheck)
+  let filePath = ''
+
+  async function checkPython(refresh = false) {
+    const fs = app.workspaceFilesystem
+    if (!fs) return
+    recheck.disabled = true
+    capabilityStatus.textContent = 'Checking Python on App Server…'
+    const capabilities = await fs.check(refresh)
+    if (!owns() || app.workspaceFilesystem !== fs) return
+    capabilityStatus.textContent = capabilities.message
+    recheck.disabled = false
+  }
   const parent = button('Parent directory', () => {
     const path = workspaceParent(currentPath, app.platformFamily)
     if (path) void load(path)
@@ -180,6 +210,8 @@ export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement) {
     const current = () => request === directoryRevision && owns()
     const focused = document.activeElement
     fileRevision++
+    fileOperation?.abort()
+    filePath = ''
     detail.replaceChildren()
     currentPath = path
     pathInput.value = path
@@ -228,6 +260,9 @@ export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement) {
   }
 
   async function inspect(path: string) {
+    fileOperation?.abort()
+    const controller = fileOperation = new AbortController()
+    filePath = path
     const request = ++fileRevision
     const current = () => request === fileRevision && owns()
     const heading = element('h3')
@@ -260,10 +295,8 @@ export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement) {
       const stamp = meta.modifiedAtMs && Number.isFinite(+modified) ? ` · Modified ${modified.toLocaleString()}` : ''
       summary.textContent = `${meta.isSymlink ? 'Symbolic link · ' : ''}${type}${stamp}`
       if (meta.isDirectory) actions.append(button('Open directory', () => { void load(path) }))
-      else if (meta.isFile) {
-        const unavailable = element('p')
-        unavailable.textContent = 'File size, content previews, and downloads are unavailable with this App Server protocol.'
-        detail.append(unavailable)
+      else if (app.workspaceFilesystem) {
+        mountFilePreview(app.workspaceFilesystem, path, dialog, detail, controller.signal)
       }
     } catch (error) {
       if (!current()) return
@@ -272,8 +305,9 @@ export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement) {
     }
   }
 
-  opener.onclick = () => {
+  function open(historyPath?: string, trigger: HTMLElement = opener) {
     if (app.connection !== 'connected' || !app.activeId) return
+    returnFocus = trigger
     scope = workspaceScope(app)
     session = app.projects
     const id = app.activeId
@@ -291,14 +325,18 @@ export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement) {
     query.disabled = !app.workspaceCwd
     search.search('')
     dialog.showModal()
+    void checkPython()
     void load(paths.find(Boolean) ?? '')
+    if (historyPath) void inspect(historyPath)
     const request = directoryRevision
     void app.initialWorkspace().then(path => {
       if (!path || !owns()) return
       addShortcut(path)
-      if (request === directoryRevision && !currentPath && !pathInput.value) void load(path)
+      if (!historyPath && request === directoryRevision && !currentPath && !pathInput.value) void load(path)
     })
   }
+
+  opener.onclick = () => open()
 
   shortcuts.onchange = () => {
     if (shortcuts.value) void load(shortcuts.value)
@@ -312,21 +350,26 @@ export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement) {
   dialog.onclose = () => {
     if (dialog.open) return
     search.retire()
+    fileOperation?.abort()
+    filePath = ''
     detail.replaceChildren()
     list.replaceChildren()
     results.replaceChildren()
     pages.replaceChildren()
     if (!inserted && !opener.disabled && (document.activeElement === document.body || dialog.contains(document.activeElement))) {
-      opener.focus()
+      const focus = returnFocus.isConnected ? returnFocus : opener
+      focus.focus()
     }
     inserted = false
   }
 
-  return () => {
+  function render() {
     opener.disabled = !app.activeId || app.connection !== 'connected'
     if (dialog.open && !owns()) {
+      fileOperation?.abort()
       search.retire()
       dialog.close()
     }
   }
+  return { open, render }
 }

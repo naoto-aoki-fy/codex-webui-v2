@@ -25,15 +25,21 @@ class Model(BaseHTTPRequestHandler):
     requests = queue.Queue()
     respond = threading.Event()
 
-    def do_POST(self):
-        self.requests.put(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
-        self.respond.wait(20)
-        events = [
-            ("response.created", {"response": {"id": "fixture-response"}}),
+    def events_for(self, _body):
+        return [
             ("response.output_item.done", {"item": {
                 "id": "fixture-item", "type": "message", "role": "assistant",
                 "content": [{"type": "output_text", "text": "Fixture response", "annotations": []}],
             }}),
+        ]
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.requests.put(body)
+        self.respond.wait(20)
+        events = [
+            ("response.created", {"response": {"id": "fixture-response"}}),
+            *self.events_for(body),
             ("response.completed", {"response": {"id": "fixture-response", "output": [], "usage": {
                 "input_tokens": 1, "output_tokens": 1, "total_tokens": 2,
             }}}),
@@ -69,22 +75,24 @@ try {
 
 
 class Server:
-    def __init__(self, cli, workspace, home):
-        self.native = subprocess.Popen([cli, "app-server", "--listen", "ws://127.0.0.1:0"], cwd=workspace,
-                                       env={"PATH": os.environ["PATH"], "CODEX_HOME": str(home),
-                                            "HOME": str(home)}, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        announcements = queue.Queue()
+    def __init__(self, cli, workspace, home, *, url=None):
+        self.native = None
+        if url is None:
+            self.native = subprocess.Popen([cli, "app-server", "--listen", "ws://127.0.0.1:0"], cwd=workspace,
+                                           env={"PATH": os.environ["PATH"], "CODEX_HOME": str(home),
+                                                "HOME": str(home), "XDG_CACHE_HOME": str(home / "cache")}, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            announcements = queue.Queue()
 
-        def endpoint():
-            for line in self.native.stderr:
-                if line.strip().startswith("listening on: "):
-                    announcements.put(line.strip().removeprefix("listening on: "))
-                else:
-                    sys.stderr.write(line)
+            def endpoint():
+                for line in self.native.stderr:
+                    if line.strip().startswith("listening on: "):
+                        announcements.put(line.strip().removeprefix("listening on: "))
+                    else:
+                        sys.stderr.write(line)
 
-        threading.Thread(target=endpoint, daemon=True).start()
+            threading.Thread(target=endpoint, daemon=True).start()
         try:
-            self.url = announcements.get(timeout=10)
+            self.url = url or announcements.get(timeout=10)
             self.process = subprocess.Popen(["node", "--input-type=module", "-e", WEBSOCKET_CLIENT, self.url],
                                             text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         except BaseException:
@@ -140,6 +148,8 @@ class Server:
             self.stop_native()
 
     def stop_native(self):
+        if self.native is None:
+            return
         self.native.terminate()
         try:
             self.native.wait(timeout=5)

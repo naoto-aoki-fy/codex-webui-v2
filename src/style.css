@@ -492,3 +492,30 @@ dialog :is(select, summary):focus-visible {
 #workspace-pages:empty { display: none; }
 .workspace-entry { display: flex; min-width: 0; gap: .3rem; }
 .workspace-entry button:first-child { flex: 1; min-width: 0; }
+
+.file-preview {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.file-preview pre {
+  white-space: pre;
+  max-height: 18rem;
+  overflow: auto;
+}
+
+.file-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 24rem;
+  object-fit: contain;
+}
+
+.attachment-chip progress {
+  max-width: 100%;
+}
+
+.user-content button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}

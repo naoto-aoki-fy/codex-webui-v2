@@ -108,7 +108,7 @@
           </section>
           <section id="composer-attachments" aria-label="Draft attachments" hidden>
             <ul id="attachment-list" class="attachment-list"></ul>
-            <p id="attachment-memory">Draft images stay on this page until sent or removed.</p>
+            <p id="attachment-memory">Local files and draft images stay in this tab. Uploaded files are referenced by server path.</p>
             <p id="attachment-status" role="status"></p>
             <button id="dismiss-attachment-error" type="button" hidden>Dismiss attachment warning</button>
           </section>
@@ -116,6 +116,8 @@
             <button id="workspace-files" type="button" aria-haspopup="dialog" disabled>Workspace files</button>
             <button id="attach-images" type="button" disabled>Attach images</button>
             <input id="attachment-input" type="file" accept="image/png,image/jpeg" multiple hidden>
+            <button id="attach-files" type="button" disabled>Attach files</button>
+            <input id="general-attachment-input" type="file" multiple hidden>
           </div>
           <div class="composer-actions">
             <div class="composer-feedback" hidden>
@@ -153,6 +155,7 @@
         <input id="workspace-search" type="search" maxlength="128" autocomplete="off">
         <p id="workspace-search-status" role="status"></p>
         <div id="workspace-search-results" class="workspace-directories" aria-label="File search results"></div>
+        <p id="workspace-capability" role="status"></p>
         <section id="workspace-detail" aria-label="File details"></section>
         <form method="dialog" class="dialog-actions"><button>Close</button></form>
       </div>
@@ -284,6 +287,10 @@
           autocapitalize="off" spellcheck="false" placeholder="wss://pc.example.ts.net/codex/ws"
           aria-describedby="endpoint-help endpoint-error">
         <p id="endpoint-help">Leave blank to use the default same-origin connection.</p>
+        <label for="attachment-directory">Attachment directory on App Server</label>
+        <input id="attachment-directory" autocomplete="off" autocapitalize="off" spellcheck="false"
+          maxlength="4096" aria-describedby="attachment-directory-help">
+        <p id="attachment-directory-help">Optional. Use an existing private Linux directory with mode 0700.</p>
         <p id="endpoint-error" class="error" role="alert"></p>
         <div class="dialog-actions">
           <button id="cancel-connection" type="button">Cancel</button>

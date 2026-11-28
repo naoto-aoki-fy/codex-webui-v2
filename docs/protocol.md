@@ -12,6 +12,7 @@ The supported baseline is **Codex CLI and App Server 0.171.0**. The browser conn
 | Thread management | `thread/name/set`, `thread/archive`, `thread/unarchive`, `threadSection/list`, `thread/section/move`, `thread/search`, `thread/readState/update` and associated notifications |
 | Projects and assignment | `project/list`, `project/read`, `project/create`, `project/update`, `project/move`, `project/delete`, `thread/metadata/update`, `project/changed`, `thread/project/updated` |
 | Workspace selection and file discovery | `fs/readDirectory`, `fs/getMetadata`, `fuzzyFileSearch`, and optional `environment/info` for the local environment’s initial cwd |
+| Command-assisted file operations | `command/exec`, `command/exec/write`, `command/exec/outputDelta`, `command/exec/terminate` |
 | History and execution | `thread/turns/list`, `turn/start`, `turn/steer`, `turn/interrupt`, turn lifecycle, item start and completion, assistant and command deltas, file patch updates and execution errors |
 | Composer capabilities | `model/list`, `collaborationMode/list`, `experimentalFeature/list`, `thread/settings/updated` |
 | Plans and reasoning summaries | `turn/plan/updated`, `item/plan/delta`, `item/reasoning/summaryPartAdded`, `item/reasoning/summaryTextDelta` |
@@ -84,7 +85,7 @@ The general regular list uses `thread/list` with `sortKey` set to `updated_at` o
 | `fuzzyFileSearch` | Takes a `query`, absolute `roots`, and optional cancellation token represented by `cancellationToken: string \| null`. Results carry root, relative path, display filename, match type, score and optional match indices. The app uses one-shot search scoped to conversation cwd. It does not start or keep a search session. |
 | `turn/start`, `turn/steer` | Native image input is `{ type: "image", url: "data:image/png;base64,..." }`, with the equivalent JPEG data URL for JPEG. The same native input variant appears in persisted `userMessage.content`. The app leaves native image detail at its default. |
 
-`fs/readFile` takes an absolute path and returns `dataBase64` for the whole file. The pinned API cannot preflight file size or bound the bytes read. `fs/writeFile` accepts absolute path and base64 data, with no exclusive-create flag or conditional path guarantee. Both were investigated and are outside the generated application slice. The existing turn schema already supplies `UserInput`. Its `mention` variant is not used to represent file transfers. [Workspace behavior and limits](workspace-and-attachments.md)
+`fs/readFile` takes an absolute path and returns `dataBase64` for the whole file. The pinned API cannot preflight file size or bound the bytes read. `fs/writeFile` accepts an absolute path and base64 data without exclusive-create or conditional path guarantees. Both remain outside the generated application slice. The native `UserInput` union has no generic file attachment. General uploads become JSON-quoted path references in ordinary user text. [Workspace behavior and limits](workspace-and-attachments.md)
 
 ## Regeneration and compatibility
 
@@ -139,7 +140,7 @@ A disposable Linux Codex 0.171.0 App Server with a loopback Responses fixture ve
 Production Chrome under `/codex-webui-v2/` exercised both forks against the local App Server, including reload, source navigation, original draft preservation, inherited project, and explicit continuation. Authenticated providers, native Windows and remote deployment acceptance remain pending.
 
 
-## Phase 7 verification
+## Phase 7A verification
 
 Vitest covers filesystem and search result validation, platform paths, raster bytes and limits, unsupported URLs, and attachment ownership and removal. Mocked Chrome covers workspace navigation and permission failure, path copying and insertion, superseded search results, IME and keyboard completion, picker, drop and paste, pending-send edits, steering, endpoint and thread isolation, reload, mobile layout and safe native history rendering.
 
@@ -152,3 +153,31 @@ python3 tests/native/phase7.py /path/to/codex --browser
 ```
 
 The fixture uses an isolated disposable workspace, two App Server processes and fresh loopback WebSockets, with a local Responses fixture. It verifies directory entries, symlink metadata, missing and permission-denied paths, exact text and binary read bytes, and native search. A sacrificial write verifies that the pinned operation follows a symlink and overwrites the target. The fixture verifies image-only PNG submission, steering with mixed text and JPEG, the actual image inputs delivered to the model fixture, and retained inline inputs after restart, full native fork and historical native fork. It also exercises two 2 MiB inline images on a single native WebSocket request. With `--browser`, production Chrome uses the built site and a test-only WebSocket relay to the same server. It verifies workspace browsing, native completion, inline submission to the fixture, and native history after reload. Authenticated provider, native Windows and remote deployment acceptance remain pending for Phase 7. The connection-local historical fork verification limitation remains tracked under Phase 6.
+
+
+## Command-assisted workspace contract
+
+- `command/exec` takes a direct argument vector and a client-chosen process ID. The ID is scoped to its originating connection. The client installs output routing before sending the command and leaves sandbox and permission profile selection to the host configuration.
+- `streamStdoutStderr` delivers base64 bytes as ordered per-stream `command/exec/outputDelta` notifications. The final result follows all deltas and carries an exit code with empty buffered stdout and stderr in this mode. Buffered mode exposes text and silently returns the capped text, so the browser uses streaming for byte-exact operations.
+- Interactive scripts use `streamStdin` and flush a readiness message. Each `command/exec/write` carries base64 bytes, and a final write sets `closeStdin`. The write acknowledgment confirms the RPC, while a successful final command response and script receipt confirm the upload.
+- The native cap applies separately to stdout and stderr. In 0.171.0, `capReached` can be true on exact equality. The browser sets the native cap one byte above its largest per-stream limit and enforces the independent stream limits locally. A cap, malformed frame, byte-count mismatch, bad checksum or nonzero exit prevents successful delivery. These scripts use timeouts of 4 to 25 seconds, with a one-second local response grace period. The fixture observed native exit code 124 on timeout.
+- Cancellation sends `command/exec/terminate` when connected. Native disconnect terminates processes on that connection. The client retires stream routing, pending RPCs and buffers without replaying transfers. The cap of four simultaneous commands per connection bounds browser buffers and remote work.
+
+## Phase 7B verification
+
+Run the standard TypeScript, unit, browser and build commands, the standard-library Python tests, and the pinned generator before checking the generated diff.
+
+```sh
+npm run typecheck
+npm test
+npm run test:browser
+npm run build
+python3 -B -m unittest discover -s tests/python
+npm run protocol:generate -- /absolute/path/to/codex
+python3 -B tests/native/phase7b.py /absolute/path/to/codex --browser
+git diff --check
+```
+
+The native fixture uses disposable Linux App Server 0.171.0 processes, explicitly scoped workspace-write and read-only policies, a temporary attachment directory, and a loopback Responses fixture. Choose `--fixture-parent` if the default parent has unsuitable ownership or permissions. The development sandbox used a private mode-`0700` tmpfs for the nested bubblewrap runtime, without changing the testing host's runtime or installed tools. The fixture checks binary stdin and stdout, exact-limit and truncated streams, timeout, termination, connection-scoped IDs, disconnect, read-only and OS permission errors, bounded ranges, symlink rejection, 10 MiB round-trip integrity, and absence of model requests during standalone file operations. It also checks the path in actual model input, a Codex tool reading that path, and native retention across restart and fork. The browser option exercises the production build against the same native RPCs over a loopback test relay.
+
+Authenticated-provider, remote deployment, and native Windows acceptance remain pending. General file steering is unavailable until its execution access and retention are verified.

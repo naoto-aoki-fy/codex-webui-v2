@@ -87,3 +87,23 @@ export function workspaceRelative(root: string, path: string, platform: string) 
 export function filePathReference(path: string) {
   return /[\s"\\\u0000-\u001f\u007f]/u.test(path) ? JSON.stringify(path) : path
 }
+
+
+const uploadedPathPrefix = 'Uploaded server file (path reference): '
+
+export function uploadedPathReference(path: string) {
+  return uploadedPathPrefix + JSON.stringify(path)
+}
+
+export function uploadedPaths(text: string) {
+  const paths = new Set<string>()
+  for (const line of text.matchAll(/^Uploaded server file \(path reference\): .+$/gm)) {
+    try {
+      const path: unknown = JSON.parse(line[0].slice(uploadedPathPrefix.length))
+      if (typeof path === 'string' && path.length <= 4096 && path.startsWith('/')
+        && /\/[a-f0-9]{32}-[a-zA-Z0-9._-]{1,100}$/.test(path)) paths.add(path)
+    } catch { /* History may contain arbitrary user text. */ }
+    if (paths.size === 4) break
+  }
+  return [...paths]
+}

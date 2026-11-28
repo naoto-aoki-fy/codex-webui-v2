@@ -23,6 +23,7 @@ export function mount(app: AppState) {
   const connectionDialog = byId<HTMLDialogElement>('connection-dialog')
   const connectionForm = byId<HTMLFormElement>('connection-form')
   const endpoint = byId<HTMLInputElement>('endpoint')
+  const attachmentDirectory = byId<HTMLInputElement>('attachment-directory')
   const endpointError = byId('endpoint-error')
   const statuses = document.querySelectorAll<HTMLElement>('[data-connection-status]')
   const error = byId('error')
@@ -56,7 +57,7 @@ export function mount(app: AppState) {
   const directory = byId<HTMLInputElement>('directory')
   const newThreadProject = byId<HTMLSelectElement>('new-thread-project')
   const workspace = mountWorkspace(app, byId('thread-workspace'), directory)
-  const renderWorkspaceFiles = mountWorkspaceFiles(app, draft)
+  const workspaceFiles = mountWorkspaceFiles(app, draft)
   const renderCompletion = mountFileCompletion(app, draft)
   const renderAttachments = mountAttachments(app, composer, draft)
   let createOwner = app.projects
@@ -67,7 +68,8 @@ export function mount(app: AppState) {
   const createError = byId('new-thread-error')
   const scroll = byId('scroll')
   const timeline = new Timeline(byId('timeline'), scroll,
-    (trigger, turnId, itemId) => openFork(trigger, { turnId, itemId }))
+    (trigger, turnId, itemId) => openFork(trigger, { turnId, itemId }),
+    (path, trigger) => workspaceFiles.open(path, trigger))
   let screen = app.activeId ? 'conversation' : 'threads'
   const historyPositions = new Map<string, number>()
   let renderedThread: string | undefined
@@ -198,7 +200,7 @@ export function mount(app: AppState) {
     const stopHidden = !active?.running
     const draftWidthChanged = stop.hidden !== stopHidden
     if (draftChanged) draft.value = value
-    renderWorkspaceFiles()
+    workspaceFiles.render()
     renderCompletion()
     renderAttachments()
     send.hidden = !!active?.running
@@ -372,27 +374,34 @@ export function mount(app: AppState) {
   function clearEndpointError() {
     endpointError.textContent = ''
     endpoint.removeAttribute('aria-invalid')
+    attachmentDirectory.removeAttribute('aria-invalid')
   }
   for (const button of settings) {
     button.onclick = () => {
       byId('connection-endpoint').textContent = app.connectionEndpoint
       endpoint.value = app.customEndpoint
+      attachmentDirectory.value = app.attachmentDirectory
       clearEndpointError()
       connectionDialog.showModal()
       if (!mobile.matches) endpoint.focus()
     }
   }
   byId('cancel-connection').onclick = () => connectionDialog.close()
-  endpoint.oninput = clearEndpointError
+  endpoint.oninput = () => {
+    clearEndpointError()
+    attachmentDirectory.value = app.attachmentDirectoryFor(endpoint.value)
+  }
+  attachmentDirectory.oninput = clearEndpointError
   connectionForm.onsubmit = event => {
     event.preventDefault()
     try {
-      void app.saveEndpoint(endpoint.value)
+      void app.saveEndpoint(endpoint.value, attachmentDirectory.value)
       connectionDialog.close()
     } catch (error) {
       endpointError.textContent = error instanceof Error ? error.message : String(error)
-      endpoint.setAttribute('aria-invalid', 'true')
-      endpoint.focus()
+      const field = endpointError.textContent.startsWith('Use a normalized') ? attachmentDirectory : endpoint
+      field.setAttribute('aria-invalid', 'true')
+      field.focus()
     }
   }
   older.onclick = () => { void app.loadOlder() }

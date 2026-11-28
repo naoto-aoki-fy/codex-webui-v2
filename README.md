@@ -14,7 +14,9 @@ Use **Fork** in an idle, stored conversation to open a separate native conversat
 
 Open **Execution settings** beside the message field to choose a server-advertised model, reasoning effort and collaboration mode. Plan Mode and Fast appear when App Server advertises the relevant support. Settings and drafts are saved independently for each endpoint and thread. Automatic settings retain the thread’s native configuration. During a running turn, use **Steer** to send an additional instruction to that turn. **Pending questions** opens requests from any subscribed thread. See the [protocol guide](docs/protocol.md#composer-and-execution-settings) for capability and recovery details.
 
-Open **Workspace files** to browse the conversation’s server-side cwd, inspect metadata, copy paths, or insert a path reference. Type `@` in the composer for native filename completion. Use **Attach images**, drag-and-drop, or paste to send PNG and JPEG images. Draft images stay in the current tab. See [workspace files and attachments](docs/workspace-and-attachments.md) for limits and native capability details.
+Open **Workspace files** to browse the conversation’s server-side cwd, inspect metadata, copy paths, or insert a path reference. Type `@` in the composer for native filename completion. Use **Attach images**, drag-and-drop, or paste to send PNG and JPEG images. Draft images stay in the current tab.
+
+On supported Linux App Servers, **Workspace files** also offers bounded text and image previews, text copying and binary downloads. **Attach files** prepares general files for upload and adds server path references to new turns. Configure an existing private attachment directory in **Connection Settings**. These operations use sandboxed App Server commands and bundled scripts with Python 3.8 or newer on the host. See the [setup, limits and retention policy](docs/workspace-and-attachments.md).
 
 Use Node.js 22.12+ on the 22.x line, Node.js 24.x, or Node.js 26+. Browser tests use Google Chrome.
 
