@@ -6,3 +6,6 @@ import './style.css'
 const app = new AppState(endpoint => new WebSocketTransport(endpoint), undefined, defaultWebSocketEndpoint(location))
 mount(app)
 void app.connect()
+window.addEventListener('pageshow', event => {
+  if (event.persisted) void app.connect()
+})

@@ -1,6 +1,6 @@
 import type { Transport, TransportEvents } from '../../src/transport/websocket.ts'
 
-type Frame = { id?: string | number; method?: string; params?: unknown; result?: unknown }
+type Frame = { id?: string | number; method?: string; params?: unknown; result?: unknown; error?: unknown }
 
 export class MockTransport implements Transport {
   private events?: TransportEvents
@@ -11,6 +11,7 @@ export class MockTransport implements Transport {
   close() { this.disconnect() }
 
   receive(frame: object) { this.events?.message(JSON.stringify(frame)) }
+  raw(frame: string) { this.events?.message(frame) }
   disconnect() { this.events?.disconnected(new Error('Fixture disconnected')) }
 
   reply(method: string, result: unknown) {

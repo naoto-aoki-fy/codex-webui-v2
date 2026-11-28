@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { AppState } from '../../src/state/app.ts'
 import { MockTransport } from './mock-transport.ts'
 
@@ -24,13 +24,15 @@ function setup() {
     await tick()
     await tick()
     await tick()
-    socket.reply('thread/list', { data: [thread('a'), thread('b')], nextCursor: null })
+    socket.reply('thread/list', {
+      data: [thread('a'), { ...thread('b'), canAcceptDirectInput: null }], nextCursor: null,
+    })
     if (app.activeId) socket.reply('thread/resume', resume(app.activeId))
     socket.reply('thread/loaded/list', { data: [], nextCursor: null })
     await connecting
     return socket
   }
-  return { app, initialize }
+  return { app, initialize, sockets }
 }
 
 test('reconnect restores selection and draft, and drops stale responses and approvals', async () => {
@@ -38,6 +40,7 @@ test('reconnect restores selection and draft, and drops stale responses and appr
   const socket = await initialize()
   const openingA = app.select('a')
   const requestA = socket.sent.at(-1)!
+  expect(app.threads.has('b')).toBe(true)
   const openingB = app.select('b')
   socket.reply('thread/resume', resume('b'))
   socket.receive({ id: requestA.id, result: resume('a') })
@@ -79,8 +82,7 @@ test('shows stored history when resume fails and makes it writable after an expl
     id: socket.sent.at(-1)?.id,
     error: { code: -32600, message: 'Model provider mismatch' },
   })
-  await tick()
-  await tick()
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/turns/list'))
   socket.reply('thread/turns/list', {
     data: [{ id: 'stored', status: 'completed', error: null, items: [] }],
     nextCursor: null,
@@ -88,7 +90,7 @@ test('shows stored history when resume fails and makes it writable after an expl
   await opening
   app.draft = 'A draft'
   expect(app.active?.turns.has('stored')).toBe(true)
-  expect(app.error).toBe('Model provider mismatch')
+  expect(app.error).toBe('Could not resume the thread. App Server rejected thread/resume (RPC code -32600).')
   expect(app.canSend).toBe(false)
 
   const retrying = app.select('a')
@@ -128,7 +130,93 @@ test('reports an error before a turn starts without blocking the composer', asyn
     method: 'error',
     params: { threadId: 'a', turnId: 'unstarted', willRetry: false, error: { message: 'Failed to start' } },
   })
-  expect(app.error).toBe('Failed to start')
+  expect(app.error).toBe('App Server reported an execution error before the turn began.')
   expect(app.active?.turns.size).toBe(0)
   expect(app.canSend).toBe(true)
+})
+
+test('fences malformed, unsupported, mismatched and duplicate approval frames', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const params = { threadId: 'a', turnId: 'turn', itemId: 'item', command: 'fixture' }
+  socket.receive({ id: 'unknown', method: 'item/permissions/requestApproval', params })
+  expect(socket.sent.at(-1)).toMatchObject({ id: 'unknown', error: { code: -32601 } })
+  socket.receive({
+    id: 'bad', method: 'item/commandExecution/requestApproval', params: { ...params, availableDecisions: 'accept' },
+  })
+  expect(socket.sent.at(-1)).toMatchObject({ id: 'bad', error: { code: -32602 } })
+  socket.receive({ method: 'item/completed', params: { threadId: 'a' } })
+  expect(app.error).toContain('invalid notification')
+  socket.receive({ method: 'future/notification' })
+  expect(app.conversation('a').turns.size).toBe(0)
+  const request = { id: 7, method: 'item/commandExecution/requestApproval', params }
+  socket.receive(request)
+  const approval = app.approvals.get(7)!
+  socket.receive(request)
+  expect(app.approvals.get(7)).toBe(approval)
+  socket.receive({ method: 'serverRequest/resolved', params: { requestId: 7, threadId: 'b' } })
+  expect(app.approvals.get(7)).toBe(approval)
+  app.decide(approval, 'decline')
+  socket.receive(request)
+  app.decide(approval, 'decline')
+  expect(socket.sent.filter(frame => frame.id === 7 && frame.result)).toEqual([{ id: 7, result: { decision: 'decline' } }])
+  expect(app.approvals.size).toBe(0)
+})
+
+test('requires authoritative state and explicit review after an uncertain prompt', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const opening = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await opening
+  app.draft = 'Prompt'
+  const submit = app.submit()
+  await app.submit()
+  socket.reply('turn/start', { turn: {} })
+  await submit
+  expect(app.draft).toBe('Prompt')
+  expect(app.canSend).toBe(false)
+  app.confirmHistoryReview()
+  expect(app.uncertainSubmission).toBe(true)
+  const refresh = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await refresh
+  expect(app.canSend).toBe(false)
+  expect(app.canConfirmHistoryReview).toBe(true)
+  app.confirmHistoryReview()
+  expect(app.canSend).toBe(true)
+  expect(socket.sent.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
+})
+
+test('rejects an invalid initialize result and can reconnect cleanly', async () => {
+  const { app, initialize, sockets } = setup()
+  const connecting = app.connect()
+  const socket = sockets.at(-1)!
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('initialize'))
+  socket.reply('initialize', {})
+  await connecting
+  expect(socket.sent.map(frame => frame.method)).toEqual(['initialize'])
+  expect(app.connection).toBe('disconnected')
+  expect(app.error).toContain('initialization failed')
+  await initialize()
+  expect(app.connection).toBe('connected')
+})
+
+test('does not let the turn acknowledgment overwrite earlier completion notifications', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const open = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await open
+  app.draft = 'Prompt'
+  const submitting = app.submit()
+  const turn = { id: 'turn', status: 'inProgress', error: null, items: [] }
+  socket.receive({ method: 'turn/started', params: { threadId: 'a', turn } })
+  socket.receive({ method: 'turn/completed', params: { threadId: 'a', turn: { ...turn, status: 'completed' } } })
+  app.draft = 'Draft typed while the prompt was in flight'
+  socket.reply('turn/start', { turn })
+  await submitting
+  expect(app.active?.turns.get('turn')?.status).toBe('completed')
+  expect(app.active?.running).toBeUndefined()
+  expect(app.draft).toBe('Draft typed while the prompt was in flight')
 })

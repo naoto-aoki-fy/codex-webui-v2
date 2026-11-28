@@ -13,20 +13,18 @@ function approvalTitle(approval: Approval) {
   return approval.params.kind === 'writeStdin' ? 'Command input approval' : 'Command approval'
 }
 
-function allowedDecisions(approval: Approval) {
-  const allowed = approval.method === 'item/commandExecution/requestApproval'
-    ? approval.params.availableDecisions : null
-  return decisions.filter(([decision]) => !allowed || allowed.includes(decision))
+function allowedDecisions(app: AppState, approval: Approval) {
+  return decisions.filter(([decision]) => app.allowsDecision(approval, decision))
 }
 
 function approvalDetails(app: AppState, approval: Approval) {
-  const { threadId, turnId, itemId, reason } = approval.params
-  const item = app.conversation(threadId).turns.get(turnId)?.items.get(itemId)
+  const { reason } = approval.params
+  const item = app.approvalItem(approval)
   let parts
   if (approval.method === 'item/commandExecution/requestApproval') {
-    const { command, cwd, networkApprovalContext, additionalPermissions } = approval.params
+    const { cwd, networkApprovalContext, additionalPermissions } = approval.params
     parts = [
-      command ?? (item?.item?.type === 'commandExecution' ? item.item.command : undefined),
+      app.approvalCommand(approval),
       cwd, reason,
       networkApprovalContext && `${networkApprovalContext.protocol} · ${networkApprovalContext.host}`,
       additionalPermissions && JSON.stringify(additionalPermissions, null, 2),
@@ -37,7 +35,7 @@ function approvalDetails(app: AppState, approval: Approval) {
       ...changes.map(change => [change.path, change.diff].filter(Boolean).join('\n')),
     ]
   }
-  if (!allowedDecisions(approval).length) parts.push('This request requires a decision from another Codex client.')
+  if (!allowedDecisions(app, approval).length) parts.push('This request requires a decision from another Codex client.')
   return parts.filter(Boolean).join('\n')
 }
 
@@ -56,6 +54,7 @@ export function mountApprovals(
   const navigation = byId('approval-navigation')
   const position = byId('approval-index')
   let selected: Approval | undefined
+  let previousDecisions = ''
   let previousOrder: RequestId[] = []
 
   function target(approval: Approval) {
@@ -64,10 +63,11 @@ export function mountApprovals(
   }
 
   function buttons(approval: Approval) {
-    return allowedDecisions(approval).map(([decision, label]) => {
+    return allowedDecisions(app, approval).map(([decision, label]) => {
       const button = element('button')
       button.type = 'button'
       button.textContent = label
+      button.disabled = app.connection !== 'connected'
       button.onclick = () => app.decide(approval, decision)
       return button
     })
@@ -107,6 +107,10 @@ export function mountApprovals(
     if (details.textContent !== text) details.textContent = text
     if (changed) {
       details.scrollTop = 0
+    }
+    const choices = JSON.stringify([app.connection, allowedDecisions(app, approval)])
+    if (changed || previousDecisions !== choices) {
+      previousDecisions = choices
       actions.replaceChildren(...buttons(approval))
       if (lostFocus) heading.focus({ preventScroll: true })
     }
@@ -115,7 +119,7 @@ export function mountApprovals(
   function render() {
     const pending = Array.from(app.approvals.values())
     approvals.hidden = mobile.matches || !pending.length
-    if (!mobile.matches) approvals.replaceChildren(...pending.map(desktopCard))
+    approvals.replaceChildren(...(mobile.matches ? [] : pending.map(desktopCard)))
 
     const first = pending[0]
     summary.hidden = !first

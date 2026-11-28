@@ -37,3 +37,28 @@ test('merges paginated history with streamed items and keeps final lifecycle sta
     completed: true, delta: '', item: message('live', 'streaming done'),
   })
 })
+
+test('keeps stable order on overlap and replaces a live item with its final event', () => {
+  const conversation = new Conversation()
+  conversation.refreshHistory([turn('third', 'inProgress'), turn('second', 'completed')], 'older')
+  conversation.updateTurn(turn('third', 'inProgress'), 'event')
+  conversation.append('third', 'live', 'agentMessage', 'Live')
+  conversation.mergePage([turn('third', 'completed', [message('live', 'Stale')]), turn('first', 'completed')])
+  expect([...conversation.turns.keys()]).toEqual(['first', 'second', 'third'])
+  expect(conversation.running?.items.get('live')?.delta).toBe('Live')
+  conversation.updateTurn(turn('third', 'interrupted', [message('live', 'Final')]), 'event')
+  expect(conversation.turns.get('third')?.items.get('live')).toMatchObject({
+    completed: true, delta: '', item: message('live', 'Final'),
+  })
+  expect(conversation.running).toBeUndefined()
+})
+
+test('bounds temporary command output while keeping its latest text', () => {
+  const conversation = new Conversation()
+  conversation.append('turn', 'command', 'commandExecution', 'a'.repeat(100_000))
+  conversation.append('turn', 'command', 'commandExecution', 'last line')
+  const { delta } = conversation.item('turn', 'command')
+  expect(delta.length).toBeLessThan(66_000)
+  expect(delta).toMatch(/^\[Earlier command output omitted\]\n/)
+  expect(delta.endsWith('last line')).toBe(true)
+})

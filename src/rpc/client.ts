@@ -1,4 +1,4 @@
-import type { Transport } from '../transport/websocket.ts'
+import { TransportError, type Transport } from '../transport/websocket.ts'
 
 export type RpcId = string | number
 export type RpcNotification = { method: string; params: unknown }
@@ -9,19 +9,42 @@ type Events = {
   notification(event: RpcNotification): void
   request(event: RpcRequest): void
   disconnected(error: Error): void
+  protocolError(error: RpcProtocolError): void
 }
 
 type Pending = {
+  method: string
   timer: ReturnType<typeof setTimeout>
   resolve(result: unknown): void
   reject(error: unknown): void
 }
 
 export class RpcTimeout extends Error {}
+export class RpcProtocolError extends Error {}
+export class RpcRemoteError extends Error {
+  constructor(readonly code: number, method: string) {
+    super(code === -32601
+      ? `App Server does not support ${method}. Check the Codex version.`
+      : `App Server rejected ${method} (RPC code ${code}).`)
+  }
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+export function isRpcId(value: unknown): value is RpcId {
+  return typeof value === 'string' || (typeof value === 'number' && Number.isSafeInteger(value))
+}
+
+function isRpcError(value: unknown): value is RpcErrorBody {
+  return isRecord(value) && Number.isSafeInteger(value.code) && typeof value.message === 'string'
+}
 
 export class RpcClient {
   private nextId = 0
   private retired = false
+  private connected = false
   private readonly pending = new Map<RpcId, Pending>()
 
   constructor(
@@ -31,35 +54,62 @@ export class RpcClient {
   ) {}
 
   async connect(): Promise<void> {
-    if (this.retired) throw new Error('RPC session is closed.')
+    if (this.retired) throw new TransportError('RPC session is closed.')
     await this.transport.connect({
       message: raw => { if (!this.retired) this.receive(raw) },
       disconnected: error => this.retire(error),
     })
+    if (this.retired) throw new TransportError('RPC session is closed.')
+    this.connected = true
   }
 
   private receive(raw: string): void {
     let value: unknown
-    try { value = JSON.parse(raw) } catch { return }
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return
-    const { id, method, params, result, error } = value as Record<string, unknown>
-    const hasId = typeof id === 'string' || typeof id === 'number'
-    if (typeof method === 'string') {
-      if (hasId) this.events.request({ id, method, params })
-      else if (id === undefined) this.events.notification({ method, params })
+    try { value = JSON.parse(raw) } catch {
+      this.invalid('App Server sent an invalid JSON message.')
       return
     }
-    if (!hasId) return
+    if (!isRecord(value) || ('jsonrpc' in value && value.jsonrpc !== '2.0')) {
+      this.invalid()
+      return
+    }
+    const { id, method, params, result, error } = value
+    const hasResult = 'result' in value
+    const hasError = 'error' in value
+    if ('method' in value) {
+      if (typeof method !== 'string' || !method || hasResult || hasError || ('id' in value && !isRpcId(id))) {
+        this.invalid()
+      } else if (isRpcId(id)) this.events.request({ id, method, params })
+      else this.events.notification({ method, params })
+      return
+    }
+    if (!isRpcId(id)) {
+      this.invalid()
+      return
+    }
     const request = this.pending.get(id)
-    if (!request || (!('result' in value) && !('error' in value))) return
+    const malformed = hasResult === hasError || (hasError && !isRpcError(error))
+    if (malformed) {
+      const problem = this.invalid()
+      if (request) this.finish(id, request).reject(problem)
+      return
+    }
+    if (!request) return
+    const pending = this.finish(id, request)
+    if (isRpcError(error)) pending.reject(new RpcRemoteError(error.code, pending.method))
+    else pending.resolve(result)
+  }
+
+  private invalid(message = 'App Server sent an invalid RPC frame.') {
+    const error = new RpcProtocolError(message)
+    this.events.protocolError(error)
+    return error
+  }
+
+  private finish(id: RpcId, request: Pending) {
     clearTimeout(request.timer)
     this.pending.delete(id)
-    if ('error' in value) {
-      const message = (error as Partial<RpcErrorBody> | null)?.message
-      request.reject(new Error(typeof message === 'string' ? message : 'App Server returned an RPC error.'))
-    } else {
-      request.resolve(result)
-    }
+    return request
   }
 
   call(method: string, params: unknown): Promise<unknown> {
@@ -69,7 +119,7 @@ export class RpcClient {
         this.pending.delete(id)
         reject(new RpcTimeout(`${method} timed out. Check the server state before repeating an action.`))
       }, this.timeoutMs)
-      this.pending.set(id, { timer, resolve, reject })
+      this.pending.set(id, { method, timer, resolve, reject })
       try {
         this.send({ id, method, params })
       } catch (error) {
@@ -93,12 +143,13 @@ export class RpcClient {
   }
 
   close(): void {
-    this.retire(new Error('RPC session closed.'))
+    this.retire(new TransportError('RPC session closed.'))
     this.transport.close()
   }
 
   private send(value: object): void {
-    if (this.retired) throw new Error('RPC session is closed.')
+    if (this.retired) throw new TransportError('RPC session is closed.')
+    if (!this.connected) throw new TransportError('RPC session is not connected.')
     this.transport.send(JSON.stringify(value))
   }
 

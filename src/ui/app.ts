@@ -29,6 +29,7 @@ export function mount(app: AppState) {
   const send = byId<HTMLButtonElement>('send')
   const stop = byId<HTMLButtonElement>('stop')
   const retry = byId<HTMLButtonElement>('retry-thread')
+  const confirmHistory = byId<HTMLButtonElement>('confirm-history')
   const threadStatus = byId('thread-status')
   const dialog = byId<HTMLDialogElement>('new-thread-dialog')
   const directory = byId<HTMLInputElement>('directory')
@@ -41,6 +42,8 @@ export function mount(app: AppState) {
   const historyPositions = new Map<string, number>()
   let renderedThread: string | undefined
   let restoreTop: number | undefined
+  const streamingItems = new Map<string, Set<string>>()
+  let streamingFrame: number | undefined
   layout.dataset.screen = screen
   const conversationVisible = () => !mobile.matches || screen === 'conversation'
   const renderApprovals = mountApprovals(app, mobile, heading, selectThread)
@@ -166,11 +169,13 @@ export function mount(app: AppState) {
     stop.hidden = stopHidden
     stop.disabled = !connected || !id || !active?.ready || !active.running?.started || app.interrupting.has(id)
     retry.hidden = !connected || !id || !!active?.ready || !!active?.loading
+    confirmHistory.hidden = !app.canConfirmHistoryReview
     threadStatus.textContent = id && app.submitting.has(id) ? 'Submitting…'
       : connected && active?.running && !active.running.started ? 'Turn queued'
       : connected && (active?.running || active?.serverActive) ? 'Turn running'
+      : app.uncertainSubmission ? 'Previous send unconfirmed. Review the refreshed history before sending again.'
       : connected && active?.ready && !active.acceptsInput ? 'Direct input is unavailable' : ''
-    threadStatus.parentElement!.hidden = retry.hidden && !threadStatus.textContent
+    threadStatus.parentElement!.hidden = retry.hidden && confirmHistory.hidden && !threadStatus.textContent
     if (mobile.matches && (draftChanged || draftWidthChanged)) preserveBottom(resizeComposer)
   }
 
@@ -181,9 +186,21 @@ export function mount(app: AppState) {
     }
   }
 
+  function renderStreamingItems() {
+    if (streamingFrame !== undefined) cancelAnimationFrame(streamingFrame)
+    streamingFrame = undefined
+    if (!streamingItems.size) return
+    timeline.stream(app.active, streamingItems, conversationVisible())
+    streamingItems.clear()
+    if (!empty.hidden || stop.hidden || stop.disabled) renderControls()
+  }
+
   app.subscribe(change => {
     switch (change.type) {
       case 'selection':
+        if (streamingFrame !== undefined) cancelAnimationFrame(streamingFrame)
+        streamingFrame = undefined
+        streamingItems.clear()
         if (mobile.matches && renderedThread && restoreTop === undefined) {
           historyPositions.set(renderedThread, scroll.scrollTop)
         }
@@ -217,11 +234,20 @@ export function mount(app: AppState) {
         break
       case 'turn':
       case 'item': {
-        if (change.type === 'item' && Array.from(app.approvals.values()).some(
-          ({ params }) => params.threadId === change.threadId && params.itemId === change.itemId,
+        if (change.type === 'item' && !change.streaming && Array.from(app.approvals.values()).some(
+          ({ params }) => params.threadId === change.threadId && params.turnId === change.turnId
+            && params.itemId === change.itemId,
         )) renderApprovals()
         if (change.threadId !== app.activeId) break
         const turn = app.active?.turns.get(change.turnId)
+        if (change.type === 'item' && change.streaming) {
+          let items = streamingItems.get(change.turnId)
+          if (!items) streamingItems.set(change.turnId, items = new Set())
+          items.add(change.itemId)
+          streamingFrame ??= requestAnimationFrame(renderStreamingItems)
+          break
+        }
+        renderStreamingItems()
         if (turn) timeline.update(turn, change.type === 'item' ? change.itemId : undefined, conversationVisible())
         if (change.type === 'turn' || !empty.hidden) renderControls()
         else if (turn?.status === 'inProgress' && (stop.hidden || stop.disabled)) renderControls()
@@ -261,6 +287,7 @@ export function mount(app: AppState) {
   more.onclick = () => { void app.listThreads() }
   older.onclick = () => { void app.loadOlder() }
   retry.onclick = () => { if (app.activeId) void app.select(app.activeId) }
+  confirmHistory.onclick = () => app.confirmHistoryReview()
   stop.onclick = () => { void app.stop() }
   draft.oninput = () => {
     preserveBottom(resizeComposer)

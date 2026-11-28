@@ -44,7 +44,8 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
             ? pageOf(remote ? [beta, awaitingApproval] : [beta]) : pageOf([firstThread], 'more'))
           break
         case 'thread/loaded/list':
-          reply(pageOf(remote ? [firstThread.id, awaitingApproval.id] : []))
+          reply(!remote ? pageOf([]) : frame.params?.cursor === 'loaded-more'
+            ? pageOf([awaitingApproval.id]) : pageOf([firstThread.id], 'loaded-more'))
           break
         case 'thread/read':
           reply({ thread: threadId === awaitingApproval.id ? awaitingApproval : firstThread })
@@ -324,8 +325,65 @@ test('keeps a failed submission draft and reconnects without replay on mobile', 
   await expect(page.getByText('Recent history')).toBeVisible()
   await expect(draft).toHaveValue(text)
   expect(await draft.evaluate(node => node.clientHeight)).toBe(expandedHeight)
+  await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled()
+  await page.reload()
+  await expect(page.getByText('Recent history')).toBeVisible()
+  await expect(draft).toHaveValue(text)
+  await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled()
+  await page.getByRole('button', { name: 'I reviewed the history' }).click()
+  await expect(page.getByRole('button', { name: 'Send' })).toBeEnabled()
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+})
+
+test('coalesces streaming DOM updates and preserves the composer selection', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: /Alpha/ }).click()
+  await expect(page.getByText('Recent history')).toBeVisible()
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  await draft.fill('A draft for later')
+  await draft.evaluate(node => node.setSelectionRange(2, 7))
+  const command = { threadId: 'alpha', turnId: 'running', itemId: 'command' }
+  fixture.notify('item/started', {
+    ...command, item: { id: 'command', type: 'commandExecution', command: 'fixture', status: 'inProgress' },
+  })
+  const output = page.locator('[data-type=commandExecution] pre')
+  await expect(output).toHaveText('fixture')
+  await output.evaluate(node => {
+    node.dataset.updates = '0'
+    new MutationObserver(records => {
+      node.dataset.updates = String(Number(node.dataset.updates) + records.length)
+    }).observe(node, { childList: true })
+  })
+  for (let i = 0; i < 120; i++) fixture.notify('item/commandExecution/outputDelta', { ...command, delta: 'a'.repeat(1024) })
+  fixture.notify('item/commandExecution/outputDelta', { ...command, delta: 'last line' })
+  await expect(output).toContainText('last line')
+  await expect(output).toContainText('Earlier command output omitted')
+  expect(Number(await output.getAttribute('data-updates'))).toBeLessThan(121)
+  expect((await output.textContent())!.length).toBeLessThan(66_000)
+  await expect(draft).toBeFocused()
+  expect(await draft.evaluate(node => [node.selectionStart, node.selectionEnd])).toEqual([2, 7])
+})
+
+test('requires file change details before accepting an approval', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: /Alpha/ }).click()
+  await expect(page.getByText('Recent history')).toBeVisible()
+  const params = { threadId: 'alpha', turnId: 'turn', itemId: 'patch' }
+  fixture.request('file', 'item/fileChange/requestApproval', params)
+  const approvals = page.getByRole('region', { name: 'Pending approvals' })
+  await expect(approvals.getByRole('button', { name: 'Decline' })).toBeEnabled()
+  await expect(approvals.getByRole('button', { name: 'Approve once' })).toHaveCount(0)
+  fixture.notify('item/fileChange/patchUpdated', {
+    ...params, changes: [{ path: 'fixture.txt', kind: { type: 'add' }, diff: '+fixture' }],
+  })
+  await expect(approvals).toContainText('fixture.txt')
+  await expect(approvals.getByRole('button', { name: 'Approve once' })).toBeEnabled()
+  fixture.notify('serverRequest/resolved', { threadId: 'alpha', requestId: 'file' })
+  await expect(approvals).toBeHidden()
+  expect(fixture.responses.size).toBe(0)
 })
 
 for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }]) {

@@ -1,10 +1,10 @@
 import { expect, test, vi } from 'vitest'
-import { RpcClient, RpcTimeout } from '../../src/rpc/client.ts'
+import { RpcClient, RpcProtocolError, RpcRemoteError, RpcTimeout } from '../../src/rpc/client.ts'
 import { MockTransport } from './mock-transport.ts'
 
 async function setup() {
   const transport = new MockTransport()
-  const events = { notification: vi.fn(), request: vi.fn(), disconnected: vi.fn() }
+  const events = { notification: vi.fn(), request: vi.fn(), disconnected: vi.fn(), protocolError: vi.fn() }
   const rpc = new RpcClient(transport, events, 10)
   await rpc.connect()
   return { transport, events, rpc }
@@ -30,7 +30,7 @@ test('rejects native errors and releases requests on timeout and disconnect', as
   vi.useFakeTimers()
   try {
     const { rpc, transport, events } = await setup()
-    const bad = expect(rpc.call('bad', {})).rejects.toThrow('Invalid params')
+    const bad = expect(rpc.call('bad', {})).rejects.toBeInstanceOf(RpcRemoteError)
     transport.receive({ id: 1, error: { code: -32602, message: 'Invalid params' } })
     await bad
     const timedOut = expect(rpc.call('timed', {})).rejects.toBeInstanceOf(RpcTimeout)
@@ -48,4 +48,24 @@ test('rejects native errors and releases requests on timeout and disconnect', as
   } finally {
     vi.useRealTimers()
   }
+})
+
+test('isolates malformed frames without mistaking server requests for client responses', async () => {
+  const { rpc, transport, events } = await setup()
+  const pending = rpc.call('read', {})
+  const rejection = expect(pending).rejects.toBeInstanceOf(RpcProtocolError)
+  transport.raw('{')
+  transport.receive({ method: 'approval', id: null })
+  transport.receive({ method: 'approval', id: 1, result: {} })
+  transport.receive({ id: '1', result: 'wrong ID type' })
+  expect(events.request).not.toHaveBeenCalled()
+  expect(events.notification).not.toHaveBeenCalled()
+  transport.receive({ id: 1, result: {}, error: { message: 'private value' } })
+  await rejection
+  expect(events.protocolError).toHaveBeenCalledTimes(4)
+  expect(events.protocolError.mock.calls.every(([error]) => !error.message.includes('private value'))).toBe(true)
+  const next = rpc.call('next', {})
+  transport.receive({ id: 1, result: {} })
+  transport.reply('next', null)
+  await expect(next).resolves.toBeNull()
 })

@@ -1,8 +1,9 @@
 import type {
   ApprovalResults, ClientRequest, Results, ServerNotification, ServerRequest,
 } from '../protocol/generated/mvp.ts'
-import { RpcClient } from '../rpc/client.ts'
+import { RpcClient, RpcProtocolError } from '../rpc/client.ts'
 import type { Transport } from '../transport/websocket.ts'
+import { validApproval, validNotification, validResult } from './wire.ts'
 
 type Events = {
   notification(event: ServerNotification): void
@@ -22,32 +23,35 @@ export class CodexClient {
   constructor(transport: Transport, events: Events) {
     this.rpc = new RpcClient(transport, {
       notification(event) {
-        // The server's generated union is the wire contract. Unknown methods are ignored by state.
-        if (event.params && typeof event.params === 'object') events.notification(event as ServerNotification)
+        const valid = validNotification(event.method, event.params)
+        if (valid) events.notification(event as ServerNotification)
+        else if (valid === false) events.warning('App Server sent an invalid notification. Check the Codex version.')
       },
       request: request => {
         const { method, params, id } = request
-        if ((method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval')
-          && params && typeof params === 'object'
-          && 'threadId' in params && typeof params.threadId === 'string'
-          && 'turnId' in params && typeof params.turnId === 'string'
-          && 'itemId' in params && typeof params.itemId === 'string') {
+        const supported = method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval'
+        if (supported && validApproval(method, params)) {
           events.approval(request as ServerRequest)
           return
         }
         try {
-          this.rpc.rejectRequest(id, { code: -32601, message: 'Request is outside the WebUI MVP.' })
-          events.warning(`App Server requested an unsupported action (${method}).`)
-        } catch (error) {
-          events.warning(String(error))
+          this.rpc.rejectRequest(id, supported
+            ? { code: -32602, message: 'Invalid approval parameters.' }
+            : { code: -32601, message: 'Unsupported server request.' })
+          events.warning(supported ? 'App Server sent an invalid approval request.'
+            : 'App Server requested an unsupported action. Use a compatible Codex client.')
+        } catch {
+          events.warning('Could not reply to an App Server request. Reconnect to refresh server state.')
         }
       },
       disconnected: events.disconnected,
+      protocolError: error => events.warning(error.message),
     })
   }
 
-  async connect() {
+  async connect(onOpen: () => void) {
     await this.rpc.connect()
+    onOpen()
     const result = await this.call('initialize', {
       clientInfo: { name: 'codex_webui', title: 'Codex WebUI', version: '0.1.0' },
       capabilities: { experimentalApi: true, requestAttestation: false },
@@ -62,8 +66,8 @@ export class CodexClient {
     return this.call('thread/list', { cursor, limit: 40 })
   }
 
-  listLoadedThreads() {
-    return this.call('thread/loaded/list', {})
+  listLoadedThreads(cursor: string | null) {
+    return this.call('thread/loaded/list', { cursor, limit: 40 })
   }
 
   readThread(threadId: string) {
@@ -99,10 +103,18 @@ export class CodexClient {
     this.rpc.respond(approval.id, result)
   }
 
-  private call<M extends ClientRequest['method']>(
+  private async call<M extends ClientRequest['method']>(
     method: M,
     params: Extract<ClientRequest, { method: M }>['params'],
   ): Promise<Results[M]> {
-    return this.rpc.call(method, params) as Promise<Results[M]>
+    const result = await this.rpc.call(method, params)
+    if (!validResult(method, result)) {
+      throw new RpcProtocolError(`Invalid ${method} response. Check the Codex version.`)
+    }
+    if ('threadId' in params && (method === 'thread/read' || method === 'thread/resume')
+      && (result as Results['thread/read']).thread.id !== params.threadId) {
+      throw new RpcProtocolError(`Unexpected thread in ${method} response.`)
+    }
+    return result as Results[M]
   }
 }

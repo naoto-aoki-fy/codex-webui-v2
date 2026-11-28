@@ -1,5 +1,5 @@
 import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
-import type { ItemView } from '../state/conversation.ts'
+import { commandOutputNotice, commandOutputTail, type ItemView } from '../state/conversation.ts'
 
 type ItemType = ThreadItem['type']
 type Display = { label: string; body: string }
@@ -19,7 +19,7 @@ const renderers: Renderers = {
   commandExecution: ({ item, delta }) => ({
     label: item?.type === 'commandExecution' ? `Command · ${item.status}` : 'Command',
     body: item?.type === 'commandExecution'
-      ? [item.command, (item.aggregatedOutput ?? '') + delta,
+      ? [item.command, delta.startsWith(commandOutputNotice) ? delta : commandOutputTail(item.aggregatedOutput ?? '', delta),
         item.exitCode == null ? '' : `Exit code ${item.exitCode}`].filter(Boolean).join('\n')
       : delta,
   }),

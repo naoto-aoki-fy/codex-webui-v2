@@ -21,8 +21,8 @@ class TurnElement {
 
   updateHeader(turn: TurnView) {
     this.heading.textContent = statuses[turn.status]
-    this.error.textContent = turn.error?.message ?? ''
-    this.error.hidden = !turn.error
+    this.error.textContent = 'App Server reported an execution error.'
+    this.error.hidden = !turn.error && !turn.failed
   }
 
   updateItem(turn: TurnView, id: string) {
@@ -81,6 +81,17 @@ export class Timeline {
     const view = this.turn(turn)
     if (itemId === undefined) view.update(turn)
     else view.updateItem(turn, itemId)
+    if (stickToBottom) this.scroll.scrollTop = this.scroll.scrollHeight
+  }
+
+  stream(conversation: Conversation | undefined, items: Map<string, Set<string>>, follow: boolean) {
+    const stickToBottom = follow && this.scroll.scrollHeight - this.scroll.scrollTop - this.scroll.clientHeight < 80
+    for (const [turnId, ids] of items) {
+      const turn = conversation?.turns.get(turnId)
+      if (!turn) continue
+      const view = this.turn(turn)
+      for (const id of ids) view.updateItem(turn, id)
+    }
     if (stickToBottom) this.scroll.scrollTop = this.scroll.scrollHeight
   }
 
