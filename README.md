@@ -1,8 +1,10 @@
 # Codex WebUI
 
-A static, vanilla TypeScript client for Codex App Server. Open and resume threads, send prompts, follow output, interrupt turns, and answer approvals.
+A static, vanilla TypeScript client for Codex App Server. Open and resume threads, send prompts, follow output, steer or interrupt turns, and answer approvals and structured questions.
 
 The conversation timeline renders agent replies as Markdown with copyable code blocks. It shows reasoning summaries, plans, command details, and file diffs when App Server provides them.
+
+Open **Execution settings** beside the message field to choose a server-advertised model, reasoning effort and collaboration mode. Plan Mode and Fast appear when App Server advertises the relevant support. Settings and drafts are saved independently for each endpoint and thread. Automatic settings retain the thread’s native configuration. During a running turn, use **Steer** to send an additional instruction to that turn. **Pending questions** opens requests from any subscribed thread. See the [protocol guide](docs/protocol.md#composer-and-execution-settings) for capability and recovery details.
 
 Use Node.js 22.12+ on the 22.x line, Node.js 24.x, or Node.js 26+. Browser tests use Google Chrome.
 

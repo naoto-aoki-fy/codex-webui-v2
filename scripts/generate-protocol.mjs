@@ -19,6 +19,10 @@ const operations = {
   'thread/start': 'ThreadStartResponse',
   'thread/resume': 'ThreadResumeResponse',
   'thread/turns/list': 'ThreadTurnsListResponse',
+  'model/list': 'ModelListResponse',
+  'collaborationMode/list': 'CollaborationModeListResponse',
+  'experimentalFeature/list': 'ExperimentalFeatureListResponse',
+  'turn/steer': 'TurnSteerResponse',
   'turn/start': 'TurnStartResponse',
   'turn/interrupt': 'TurnInterruptResponse',
 }
@@ -28,11 +32,12 @@ const notifications = [
   'item/agentMessage/delta', 'item/commandExecution/outputDelta',
   'item/fileChange/patchUpdated', 'turn/plan/updated', 'item/plan/delta',
   'item/reasoning/summaryPartAdded', 'item/reasoning/summaryTextDelta',
-  'serverRequest/resolved',
+  'serverRequest/resolved', 'thread/settings/updated',
 ]
-const approvals = {
+const serverRequests = {
   'item/commandExecution/requestApproval': 'CommandExecutionRequestApprovalResponse',
   'item/fileChange/requestApproval': 'FileChangeRequestApprovalResponse',
+  'item/tool/requestUserInput': 'ToolRequestUserInputResponse',
 }
 
 const checkout = mkdtempSync(join(tmpdir(), 'codex-webui-types-'))
@@ -65,7 +70,7 @@ try {
   }
   const client = select('ClientRequest', Object.keys(operations))
   const events = select('ServerNotification', notifications)
-  const requests = select('ServerRequest', Object.keys(approvals))
+  const requests = select('ServerRequest', Object.keys(serverRequests))
   function results(entries) {
     return Object.entries(entries).map(([method, type]) => {
       const path = method === 'initialize' ? `./${type}` : `./v2/${type}`
@@ -75,7 +80,7 @@ try {
     }).join('\n')
   }
   const responseMap = results(operations)
-  const approvalMap = results(approvals)
+  const serverRequestMap = results(serverRequests)
   imports.set('RequestId', './RequestId')
   roots.add('RequestId.ts')
   for (const file of roots) collect(file)
@@ -87,7 +92,7 @@ try {
     `export type ServerNotification =\n  | ${events}`,
     `export type ServerRequest =\n  | ${requests}`,
     `export type Results = {\n${responseMap}\n}`,
-    `export type ApprovalResults = {\n${approvalMap}\n}`,
+    `export type ServerRequestResults = {\n${serverRequestMap}\n}`,
     '',
   ].join('\n'))
 

@@ -1,5 +1,8 @@
 import { expect, test, vi } from 'vitest'
 import { AppState } from '../../src/state/app.ts'
+import { fastModel, modes, otherModel } from '../fixtures/composer.ts'
+import type { UserInputRequest } from '../../src/codex/client.ts'
+import { Preferences } from '../../src/storage/preferences.ts'
 import { MockTransport } from './mock-transport.ts'
 
 const tick = () => Promise.resolve()
@@ -8,15 +11,17 @@ const resume = (id: string) => ({
   thread: thread(id), initialTurnsPage: { data: [], nextCursor: null },
 })
 
-function setup() {
+function setup(preferences?: Preferences) {
   const sockets: MockTransport[] = []
   const app = new AppState(() => {
     const socket = new MockTransport()
     sockets.push(socket)
     return socket
-  })
-  async function initialize() {
-    const connecting = app.connect()
+  }, preferences)
+  async function initialize({
+    endpoint, deferCatalog = false, loaded: loadedIds = [] as string[],
+  }: { endpoint?: string; deferCatalog?: boolean; loaded?: string[] } = {}) {
+    const connecting = endpoint ? app.saveEndpoint(endpoint) : app.connect()
     const socket = sockets.at(-1)!
     await tick()
     await tick()
@@ -28,7 +33,9 @@ function setup() {
       data: [thread('a'), { ...thread('b'), canAcceptDirectInput: null }], nextCursor: null,
     })
     if (app.activeId) socket.reply('thread/resume', resume(app.activeId))
-    socket.reply('thread/loaded/list', { data: [], nextCursor: null })
+    socket.reply('thread/loaded/list', { data: loadedIds, nextCursor: null })
+    socket.reply('collaborationMode/list', { data: modes })
+    if (!deferCatalog) socket.reply('model/list', { data: [fastModel, otherModel], nextCursor: null })
     await connecting
     return socket
   }
@@ -71,6 +78,7 @@ test('reconnect restores selection and draft, and drops stale responses and appr
   expect(app.draft).toBe('Keep this prompt')
   expect(replacement.sent.map(frame => frame.method)).toEqual([
     'initialize', 'initialized', 'thread/list', 'thread/resume', 'thread/loaded/list',
+    'model/list', 'collaborationMode/list', 'experimentalFeature/list',
   ])
 })
 
@@ -224,4 +232,237 @@ test('does not let the turn acknowledgment overwrite earlier completion notifica
   expect(app.active?.turns.get('turn')?.status).toBe('completed')
   expect(app.active?.running).toBeUndefined()
   expect(app.draft).toBe('Draft typed while the prompt was in flight')
+})
+
+test('loads pages in server order, rejects repeated cursors and retries independently of conversation', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize({ deferCatalog: true })
+  const hidden = { ...fastModel, id: 'hidden', hidden: true }
+  socket.reply('model/list', { data: [otherModel, hidden], nextCursor: 'second' })
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.params).toMatchObject({ cursor: 'second' }))
+  socket.reply('model/list', { data: [fastModel, otherModel], nextCursor: 'second' })
+  await vi.waitFor(() => expect(app.catalog?.status).toBe('error'))
+  const opening = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await opening
+  app.draft = 'Use effective defaults'
+  expect(app.canSend).toBe(true)
+  const retry = app.retryModels()
+  socket.reply('model/list', { data: [otherModel, hidden], nextCursor: 'second' })
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.params).toMatchObject({ cursor: 'second' }))
+  socket.reply('model/list', { data: [otherModel, fastModel], nextCursor: null })
+  await retry
+  expect(app.catalog?.models.map(model => model.id)).toEqual([otherModel.id, fastModel.id])
+})
+
+test('persists settings by endpoint and thread with in-memory storage fallback', async () => {
+  const preferences = new Preferences()
+  const { app, initialize } = setup(preferences)
+  const a = await initialize({ deferCatalog: true })
+  const b = await initialize({ endpoint: 'wss://remote.example.test/codex/ws' })
+  a.reply('model/list', { data: [], nextCursor: null })
+  expect(app.catalog?.models.map(model => model.id)).toEqual([fastModel.id, otherModel.id])
+  const opening = app.select('a')
+  b.reply('thread/resume', resume('a'))
+  await opening
+  app.updateComposer({ modelId: otherModel.id, effort: 'high' })
+  app.draft = 'Independent draft'
+  const switching = app.select('b')
+  b.reply('thread/resume', resume('b'))
+  await switching
+  expect(app.composerSettings.settings).toEqual({})
+  await app.select('a')
+  expect(app.composerSettings.settings).toEqual({ model: otherModel.model, effort: 'high' })
+  const restored = setup(preferences)
+  await restored.initialize()
+  expect(restored.app.draft).toBe('Independent draft')
+  expect(restored.app.composerSettings.settings).toEqual({ model: otherModel.model, effort: 'high' })
+  const local = await restored.initialize({ endpoint: 'wss://another.example.test/codex/ws' })
+  const select = restored.app.select('a')
+  local.reply('thread/resume', resume('a'))
+  await select
+  expect(restored.app.composerSettings.settings).toEqual({})
+  expect(restored.app.draft).toBe('')
+})
+
+test('uses the resumed provider and retains newer native settings during resume', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const selecting = app.select('a')
+  socket.receive({
+    method: 'thread/settings/updated', params: {
+      threadId: 'a', threadSettings: { model: otherModel.model, modelProvider: 'retained', effort: 'high' },
+    },
+  })
+  socket.reply('thread/resume', { ...resume('a'), model: fastModel.model, modelProvider: 'older' })
+  await selecting
+  expect(app.active?.execution).toMatchObject({ model: otherModel.model, modelProvider: 'retained' })
+  expect(socket.sent.findLast(frame => frame.method === 'model/list')?.params).toMatchObject({ modelProvider: 'retained' })
+  socket.reply('model/list', { data: [otherModel], nextCursor: null })
+  await vi.waitFor(() => expect(app.catalog?.models).toEqual([otherModel]))
+  app.updateComposer({ mode: 'plan' })
+  app.draft = 'Use the retained provider'
+  const submitting = app.submit()
+  expect(socket.sent.at(-1)?.params).toMatchObject({
+    collaborationMode: { mode: 'plan', settings: { model: otherModel.model, reasoning_effort: 'high' } },
+  })
+  socket.reply('turn/start', { turn: { id: 'one', status: 'inProgress', items: [] } })
+  await submitting
+})
+
+test('guards steering and preserves newer drafts and late-turn rejections', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const selecting = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await selecting
+  const turn = { id: 'live', status: 'inProgress', items: [] }
+  socket.receive({ method: 'turn/started', params: { threadId: 'a', turn } })
+  app.draft = 'Refocus'
+  app.updateComposer({ modelId: otherModel.id, effort: 'high', mode: 'plan' })
+  const steering = app.steer()
+  const sent = socket.sent.at(-1)!
+  expect(sent.params).toEqual({
+    threadId: 'a', expectedTurnId: 'live', input: [{ type: 'text', text: 'Refocus', text_elements: [] }],
+  })
+  await app.steer()
+  expect(socket.sent.filter(frame => frame.method === 'turn/steer')).toHaveLength(1)
+  app.draft = 'New text'
+  app.draft = 'Refocus'
+  socket.reply('turn/steer', { turnId: 'live' })
+  await steering
+  expect(app.draft).toBe('Refocus')
+
+  const late = app.steer()
+  const request = socket.sent.at(-1)!
+  socket.receive({ method: 'turn/completed', params: { threadId: 'a', turn: { ...turn, status: 'completed' } } })
+  expect(app.canSend).toBe(false)
+  socket.receive({ id: request.id, error: { code: -32600, message: 'Turn finished' } })
+  await late
+  expect(app.draft).toBe('Refocus')
+  expect(app.canSend).toBe(true)
+  expect(socket.sent.some(frame => frame.method === 'turn/start')).toBe(false)
+})
+
+test('keeps ambiguous steering unconfirmed while allowing the known running turn to be stopped', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const selecting = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await selecting
+  socket.receive({
+    method: 'turn/started', params: { threadId: 'a', turn: { id: 'active', status: 'inProgress', items: [] } },
+  })
+  app.draft = 'Keep me after an invalid reply'
+  const steering = app.steer()
+  socket.reply('turn/steer', { turnId: 'unexpected' })
+  await steering
+  expect(app.draft).toBe('Keep me after an invalid reply')
+  expect(app.uncertainSubmission).toBe(true)
+  expect(app.canSteer).toBe(false)
+  expect(app.canStop).toBe(true)
+  socket.disconnect()
+  await initialize()
+  expect(app.uncertainSubmission).toBe(true)
+  expect(app.canSend).toBe(false)
+  expect(app.canConfirmHistoryReview).toBe(true)
+})
+
+const questionRequest: UserInputRequest = {
+  id: 4, method: 'item/tool/requestUserInput',
+  params: {
+    threadId: 'a', turnId: 'turn', itemId: 'questions', isBlocking: true, autoResolutionMs: null,
+    questions: [
+      { id: '__proto__', header: 'Choice', question: 'Which?', isOther: false, isSecret: false,
+        options: [{ label: 'Yes', description: 'Continue' }] },
+      { id: 'other', header: 'Other', question: 'Which custom option?', isOther: true, isSecret: false,
+        options: [{ label: 'One', description: '' }] },
+      { id: 'text', header: 'Text', question: 'Please explain', isOther: false, isSecret: true, options: null },
+    ],
+  },
+}
+const answers = new Map([
+  ['__proto__', { option: 0 }],
+  ['other', { option: 1, text: 'A different choice' }],
+  ['text', { text: 'Free text' }],
+])
+
+test('verifies structured input and correlates responses using native request and question ids', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  socket.receive({ ...questionRequest, params: { ...questionRequest.params, questions: [
+    questionRequest.params.questions[0], questionRequest.params.questions[0],
+  ] } })
+  expect(socket.sent.at(-1)).toMatchObject({ id: questionRequest.id, error: { code: -32602 } })
+  socket.receive(questionRequest)
+  socket.receive(questionRequest)
+  const request = app.requests.get(questionRequest.id) as UserInputRequest
+  app.answer(request, new Map([['__proto__', { option: 0 }]]))
+  expect(app.requests.size).toBe(1)
+  app.answer(request, answers)
+  app.answer(request, answers)
+  expect(socket.sent.filter(frame => frame.id === request.id && frame.result)).toHaveLength(1)
+  const result = socket.sent.at(-1)?.result as { answers: Record<string, { answers: string[] }> }
+  expect(Object.hasOwn(result.answers, '__proto__')).toBe(true)
+  expect(Object.entries(result.answers)).toEqual([
+    ['__proto__', { answers: ['Yes'] }],
+    ['other', { answers: ['None of the above', 'user_note: A different choice'] }],
+    ['text', { answers: ['user_note: Free text'] }],
+  ])
+})
+
+test('handles remote resolution, pending replay and retired request objects', async () => {
+  const { app, initialize, sockets } = setup()
+  const socket = await initialize()
+  const resolve = (threadId: string, requestId = questionRequest.id) => ({
+    method: 'serverRequest/resolved', params: { threadId, requestId },
+  })
+  socket.receive(questionRequest)
+  socket.receive(resolve('b'))
+  expect(app.requests.size).toBe(1)
+  socket.receive(resolve('a'))
+  socket.receive(questionRequest)
+  expect(app.requests.size).toBe(0)
+  const pending = { ...questionRequest, id: 7 }
+  socket.receive(pending)
+  const old = app.requests.get(7) as UserInputRequest
+  socket.disconnect()
+  expect(app.requests.size).toBe(0)
+  const connecting = initialize({ loaded: ['a'] })
+  const replacement = sockets.at(-1)!
+  await vi.waitFor(() => expect(replacement.sent.at(-1)?.method).toBe('thread/read'))
+  replacement.reply('thread/read', { thread: {
+    ...thread('a'), status: { type: 'active', activeFlags: ['waitingOnUserInput'] },
+  } })
+  await vi.waitFor(() => expect(replacement.sent.at(-1)?.method).toBe('thread/resume'))
+  replacement.receive(pending)
+  replacement.reply('thread/resume', resume('a'))
+  await connecting
+  expect(app.requests.size).toBe(1)
+  app.answer(old, answers)
+  expect(app.requests.size).toBe(1)
+  replacement.receive(resolve('a', 7))
+  expect(app.requests.size).toBe(0)
+})
+
+test('waits for saved capabilities and falls back to native settings when discovery fails', async () => {
+  const saved = new Preferences()
+  saved.set('composer.a', JSON.stringify({ modelId: fastModel.id, serviceTier: 'priority' }))
+  const { app, initialize } = setup(saved)
+  const socket = await initialize({ deferCatalog: true })
+  const opening = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await opening
+  app.draft = 'Wait for my settings'
+  expect(app.checkingComposerSettings).toBe(true)
+  expect(app.canSend).toBe(false)
+  const request = socket.sent.find(frame => frame.method === 'model/list')
+  socket.receive({ id: request?.id, error: { code: -32603, message: 'Unavailable' } })
+  await vi.waitFor(() => expect(app.canSend).toBe(true))
+  const sending = app.submit()
+  expect(socket.sent.at(-1)?.params).toEqual({
+    threadId: 'a', input: [{ type: 'text', text: 'Wait for my settings', text_elements: [] }],
+  })
+  socket.reply('turn/start', { turn: { id: 'live', items: [], status: 'inProgress' } })
+  await sending
 })

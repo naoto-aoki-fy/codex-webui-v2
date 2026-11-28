@@ -14,7 +14,10 @@ Implementation and verification are tracked separately. Implemented indicates a 
 | 1.5 | QA-04 | P1 | Pinned protocol, development guidance and verification record | Implemented | Authenticated model and remote deployment acceptance pending. |
 | 1.5 | QA-05 | P1 | Authenticated provider and remote deployment acceptance | Planned | Blocked locally by the lack of an isolated authenticated fixture and configured Serve endpoint. |
 | 2 | CONV-01 | P1 | Conversation rendering and additional native items | Implemented | Unit and mocked Chrome checks cover streaming Markdown, content safety, code copying, native item presentation, and mobile layout. With App Server 0.171.0 and a local model fixture, Chrome rendered Markdown and reasoning summaries, copied code on loopback, and reloaded native history. The Chrome clipboard fallback also worked on a local non-secure HTTP origin. Authenticated provider and remote deployment verification remain pending. |
-| 3 | COMPOSE-01 | P1 | Composer and native model and reasoning settings | Planned | Verify per-thread capabilities and settings behavior. |
+| 3 | COMPOSE-01 | P1 | Model catalog, reasoning effort and per-thread composer preferences | Implemented | Unit and mocked Chrome cover validation, reload and endpoint isolation. Native 0.171.0 fixture checks covered pagination, model and effort overrides and effective settings updates. |
+| 3 | COMPOSE-02 | P1 | Native collaboration modes and Fast | Implemented | Mocked Chrome covers preset and tier availability. Native 0.171.0 fixture checks covered Plan Mode and the advertised priority tier. Authenticated provider acceptance is pending. |
+| 3 | COMPOSE-03 | P1 | Steering during active turns | Implemented | Mocked Chrome and unit checks cover draft retention and duplicate guards. A native fixture accepted matching turn IDs and rejected stale ones. |
+| 3 | COMPOSE-04 | P1 | Native structured user-input requests | Implemented for `item/tool/requestUserInput` | Mocked Chrome covers multiple requests and approvals. A native blocking Plan Mode fixture verified response, replay after reconnect and cross-client resolution. Agent-message asynchronous questions are outside scope. |
 | 4 | THREAD-01 | P1 | Thread management | Planned | Verify native rename, pin and archive capabilities before implementation. |
 | 5 | PROJECT-01 | P1 | Native Projects and workspace selection | Planned | Investigate project assignment and environment selection on the supported server. |
 | 6 | BRANCH-01 | P1 | Conversation branching and CAP-001 Fork and Revert | Planned | Validate native cutoff semantics and branch and draft persistence. |
@@ -23,4 +26,4 @@ Implementation and verification are tracked separately. Implemented indicates a 
 | 8 | METADATA-01 | P2 | CAP-003 Historical Response Metadata | Planned | Investigate durable per-response execution evidence. |
 | 9 | ADVANCED-01 | P3 | Advanced capabilities | Planned | Assess native support and user value before choosing scope. |
 
-See [protected product requirements](product-requirements.md) for acceptance criteria. Future feasibility work starts with native APIs and does not authorize an application backend.
+See [Phase 3 verification](protocol.md#phase-3-verification) and [protected product requirements](product-requirements.md) for acceptance criteria. Future feasibility work starts with native APIs and does not authorize an application backend.

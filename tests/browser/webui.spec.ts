@@ -1,5 +1,7 @@
 import { expect, test, type Page, type WebSocketRoute } from '@playwright/test'
 
+import { fastModel, model, modes, otherModel } from '../fixtures/composer.ts'
+
 type Frame = { id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown }
 
 const agent = (text: string) => ({ id: 'response', type: 'agentMessage', text })
@@ -20,6 +22,10 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
   const pendingResumes = new Map<string, () => void>()
   const responses = new Map<string, unknown>()
   let deferAlpha = false
+  let rejectNextCatalog = false
+  let deferSteering = false
+  let rejectSteering: (() => void) | undefined
+  const remoteModel = model('Remote fixture', { isDefault: true })
   let disconnectSubmit = false
   let mobileThreads: typeof alpha[] | undefined
   let recentItems: object[] | undefined
@@ -40,6 +46,17 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
       const threadId = String(frame.params?.threadId)
       switch (frame.method) {
         case 'initialize': reply({ userAgent: 'fixture/0.171.0' }); break
+        case 'model/list':
+          if (rejectNextCatalog) {
+            rejectNextCatalog = false
+            send(socket, { id: frame.id, error: { code: -32603, message: 'Fixture failed' } })
+          } else {
+            reply(remote ? pageOf([remoteModel]) : frame.params?.cursor === 'models-more'
+              ? pageOf([otherModel]) : pageOf([fastModel], 'models-more'))
+          }
+          break
+        case 'collaborationMode/list': reply({ data: remote ? [] : modes }); break
+        case 'experimentalFeature/list': reply(pageOf([{ name: 'fast_mode', enabled: !remote }])); break
         case 'thread/list':
           reply(mobileThreads ? pageOf(mobileThreads) : frame.params?.cursor === 'more'
             ? pageOf(remote ? [beta, awaitingApproval] : [beta]) : pageOf([firstThread], 'more'))
@@ -52,9 +69,11 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
           reply({ thread: threadId === awaitingApproval.id ? awaitingApproval : firstThread })
           break
         case 'fs/getMetadata': reply({ isDirectory: frame.params?.path === created.cwd }); break
-        case 'thread/start': reply({ thread: created }); break
+        case 'thread/start': reply({ thread: created, model: fastModel.model, reasoningEffort: 'medium' }); break
         case 'thread/resume': {
           const respond = () => reply({
+            model: remote ? remoteModel.model : fastModel.model, reasoningEffort: 'medium',
+            collaborationMode: { mode: 'default' },
             thread: [firstThread, beta, awaitingApproval].find(thread => thread.id === threadId) ?? created,
             initialTurnsPage: threadId === 'alpha'
               ? pageOf([turn('recent', 'completed', recentItems ?? [
@@ -93,6 +112,11 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
           })
           reply({ turn: turn('live', 'inProgress') })
           break
+        case 'turn/steer':
+          if (deferSteering) {
+            rejectSteering = () => send(socket, { id: frame.id, error: { code: -32600, message: 'Turn finished' } })
+          } else reply({ turnId: frame.params?.expectedTurnId })
+          break
         case 'turn/interrupt':
           notify('item/completed', {
             threadId, turnId: 'live', item: agent('Streamed <b>text</b>'),
@@ -109,6 +133,9 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
   return {
     frames, sockets, closed, responses, notify,
     deferAlpha() { deferAlpha = true },
+    failNextCatalog() { rejectNextCatalog = true },
+    deferSteering() { deferSteering = true },
+    rejectSteering() { rejectSteering?.() },
     releaseAlpha() { pendingResumes.get('alpha')?.() },
     disconnectSubmit() { disconnectSubmit = true },
     setRecentItems(items: object[]) { recentItems = items },
@@ -977,4 +1004,201 @@ test('resolves references from later deltas and keeps pending content scoped to 
   await page.getByRole('button', { name: /Beta/ }).click()
   await expect(page.locator('#title')).toHaveText('Beta')
   await expect(page.locator('#timeline')).not.toContainText(/Alpha only|streaming reference/)
+})
+
+test('configures native execution, restores per-thread settings, and isolates server catalogs', async ({ page }) => {
+  const local = await installFixture(page)
+  const remoteEndpoint = 'wss://composer.example.test/codex/ws'
+  await installFixture(page, remoteEndpoint, true)
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Alpha / }).click()
+
+  const settings = page.getByRole('button', { name: 'Execution settings', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Execution settings' })
+  const modelSelector = dialog.getByLabel('Model', { exact: true })
+  const effort = dialog.getByLabel('Reasoning effort', { exact: true })
+  const mode = dialog.getByLabel('Collaboration mode', { exact: true })
+  const speed = dialog.getByLabel('Speed', { exact: true })
+  const done = dialog.getByRole('button', { name: 'Done' })
+  const draft = page.getByRole('textbox', { name: 'Message' })
+
+  await settings.click()
+  await expect(modelSelector.locator('option')).toHaveText([
+    'Automatic (Quick fixture)', 'Quick fixture (server default)', 'Detailed fixture',
+  ])
+  await expect(dialog.getByText('Description of Quick fixture')).toBeVisible()
+  await modelSelector.selectOption(otherModel.id)
+  await expect(effort.locator('option')).toHaveText(['Automatic', 'Model default (high)', 'high'])
+  await expect(speed).toBeHidden()
+  await modelSelector.selectOption(fastModel.id)
+  await effort.selectOption({ label: 'none' })
+  await expect(dialog.getByText('No extra reasoning')).toBeVisible()
+  await mode.selectOption('plan')
+  await speed.selectOption('priority')
+  await expect(dialog.getByText('Fixture Fast tier')).toBeVisible()
+  await done.click()
+  await draft.fill('Keep this draft')
+  expect(local.frames.some(frame => frame.method === 'turn/start')).toBe(false)
+
+  await page.getByRole('button', { name: 'More threads' }).click()
+  await page.getByRole('button', { name: /^Beta / }).click()
+  await settings.click()
+  await expect(modelSelector).toHaveValue('')
+  await modelSelector.selectOption(otherModel.id)
+  await effort.selectOption({ label: 'high' })
+  await done.click()
+  await page.getByRole('button', { name: /^Alpha / }).click()
+  await expect(draft).toHaveValue('Keep this draft')
+  await page.reload()
+  await expect(draft).toHaveValue('Keep this draft')
+  await settings.click()
+  await expect(modelSelector).toHaveValue(fastModel.id)
+  await expect(effort.locator('option:checked')).toHaveText('none')
+  await expect(mode).toHaveValue('plan')
+  await expect(speed).toHaveValue('priority')
+  await done.click()
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Steer', exact: true })).toBeVisible()
+  expect(local.frames.findLast(frame => frame.method === 'turn/start')?.params).toEqual({
+    threadId: 'alpha',
+    input: [{ type: 'text', text: 'Keep this draft', text_elements: [] }],
+    collaborationMode: {
+      mode: 'plan', settings: { model: fastModel.model, reasoning_effort: 'none', developer_instructions: null },
+    },
+    serviceTierForTurn: 'priority',
+  })
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(page.getByLabel('Conversation history')).toContainText('Streamed <b>text</b>')
+
+  await page.getByRole('button', { name: 'Connection Settings' }).click()
+  await page.getByLabel('WebSocket URL').fill(remoteEndpoint)
+  await page.getByRole('button', { name: 'Save and Connect' }).click()
+  await page.getByRole('button', { name: /^Remote Alpha / }).click()
+  await settings.click()
+  await expect(modelSelector.locator('option')).toHaveText([
+    'Automatic (Remote fixture)', 'Remote fixture (server default)',
+  ])
+  await expect(modelSelector).toHaveValue('')
+  await expect(mode).toBeDisabled()
+  await expect(dialog.getByText('Plan Mode is unavailable for this conversation.')).toBeVisible()
+  await expect(speed).toBeHidden()
+})
+
+test('retries a failed catalog while ordinary execution remains available', async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.failNextCatalog()
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Alpha / }).click()
+  const settings = page.getByRole('button', { name: 'Execution settings', exact: true })
+  await settings.click()
+  await expect(page.getByText(/Model catalog unavailable/)).toBeVisible()
+  await page.getByRole('button', { name: 'Done' }).click()
+  await page.getByRole('textbox', { name: 'Message' }).fill('Ordinary execution')
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
+  await settings.click()
+  await page.getByRole('button', { name: 'Retry model catalog' }).click()
+  await expect(page.getByLabel('Model', { exact: true }).locator('option')).toHaveCount(3)
+})
+
+test('steers the current turn and retains the draft after a late rejection', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Alpha / }).click()
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  const send = page.getByRole('button', { name: 'Send', exact: true })
+  const steer = page.getByRole('button', { name: 'Steer', exact: true })
+  const stop = page.getByRole('button', { name: 'Stop', exact: true })
+  await draft.fill('Start')
+  await send.click()
+  await expect(draft).toHaveValue('')
+  await draft.fill('Focus on the browser')
+  await steer.click()
+  await expect(draft).toHaveValue('')
+  expect(fixture.frames.findLast(frame => frame.method === 'turn/steer')?.params).toEqual({
+    threadId: 'alpha', expectedTurnId: 'live',
+    input: [{ type: 'text', text: 'Focus on the browser', text_elements: [] }],
+  })
+
+  fixture.deferSteering()
+  await draft.fill('Late draft')
+  await steer.click()
+  await expect(steer).toBeDisabled()
+  await expect(stop).toBeEnabled()
+  await expect.poll(() => fixture.frames.filter(frame => frame.method === 'turn/steer').length).toBe(2)
+  fixture.notify('turn/completed', { threadId: 'alpha', turn: turn('live', 'completed') })
+  await expect(send).toBeDisabled()
+  fixture.rejectSteering()
+  await expect(page.locator('#error')).toContainText('Steering failed')
+  await expect(draft).toHaveValue('Late draft')
+  await expect(send).toBeEnabled()
+  expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
+})
+
+test('answers multiple pending native requests across threads while preserving approvals', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Alpha / }).click()
+  const sendRequest = (id: string, threadId: string) => fixture.request(id, 'item/tool/requestUserInput', {
+    threadId, turnId: 'turn', itemId: 'questions', isBlocking: true, autoResolutionMs: null,
+    questions: [
+      { id: 'choice', header: 'Choice', question: 'Choose <b>one</b>', isOther: true, isSecret: false,
+        options: [{ label: 'Yes', description: 'Continue' }] },
+      { id: 'secret', header: 'Secret', question: 'Explain your choice', options: null, isOther: false, isSecret: true },
+    ],
+  })
+  sendRequest('first', 'alpha')
+  sendRequest('second', 'beta')
+  fixture.request('approval', 'item/commandExecution/requestApproval', {
+    threadId: 'alpha', turnId: 'turn', itemId: 'cmd', command: 'echo fixture',
+  })
+  await page.getByRole('button', { name: 'More threads' }).click()
+  await page.getByRole('button', { name: /^Beta / }).click()
+  const approval = page.getByRole('region', { name: 'Pending approvals' })
+  await expect(approval).toContainText('echo fixture')
+  await page.getByRole('button', { name: '2 pending question requests' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Pending questions' })
+  await expect(dialog.getByText('Choose <b>one</b>')).toHaveCount(2)
+  await expect(dialog.locator('b')).toHaveCount(0)
+  const first = dialog.locator('form').filter({ has: page.getByRole('heading', { name: /Alpha/ }) })
+  await first.getByLabel('Answer option').selectOption({ label: 'None of the above' })
+  await first.getByRole('group', { name: 'Choice' }).getByLabel('Your answer').fill('Something else')
+  const secret = first.getByRole('group', { name: 'Secret' }).getByLabel('Your answer')
+  await expect(secret).toHaveAttribute('type', 'password')
+  await secret.fill('An explanation')
+  fixture.notify('serverRequest/resolved', { threadId: 'beta', requestId: 'second' })
+  await expect(dialog.getByRole('heading', { name: /Beta/ })).toHaveCount(0)
+  await expect(secret).toHaveValue('An explanation')
+  await first.getByRole('button', { name: 'Send answers' }).click()
+  await expect(dialog).toBeHidden()
+  await expect.poll(() => fixture.responses.get('first')).toEqual({
+    answers: {
+      choice: { answers: ['None of the above', 'user_note: Something else'] },
+      secret: { answers: ['user_note: An explanation'] },
+    },
+  })
+  expect(fixture.responses.has('second')).toBe(false)
+  await approval.getByRole('button', { name: 'Decline' }).click()
+  await expect.poll(() => fixture.responses.get('approval')).toEqual({ decision: 'decline' })
+})
+
+test('opens compact execution settings by keyboard at a narrow viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  await installFixture(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Alpha / }).click()
+  const settings = page.getByRole('button', { name: 'Execution settings', exact: true })
+  await settings.focus()
+  await settings.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Execution settings' })
+  await expect(dialog.getByRole('heading')).toBeFocused()
+  await page.keyboard.press('Tab')
+  const model = dialog.getByLabel('Model', { exact: true })
+  await expect(model).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(model).toHaveValue(fastModel.id)
+  expect(await dialog.evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(320)
+  await model.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(settings).toBeFocused()
+  await expect(page.getByRole('textbox', { name: 'Message' })).toBeInViewport()
 })

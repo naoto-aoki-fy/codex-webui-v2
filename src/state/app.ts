@@ -1,21 +1,29 @@
-import { CodexClient, type Approval, type ApprovalDecision } from '../codex/client.ts'
-import type { RequestId, ServerNotification } from '../protocol/generated/mvp.ts'
+import {
+  CodexClient, userInputAnswers, type Approval, type ApprovalDecision, type UserInputAnswers, type UserInputRequest,
+} from '../codex/client.ts'
+import type { RequestId, ServerNotification, ServerRequest } from '../protocol/generated/mvp.ts'
+import type { CollaborationModeMask } from '../protocol/generated/v2/CollaborationModeMask.ts'
+import type { Model } from '../protocol/generated/v2/Model.ts'
 import type { Thread } from '../protocol/generated/v2/Thread.ts'
 import { RpcRemoteError } from '../rpc/client.ts'
 import { Preferences } from '../storage/preferences.ts'
 import { parseWebSocketEndpoint, type Transport } from '../transport/websocket.ts'
+import { readComposerPreferences, resolveComposer, type ComposerPreferences, type EffectiveSettings } from './composer.ts'
 import { Conversation } from './conversation.ts'
 
 type Status = 'disconnected' | 'connecting' | 'connected'
 type Change =
-  | { type: 'controls' | 'threads' | 'selection' | 'approvals' }
+  | { type: 'controls' | 'threads' | 'selection' | 'requests' | 'composer' }
   | { type: 'history'; threadId: string }
   | { type: 'turn'; threadId: string; turnId: string }
   | { type: 'plan'; threadId: string; turnId: string }
   | { type: 'item'; threadId: string; turnId: string; itemId: string; streaming?: boolean }
 
-function awaitsApproval({ status }: Thread) {
-  return status.type === 'active' && status.activeFlags.includes('waitingOnApproval')
+type Catalog = { status: 'loading' | 'ready' | 'error'; models: Model[] }
+
+function awaitsRequest({ status }: Thread) {
+  return status.type === 'active' && status.activeFlags.some(flag =>
+    flag === 'waitingOnApproval' || flag === 'waitingOnUserInput')
 }
 
 export class AppState {
@@ -27,11 +35,16 @@ export class AppState {
   listing = false
   creating = false
   readonly threads = new Map<string, Thread>()
-  readonly approvals = new Map<RequestId, Approval>()
+  readonly requests = new Map<RequestId, ServerRequest>()
+  private readonly catalogs = new Map<string | undefined, Catalog>()
+  private modes: CollaborationModeMask[] = []
+  modesStatus: 'unavailable' | 'loading' | 'ready' = 'unavailable'
+  readonly steering = new Set<string>()
+  private readonly draftRevisions = new Map<string, number>()
   readonly submitting = new Set<string>()
   readonly interrupting = new Map<string, string>()
   private readonly conversations = new Map<string, Conversation>()
-  private readonly settledApprovals = new Set<RequestId>()
+  private readonly settledRequests = new Map<RequestId, string | null>()
   private readonly listeners = new Set<(change: Change) => void>()
   private client?: CodexClient
   private endpoint: string
@@ -83,12 +96,95 @@ export class AppState {
     return this.activeId ? this.conversations.get(this.activeId) : undefined
   }
 
+  get approvals() {
+    return new Map([...this.requests].filter((entry): entry is [RequestId, Approval] =>
+      entry[1].method !== 'item/tool/requestUserInput'))
+  }
+
+  get catalog() { return this.catalogs.get(this.active?.execution.modelProvider) }
+
+  get composerSettings() {
+    return resolveComposer(this.composerPreferences, this.active?.execution ?? {},
+      this.catalog?.models ?? [], this.modes, this.active?.fastModeEnabled ?? false)
+  }
+
+  private get composerPreferences() {
+    return this.activeId
+      ? readComposerPreferences(this.preferences.get(this.preferenceKey(`composer.${this.activeId}`)))
+      : {}
+  }
+
+  updateComposer(values: Partial<ComposerPreferences>) {
+    if (!this.activeId || this.connection !== 'connected') return
+    const saved = { ...this.composerPreferences, ...values }
+    if ('modelId' in values) {
+      const current = resolveComposer(saved, this.active?.execution ?? {},
+        this.catalog?.models ?? [], this.modes, this.active?.fastModeEnabled ?? false)
+      saved.effort = current.effort
+      if (!current.advertisedFastTier) saved.serviceTier = undefined
+    }
+    this.preferences.set(this.preferenceKey(`composer.${this.activeId}`), JSON.stringify(saved))
+    this.emit({ type: 'composer' })
+  }
+
+  retryModels() { return this.refreshModels(this.active?.execution.modelProvider, true) }
+
+  private async refreshModels(provider?: string, retry = false) {
+    const client = this.client
+    if (!client || !this.server) return
+    const current = this.catalogs.get(provider)
+    if (current && !(retry && current.status === 'error')) return
+    this.catalogs.set(provider, { status: 'loading', models: [] })
+    this.emit({ type: 'composer' })
+    try {
+      const models = await client.listModels(provider)
+      if (this.client === client) this.catalogs.set(provider, { status: 'ready', models })
+    } catch {
+      if (this.client === client) this.catalogs.set(provider, { status: 'error', models: [] })
+    }
+    if (this.client === client) this.emit({ type: 'composer' })
+  }
+
+  private async refreshModes(client: CodexClient) {
+    this.modesStatus = 'loading'
+    this.emit({ type: 'composer' })
+    try {
+      const { data } = await client.listCollaborationModes()
+      if (this.client !== client) return
+      this.modes = data
+      this.modesStatus = 'ready'
+    } catch {
+      if (this.client !== client) return
+      this.modesStatus = 'unavailable'
+    }
+    this.emit({ type: 'composer' })
+  }
+
+  private async refreshFastMode(client: CodexClient, id: string, conversation: Conversation) {
+    const enabled = await client.fastModeEnabled(id).catch(() => false)
+    if (this.client !== client) return
+    conversation.fastModeEnabled = enabled
+    if (this.activeId === id) this.emit({ type: 'composer' })
+  }
+
+  private setExecution(id: string, settings: EffectiveSettings) {
+    const conversation = this.conversation(id)
+    conversation.execution = settings
+    if (this.activeId === id) {
+      void this.refreshModels(settings.modelProvider)
+      this.emit({ type: 'composer' })
+    }
+  }
+
   get draft() {
     return this.activeId ? this.draftFor(this.activeId) : ''
   }
 
   set draft(value: string) {
-    if (this.activeId) this.preferences.set(this.preferenceKey(`draft.${this.activeId}`), value)
+    if (this.activeId) {
+      this.preferences.set(this.preferenceKey(`draft.${this.activeId}`), value)
+      this.draftRevisions.set(this.activeId, (this.draftRevisions.get(this.activeId) ?? 0) + 1)
+    }
     this.emit({ type: 'controls' })
   }
 
@@ -96,7 +192,7 @@ export class AppState {
 
   get uncertainSubmission() {
     return !!this.activeId && !!this.preferences.get(this.preferenceKey(`unconfirmed.${this.activeId}`))
-      && !this.submitting.has(this.activeId)
+      && !this.submitting.has(this.activeId) && !this.steering.has(this.activeId)
   }
 
   private get idleThread() {
@@ -104,11 +200,33 @@ export class AppState {
     const active = this.active
     return !!id && this.connection === 'connected' && !!active?.ready
       && active.acceptsInput && !active.serverActive && !active.running
-      && !this.submitting.has(id)
+      && !this.submitting.has(id) && !this.steering.has(id)
+  }
+
+  get checkingComposerSettings() {
+    if (!this.idleThread) return false
+    const { modelId, effort, mode, serviceTier } = this.composerPreferences
+    return !!((mode && this.modesStatus === 'loading')
+      || ((modelId || effort !== undefined || serviceTier) && this.catalog?.status === 'loading')
+      || (serviceTier && this.active?.fastModeEnabled === undefined && this.composerSettings.advertisedFastTier))
   }
 
   get canSend() {
-    return this.idleThread && !this.uncertainSubmission && !!this.draft.trim()
+    return this.idleThread && !this.uncertainSubmission && !this.checkingComposerSettings && !!this.draft.trim()
+  }
+
+  get canSteer() {
+    const id = this.activeId
+    const active = this.active
+    return !!id && this.connection === 'connected' && !!active?.ready && active.acceptsInput
+      && !!active.running?.started && !this.interrupting.has(id) && !this.submitting.has(id)
+      && !this.steering.has(id) && !this.uncertainSubmission && !!this.draft.trim()
+  }
+
+  get canStop() {
+    const id = this.activeId
+    return !!id && this.connection === 'connected' && !!this.active?.running?.started
+      && (this.active.ready || this.active.steerUnconfirmed) && !this.interrupting.has(id)
   }
 
   get canConfirmHistoryReview() { return this.idleThread && this.uncertainSubmission }
@@ -139,44 +257,55 @@ export class AppState {
     this.threadCursor = null
     this.threads.clear()
     this.conversations.clear()
-    this.approvals.clear()
-    this.settledApprovals.clear()
+    this.requests.clear()
+    this.settledRequests.clear()
     this.submitting.clear()
+    this.steering.clear()
+    this.draftRevisions.clear()
+    this.catalogs.clear()
+    this.modes = []
+    this.modesStatus = 'unavailable'
     this.interrupting.clear()
     let initializing = false
     const client = new CodexClient(this.transport(endpoint), {
       notification: event => { if (this.client === client) this.notify(event) },
-      approval: request => {
+      request: request => {
         if (this.client !== client) return
-        if (this.settledApprovals.has(request.id)) return
-        const previous = this.approvals.get(request.id)
+        const settled = this.settledRequests.get(request.id)
+        if (settled === null || settled === request.params.threadId) return
+        const previous = this.requests.get(request.id)
         if (previous) {
           if (JSON.stringify(previous) !== JSON.stringify(request)) {
-            this.settleApproval(request.id)
-            this.report('Conflicting approval requests. Reconnect to refresh pending approvals.')
+            this.settleRequest(request.id)
+            this.report('Conflicting server requests. Reconnect to refresh pending requests.')
           }
           return
         }
-        this.approvals.set(request.id, request)
-        this.emit({ type: 'approvals' })
+        this.requests.set(request.id, request)
+        this.emit({ type: 'requests' })
       },
       disconnected: error => {
         if (this.client !== client) return
         this.client = undefined
         this.connection = 'disconnected'
-        const executing = this.submitting.size || this.active?.serverActive || this.active?.running
+        const executing = this.submitting.size || this.steering.size || this.active?.serverActive || this.active?.running
         this.error = initializing
           ? 'Connection closed during App Server initialization. Check the proxy and Codex version.'
           : executing
           ? 'Connection lost during execution. Reconnect and review the conversation before repeating any action.'
           : `${error.message} Reconnect to refresh server state.`
-        this.approvals.clear()
-        this.settledApprovals.clear()
+        this.requests.clear()
+        this.settledRequests.clear()
         this.submitting.clear()
+        this.steering.clear()
+        this.catalogs.clear()
+        this.modes = []
+        this.modesStatus = 'unavailable'
         this.interrupting.clear()
+        this.emit({ type: 'composer' })
         this.listing = false
         this.creating = false
-        this.emit({ type: 'approvals' })
+        this.emit({ type: 'requests' })
         this.emit({ type: 'controls' })
       },
       warning: error => { if (this.client === client) this.report(error) },
@@ -201,16 +330,18 @@ export class AppState {
       this.listThreads(),
       selected ? this.resume(selected) : undefined,
     ])
-    const approvals = this.restoreApprovals(client)
+    const requests = this.restoreRequests(client)
+    void this.refreshModels()
+    void this.refreshModes(client)
     await synchronization
     if (this.client === client) {
       this.connection = 'connected'
       this.emit({ type: 'threads' })
     }
-    await approvals
+    await requests
   }
 
-  private async restoreApprovals(client: CodexClient) {
+  private async restoreRequests(client: CodexClient) {
     try {
       const seen = new Set<string>()
       let cursor: string | null = null
@@ -222,7 +353,7 @@ export class AppState {
           if (this.client !== client) return
           await Promise.all(page.data.slice(index, index + 8).map(async id => {
             const result = await client.readThread(id).catch(() => undefined)
-            if (this.client === client && result && awaitsApproval(result.thread)) await this.resume(id)
+            if (this.client === client && result && awaitsRequest(result.thread)) await this.resume(id)
           }))
         }
         cursor = page.nextCursor ?? null
@@ -230,7 +361,7 @@ export class AppState {
         if (cursor) seen.add(cursor)
       } while (cursor && this.client === client)
     } catch (error) {
-      if (this.client === client) this.report(`Could not refresh pending approvals. ${this.message(error)}`)
+      if (this.client === client) this.report(`Could not refresh pending requests. ${this.message(error)}`)
     }
   }
 
@@ -239,7 +370,7 @@ export class AppState {
     if (!client || !this.server || this.listing) return
     this.listing = true
     this.emit({ type: 'threads' })
-    let awaitingApproval: Thread[] = []
+    let awaitingRequests: Thread[] = []
     try {
       const page = await client.listThreads(this.threadCursor)
       if (this.client !== client) return
@@ -252,7 +383,7 @@ export class AppState {
         })
       }
       this.threadCursor = page.nextCursor
-      awaitingApproval = page.data.filter(awaitsApproval)
+      awaitingRequests = page.data.filter(awaitsRequest)
     } catch (error) {
       if (this.client === client) this.report(`Could not refresh threads. ${this.message(error)}`)
     } finally {
@@ -261,8 +392,8 @@ export class AppState {
         this.emit({ type: 'threads' })
       }
     }
-    // Resuming a thread subscribes this session and lets Codex replay pending approvals.
-    if (this.client === client) await Promise.all(awaitingApproval.map(thread => this.resume(thread.id)))
+    // Resuming a thread subscribes this session and lets Codex replay outstanding requests.
+    if (this.client === client) await Promise.all(awaitingRequests.map(thread => this.resume(thread.id)))
   }
 
   private setSelection(id: string) {
@@ -270,6 +401,7 @@ export class AppState {
     this.preferences.set(this.preferenceKey('selected'), id)
     this.error = ''
     this.emit({ type: 'selection' })
+    void this.refreshModels(this.active?.execution.modelProvider)
   }
 
   async select(id: string) {
@@ -282,6 +414,7 @@ export class AppState {
     const conversation = this.conversation(id)
     if (!client || !this.server || conversation.ready || conversation.loading) return
     const statusRevision = conversation.statusRevision
+    const executionRevision = conversation.executionRevision
     conversation.loading = true
     if (this.activeId === id) this.error = ''
     this.emit({ type: 'controls' })
@@ -297,6 +430,13 @@ export class AppState {
       const page = result?.initialTurnsPage ?? await client.listTurns(id, null)
       if (this.client !== client) return
       if (result) {
+        if (conversation.executionRevision === executionRevision) {
+          this.setExecution(id, {
+            model: result.model, modelProvider: result.modelProvider, effort: result.reasoningEffort,
+            mode: result.collaborationMode?.mode, serviceTier: result.serviceTier,
+          })
+        }
+        void this.refreshFastMode(client, id, conversation)
         const current = this.threads.get(id)
         if (conversation.statusRevision === statusRevision) {
           conversation.serverActive = result.thread.status.type === 'active'
@@ -314,6 +454,7 @@ export class AppState {
       // The fresh page and its cursor must stay together when resuming after a read-only view.
       conversation.refreshHistory(page.data, page.nextCursor)
       conversation.ready = !!result
+      if (result) conversation.steerUnconfirmed = false
       this.emit({ type: 'history', threadId: id })
       this.emit({ type: 'threads' })
     } catch (error) {
@@ -359,7 +500,8 @@ export class AppState {
     this.error = ''
     this.emit({ type: 'controls' })
     try {
-      const { thread } = await client.createThread(cwd.trim())
+      const result = await client.createThread(cwd.trim())
+      const { thread } = result
       if (this.client !== client) return
       const conversation = this.conversation(thread.id)
       this.threads.set(thread.id, {
@@ -367,6 +509,13 @@ export class AppState {
         name: conversation.nameObserved ? conversation.name : thread.name,
       })
       if (!conversation.statusRevision) conversation.serverActive = thread.status.type === 'active'
+      if (!conversation.executionRevision) {
+        this.setExecution(thread.id, {
+          model: result.model, modelProvider: result.modelProvider, effort: result.reasoningEffort,
+          serviceTier: result.serviceTier,
+        })
+      }
+      void this.refreshFastMode(client, thread.id, conversation)
       conversation.historyLoaded = true
       conversation.acceptsInput = thread.canAcceptDirectInput !== false && thread.canAcceptDirectInput !== null
       conversation.ready = true
@@ -388,17 +537,19 @@ export class AppState {
     const client = this.client
     const draft = this.draft
     if (!id || !client || !this.canSend) return
+    const revision = this.draftRevisions.get(id)
+    const settings = this.composerSettings.settings
     const marker = this.preferenceKey(`unconfirmed.${id}`)
     this.preferences.set(marker, 'true')
     this.submitting.add(id)
     this.error = ''
     this.emit({ type: 'controls' })
     try {
-      const { turn } = await client.startTurn(id, draft)
+      const { turn } = await client.startTurn(id, draft, settings)
       if (this.client !== client) return
       this.conversation(id).updateTurn(turn)
       this.preferences.set(marker, '')
-      if (this.draftFor(id) === draft) this.preferences.set(this.preferenceKey(`draft.${id}`), '')
+      this.clearSentDraft(id, draft, revision)
       this.emit({ type: 'turn', threadId: id, turnId: turn.id })
     } catch (error) {
       if (this.client === client) {
@@ -413,12 +564,52 @@ export class AppState {
     }
   }
 
+  async steer() {
+    const id = this.activeId
+    const client = this.client
+    const turn = this.active?.running
+    if (!id || !client || !turn || !this.canSteer) return
+    const draft = this.draft
+    const revision = this.draftRevisions.get(id)
+    const marker = this.preferenceKey(`unconfirmed.${id}`)
+    this.preferences.set(marker, 'steer')
+    this.steering.add(id)
+    this.error = ''
+    this.emit({ type: 'controls' })
+    try {
+      await client.steer(id, turn.id, draft)
+      if (this.client !== client) return
+      this.preferences.set(marker, '')
+      this.clearSentDraft(id, draft, revision)
+    } catch (error) {
+      if (this.client !== client) return
+      if (error instanceof RpcRemoteError) this.preferences.set(marker, '')
+      else {
+        const conversation = this.conversation(id)
+        conversation.steerUnconfirmed = true
+        conversation.ready = false
+        this.emit({ type: 'composer' })
+      }
+      if (this.activeId === id) this.report(`Steering failed. ${this.message(error)}`)
+    } finally {
+      if (this.client === client) {
+        this.steering.delete(id)
+        this.emit({ type: 'controls' })
+      }
+    }
+  }
+
+  private clearSentDraft(id: string, draft: string, revision: number | undefined) {
+    if (this.draftRevisions.get(id) === revision && this.draftFor(id) === draft) {
+      this.preferences.set(this.preferenceKey(`draft.${id}`), '')
+    }
+  }
+
   async stop() {
     const id = this.activeId
     const turn = this.active?.running
     const client = this.client
-    if (!id || !client || this.connection !== 'connected' || !turn?.started || !this.active?.ready
-      || this.interrupting.has(id)) return
+    if (!id || !client || !turn || !this.canStop) return
     this.interrupting.set(id, turn.id)
     this.emit({ type: 'controls' })
     try {
@@ -434,9 +625,9 @@ export class AppState {
 
   decide(approval: Approval, decision: ApprovalDecision) {
     const client = this.client
-    if (!client || this.connection !== 'connected' || this.approvals.get(approval.id) !== approval
+    if (!client || this.connection !== 'connected' || this.requests.get(approval.id) !== approval
       || !this.allowsDecision(approval, decision)) return
-    this.settleApproval(approval.id)
+    this.settleRequest(approval.id)
     try {
       client.respond(approval, decision)
     } catch {
@@ -467,9 +658,22 @@ export class AppState {
     return !!(view?.changes ?? (view?.item?.type === 'fileChange' ? view.item.changes : undefined))?.length
   }
 
-  private settleApproval(id: RequestId) {
-    this.settledApprovals.add(id)
-    if (this.approvals.delete(id)) this.emit({ type: 'approvals' })
+  answer(request: UserInputRequest, values: UserInputAnswers) {
+    const client = this.client
+    if (!client || this.connection !== 'connected' || this.requests.get(request.id) !== request) return
+    const answers = userInputAnswers(request.params.questions, values)
+    if (!answers) return
+    this.settleRequest(request.id)
+    try {
+      client.answer(request, answers)
+    } catch {
+      this.report('Could not send the answers. Reconnect to refresh pending requests.')
+    }
+  }
+
+  private settleRequest(id: RequestId) {
+    this.settledRequests.set(id, null)
+    if (this.requests.delete(id)) this.emit({ type: 'requests' })
   }
 
   private notify(event: ServerNotification) {
@@ -487,6 +691,16 @@ export class AppState {
           this.threads.set(thread.id, { ...thread, name: event.params.threadName ?? null })
           this.emit({ type: 'threads' })
         }
+        break
+      }
+      case 'thread/settings/updated': {
+        const { threadId, threadSettings } = event.params
+        this.conversation(threadId).executionRevision++
+        this.setExecution(threadId, {
+          model: threadSettings.model, modelProvider: threadSettings.modelProvider,
+          effort: threadSettings.effort, mode: threadSettings.collaborationMode?.mode,
+          serviceTier: threadSettings.serviceTier,
+        })
         break
       }
       case 'thread/status/changed': {
@@ -564,8 +778,9 @@ export class AppState {
       }
       case 'serverRequest/resolved': {
         const { requestId, threadId } = event.params
-        const approval = this.approvals.get(requestId)
-        if (approval?.params.threadId === threadId) this.settleApproval(requestId)
+        const request = this.requests.get(requestId)
+        if (request?.params.threadId === threadId) this.settleRequest(requestId)
+        else if (!request && !this.settledRequests.has(requestId)) this.settledRequests.set(requestId, threadId)
         break
       }
       case 'error': {
