@@ -81,6 +81,7 @@ export class ThreadLists {
   private readonly archives = new Map<string, Change<boolean>>()
   private readonly receipts = new Map<string, Change<ThreadReadState | null>>()
   private readonly deleted = new Set<string>()
+  private readonly unlistedStarts = new Set<string>()
   revision = 0
 
   begin() { return ++this.revision }
@@ -161,12 +162,16 @@ export class ThreadLists {
   }
 
   setArchived(id: string, value: boolean, revision: number) {
-    if (!this.deleted.has(id) && !this.archiveChangedAfter(id, revision)) this.archives.set(id, { value, revision })
+    if (!this.deleted.has(id) && !this.archiveChangedAfter(id, revision)) {
+      this.archives.set(id, { value, revision })
+      if (value) this.unlistedStarts.delete(id)
+    }
   }
 
   isDeleted(id: string) { return this.deleted.has(id) }
   delete(id: string) {
     this.deleted.add(id)
+    this.unlistedStarts.delete(id)
     this.metadata.delete(id)
     this.receipts.delete(id)
     for (const page of Object.values(this.pages)) page.ids.delete(id)
@@ -182,6 +187,19 @@ export class ThreadLists {
   ordinaryIds(ids: Iterable<string>, showPinned: boolean) {
     return [...ids].filter(id => this.metadata.has(id) && this.archiveState(id) !== true
       && (!showPinned || !this.isPinned(id)))
+  }
+
+  addStarted(id: string) {
+    const page = this.pages.ordinary
+    if (!page.ids.has(id) && !this.deleted.has(id) && !this.archiveState(id)) {
+      this.unlistedStarts.add(id)
+      page.ids = new Set([id, ...page.ids])
+    }
+  }
+
+  markListed(id: string) { this.unlistedStarts.delete(id) }
+  pendingStarts() {
+    return new Set([...this.pages.ordinary.ids].filter(id => this.unlistedStarts.has(id)))
   }
 
   sortOrdinary(ids: string[], order: ThreadOrder) {

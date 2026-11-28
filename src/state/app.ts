@@ -131,8 +131,7 @@ export class AppState {
     const sort = threadListSort(order)
     if (sort && sort !== this.regularThreadSort) {
       this.regularThreadSort = sort
-      const refresh = this.refreshThreadList('ordinary')
-      if (this.client && this.server) return refresh
+      if (this.client && this.server) return this.refreshThreadList('ordinary')
     }
     this.emit({ type: 'threads' })
   }
@@ -685,6 +684,7 @@ export class AppState {
           : undefined
         store.merge(thread, revision, receipt)
         store.setArchived(thread.id, archived, revision)
+        if (kind === 'ordinary') store.markListed(thread.id)
       }
       page.append(threads.map(thread => thread.id), result.nextCursor)
       if (!archived) awaitingRequests = threads.flatMap(({ id }) => {
@@ -705,6 +705,7 @@ export class AppState {
   refreshThreadList(kind: ListKind, retainRows = false) {
     const page = new ThreadPage()
     if (retainRows) page.ids = new Set(this.threadLists.pages[kind].ids)
+    else if (kind === 'ordinary') page.ids = this.threadLists.pendingStarts()
     this.threadLists.pages[kind] = page
     return this.listThreads(kind)
   }
@@ -1149,7 +1150,7 @@ export class AppState {
       const conversation = this.conversation(thread.id)
       this.threadLists.merge(thread, revision)
       this.threadLists.setArchived(thread.id, false, revision)
-      this.threadLists.pages.ordinary.ids = new Set([thread.id, ...this.threadLists.pages.ordinary.ids])
+      this.threadLists.addStarted(thread.id)
       if (!conversation.statusRevision) conversation.serverActive = thread.status.type === 'active'
       if (!conversation.executionRevision) {
         this.setExecution(thread.id, {
@@ -1352,7 +1353,7 @@ export class AppState {
         this.threadLists.merge(thread, revision)
         this.threadLists.setArchived(thread.id, false, revision)
         if (!thread.parentThreadId && !thread.attachedToThreadId) {
-          this.threadLists.pages.ordinary.ids = new Set([thread.id, ...this.threadLists.pages.ordinary.ids])
+          this.threadLists.addStarted(thread.id)
         }
         this.emit({ type: 'threads' })
         break
