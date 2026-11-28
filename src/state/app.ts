@@ -11,7 +11,10 @@ import { RpcRemoteError } from '../rpc/client.ts'
 import { Preferences } from '../storage/preferences.ts'
 import { parseWebSocketEndpoint, type Transport } from '../transport/websocket.ts'
 import { readComposerPreferences, resolveComposer, type ComposerPreferences, type EffectiveSettings } from './composer.ts'
-import { pinnedSectionId, ThreadLists, ThreadPage, type ListKind, type SearchScope } from './thread-lists.ts'
+import {
+  cwdOrders, pinnedSectionId, sidebarViews, threadListSort, threadOrders, ThreadLists, ThreadPage,
+  type CwdOrder, type ListKind, type SearchScope, type SidebarView, type ThreadOrder,
+} from './thread-lists.ts'
 import { Conversation } from './conversation.ts'
 import { Projects, type ProjectAction } from './projects.ts'
 import { isAbsoluteWorkspace, workspaceFromUri } from '../codex/workspace-path.ts'
@@ -43,6 +46,7 @@ export class AppState {
   platformFamily = ''
   projects: Projects
   threadLists = new ThreadLists()
+  private regularThreadSort: NonNullable<ReturnType<typeof threadListSort>> = threadOrders['updated-desc']
   pinnedAvailable = false
   pinnedError = ''
   archivedView = false
@@ -98,6 +102,53 @@ export class AppState {
 
   private savedProjectSort(): ProjectSortKey {
     return this.preferences.get(this.preferenceKey('projectSort')) === 'position' ? 'position' : 'recencyAt'
+  }
+
+  get sidebarView(): SidebarView {
+    const saved = this.preferences.get(this.preferenceKey('sidebarView'))
+    return sidebarViews.find(view => view === saved) ?? 'projects'
+  }
+
+  get threadOrder(): ThreadOrder {
+    const saved = this.preferences.get(this.preferenceKey('threadOrder'))
+    return Object.hasOwn(threadOrders, saved) ? saved as ThreadOrder : 'updated-desc'
+  }
+
+  get cwdOrder(): CwdOrder {
+    const saved = this.preferences.get(this.preferenceKey('cwdOrder'))
+    return cwdOrders.find(order => order === saved) ?? 'recent'
+  }
+
+  setSidebarView(view: SidebarView) {
+    if (this.sidebarView === view) return
+    this.preferences.set(this.preferenceKey('sidebarView'), view)
+    this.emit({ type: 'threads' })
+  }
+
+  setThreadOrder(order: ThreadOrder) {
+    if (this.threadOrder === order) return
+    this.preferences.set(this.preferenceKey('threadOrder'), order)
+    const sort = threadListSort(order)
+    if (sort && sort !== this.regularThreadSort) {
+      this.regularThreadSort = sort
+      const refresh = this.refreshThreadList('ordinary')
+      if (this.client && this.server) return refresh
+    }
+    this.emit({ type: 'threads' })
+  }
+
+  setCwdOrder(order: CwdOrder) {
+    if (this.cwdOrder === order) return
+    this.preferences.set(this.preferenceKey('cwdOrder'), order)
+    this.emit({ type: 'threads' })
+  }
+
+  ordinaryThreadIds() {
+    const ids = new Set(this.threadLists.pages.ordinary.ids)
+    for (const page of this.projects.pages.values()) {
+      for (const id of page.ids) ids.add(id)
+    }
+    return this.threadLists.ordinaryIds(ids, this.pinnedAvailable)
   }
 
   private preferenceKey(key: string) {
@@ -291,6 +342,7 @@ export class AppState {
     this.server = ''
     this.creating = false
     this.threadLists = new ThreadLists()
+    this.regularThreadSort = threadListSort(this.threadOrder) ?? threadOrders['updated-desc']
     this.projects = new Projects(this.savedProjectSort())
     this.platformFamily = ''
     this.threadStartUnconfirmed = false
@@ -606,6 +658,7 @@ export class AppState {
     const store = this.threadLists
     if (!client || !this.server || page.loading || (page.loaded && page.cursor === null)) return
     const archived = kind === 'archived' || (kind === 'search' && this.archivedView)
+    const sort = kind === 'ordinary' && !projectId ? this.regularThreadSort : undefined
     const { term, scope, projectId: searchProject } = this.search
     if (kind === 'search' && !term) return
     const revision = store.begin()
@@ -619,7 +672,7 @@ export class AppState {
       const result = kind === 'search' && scope === 'messages'
         ? await client.searchMessages(term, archived, page.cursor)
         : await client.listThreads(page.cursor, {
-          archived, modelProviders: [],
+          archived, modelProviders: [], ...sort,
           ...(kind === 'pinned' && { sectionId: pinnedSectionId, sortKey: 'section_position', sortDirection: 'asc' }),
           ...(kind === 'search' && { searchTerm: term, projectId: searchProject }),
           ...(projectId && { projectId }),

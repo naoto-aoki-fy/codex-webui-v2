@@ -1,7 +1,8 @@
 import type { Approval, ApprovalDecision } from '../codex/client.ts'
 import type { RequestId } from '../protocol/generated/mvp.ts'
 import type { AppState } from '../state/app.ts'
-import { byId, threadTitle } from './elements.ts'
+import { threadTitle } from '../state/thread-lists.ts'
+import { byId } from './elements.ts'
 import { element } from './items.ts'
 
 const decisions: [ApprovalDecision, string][] = [

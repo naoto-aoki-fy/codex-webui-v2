@@ -19,8 +19,12 @@ function setup(preferences?: Preferences) {
     return socket
   }, preferences)
   async function initialize({
-    endpoint, deferCatalog = false, deferProjects = false, loaded: loadedIds = [] as string[], listed = [thread('a'), { ...thread('b'), canAcceptDirectInput: null }],
-  }: { endpoint?: string; deferCatalog?: boolean; deferProjects?: boolean; loaded?: string[]; listed?: object[] } = {}) {
+    endpoint, deferCatalog = false, deferProjects = false, loaded: loadedIds = [] as string[],
+    listed = [thread('a'), { ...thread('b'), canAcceptDirectInput: null }], nextCursor = null,
+  }: {
+    endpoint?: string; deferCatalog?: boolean; deferProjects?: boolean; loaded?: string[];
+    listed?: object[]; nextCursor?: string | null
+  } = {}) {
     const connecting = endpoint === undefined ? app.connect() : app.saveEndpoint(endpoint)
     const socket = sockets.at(-1)!
     await tick()
@@ -31,7 +35,7 @@ function setup(preferences?: Preferences) {
     await tick()
     if (!deferProjects) socket.reply('project/list', { data: [], nextCursor: null })
     socket.reply('thread/list', {
-      data: listed, nextCursor: null, readStates: null,
+      data: listed, nextCursor, readStates: null,
     })
     if (app.activeId) socket.reply('thread/resume', resume(app.activeId))
     socket.reply('thread/loaded/list', { data: loadedIds, nextCursor: null })
@@ -919,4 +923,83 @@ test('uses the native local environment cwd and guards an unconfirmed thread sta
   expect(socket.sent.filter(frame => frame.method === 'thread/start')).toHaveLength(1)
   expect(app.threadLists.pages.ordinary.ids.has('live')).toBe(true)
   socket.reply('thread/list', { data: [], nextCursor: null })
+})
+
+test('changes regular date sort parameters and fences delayed pages and their cursors', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize({ nextCursor: 'updated-more' })
+  const latest = () => socket.sent.findLast(frame => frame.method === 'thread/list')!
+  expect(latest().params).toMatchObject({ cursor: null, sortKey: 'updated_at', sortDirection: 'desc' })
+  app.setSidebarView('threads')
+  const oldPage = app.listThreads()
+  const oldRequest = latest()
+  expect(oldRequest.params).toMatchObject({ cursor: 'updated-more', sortKey: 'updated_at', sortDirection: 'desc' })
+
+  const updatedAsc = app.setThreadOrder('updated-asc')
+  const replaced = latest()
+  expect(replaced.params).toMatchObject({ cursor: null, sortKey: 'updated_at', sortDirection: 'asc' })
+  app.setSidebarView('cwd')
+  expect(latest()).toBe(replaced)
+
+  const createdDesc = app.setThreadOrder('created-desc')
+  expect(latest().params).toMatchObject({ cursor: null, sortKey: 'created_at', sortDirection: 'desc' })
+  const createdAsc = app.setThreadOrder('created-asc')
+  expect(latest().params).toMatchObject({ cursor: null, sortKey: 'created_at', sortDirection: 'asc' })
+  socket.reply('thread/list', { data: [thread('first')], nextCursor: 'created-more' })
+  await createdAsc
+  for (const id of [oldRequest.id, replaced.id]) {
+    socket.receive({ id, result: { data: [thread('stale')], nextCursor: 'stale-cursor' } })
+  }
+  await Promise.all([oldPage, updatedAsc])
+  expect(app.ordinaryThreadIds()).toEqual(['first'])
+  expect(app.threads.has('stale')).toBe(false)
+
+  const next = app.listThreads()
+  expect(latest().params).toMatchObject({ cursor: 'created-more', sortKey: 'created_at', sortDirection: 'asc' })
+  socket.reply('thread/list', { data: [thread('second')], nextCursor: 'further' })
+  await next
+  expect(app.ordinaryThreadIds()).toEqual(['first', 'second'])
+
+  const dateRequest = latest()
+  app.setThreadOrder('title-asc')
+  app.setThreadOrder('title-desc')
+  app.setCwdOrder('path-desc')
+  expect(latest()).toBe(dateRequest)
+  const titlePage = app.listThreads()
+  expect(latest().params).toMatchObject({ cursor: 'further', sortKey: 'created_at', sortDirection: 'asc' })
+  socket.reply('thread/list', { data: [thread('title')], nextCursor: null })
+  await titlePage
+  expect(app.ordinaryThreadIds()).toEqual(['first', 'second', 'title'])
+})
+
+test('restores sidebar settings from per-connection preferences and defaults invalid values', async () => {
+  const preferences = new Preferences()
+  const { app, initialize } = setup(preferences)
+  const settings = (app: AppState) => [app.sidebarView, app.threadOrder, app.cwdOrder]
+  const other = 'wss://sidebar.example/codex/ws'
+  const prefix = `endpoint:${encodeURIComponent(other)}:`
+  preferences.set(prefix + 'sidebarView', 'invalid')
+  preferences.set(prefix + 'threadOrder', 'constructor')
+  preferences.set(prefix + 'cwdOrder', 'invalid')
+  const defaults = ['projects', 'updated-desc', 'recent']
+  expect(settings(app)).toEqual(defaults)
+
+  app.setSidebarView('cwd')
+  app.setThreadOrder('created-asc')
+  app.setCwdOrder('path-desc')
+  const local = ['cwd', 'created-asc', 'path-desc']
+  expect(settings(setup(preferences).app)).toEqual(local)
+
+  const second = await initialize({ endpoint: other })
+  expect(settings(app)).toEqual(defaults)
+  expect(second.sent.find(frame => frame.method === 'thread/list')?.params)
+    .toMatchObject({ sortKey: 'updated_at', sortDirection: 'desc' })
+  app.setSidebarView('threads')
+  app.setCwdOrder('path-asc')
+  expect(settings(setup(preferences).app)).toEqual(['threads', 'updated-desc', 'path-asc'])
+
+  const back = await initialize({ endpoint: '' })
+  expect(settings(app)).toEqual(local)
+  expect(back.sent.find(frame => frame.method === 'thread/list')?.params)
+    .toMatchObject({ sortKey: 'created_at', sortDirection: 'asc' })
 })

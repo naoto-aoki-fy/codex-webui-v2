@@ -34,6 +34,32 @@
           <button id="sidebar-approvals" type="button" aria-haspopup="dialog" hidden>Pending approvals</button>
           <button id="sidebar-questions" type="button" aria-haspopup="dialog" hidden>Pending questions</button>
         </div>
+        <div id="regular-thread-controls">
+          <div class="sidebar-views" role="radiogroup" aria-label="Sidebar view">
+            <label><input type="radio" name="sidebar-view" value="projects" checked> Projects</label>
+            <label><input type="radio" name="sidebar-view" value="threads"> Threads</label>
+            <label><input type="radio" name="sidebar-view" value="cwd"> Working directories</label>
+          </div>
+          <div id="thread-order-field" class="sidebar-sort" hidden>
+            <label for="thread-order">Thread sort order</label>
+            <select id="thread-order">
+              <option value="updated-desc">Updated date · newest first</option>
+              <option value="updated-asc">Updated date · oldest first</option>
+              <option value="created-desc">Created date · newest first</option>
+              <option value="created-asc">Created date · oldest first</option>
+              <option value="title-asc">Title A–Z (retrieved threads)</option>
+              <option value="title-desc">Title Z–A (retrieved threads)</option>
+            </select>
+          </div>
+          <div id="cwd-order-field" class="sidebar-sort" hidden>
+            <label for="cwd-order">Working directory sort order</label>
+            <select id="cwd-order">
+              <option value="recent">Latest thread update</option>
+              <option value="path-asc">Full path · ascending</option>
+              <option value="path-desc">Full path · descending</option>
+            </select>
+          </div>
+        </div>
         <p id="thread-list-feedback" role="status" hidden></p>
         <nav id="threads" aria-labelledby="threads-heading"></nav>
         <button id="more-threads" type="button" hidden>More threads</button>
