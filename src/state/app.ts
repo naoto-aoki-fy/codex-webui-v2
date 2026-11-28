@@ -73,7 +73,7 @@ export class AppState {
   private readonly listeners = new Set<(change: Change) => void>()
   private client?: CodexClient
   private selectionRevision = 0
-  private readonly forkSubscriptions = new Map<string, { cutoff?: ForkCutoff }>()
+  private readonly forkHistoryChecks = new Map<string, { subscribed: boolean; cutoff?: ForkCutoff }>()
   private endpoint: string
 
   constructor(
@@ -348,7 +348,7 @@ export class AppState {
     this.creating = false
     this.forking = undefined
     this.forkFeedback = undefined
-    this.forkSubscriptions.clear()
+    this.forkHistoryChecks.clear()
     this.threadLists = new ThreadLists()
     this.regularThreadSort = threadListSort(this.threadOrder) ?? threadOrders['updated-desc']
     this.projects = new Projects(this.savedProjectSort())
@@ -835,7 +835,7 @@ export class AppState {
     if (snapshotRevision === undefined) store.applyArchiveEvent(id, archived)
     else store.setArchived(id, archived, snapshotRevision)
     if (archived) {
-      this.forkSubscriptions.delete(id)
+      this.forkHistoryChecks.delete(id)
       const live = this.conversations.get(id)
       if (live) live.ready = false
     }
@@ -1044,14 +1044,17 @@ export class AppState {
     const revision = this.threadLists.begin()
     const statusRevision = conversation.statusRevision
     const executionRevision = conversation.executionRevision
-    const fork = this.forkSubscriptions.get(id)
+    const fork = this.forkHistoryChecks.get(id)
+    // A started notification can expose the fork before its cutoff is known here.
+    if (!fork && this.forking && this.threads.get(id)?.forkedFromId === this.forking) return
+    const subscribed = fork?.subscribed
     conversation.loading = true
     if (this.activeId === id) this.error = ''
     this.emit({ type: 'controls' })
     try {
       let result
       let resumeError: unknown
-      if (!fork && !this.threadLists.archiveState(id)) {
+      if (!subscribed && !this.threadLists.archiveState(id)) {
         try {
           result = await client.resumeThread(id)
         } catch (error) {
@@ -1063,7 +1066,7 @@ export class AppState {
         this.threadLists.merge(result.thread, revision)
         this.threadLists.setArchived(id, false, revision)
       }
-      if (!result && !fork && !this.threadLists.archiveState(id)) {
+      if (!result && !subscribed && !this.threadLists.archiveState(id)) {
         // Thread has no archive field. Use a server-filtered ID lookup after a failed resume.
         await this.lookupArchive(client, id, true).catch(() => false)
         if (this.client !== client || this.threadLists.isDeleted(id)) return
@@ -1071,7 +1074,7 @@ export class AppState {
           this.report(`Could not resume the thread. ${this.message(resumeError)}`)
         }
       }
-      if (!result && !fork && conversation.historyLoaded) return
+      if (!result && !subscribed && conversation.historyLoaded) return
       const page = result?.initialTurnsPage ?? await client.listTurns(id, null)
       if (this.client !== client || this.threadLists.isDeleted(id)) return
       if (fork && !page.data.length) throw new Error('App Server has not returned the stored turns yet.')
@@ -1100,11 +1103,11 @@ export class AppState {
       }
       // The fresh page and its cursor must stay together when resuming after a read-only view.
       conversation.refreshHistory(page.data, page.nextCursor)
-      conversation.ready = !!(result || fork) && !this.threadLists.archiveState(id)
-      if (conversation.ready) this.forkSubscriptions.delete(id)
+      conversation.ready = !!(result || subscribed) && !this.threadLists.archiveState(id)
+      if (conversation.ready) this.forkHistoryChecks.delete(id)
       if (conversation.ready) conversation.steerUnconfirmed = false
       if (this.activeId === id && this.threads.has(id)) this.preferences.set(this.preferenceKey('selected'), id)
-      if ((result || fork) && this.activeId === id && this.threadLists.readState(id) === undefined) {
+      if ((result || subscribed) && this.activeId === id && this.threadLists.readState(id) === undefined) {
         void this.refreshThread(client, id).catch(() => {})
       }
       this.emit({ type: 'history', threadId: id })
@@ -1197,7 +1200,7 @@ export class AppState {
       }
       const source = await this.refreshThread(client, id)
       if (this.client !== client) return
-      if (!source || !this.forkSourceEligible(id) || !cutoffStillAvailable()) {
+      if (!source || selection !== this.selectionRevision || !this.forkSourceEligible(id) || !cutoffStillAvailable()) {
         this.forkFeedback = { message: 'The source conversation changed. Reopen it and check its history before forking.' }
         return
       }
@@ -1212,6 +1215,7 @@ export class AppState {
         return
       }
       if (!result) {
+        this.forkHistoryChecks.set(destinationId, { subscribed: false, cutoff })
         this.forkFeedback = { message: 'The fork has a destination ID, but App Server returned incomplete details. Open the fork to reload it.', destinationId }
         void this.lookupArchive(client, destinationId, false).catch(() => {})
         void this.refreshThreadList('ordinary', true)
@@ -1223,6 +1227,7 @@ export class AppState {
       this.threadLists.addStarted(destinationId)
       this.refreshSearch()
       if (result.modelProvider !== source.modelProvider || thread.modelProvider !== source.modelProvider) {
+        this.forkHistoryChecks.set(destinationId, { subscribed: false, cutoff })
         this.forkFeedback = { message: 'The fork was created with a different provider. Review its settings before continuing.', destinationId }
         this.emit({ type: 'threads' })
         return
@@ -1240,7 +1245,7 @@ export class AppState {
       }
       live.acceptsInput = thread.canAcceptDirectInput !== false && thread.canAcceptDirectInput !== null
       if (!live.ready && !live.loading && !this.threadLists.archiveState(destinationId)) {
-        this.forkSubscriptions.set(destinationId, { cutoff })
+        this.forkHistoryChecks.set(destinationId, { subscribed: true, cutoff })
       }
       if (this.threads.get(destinationId)?.projectId !== source.projectId) {
         this.forkFeedback = { message: 'The fork has a different project assignment. Use Move to Project in its conversation actions to change it.', destinationId }
@@ -1267,6 +1272,8 @@ export class AppState {
       if (this.client === client) {
         this.forking = undefined
         this.emit({ type: 'controls' })
+        const selected = this.activeId
+        if (selected && this.threads.get(selected)?.forkedFromId === id) void this.resume(selected)
       }
     }
   }
@@ -1522,7 +1529,7 @@ export class AppState {
         break
       }
       case 'thread/deleted':
-        this.forkSubscriptions.delete(event.params.threadId)
+        this.forkHistoryChecks.delete(event.params.threadId)
         this.threadLists.delete(event.params.threadId)
         for (const page of this.projects.pages.values()) page.ids.delete(event.params.threadId)
         if (this.activeId === event.params.threadId) this.setSelection(null)
