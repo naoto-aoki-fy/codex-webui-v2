@@ -139,9 +139,23 @@ class WorkspaceScripts(unittest.TestCase):
             payload.seek(0)
             with mock.patch.object(sys, "stdin", type("Input", (), {"buffer": payload})()), mock.patch("builtins.print"):
                 with self.assertRaises(FileExistsError):
-                    upload(fd, 0, "exists")
+                    upload(str(self.directory), fd, 0, "exists")
         self.assertEqual(existing.read_bytes(), b"preserve")
         self.assertEqual(list(self.directory.iterdir()), [existing])
+
+    def test_replacing_destination_during_upload_prevents_publication(self):
+        argv = [sys.executable, "-I", str(SCRIPTS / "upload.py"), str(self.directory), "3", "file"]
+        old_directory = self.directory.with_name("old-attachments")
+        with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+            self.assertEqual(process.stdout.readline(), b"R\n")
+            self.directory.rename(old_directory)
+            self.directory.mkdir(mode=0o700)
+            payload = b"abc"
+            _, stderr = process.communicate(payload + zlib.crc32(payload).to_bytes(4, "big"), timeout=5)
+            self.assertEqual(process.returncode, 1)
+            self.assertEqual(json.loads(stderr)["error"], "directory_changed")
+        self.assertEqual(list(self.directory.iterdir()), [])
+        self.assertEqual(list(old_directory.iterdir()), [])
 
     def test_concurrent_uploads_have_distinct_names(self):
         with ThreadPoolExecutor(max_workers=4) as pool:
