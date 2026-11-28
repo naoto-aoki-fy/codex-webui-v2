@@ -18,7 +18,12 @@ Implementation and verification are tracked separately. Implemented indicates a 
 | 3 | COMPOSE-02 | P1 | Native collaboration modes and Fast | Implemented | Mocked Chrome covers preset and tier availability. Native 0.171.0 fixture checks covered Plan Mode and the advertised priority tier. Authenticated provider acceptance is pending. |
 | 3 | COMPOSE-03 | P1 | Steering during active turns | Implemented | Mocked Chrome and unit checks cover draft retention and duplicate guards. A native fixture accepted matching turn IDs and rejected stale ones. |
 | 3 | COMPOSE-04 | P1 | Native structured user-input requests | Implemented for `item/tool/requestUserInput` | Mocked Chrome covers multiple requests and approvals. A native blocking Plan Mode fixture verified response, replay after reconnect and cross-client resolution. Agent-message asynchronous questions are outside scope. |
-| 4 | THREAD-01 | P1 | Thread management | Planned | Verify native rename, pin and archive capabilities before implementation. |
+| 4 | THREAD-01 | P1 | Native thread naming | Implemented | Mocked Chrome and 0.171.0 fixture verified rename and cross-client notification. |
+| 4 | THREAD-02 | P1 | Archive, browse and restore | Implemented | Mocked Chrome and 0.171.0 fixture verified archive filtering, read-only history and restore. Server-side check and archive are separate operations. |
+| 4 | THREAD-03 | P1 | Native pinning | Implemented | Mocked Chrome and 0.171.0 fixture verified native discovery, persistence, ordering and unpin. |
+| 4 | THREAD-04 | P1 | Thread links and browser navigation | Implemented | Mocked Chrome verified reload, Back and Forward, mobile, clipboard and endpoint isolation. The production build opened native archived history under a repository path through a loopback test proxy. Hosted Phase 4 acceptance pending. |
+| 4 | THREAD-05 | P1 | Native title and message search | Implemented with native pagination limitation | Mocked Chrome and 0.171.0 fixture verified the two search scopes. A same-second boundary in native message pagination can omit results. |
+| 4 | THREAD-06 | P2 | Native read and unread status | Implemented for eligible durable local receipts | Mocked Chrome and 0.171.0 fixture verified revisions, conflicts, cross-client notification and reconnect. |
 | 5 | PROJECT-01 | P1 | Native Projects and workspace selection | Planned | Investigate project assignment and environment selection on the supported server. |
 | 6 | BRANCH-01 | P1 | Conversation branching and CAP-001 Fork and Revert | Planned | Validate native cutoff semantics and branch and draft persistence. |
 | 7 | WORKSPACE-01 | P2 | Workspace files and attachments | Planned | Investigate native file and attachment APIs and access boundaries. |
@@ -26,4 +31,4 @@ Implementation and verification are tracked separately. Implemented indicates a 
 | 8 | METADATA-01 | P2 | CAP-003 Historical Response Metadata | Planned | Investigate durable per-response execution evidence. |
 | 9 | ADVANCED-01 | P3 | Advanced capabilities | Planned | Assess native support and user value before choosing scope. |
 
-See [Phase 3 verification](protocol.md#phase-3-verification) and [protected product requirements](product-requirements.md) for acceptance criteria. Future feasibility work starts with native APIs and does not authorize an application backend.
+See [Phase 4 verification](protocol.md#phase-4-verification), [Phase 3 verification](protocol.md#phase-3-verification) and [protected product requirements](product-requirements.md) for acceptance criteria. Future feasibility work starts with native APIs and does not authorize an application backend.

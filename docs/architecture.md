@@ -7,7 +7,7 @@ Codex WebUI is a static vanilla TypeScript application. The browser speaks direc
 | `src/transport/websocket.ts` | Endpoint parsing, raw text frames, socket opening deadline and handler cleanup. |
 | `src/rpc/client.ts` | Per-connection request IDs, response correlation, timeouts, frame validation and retirement. |
 | `src/codex/` | Native operation shapes, handshake, thread subscriptions and capability discovery and server request responses. |
-| `src/state/` | Connection and selection, pending requests, composer settings, native Thread → Turn → Item reconciliation and history cursors. |
+| `src/state/` | Connection and selection, pending requests, composer settings, thread metadata and list cursors, and native Thread → Turn → Item reconciliation. |
 | `src/storage/preferences.ts` | Browser-local endpoint, selection, composer preferences, drafts, and unconfirmed-send markers. It falls back to page memory when storage fails. |
 | `src/ui/` | Structured item rendering, safe text output, and explicit user actions. The timeline uses native turn and item IDs. |
 
@@ -16,6 +16,14 @@ Only Codex persists conversation history. The current connection owns in-memory 
 A normal page load or back/forward cache restore creates a fresh connection. After a network failure the user can use **Reconnect**. Manual recovery avoids a retry loop against an invalid endpoint or an unavailable proxy. A browser can suspend a healthy connection or delay reporting that it has died. If updates stall after waking the device, reconnect and inspect the refreshed thread. On mobile, use **Connection Settings → Save and Connect** while the socket still appears connected. Mutations always require user action.
 
 A custom endpoint scopes selection, composer preferences, drafts and unconfirmed-send state. The same-origin endpoint retains its original browser keys. Local storage is readable by scripts on the same browser origin. In a shared browser profile, use a dedicated trusted origin and avoid storing credentials in endpoint URLs or drafts.
+
+## Thread management and navigation
+
+`src/state/thread-lists.ts` stores metadata by native ID and keeps ordered membership and opaque cursors for ordinary, pinned, archived and search pages. History stays in `Conversation`. A snapshot records when its request started so later name, status, section, archive and receipt events can take precedence. Search replacement discards late pages. Section notifications for pin changes refresh the ordered pinned window because offset and position data are supplied by a native list read. The active conversation and the pending-request queue can include IDs outside every visible list. On mobile the list and conversation screens both provide access to pending requests.
+
+`src/ui/thread-navigation.ts` uses fragment routes under the existing deployment path. An explicit thread link or `#/` wins on startup. A bare URL restores the endpoint’s saved selection. Selecting a thread or returning to the list adds a browser history entry. The app retains subscriptions and preserves mobile scroll positions while navigating. When an endpoint changes, the browser replaces the current route with the new endpoint’s saved selection or home. An opaque tab-local history scope prevents old entries from resuming threads across that change. Endpoint changes also clear the archived view and search text.
+
+Archive keeps the selected thread on its existing link with a read-only history view. The archive operation checks the latest status of the thread and its stored spawned descendants, alongside local activity and pending requests. Restore re-enables execution after the selected thread resumes. Acknowledged mutations and lifecycle notifications update lists without reading conversation history. When an outcome is uncertain, the app checks the thread’s server state before accepting another management action. A failed reconciliation requires reconnect. Browser storage continues to hold endpoint and composer preferences, drafts, and selection. Native thread metadata and receipts are held in memory for the current connection.
 
 ## Composer and pending requests
 

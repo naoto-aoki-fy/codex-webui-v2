@@ -2,6 +2,10 @@
 
 A static, vanilla TypeScript client for Codex App Server. Open and resume threads, send prompts, follow output, steer or interrupt turns, and answer approvals and structured questions.
 
+Use the sidebar thread actions to rename, pin, archive, restore, copy a link, or mark supported threads read or unread. **Archived conversations** opens stored history without restoring it. Use **Search threads** to search titles and previews or persisted user and assistant messages on the connected server.
+
+Conversation URLs use `#/thread/<threadId>` and work under a GitHub Pages repository path. A link opens the thread on the currently configured App Server. Open `#/` to return to the thread list. See [thread management and synchronization](docs/protocol.md#thread-management) for details.
+
 The conversation timeline renders agent replies as Markdown with copyable code blocks. It shows reasoning summaries, plans, command details, and file diffs when App Server provides them.
 
 Open **Execution settings** beside the message field to choose a server-advertised model, reasoning effort and collaboration mode. Plan Mode and Fast appear when App Server advertises the relevant support. Settings and drafts are saved independently for each endpoint and thread. Automatic settings retain the thread’s native configuration. During a running turn, use **Steer** to send an additional instruction to that turn. **Pending questions** opens requests from any subscribed thread. See the [protocol guide](docs/protocol.md#composer-and-execution-settings) for capability and recovery details.

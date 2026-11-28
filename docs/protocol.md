@@ -1,6 +1,6 @@
 # App Server protocol
 
-The supported baseline is **Codex CLI and App Server 0.171.0**. The browser connects over the native WebSocket and sends one JSON-RPC message per text frame. The client sends `initialize`, validates the response, then sends `initialized` before synchronizing threads. It opts into experimental APIs for paginated history, collaboration modes and structured user input. See the [App Server protocol guide](https://developers.openai.com/codex/app-server/) and [pinned App Server source](https://github.com/openai/codex/tree/rust-v0.171.0/codex-rs/app-server).
+The supported baseline is **Codex CLI and App Server 0.171.0**. The browser connects over the native WebSocket and sends one JSON-RPC message per text frame. The client sends `initialize`, validates the response, then sends `initialized` before synchronizing threads. It opts into experimental APIs for paginated history, collaboration modes, structured user input, message search and read receipts. See the [App Server protocol guide](https://developers.openai.com/codex/app-server/) and [pinned App Server source](https://github.com/openai/codex/tree/rust-v0.171.0/codex-rs/app-server).
 
 ## Native operations in use
 
@@ -8,6 +8,7 @@ The supported baseline is **Codex CLI and App Server 0.171.0**. The browser conn
 | --- | --- |
 | Connection | `initialize`, `initialized` |
 | Thread list and subscription | `thread/list`, `thread/loaded/list`, `thread/read`, `thread/start`, `thread/resume`, thread started, name and status notifications |
+| Thread management | `thread/name/set`, `thread/archive`, `thread/unarchive`, `threadSection/list`, `thread/section/move`, `thread/search`, `thread/readState/update` and associated notifications |
 | Directory validation | `fs/getMetadata` for the working directory before thread creation |
 | History and execution | `thread/turns/list`, `turn/start`, `turn/steer`, `turn/interrupt`, turn lifecycle, item start and completion, assistant and command deltas, file patch updates and execution errors |
 | Composer capabilities | `model/list`, `collaborationMode/list`, `experimentalFeature/list`, `thread/settings/updated` |
@@ -15,6 +16,20 @@ The supported baseline is **Codex CLI and App Server 0.171.0**. The browser conn
 | Server requests | `item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, `item/tool/requestUserInput`, `serverRequest/resolved` |
 
 The generator lists the exact methods and retained definitions. Runtime checks at the client boundary cover fields consumed by the app. Unknown notification methods are ignored, and unknown item kinds render their type as text. Unsupported server requests receive a method-not-found error. Malformed supported requests receive an invalid-parameters error.
+
+## Thread management
+
+| Capability | Native contract |
+| --- | --- |
+| Rename | `thread/name/set` accepts a nonblank name and trims surrounding whitespace. Its empty result acknowledges the write. The client uses the exact name from `thread/name/updated` or a targeted `thread/read`. Archived threads must be restored before renaming. |
+| Archive and restore | `thread/archive` archives the thread and its spawned descendants. `thread/unarchive` returns the restored thread. `thread/archived` and `thread/unarchived` carry IDs. Archived browsing uses `thread/list` with `archived: true`. Archive membership is inferred from the filtered native result because `Thread` has no archive field. When an archived link cannot resume, the browser checks the ID with `includedThreadIds` and opens `thread/turns/list` for read-only history. |
+| Pinned section | The client finds the built-in section through paginated `threadSection/list`, using the fixed [0.171.0 section identity](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/state/src/lib.rs). It lists members with `sectionId` and ascending `section_position`. `thread/section/move` appends when `beforeThreadId` is omitted and removes section membership when `sectionId` is null. `thread/section/changed` gives the destination but omits position, so affected pin pages are reloaded. |
+| Search | **Titles** uses the native `thread/list.searchTerm` substring filter. The local fixture matched explicit names and indexed preview text, with case-sensitive matching. **Messages** uses the experimental `thread/search` API for case-insensitive literal matches in persisted user and assistant messages. The active or archived view scopes both searches. Tool output and live text that has yet to be persisted are outside message search. |
+| Read receipts | `thread/list.readStates` and `thread/read.readState` expose eligible durable local receipts. A non-null `firstUnread` marks an unread thread. The user can explicitly mark a row read or unread using `thread/readState/update` with its observed `expectedRevision`. Conflicts trigger a fresh metadata read and require a new user action. `thread/readState/changed` synchronizes other clients. Selecting, listing and resuming threads leave receipts alone. |
+
+A move to Pinned replaces any existing section membership. Project assignment is a separate native field. Codex retains pinned membership when archiving; the pin becomes visible again on restoration. Discovery hides pin actions when the server lacks the built-in section. A deleted-thread notification prunes the row and returns to the list if the thread was selected. This client exposes no deletion action.
+
+The server has no atomic idle-only archive option. The browser checks native activity before sending the mutation and keeps its local prompt controls guarded while archive is pending. Another client can still start work between the check and the archive RPC. Back-to-back same-second fixture creation also exposed a native message-search page boundary that omitted a second result. The app follows opaque cursors and detects repeated cursors, so it cannot reconstruct results skipped by the server.
 
 ## Composer and execution settings
 
@@ -52,3 +67,10 @@ An initialization or response-shape failure can indicate an incompatible version
 ## Phase 3 verification
 
 Vitest and mocked Chrome cover pagination and capability checks, per-thread and endpoint storage, settings selection, steering, structured questions, approval behavior and mobile layout. A disposable 0.171.0 App Server on loopback with a local Responses fixture exercised the native WebSocket protocol. It returned paginated catalogs and feature metadata, applied Plan Mode and model and effort overrides, sent the advertised Fast tier to the fixture, accepted steering, rejected stale steering, and replayed a pending blocking question after reconnect. A second subscribed client observed the question’s resolution. Authenticated provider behavior, real Fast eligibility and remote deployment acceptance remain pending.
+
+
+## Phase 4 verification
+
+Vitest covers native request shapes, metadata and receipt ordering, duplicate rows, pagination, stale responses and endpoint retirement. Mocked Chrome covers native management actions, archive restoration, search, running work and pending approvals, keyboard and mobile controls, clipboard links and Back/Forward under a repository path.
+
+A disposable loopback App Server running Codex 0.171.0 with a local Responses fixture verified exact rename text, title and message search, message pagination across distinct creation seconds, native section discovery and ordering, archive filtering and read-only history, restore, unpin, receipt conflicts and cross-client notifications. A new native client confirmed restored pin membership and receipt persistence. The production build served under `/codex-webui-v2/` in Chrome also verified rename, native read receipts, pinning, archive, archived deep-link reload and restore through a loopback test proxy connected to that App Server. Authenticated provider, hosted Pages publication for Phase 4, production proxy and remote tailnet acceptance remain pending.
