@@ -20,7 +20,6 @@ export type TurnView = {
   error: TurnError | null
   started: boolean
   observed: boolean
-  lifecycleObserved: boolean
   terminalEventObserved?: boolean
   failed?: boolean
   items: Map<string, ItemView>
@@ -49,7 +48,7 @@ export class Conversation {
     let turn = this.turns.get(id)
     if (!turn) {
       turn = {
-        id, status: 'inProgress', error: null, started: false, observed: false, lifecycleObserved: false, items: new Map(),
+        id, status: 'inProgress', error: null, started: false, observed: false, items: new Map(),
       }
       this.turns.set(id, turn)
     }
@@ -61,21 +60,20 @@ export class Conversation {
     turn.started ||= source !== 'ack'
     turn.observed ||= source !== 'history'
     // A delayed turn/start reply may still say inProgress after turn/completed.
-    if ((turn.status === 'inProgress' && (source !== 'history' || !turn.lifecycleObserved))
+    if (turn.status === 'inProgress'
       || (source === 'event' && snapshot.status !== 'inProgress' && !turn.terminalEventObserved)) {
       turn.status = snapshot.status
       turn.error = snapshot.error ?? turn.error
     }
-    turn.lifecycleObserved ||= source === 'event'
     turn.terminalEventObserved ||= source === 'event' && snapshot.status !== 'inProgress'
     // Pages can supply missing earlier items while later ones are already streaming.
     const ordered = new Map<string, ItemView>()
     for (const item of snapshot.items) {
       const existing = turn.items.get(item.id)
       const view = existing ?? newItem(item.id)
-      if (!view.completed) {
+      if (!view.completed || (source === 'event' && snapshot.status !== 'inProgress' && !view.live)) {
         const finished = item.completedAtMs != null || (snapshot.status !== 'inProgress'
-          && (source === 'event' || !view.live))
+          && (source === 'event' || snapshot.itemsView === 'full' || !view.live))
         if (finished || !view.live || !view.item) view.item = item
         if (finished) {
           view.completed = true

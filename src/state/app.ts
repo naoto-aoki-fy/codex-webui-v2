@@ -502,9 +502,7 @@ export class AppState {
       case 'turn/started':
       case 'turn/completed': {
         const { threadId, turn } = event.params
-        // A native lifecycle event is more recent than an overlapping resume response.
         const conversation = this.conversation(threadId)
-        conversation.statusRevision++
         const updated = conversation.updateTurn(turn, 'event')
         conversation.serverActive = updated.status === 'inProgress' || !!conversation.running
         if (event.method === 'turn/completed' && this.interrupting.get(threadId) === turn.id) {

@@ -172,6 +172,8 @@ test('requires authoritative state and explicit review after an uncertain prompt
   app.draft = 'Prompt'
   const submit = app.submit()
   await app.submit()
+  const turn = { id: 'accepted', status: 'inProgress', items: [], error: null, itemsView: 'full' }
+  socket.receive({ method: 'turn/started', params: { threadId: 'a', turn } })
   socket.reply('turn/start', { turn: {} })
   await submit
   expect(app.draft).toBe('Prompt')
@@ -179,7 +181,10 @@ test('requires authoritative state and explicit review after an uncertain prompt
   app.confirmHistoryReview()
   expect(app.uncertainSubmission).toBe(true)
   const refresh = app.select('a')
-  socket.reply('thread/resume', resume('a'))
+  socket.receive({ method: 'turn/started', params: { threadId: 'a', turn } })
+  socket.reply('thread/resume', {
+    ...resume('a'), initialTurnsPage: { data: [{ ...turn, status: 'completed' }], nextCursor: null },
+  })
   await refresh
   expect(app.canSend).toBe(false)
   expect(app.canConfirmHistoryReview).toBe(true)

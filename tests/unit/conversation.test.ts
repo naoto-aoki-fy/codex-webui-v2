@@ -43,13 +43,27 @@ test('keeps stable order on overlap and replaces a live item with its final even
   conversation.refreshHistory([turn('third', 'inProgress'), turn('second', 'completed')], 'older')
   conversation.updateTurn(turn('third', 'inProgress'), 'event')
   conversation.append('third', 'live', 'agentMessage', 'Live')
-  conversation.mergePage([turn('third', 'completed', [message('live', 'Stale')]), turn('first', 'completed')])
+  conversation.mergePage([turn('third', 'inProgress', [message('live', 'Stale')]), turn('first', 'completed')])
   expect([...conversation.turns.keys()]).toEqual(['first', 'second', 'third'])
   expect(conversation.running?.items.get('live')?.delta).toBe('Live')
   conversation.updateTurn(turn('third', 'interrupted', [message('live', 'Final')]), 'event')
   expect(conversation.turns.get('third')?.items.get('live')).toMatchObject({
     completed: true, delta: '', item: message('live', 'Final'),
   })
+  expect(conversation.running).toBeUndefined()
+})
+
+test('recovers a missed completion from full history after observing a turn start', () => {
+  const conversation = new Conversation()
+  conversation.updateTurn(turn('turn', 'inProgress'), 'event')
+  conversation.updateItem('turn', message('message', ''), false)
+  conversation.append('turn', 'message', 'agentMessage', 'Partial')
+  conversation.refreshHistory([turn('turn', 'completed', [message('message', 'Complete')])], null)
+  expect(conversation.running).toBeUndefined()
+  expect(conversation.turns.get('turn')?.items.get('message')).toMatchObject({
+    completed: true, delta: '', item: message('message', 'Complete'),
+  })
+  conversation.updateTurn(turn('turn', 'inProgress'), 'ack')
   expect(conversation.running).toBeUndefined()
 })
 
