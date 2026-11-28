@@ -19,8 +19,8 @@ function setup(preferences?: Preferences) {
     return socket
   }, preferences)
   async function initialize({
-    endpoint, deferCatalog = false, loaded: loadedIds = [] as string[],
-  }: { endpoint?: string; deferCatalog?: boolean; loaded?: string[] } = {}) {
+    endpoint, deferCatalog = false, loaded: loadedIds = [] as string[], listed = [thread('a'), { ...thread('b'), canAcceptDirectInput: null }],
+  }: { endpoint?: string; deferCatalog?: boolean; loaded?: string[]; listed?: object[] } = {}) {
     const connecting = endpoint ? app.saveEndpoint(endpoint) : app.connect()
     const socket = sockets.at(-1)!
     await tick()
@@ -30,7 +30,7 @@ function setup(preferences?: Preferences) {
     await tick()
     await tick()
     socket.reply('thread/list', {
-      data: [thread('a'), { ...thread('b'), canAcceptDirectInput: null }], nextCursor: null,
+      data: listed, nextCursor: null,
     })
     if (app.activeId) socket.reply('thread/resume', resume(app.activeId))
     socket.reply('thread/loaded/list', { data: loadedIds, nextCursor: null })
@@ -465,4 +465,23 @@ test('waits for saved capabilities and falls back to native settings when discov
   })
   socket.reply('turn/start', { turn: { id: 'live', items: [], status: 'inProgress' } })
   await sending
+})
+
+test('connects the selected composer without waiting for an unrelated pending-question resume', async () => {
+  const preferences = new Preferences()
+  preferences.set('selected', 'a')
+  const { app, initialize } = setup(preferences)
+  const socket = await initialize({ listed: [
+    thread('a'), { ...thread('b'), status: { type: 'active', activeFlags: ['waitingOnUserInput'] } },
+  ] })
+  try {
+    expect(socket.sent).toContainEqual(expect.objectContaining({
+      method: 'thread/resume', params: expect.objectContaining({ threadId: 'b' }),
+    }))
+    expect(app.conversation('b').loading).toBe(true)
+    app.draft = 'Ready to send'
+    expect(app.canSend).toBe(true)
+  } finally {
+    socket.disconnect()
+  }
 })

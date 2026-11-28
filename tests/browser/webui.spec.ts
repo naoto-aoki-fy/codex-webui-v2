@@ -1170,6 +1170,7 @@ test('answers multiple pending native requests across threads while preserving a
   await expect(secret).toHaveValue('An explanation')
   await first.getByRole('button', { name: 'Send answers' }).click()
   await expect(dialog).toBeHidden()
+  await expect(page.getByRole('heading', { name: 'Beta', exact: true })).toBeFocused()
   await expect.poll(() => fixture.responses.get('first')).toEqual({
     answers: {
       choice: { answers: ['None of the above', 'user_note: Something else'] },

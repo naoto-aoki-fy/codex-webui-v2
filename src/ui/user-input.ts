@@ -94,8 +94,10 @@ export function mountUserInput(app: AppState) {
       form.remove()
     }
     trigger.hidden = !pending.length
-    if (!pending.length && dialog.open) dialog.close()
-    else if (removedFocused) byId('user-input-heading').focus({ preventScroll: true })
+    if (!pending.length && dialog.open) {
+      dialog.close()
+      byId('title').focus({ preventScroll: true })
+    } else if (removedFocused) byId('user-input-heading').focus({ preventScroll: true })
     trigger.textContent = pending.length === 1 ? '1 pending question request' : `${pending.length} pending question requests`
     for (const request of pending) {
       const { submit, title } = forms.get(request) ?? createForm(request)
