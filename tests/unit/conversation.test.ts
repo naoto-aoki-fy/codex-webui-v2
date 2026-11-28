@@ -111,3 +111,20 @@ test('retains the last live plan on its turn independently of history items', ()
   expect(conversation.turns.get('turn')?.plan).toEqual(plan)
   expect(conversation.turns.get('turn')?.items.get('proposal')?.item).toHaveProperty('text', 'Stored plan')
 })
+
+test('ignores late streams for unknown items in terminal history turns', () => {
+  const conversation = new Conversation()
+  conversation.mergePage([turn('stored', 'completed', [message('original', 'Stored reply')])])
+  expect(conversation.append('stored', 'late', 'agentMessage', 'Stale reply')).toBe(false)
+  expect(conversation.updateSummary('stored', 'late', 0, 'Stale summary')).toBe(false)
+  expect([...conversation.turns.get('stored')!.items.keys()]).toEqual(['original'])
+})
+
+test('clears provisional stream content when history identifies a different item kind', () => {
+  const conversation = new Conversation()
+  conversation.append('turn', 'item', 'plan', 'Provisional plan')
+  conversation.mergePage([turn('turn', 'inProgress', [message('item', 'Native reply')])])
+  expect(conversation.item('turn', 'item')).toMatchObject({
+    item: { type: 'agentMessage', text: 'Native reply' }, stream: undefined, delta: '',
+  })
+})

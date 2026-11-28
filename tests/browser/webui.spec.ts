@@ -449,7 +449,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }
     fixture.notify('thread/name/updated', { threadId: 'thread-0', threadName: 'Updated thread' })
     await expect(list.getByRole('button', { name: /^Updated thread/ })).toBeVisible()
     fixture.notify('item/agentMessage/delta', {
-      threadId: 'alpha', turnId: 'recent', itemId: 'live-response', delta: 'While the list is open',
+      threadId: 'alpha', turnId: 'live-while-list-open', itemId: 'live-response', delta: 'While the list is open',
     })
     expect(await list.evaluate(node => node.scrollTop)).toBe(listTop)
     await alphaButton.click()
