@@ -12,6 +12,7 @@ const allDraftsLimit = 24 * 1024 * 1024
 
 export class Attachments {
   private serial = 0
+  private decoding = Promise.resolve()
   private readonly drafts = new Map<string, { entries: Attachment[]; error?: string }>()
 
   constructor(private readonly changed: () => void) {}
@@ -50,9 +51,15 @@ export class Attachments {
         if (!draft.entries.includes(entry)) return
         const mime = imageType(bytes)
         if (!mime) throw new Error()
-        const bitmap = await createImageBitmap(new Blob([bytes], { type: mime }))
-        bitmap.close()
-        if (draft.entries.includes(entry)) entry.url = imageDataUrl(bytes, mime)
+        // Compressed byte limits do not bound the cost of simultaneous raster decodes.
+        const decode = this.decoding.then(async () => {
+          if (!draft.entries.includes(entry)) return
+          const bitmap = await createImageBitmap(new Blob([bytes], { type: mime }))
+          bitmap.close()
+          if (draft.entries.includes(entry)) entry.url = imageDataUrl(bytes, mime)
+        })
+        this.decoding = decode.catch(() => {})
+        await decode
       } catch {
         entry.error = 'Choose a readable PNG or JPEG with at most 12 megapixels.'
       }

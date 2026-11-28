@@ -2,7 +2,7 @@
 
 **Workspace files** opens the selected conversation’s native working directory on the connected App Server. Starting locations can include the assigned project’s native roots, the last workspace chosen for this endpoint, and the initial directory reported by the server. Project membership comes from thread metadata.
 
-Use the path field to open an absolute server path. Open directory rows to navigate, and use **Parent directory** or **Refresh directory** to move up or retry a listing. **Details** on a directory, or selecting a file, shows available metadata, including symbolic-link status and modification time. You can copy the absolute path and, when the displayed path is lexically beneath the conversation cwd, copy its workspace-relative spelling. The server resolves paths and applies its OS permissions.
+Use the path field to open an absolute server path. Open directory rows to navigate, and use **Parent directory** or **Refresh directory** to move up or retry a listing. **Details** on a directory, or selecting a file, shows available metadata, including symbolic-link status and modification time. You can copy the absolute path and, when the displayed path is lexically beneath the conversation cwd, copy its workspace-relative spelling. Large listings display 100 entries at a time from a single native response. The server resolves paths and applies its OS permissions.
 
 ## Finding and referencing files
 

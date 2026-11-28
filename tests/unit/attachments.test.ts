@@ -50,3 +50,30 @@ test('blocks rejected files and reports attachment-count overflow', async () => 
   attachments.dismissError('draft')
   expect(attachments.error('draft')).toBeUndefined()
 })
+
+test('serializes raster decoding across drafts and skips a removed waiting image', async () => {
+  let finishFirst!: () => void
+  const bitmap = { close: vi.fn() }
+  const decoder = vi.fn(async () => bitmap).mockImplementationOnce(() => new Promise(resolve => {
+    finishFirst = () => resolve(bitmap)
+  }))
+  vi.stubGlobal('createImageBitmap', decoder)
+  const drafts = new Attachments(() => {})
+  const first = drafts.add('a', [new File([makePng()], 'first.png')])
+  await vi.waitFor(() => expect(decoder).toHaveBeenCalledTimes(1))
+  const bytes = await new Blob([makePng()]).arrayBuffer()
+  const files = ['removed.png', 'kept.png'].map(name => {
+    const file = new File([bytes], name)
+    file.arrayBuffer = async () => bytes
+    return file
+  })
+  const waiting = drafts.add('b', files)
+  await Promise.resolve()
+  expect(decoder).toHaveBeenCalledTimes(1)
+  drafts.remove('b', new Set([drafts.entries('b')[0].id]))
+  finishFirst()
+  await Promise.all([first, waiting])
+  expect(decoder).toHaveBeenCalledTimes(2)
+  expect(bitmap.close).toHaveBeenCalledTimes(2)
+  expect(drafts.entries('b')).toEqual([expect.objectContaining({ name: 'kept.png', url: goodData })])
+})

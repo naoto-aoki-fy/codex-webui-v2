@@ -489,5 +489,6 @@ dialog :is(select, summary):focus-visible {
   .composer-tools button, .attachment-chip button, .file-completion button { min-height: 44px; }
   #composer-attachments .attachment-list { max-height: 5rem; }
 }
+#workspace-pages:empty { display: none; }
 .workspace-entry { display: flex; min-width: 0; gap: .3rem; }
 .workspace-entry button:first-child { flex: 1; min-width: 0; }

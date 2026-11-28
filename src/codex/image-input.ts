@@ -54,7 +54,9 @@ export function historicalImageUrl(value: unknown) {
   try {
     const decoded = atob(match[2])
     if (decoded.length > imageFileLimit) return
-    if (imageType(Uint8Array.from(decoded, char => char.charCodeAt(0))) === match[1]) return value
+    const bytes = new Uint8Array(decoded.length)
+    for (let i = 0; i < decoded.length; i++) bytes[i] = decoded.charCodeAt(i)
+    if (imageType(bytes) === match[1]) return value
   } catch {
     // Invalid encoded data is displayed as an unavailable attachment.
   }
