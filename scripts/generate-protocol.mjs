@@ -14,6 +14,8 @@ const operations = {
   initialize: 'InitializeResponse',
   'fs/getMetadata': 'FsGetMetadataResponse',
   'thread/list': 'ThreadListResponse',
+  'thread/loaded/list': 'ThreadLoadedListResponse',
+  'thread/read': 'ThreadReadResponse',
   'thread/start': 'ThreadStartResponse',
   'thread/resume': 'ThreadResumeResponse',
   'thread/turns/list': 'ThreadTurnsListResponse',

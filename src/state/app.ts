@@ -12,6 +12,10 @@ type Change =
   | { type: 'turn'; threadId: string; turnId: string }
   | { type: 'item'; threadId: string; turnId: string; itemId: string }
 
+function awaitsApproval({ status }: Thread) {
+  return status.type === 'active' && status.activeFlags.includes('waitingOnApproval')
+}
+
 export class AppState {
   connection: Status = 'disconnected'
   error = ''
@@ -149,7 +153,25 @@ export class AppState {
       return
     }
     const selected = this.activeId
-    await Promise.all([this.listThreads(), selected ? this.select(selected) : undefined])
+    await Promise.all([
+      this.listThreads(),
+      selected ? this.resume(selected) : undefined,
+      this.restoreApprovals(client),
+    ])
+  }
+
+  private async restoreApprovals(client: CodexClient) {
+    try {
+      const { data: ids } = await client.listLoadedThreads()
+      if (this.client !== client) return
+      await Promise.all(ids.map(async id => {
+        // A thread can unload between listing its ID and reading its current status.
+        const result = await client.readThread(id).catch(() => undefined)
+        if (this.client === client && result && awaitsApproval(result.thread)) await this.resume(id)
+      }))
+    } catch (error) {
+      if (this.client === client) this.report(error)
+    }
   }
 
   async listThreads() {
@@ -165,8 +187,7 @@ export class AppState {
         if (!this.threads.has(thread.id)) this.threads.set(thread.id, thread)
       }
       this.threadCursor = page.nextCursor
-      awaitingApproval = page.data.filter(({ status }) =>
-        status.type === 'active' && status.activeFlags.includes('waitingOnApproval'))
+      awaitingApproval = page.data.filter(awaitsApproval)
     } catch (error) {
       if (this.client === client) this.report(error)
     } finally {

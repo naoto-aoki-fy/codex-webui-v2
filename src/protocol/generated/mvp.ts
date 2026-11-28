@@ -2,6 +2,8 @@
 import type { InitializeParams } from "./InitializeParams"
 import type { FsGetMetadataParams } from "./v2/FsGetMetadataParams"
 import type { ThreadListParams } from "./v2/ThreadListParams"
+import type { ThreadLoadedListParams } from "./v2/ThreadLoadedListParams"
+import type { ThreadReadParams } from "./v2/ThreadReadParams"
 import type { ThreadStartParams } from "./v2/ThreadStartParams"
 import type { ThreadResumeParams } from "./v2/ThreadResumeParams"
 import type { ThreadTurnsListParams } from "./v2/ThreadTurnsListParams"
@@ -24,6 +26,8 @@ import type { FileChangeRequestApprovalParams } from "./v2/FileChangeRequestAppr
 import type { InitializeResponse } from "./InitializeResponse"
 import type { FsGetMetadataResponse } from "./v2/FsGetMetadataResponse"
 import type { ThreadListResponse } from "./v2/ThreadListResponse"
+import type { ThreadLoadedListResponse } from "./v2/ThreadLoadedListResponse"
+import type { ThreadReadResponse } from "./v2/ThreadReadResponse"
 import type { ThreadStartResponse } from "./v2/ThreadStartResponse"
 import type { ThreadResumeResponse } from "./v2/ThreadResumeResponse"
 import type { ThreadTurnsListResponse } from "./v2/ThreadTurnsListResponse"
@@ -38,6 +42,8 @@ export type ClientRequest =
   | { "method": "initialize", id: RequestId, params: InitializeParams, }
   | { "method": "fs/getMetadata", id: RequestId, params: FsGetMetadataParams, }
   | { "method": "thread/list", id: RequestId, params: ThreadListParams, }
+  | { "method": "thread/loaded/list", id: RequestId, params: ThreadLoadedListParams, }
+  | { "method": "thread/read", id: RequestId, params: ThreadReadParams, }
   | { "method": "thread/start", id: RequestId, params: ThreadStartParams, }
   | { "method": "thread/resume", id: RequestId, params: ThreadResumeParams, }
   | { "method": "thread/turns/list", id: RequestId, params: ThreadTurnsListParams, }
@@ -63,6 +69,8 @@ export type Results = {
   "initialize": InitializeResponse
   "fs/getMetadata": FsGetMetadataResponse
   "thread/list": ThreadListResponse
+  "thread/loaded/list": ThreadLoadedListResponse
+  "thread/read": ThreadReadResponse
   "thread/start": ThreadStartResponse
   "thread/resume": ThreadResumeResponse
   "thread/turns/list": ThreadTurnsListResponse

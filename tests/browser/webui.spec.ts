@@ -6,8 +6,12 @@ const agent = (text: string) => ({ id: 'response', type: 'agentMessage', text })
 const turn = (id: string, status: string, items: object[] = []) => ({ id, status, items, error: null })
 const alpha = { id: 'alpha', name: 'Alpha', cwd: '/workspace/alpha', createdAt: 2, status: { type: 'idle' } }
 const beta = { ...alpha, id: 'beta', name: 'Beta', cwd: '/workspace/beta', createdAt: 1 }
+const awaitingApproval = {
+  ...beta, id: 'older-remote', name: 'Older Remote Thread', createdAt: 0,
+  status: { type: 'active', activeFlags: ['waitingOnApproval'] },
+}
 const created = { ...alpha, id: 'new', name: null, cwd: '/workspace/new', createdAt: 3 }
-const pageOf = (data: object[], nextCursor: string | null = null) => ({ data, nextCursor })
+const pageOf = <T>(data: T[], nextCursor: string | null = null) => ({ data, nextCursor })
 
 async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/ws', remote = false) {
   const sockets: WebSocketRoute[] = []
@@ -18,7 +22,7 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
   let deferAlpha = false
   let disconnectSubmit = false
   const firstThread = remote
-    ? { ...alpha, name: 'Remote Alpha', status: { type: 'active', activeFlags: ['waitingOnApproval'] } }
+    ? { ...alpha, name: 'Remote Alpha' }
     : alpha
 
   function send(socket: WebSocketRoute, data: object) { socket.send(JSON.stringify(data)) }
@@ -36,13 +40,19 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
         case 'initialize': reply({ userAgent: 'fixture/0.171.0' }); break
         case 'thread/list':
           reply(frame.params?.cursor === 'more'
-            ? pageOf([beta]) : pageOf([firstThread], 'more'))
+            ? pageOf(remote ? [beta, awaitingApproval] : [beta]) : pageOf([firstThread], 'more'))
+          break
+        case 'thread/loaded/list':
+          reply(pageOf(remote ? [firstThread.id, awaitingApproval.id] : []))
+          break
+        case 'thread/read':
+          reply({ thread: threadId === awaitingApproval.id ? awaitingApproval : firstThread })
           break
         case 'fs/getMetadata': reply({ isDirectory: frame.params?.path === created.cwd }); break
         case 'thread/start': reply({ thread: created }); break
         case 'thread/resume': {
           const respond = () => reply({
-            thread: threadId === 'alpha' ? firstThread : threadId === 'beta' ? beta : created,
+            thread: [firstThread, beta, awaitingApproval].find(thread => thread.id === threadId) ?? created,
             initialTurnsPage: threadId === 'alpha'
               ? pageOf([turn('recent', 'completed', [agent('Recent history')])], 'older')
               : threadId === 'new' ? pageOf([turn('live', 'interrupted', [agent('Streamed <b>text</b>')])])
@@ -50,7 +60,7 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
           })
           if (threadId === 'alpha' && deferAlpha) pendingResumes.set(threadId, respond)
           else respond()
-          if (remote && threadId === 'alpha') {
+          if (remote && threadId === awaitingApproval.id) {
             send(socket, {
               id: 'approval', method: 'item/commandExecution/requestApproval',
               params: {
@@ -157,6 +167,9 @@ test('switches servers, restores endpoint-specific drafts and recovers from a fa
   await expect.poll(() => local.closed.length).toBe(1)
   await expect(approvals).toContainText('remote pending command')
   await expect(approvals).not.toContainText('local pending command')
+  expect(remote.frames.some(frame => frame.method === 'thread/list' && frame.params?.cursor === 'more')).toBe(false)
+  expect(remote.frames.filter(frame => frame.method === 'thread/resume').map(frame => frame.params?.threadId))
+    .toEqual([awaitingApproval.id])
   await expect(page.getByRole('heading', { name: 'Conversation' })).toBeVisible()
   await expect(draft).toBeDisabled()
   await page.getByRole('button', { name: /^Remote Alpha/ }).click()

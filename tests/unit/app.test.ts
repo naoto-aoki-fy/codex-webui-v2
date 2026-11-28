@@ -26,6 +26,7 @@ function setup() {
     await tick()
     socket.reply('thread/list', { data: [thread('a'), thread('b')], nextCursor: null })
     if (app.activeId) socket.reply('thread/resume', resume(app.activeId))
+    socket.reply('thread/loaded/list', { data: [], nextCursor: null })
     await connecting
     return socket
   }
@@ -66,7 +67,7 @@ test('reconnect restores selection and draft, and drops stale responses and appr
   expect(app.active?.turns.size).toBe(0)
   expect(app.draft).toBe('Keep this prompt')
   expect(replacement.sent.map(frame => frame.method)).toEqual([
-    'initialize', 'initialized', 'thread/list', 'thread/resume',
+    'initialize', 'initialized', 'thread/list', 'thread/resume', 'thread/loaded/list',
   ])
 })
 

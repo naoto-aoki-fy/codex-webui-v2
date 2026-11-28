@@ -62,6 +62,14 @@ export class CodexClient {
     return this.call('thread/list', { cursor, limit: 40 })
   }
 
+  listLoadedThreads() {
+    return this.call('thread/loaded/list', {})
+  }
+
+  readThread(threadId: string) {
+    return this.call('thread/read', { threadId })
+  }
+
   async createThread(cwd: string) {
     const metadata = await this.call('fs/getMetadata', { path: cwd })
     if (!metadata.isDirectory) throw new Error('Working directory must be a directory on the App Server host.')
