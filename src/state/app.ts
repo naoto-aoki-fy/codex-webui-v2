@@ -11,6 +11,7 @@ type Change =
   | { type: 'controls' | 'threads' | 'selection' | 'approvals' }
   | { type: 'history'; threadId: string }
   | { type: 'turn'; threadId: string; turnId: string }
+  | { type: 'plan'; threadId: string; turnId: string }
   | { type: 'item'; threadId: string; turnId: string; itemId: string; streaming?: boolean }
 
 function awaitsApproval({ status }: Thread) {
@@ -528,17 +529,37 @@ export class AppState {
         break
       }
       case 'item/agentMessage/delta':
+      case 'item/plan/delta':
       case 'item/commandExecution/outputDelta': {
         const { threadId, turnId, itemId, delta } = event.params
-        const stream = event.method === 'item/agentMessage/delta' ? 'agentMessage' : 'commandExecution'
-        this.conversation(threadId).append(turnId, itemId, stream, delta)
-        this.emit({ type: 'item', threadId, turnId, itemId, streaming: true })
+        const stream = event.method === 'item/agentMessage/delta' ? 'agentMessage'
+          : event.method === 'item/plan/delta' ? 'plan' : 'commandExecution'
+        if (this.conversation(threadId).append(turnId, itemId, stream, delta)) {
+          this.emit({ type: 'item', threadId, turnId, itemId, streaming: true })
+        }
+        break
+      }
+      case 'item/reasoning/summaryPartAdded':
+      case 'item/reasoning/summaryTextDelta': {
+        const { threadId, turnId, itemId, summaryIndex } = event.params
+        const delta = event.method === 'item/reasoning/summaryTextDelta' ? event.params.delta : undefined
+        if (this.conversation(threadId).updateSummary(turnId, itemId, summaryIndex, delta)) {
+          this.emit({ type: 'item', threadId, turnId, itemId, streaming: true })
+        }
+        break
+      }
+      case 'turn/plan/updated': {
+        const { threadId, turnId } = event.params
+        if (this.conversation(threadId).updatePlan(event.params)) {
+          this.emit({ type: 'plan', threadId, turnId })
+        }
         break
       }
       case 'item/fileChange/patchUpdated': {
         const { threadId, turnId, itemId, changes } = event.params
-        this.conversation(threadId).updatePatch(turnId, itemId, changes)
-        this.emit({ type: 'item', threadId, turnId, itemId })
+        if (this.conversation(threadId).updatePatch(turnId, itemId, changes)) {
+          this.emit({ type: 'item', threadId, turnId, itemId })
+        }
         break
       }
       case 'serverRequest/resolved': {

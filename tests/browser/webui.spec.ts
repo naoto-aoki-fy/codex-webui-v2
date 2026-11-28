@@ -22,6 +22,7 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
   let deferAlpha = false
   let disconnectSubmit = false
   let mobileThreads: typeof alpha[] | undefined
+  let recentItems: object[] | undefined
   let firstThread = remote
     ? { ...alpha, name: 'Remote Alpha' }
     : alpha
@@ -56,7 +57,7 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
           const respond = () => reply({
             thread: [firstThread, beta, awaitingApproval].find(thread => thread.id === threadId) ?? created,
             initialTurnsPage: threadId === 'alpha'
-              ? pageOf([turn('recent', 'completed', [
+              ? pageOf([turn('recent', 'completed', recentItems ?? [
                 agent(mobileThreads ? 'Recent history\n' + 'History line\n'.repeat(120) : 'Recent history'),
               ])], 'older')
               : threadId === 'new' ? pageOf([turn('live', 'interrupted', [agent('Streamed <b>text</b>')])])
@@ -110,6 +111,7 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
     deferAlpha() { deferAlpha = true },
     releaseAlpha() { pendingResumes.get('alpha')?.() },
     disconnectSubmit() { disconnectSubmit = true },
+    setRecentItems(items: object[]) { recentItems = items },
     populateMobileLayout() {
       firstThread = { ...alpha, name: 'Alpha ' + 'Long conversation title '.repeat(10) }
       mobileThreads = [
@@ -261,11 +263,15 @@ test('creates, streams, handles both approvals, interrupts and restores the thre
   const command = { id: 'cmd', type: 'commandExecution', command: 'echo fixture', status: 'inProgress' }
   fixture.notify('item/started', { ...base, item: command })
   fixture.notify('item/commandExecution/outputDelta', { ...base, itemId: 'cmd', delta: 'fixture output' })
-  await expect(page.locator('[data-type=commandExecution] pre')).toContainText('fixture output')
+  const execution = page.locator('[data-type=commandExecution]')
+  await expect(execution.locator('details')).not.toHaveAttribute('open')
+  await execution.locator('summary').click()
+  await expect(execution.getByLabel('Command output', { exact: true })).toHaveText('fixture output')
   fixture.notify('item/completed', {
     ...base, item: { ...command, status: 'completed', aggregatedOutput: 'fixture output', exitCode: 0 },
   })
-  await expect(page.locator('[data-type=commandExecution] pre')).toContainText('Exit code 0')
+  await expect(execution.getByText('Exit code 0', { exact: true })).toBeVisible()
+  await expect(execution.locator('details')).toHaveAttribute('open')
 
   fixture.notify('item/started', {
     ...base, item: {
@@ -348,18 +354,21 @@ test('coalesces streaming DOM updates and preserves the composer selection', asy
   fixture.notify('item/started', {
     ...command, item: { id: 'command', type: 'commandExecution', command: 'fixture', status: 'inProgress' },
   })
-  const output = page.locator('[data-type=commandExecution] pre')
-  await expect(output).toHaveText('fixture')
+  const execution = page.locator('[data-type=commandExecution]')
+  await execution.locator('summary').click()
+  await draft.focus()
+  const output = execution.getByLabel('Command output', { exact: true })
+  await expect(execution.getByLabel('Command', { exact: true })).toHaveText('fixture')
   await output.evaluate(node => {
     node.dataset.updates = '0'
     new MutationObserver(records => {
       node.dataset.updates = String(Number(node.dataset.updates) + records.length)
-    }).observe(node, { childList: true })
+    }).observe(node, { characterData: true, subtree: true })
   })
   for (let i = 0; i < 120; i++) fixture.notify('item/commandExecution/outputDelta', { ...command, delta: 'a'.repeat(1024) })
   fixture.notify('item/commandExecution/outputDelta', { ...command, delta: 'last line' })
   await expect(output).toContainText('last line')
-  await expect(output).toContainText('Earlier command output omitted')
+  await expect(execution).toContainText('Earlier command output omitted')
   expect(Number(await output.getAttribute('data-updates'))).toBeLessThan(121)
   expect((await output.textContent())!.length).toBeLessThan(66_000)
   await expect(draft).toBeFocused()
@@ -637,4 +646,188 @@ test('keeps mobile approval details and decision destinations aligned through qu
   expect([...fixture.responses.keys()]).toEqual(['third', 'fourth'])
   await expect(dialog).toBeHidden()
   await expect(title).toBeFocused()
+})
+
+test('renders native historical and live reasoning, plan, command and file changes', async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.setRecentItems([
+    { id: 'history-plan', type: 'plan', text: 'Stored proposed plan' },
+    { id: 'history-summary', type: 'reasoning', summary: ['Stored reasoning summary'], content: ['Private history'] },
+    { id: 'unknown', type: 'futureWidget', text: '<script>alert(1)</script>' },
+    { id: 'missing', type: 'fileChange', status: 'failed', changes: [{ path: 'unavailable.txt', kind: { type: 'delete' } }] },
+  ])
+  await page.goto('/')
+  await page.getByRole('button', { name: /Alpha/ }).click()
+  await expect(page.getByText('Stored proposed plan')).toBeVisible()
+  const storedReasoning = page.locator('[data-type=reasoning]')
+  await storedReasoning.locator('summary').click()
+  await expect(storedReasoning.getByText('Stored reasoning summary')).toBeVisible()
+  await expect(page.getByText('Private history')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'futureWidget' })).toBeVisible()
+  const missing = page.locator('[data-type=fileChange]').first()
+  await missing.locator('summary').click()
+  await expect(missing.getByText('Detailed diff unavailable.')).toBeVisible()
+  await expect(missing.getByText('delete unavailable.txt')).toBeVisible()
+
+  const base = { threadId: 'alpha', turnId: 'working' }
+  const reasoning = { ...base, itemId: 'reasoning' }
+  fixture.notify('item/reasoning/summaryPartAdded', { ...reasoning, summaryIndex: 1 })
+  fixture.notify('item/reasoning/summaryTextDelta', { ...reasoning, summaryIndex: 1, delta: 'Second section' })
+  fixture.notify('item/reasoning/summaryTextDelta', { ...reasoning, summaryIndex: 0, delta: 'First section' })
+  await expect(page.locator('[data-type=reasoning]')).toHaveCount(2)
+  const liveReasoning = page.locator('[data-type=reasoning]').last()
+  await expect(liveReasoning.locator('summary')).toBeVisible()
+  await liveReasoning.locator('summary').focus()
+  await page.keyboard.press('Enter')
+  await expect(liveReasoning.locator('pre')).toHaveText('First section\n\nSecond section', { useInnerText: true })
+
+  const proposal = { ...base, itemId: 'proposal' }
+  fixture.notify('item/plan/delta', { ...proposal, delta: 'Draft proposal' })
+  await expect(page.getByText('Draft proposal')).toBeVisible()
+  fixture.notify('turn/plan/updated', { ...base, explanation: 'Preparing changes', plan: [
+    { step: 'Read source', status: 'completed' },
+    { step: 'Edit docs', status: 'inProgress' },
+    { step: 'Review', status: 'pending' },
+  ] })
+  const plan = page.locator('.execution-plan')
+  await expect(plan.getByRole('listitem')).toHaveText(['Read source Completed', 'Edit docs In progress', 'Review Pending'])
+  fixture.notify('turn/plan/updated', { ...base, explanation: null, plan: [{ step: 'Review', status: 'completed' }] })
+  await expect(plan.getByRole('listitem')).toHaveText(['Review Completed'])
+  fixture.notify('item/completed', { ...base, item: { id: 'proposal', type: 'plan', text: 'Final proposal' } })
+  await expect(page.getByText('Final proposal')).toBeVisible()
+  await expect(page.getByText('Draft proposal')).toHaveCount(0)
+  fixture.notify('item/completed', { ...base, item: {
+    id: 'reasoning', type: 'reasoning', summary: ['Authoritative summary'], content: ['Private live output'],
+  } })
+  fixture.notify('item/reasoning/summaryTextDelta', { ...reasoning, summaryIndex: 0, delta: 'ignored' })
+  await expect(liveReasoning.locator('details')).toHaveAttribute('open')
+  await expect(liveReasoning.locator('pre')).toHaveText('Authoritative summary')
+  await expect(page.getByText('Private live output')).toHaveCount(0)
+
+  const diff = '--- a/file\n+++ b/file\n@@ -1 +1 @@\n-  old\n+  <img src="https://example.invalid/diff">\n'
+  const change = { path: '<b>file</b>', kind: { type: 'update', move_path: 'renamed' }, diff }
+  fixture.notify('item/started', { ...base, item: { id: 'edit', type: 'fileChange', status: 'inProgress', changes: [] } })
+  const files = page.locator('[data-type=fileChange]').last()
+  await files.locator('summary').click()
+  fixture.notify('item/fileChange/patchUpdated', { ...base, itemId: 'edit', changes: [change] })
+  await expect(files.getByText('update <b>file</b> → renamed')).toBeVisible()
+  await expect(files.locator('.diff-added')).toContainText('+  <img')
+  await expect(files.locator('.diff-removed')).toContainText('-  old')
+  await expect(files.locator('.diff-hunk')).toContainText('@@ -1 +1 @@')
+  await expect(files.locator('img, b')).toHaveCount(0)
+
+  const command = { id: 'command', type: 'commandExecution', command: 'fixture command', cwd: '/test/<b>', status: 'inProgress' }
+  fixture.notify('item/started', { ...base, item: command })
+  const execution = page.locator('[data-type=commandExecution]')
+  await expect(execution.locator('summary')).toContainText('Running')
+  await execution.locator('summary').click()
+  await expect(execution.getByText('Working directory /test/<b>')).toBeVisible()
+  await expect(execution.getByText('Exit code', { exact: false })).toHaveCount(0)
+  fixture.notify('item/completed', { ...base, item: {
+    ...command, status: 'failed', exitCode: 1, durationMs: 42, aggregatedOutput: '  <script>fixture</script>\n',
+  } })
+  await expect(execution.locator('summary')).toContainText('Failed')
+  await expect(execution.getByText('Duration 42 ms')).toBeVisible()
+  expect(await execution.getByLabel('Command output', { exact: true }).textContent()).toBe('  <script>fixture</script>\n')
+  await expect(execution.locator('script, b')).toHaveCount(0)
+
+  await page.evaluate(() => {
+    const values: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (value: string) => { values.push(value) } } })
+    Object.defineProperty(window, 'fixtureCopies', { value: values })
+  })
+  await files.getByRole('button', { name: 'Copy diff' }).click()
+  await execution.getByRole('button', { name: 'Copy command output' }).click()
+  expect(await page.evaluate(() => Reflect.get(window, 'fixtureCopies'))).toEqual([diff, '  <script>fixture</script>\n'])
+
+  fixture.notify('item/completed', { ...base, item: { id: 'edit', type: 'fileChange', status: 'completed', changes: [change] } })
+  fixture.notify('turn/completed', { threadId: 'alpha', turn: turn('working', 'completed') })
+  await expect(plan.getByRole('listitem')).toHaveText(['Review Completed'])
+  await expect(files.locator('details')).toHaveAttribute('open')
+  await expect(liveReasoning.locator('details')).toHaveAttribute('open')
+  await expect(execution.locator('details')).toHaveAttribute('open')
+
+  await page.getByRole('button', { name: 'More threads' }).click()
+  await page.getByRole('button', { name: /Beta/ }).click()
+  fixture.notify('item/plan/delta', { ...base, itemId: 'late', delta: 'Late Alpha content' })
+  await expect(page.locator('#title')).toHaveText('Beta')
+  await expect(page.getByText(/Late Alpha content|Review Completed|Authoritative summary/)).toHaveCount(0)
+})
+
+test('keeps long commands and diffs inside a mobile conversation', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 740 })
+  const fixture = await installFixture(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: /Alpha/ }).click()
+  const base = { threadId: 'alpha', turnId: 'overflow' }
+  const long = 'long-text-'.repeat(140)
+  fixture.notify('item/completed', { ...base, item: {
+    id: 'command', type: 'commandExecution', command: long, cwd: '/' + long, status: 'declined', aggregatedOutput: long,
+  } })
+  fixture.notify('item/completed', { ...base, item: {
+    id: 'patch', type: 'fileChange', status: 'completed', changes: [
+      { path: '/' + long, diff: '+' + long, kind: { type: 'add' } },
+    ],
+  } })
+  const command = page.locator('[data-type=commandExecution]')
+  await expect(command.locator('summary')).toContainText('Declined')
+  await command.locator('summary').click()
+  const files = page.locator('[data-type=fileChange]')
+  await files.locator('summary').click()
+  for (const pre of await page.locator('.scrollable-text').all()) {
+    expect(await pre.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true)
+  }
+  expect(await page.locator('#scroll').evaluate(node => node.scrollWidth)).toBe(390)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+})
+
+test('keeps the reading position during streaming and follows output near the bottom', async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.setRecentItems([agent('Earlier history\n' + 'History line\n'.repeat(100))])
+  await page.goto('/')
+  await page.getByRole('button', { name: /Alpha/ }).click()
+  await expect(page.getByText('Earlier history', { exact: false })).toBeVisible()
+  const scroll = page.locator('#scroll')
+  await scroll.evaluate(node => { node.scrollTop = 120 })
+  const base = { threadId: 'alpha', turnId: 'streaming', itemId: 'response' }
+  fixture.notify('item/agentMessage/delta', { ...base, delta: 'Live output\n' + 'Another line\n'.repeat(80) })
+  const live = page.locator('[data-type=agentMessage]').last()
+  await expect(live).toContainText('Live output')
+  expect(await scroll.evaluate(node => node.scrollTop)).toBe(120)
+  await scroll.evaluate(node => { node.scrollTop = node.scrollHeight - node.clientHeight - 30 })
+  fixture.notify('item/agentMessage/delta', { ...base, delta: 'At the end\n'.repeat(30) })
+  await expect(live).toContainText('At the end')
+  expect(await scroll.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThan(2)
+})
+
+test('supports the selection clipboard fallback and reports when copying is unavailable', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined })
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      value: (command: string) => {
+        const selection = document.activeElement as HTMLTextAreaElement
+        Reflect.set(window, 'fallbackText', selection.value.slice(selection.selectionStart, selection.selectionEnd))
+        return command === 'copy'
+      },
+    })
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: /Alpha/ }).click()
+  const output = '\t  preserved output\n'
+  fixture.notify('item/completed', { threadId: 'alpha', turnId: 'copy', item: {
+    id: 'command', type: 'commandExecution', command: 'fixture', status: 'completed', aggregatedOutput: output,
+  } })
+  const execution = page.locator('[data-type=commandExecution]')
+  await execution.locator('summary').click()
+  const button = execution.getByRole('button', { name: 'Copy command output' })
+  await button.click()
+  await expect(execution.getByRole('status')).toHaveText('Copied')
+  await expect(button).toBeFocused()
+  expect(await page.evaluate(() => Reflect.get(window, 'fallbackText'))).toBe(output)
+  await page.evaluate(() => Object.defineProperty(document, 'execCommand', { value: () => false }))
+  await button.click()
+  await expect(execution.getByRole('status')).toHaveText('Could not copy. Select the text to copy manually.')
+  expect(await execution.getByLabel('Command output', { exact: true }).textContent()).toBe(output)
 })

@@ -1,0 +1,65 @@
+export function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string) {
+  const node = document.createElement(tag)
+  if (className) node.className = className
+  return node
+}
+
+export function setText(node: HTMLElement, text: string) {
+  if (node.textContent !== text) node.textContent = text
+}
+
+export function scrollableText(label: string) {
+  const node = element('pre', 'scrollable-text')
+  node.tabIndex = 0
+  node.setAttribute('aria-label', label)
+  return node
+}
+
+export async function copyText(text: string) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    // Clipboard permission can be denied even in a secure context.
+  }
+
+  const field = element('textarea', 'clipboard-field')
+  const focused = document.activeElement
+  field.value = text
+  field.readOnly = true
+  document.body.append(field)
+  field.focus({ preventScroll: true })
+  field.select()
+  try {
+    return document.execCommand('copy')
+  } catch {
+    return false
+  } finally {
+    field.remove()
+    if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
+  }
+}
+
+export function copyableBlock(label: string, text: HTMLElement, value: () => string, signal: AbortSignal) {
+  const node = element('div', 'text-block')
+  const bar = element('div', 'text-block-bar')
+  const title = element('span')
+  const feedback = element('span')
+  const button = element('button')
+  title.textContent = label
+  feedback.setAttribute('role', 'status')
+  button.type = 'button'
+  button.textContent = 'Copy'
+  button.setAttribute('aria-label', `Copy ${label}`)
+  button.onclick = async () => {
+    const copied = await copyText(value())
+    if (!signal.aborted && node.isConnected) {
+      feedback.textContent = copied ? 'Copied' : 'Could not copy. Select the text to copy manually.'
+    }
+  }
+  bar.append(title, button, feedback)
+  node.append(bar, text)
+  return node
+}
