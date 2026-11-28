@@ -3,15 +3,14 @@ import { mountApprovals } from './approvals.ts'
 import { mountComposerSettings } from './composer.ts'
 import { mountUserInput } from './user-input.ts'
 import { byId, threadTitle } from './elements.ts'
-import { element } from './items.ts'
+import { mountThreadSidebar } from './threads.ts'
+import { mountThreadNavigation } from './thread-navigation.ts'
 import { Timeline } from './timeline.ts'
 
 export function mount(app: AppState) {
   const layout = document.querySelector<HTMLElement>('.layout')!
   const mobile = matchMedia('(max-width: 40rem)')
   const threadsHeading = byId('threads-heading')
-  const threads = byId('threads')
-  const more = byId<HTMLButtonElement>('more-threads')
   const create = byId<HTMLButtonElement>('new-thread')
   const reconnect = document.querySelectorAll<HTMLButtonElement>('[data-reconnect]')
   const settings = document.querySelectorAll<HTMLButtonElement>('[data-settings]')
@@ -48,11 +47,13 @@ export function mount(app: AppState) {
   const streamingItems = new Map<string, Set<string>>()
   let streamingFrame: number | undefined
   layout.dataset.screen = screen
+  let routeError = ''
   const conversationVisible = () => !mobile.matches || screen === 'conversation'
   const renderApprovals = mountApprovals(app, mobile, heading, selectThread)
 
   const renderComposerSettings = mountComposerSettings(app)
   const renderUserInput = mountUserInput(app)
+  const renderThreads = mountThreadSidebar(app, selectThread)
 
   function setScreen(next: 'threads' | 'conversation') {
     if (screen === next) return
@@ -103,32 +104,6 @@ export function mount(app: AppState) {
     renderApprovals()
   })
 
-  function renderThreads() {
-    const focused = threads.contains(document.activeElement)
-      ? (document.activeElement as HTMLElement).dataset.threadId : undefined
-    const scrollTop = threads.scrollTop
-    const ordered = Array.from(app.threads.values()).sort((a, b) => b.createdAt - a.createdAt)
-    const buttons = ordered.map(thread => {
-      const button = element('button', 'thread')
-      button.type = 'button'
-      button.dataset.threadId = thread.id
-      if (thread.id === app.activeId) button.setAttribute('aria-current', 'true')
-      const label = element('span')
-      label.textContent = threadTitle(thread)
-      const path = element('small')
-      path.textContent = thread.cwd
-      button.append(label, path)
-      button.onclick = () => selectThread(thread.id)
-      return button
-    })
-    threads.replaceChildren(...buttons)
-    buttons.find(button => focused && button.dataset.threadId === focused)?.focus({ preventScroll: true })
-    threads.scrollTop = scrollTop
-    more.hidden = app.threadCursor === null && !app.listing
-    more.disabled = app.listing || app.connection !== 'connected'
-    more.textContent = app.listing ? 'Loading threads…' : 'More threads'
-  }
-
   function renderControls() {
     const active = app.active
     const id = app.activeId
@@ -149,9 +124,10 @@ export function mount(app: AppState) {
     }
     create.disabled = !connected || app.creating
     createButton.disabled = create.disabled
+    const message = routeError || app.error || app.threadActionError
     for (const alert of [error, listError]) {
-      if (alert.textContent !== app.error) alert.textContent = app.error
-      alert.hidden = !app.error
+      if (alert.textContent !== message) alert.textContent = message
+      alert.hidden = !message
     }
     const name = threadTitle(thread)
     if (heading.textContent !== name) heading.textContent = name
@@ -177,9 +153,11 @@ export function mount(app: AppState) {
     steer.disabled = !app.canSteer
     stop.hidden = stopHidden
     stop.disabled = !app.canStop
-    retry.hidden = !connected || !id || !!active?.ready || !!active?.loading
+    const archived = !!id && app.threadLists.archiveState(id) === true
+    retry.hidden = !connected || !id || archived || !!active?.ready || !!active?.loading
     confirmHistory.hidden = !app.canConfirmHistoryReview
-    threadStatus.textContent = id && app.steering.has(id) ? 'Steering…'
+    threadStatus.textContent = archived ? 'Archived conversation. Restore to send messages.'
+      : id && app.steering.has(id) ? 'Steering…'
       : id && app.submitting.has(id) ? 'Submitting…'
       : connected && active?.running && !active.running.started ? 'Turn queued'
       : connected && (active?.running || active?.serverActive) ? 'Turn running'
@@ -242,6 +220,7 @@ export function mount(app: AppState) {
         renderControls()
         break
       case 'requests':
+        renderThreads()
         renderApprovals()
         renderUserInput()
         break
@@ -267,6 +246,7 @@ export function mount(app: AppState) {
       }
       case 'turn':
       case 'item': {
+        if (change.type === 'turn') renderThreads()
         if (change.type === 'item' && !change.streaming && Array.from(app.approvals.values()).some(
           ({ params }) => params.threadId === change.threadId && params.turnId === change.turnId
             && params.itemId === change.itemId,
@@ -289,7 +269,12 @@ export function mount(app: AppState) {
     }
   })
 
-  byId('show-threads').onclick = () => setScreen('threads')
+  const navigation = mountThreadNavigation(app, (id, message) => {
+    routeError = message
+    setScreen(id ? 'conversation' : 'threads')
+    renderControls()
+  })
+  byId('show-threads').onclick = () => { void app.select(null); setScreen('threads') }
   for (const button of reconnect) button.onclick = () => { void app.connect() }
   function clearEndpointError() {
     endpointError.textContent = ''
@@ -317,7 +302,6 @@ export function mount(app: AppState) {
       endpoint.focus()
     }
   }
-  more.onclick = () => { void app.listThreads() }
   older.onclick = () => { void app.loadOlder() }
   retry.onclick = () => { if (app.activeId) void app.select(app.activeId) }
   confirmHistory.onclick = () => app.confirmHistoryReview()
@@ -345,9 +329,14 @@ export function mount(app: AppState) {
     } else {
       directory.value = ''
       dialog.close()
-      setScreen('conversation')
+      if (app.activeId === created.id) {
+        setScreen('conversation')
+        if (mobile.matches) heading.focus({ preventScroll: true })
+      }
     }
   }
+  navigation.initialize()
+  renderThreads()
   renderControls()
   updateViewport()
 }
