@@ -19,8 +19,8 @@ function setup(preferences?: Preferences) {
     return socket
   }, preferences)
   async function initialize({
-    endpoint, deferCatalog = false, loaded: loadedIds = [] as string[], listed = [thread('a'), { ...thread('b'), canAcceptDirectInput: null }],
-  }: { endpoint?: string; deferCatalog?: boolean; loaded?: string[]; listed?: object[] } = {}) {
+    endpoint, deferCatalog = false, deferProjects = false, loaded: loadedIds = [] as string[], listed = [thread('a'), { ...thread('b'), canAcceptDirectInput: null }],
+  }: { endpoint?: string; deferCatalog?: boolean; deferProjects?: boolean; loaded?: string[]; listed?: object[] } = {}) {
     const connecting = endpoint ? app.saveEndpoint(endpoint) : app.connect()
     const socket = sockets.at(-1)!
     await tick()
@@ -29,6 +29,7 @@ function setup(preferences?: Preferences) {
     await tick()
     await tick()
     await tick()
+    if (!deferProjects) socket.reply('project/list', { data: [], nextCursor: null })
     socket.reply('thread/list', {
       data: listed, nextCursor: null, readStates: null,
     })
@@ -78,7 +79,7 @@ test('reconnect restores selection and draft, and drops stale responses and appr
   expect(app.active?.turns.size).toBe(0)
   expect(app.draft).toBe('Keep this prompt')
   expect(replacement.sent.map(frame => frame.method)).toEqual([
-    'initialize', 'initialized', 'thread/list', 'thread/resume', 'thread/loaded/list',
+    'initialize', 'initialized', 'project/list', 'thread/list', 'thread/resume', 'thread/loaded/list',
     'model/list', 'collaborationMode/list', 'experimentalFeature/list', 'threadSection/list',
   ])
 })
@@ -658,4 +659,184 @@ test('blocks new input on a known descendant until its parent archive settles', 
   await archiving
   expect(app.canSend).toBe(false)
   expect(app.draft).toBe('Keep this draft')
+})
+
+const nativeProject = (id: string, name = 'Duplicate') => ({
+  id, name, roots: [{ path: '/same' }], metadata: {}, recencyAt: null,
+})
+
+test('paginates projects in native order, preserves duplicate labels and retries a repeated cursor', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize({ deferProjects: true })
+  expect(socket.sent.find(frame => frame.method === 'project/list')?.params).toMatchObject({
+    cursor: null, sortKey: 'position', sortDirection: 'asc',
+  })
+  socket.reply('project/list', { data: [nativeProject('b')], nextCursor: 'opaque' })
+  await vi.waitFor(() => expect(socket.sent.filter(frame => frame.method === 'project/list')).toHaveLength(2))
+  socket.reply('project/list', { data: [nativeProject('a')], nextCursor: 'opaque' })
+  await vi.waitFor(() => expect(app.projects.status).toBe('error'))
+  expect(app.projects.error).toContain('repeated')
+  expect(app.threadLists.ids('ordinary', false)).toEqual(['a', 'b'])
+  const retry = app.loadProjects()
+  socket.reply('project/list', { data: [nativeProject('b'), nativeProject('a')], nextCursor: null })
+  await retry
+  expect([...app.projects.records.keys()]).toEqual(['b', 'a'])
+  expect(app.projects.moveTarget('a', -1)).toBe('b')
+  expect(app.projects.moveTarget('b', 1)).toBe(null)
+})
+
+test('discards a project snapshot invalidated by an event and isolates projects and workspace reads by connection', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize({ deferProjects: true })
+  socket.receive({ method: 'project/changed', params: { projectId: 'a', changeType: 'updated' } })
+  socket.reply('project/list', { data: [nativeProject('a', 'Stale')], nextCursor: null })
+  await vi.waitFor(() => expect(socket.sent.filter(frame => frame.method === 'project/list')).toHaveLength(2))
+  expect(app.projects.records.size).toBe(0)
+  socket.reply('project/list', { data: [nativeProject('a', 'Fresh')], nextCursor: null })
+  await vi.waitFor(() => expect(app.projects.records.get('a')?.name).toBe('Fresh'))
+  app.toggleProject('a')
+  const browse = app.browseWorkspace('/same').catch(error => error)
+  const projects = app.loadProjects()
+  const next = await initialize({ endpoint: 'wss://second.example/codex/ws', deferProjects: true })
+  socket.reply('fs/readDirectory', { entries: [{ fileName: 'Retired', isDirectory: true }] })
+  socket.reply('project/list', { data: [nativeProject('old')], nextCursor: null })
+  await projects
+  expect(await browse).toBeInstanceOf(Error)
+  next.reply('project/list', { data: [nativeProject('a', 'Second endpoint')], nextCursor: null })
+  await vi.waitFor(() => expect(app.projects.records.get('a')?.name).toBe('Second endpoint'))
+  expect(app.projects.records.has('old')).toBe(false)
+  expect(app.projectCollapsed('a')).toBe(false)
+})
+
+test('keeps the created thread and its draft when the native start acknowledges a different project', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize({ deferProjects: true })
+  socket.reply('project/list', { data: [nativeProject('p')], nextCursor: null })
+  await vi.waitFor(() => expect(app.projects.status).toBe('ready'))
+  const opening = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await opening
+  app.draft = 'Draft for thread a'
+  const creating = app.create('/same/é ', 'p')
+  expect(socket.sent.at(-1)).toMatchObject({ method: 'fs/getMetadata', params: { path: '/same/é ' } })
+  socket.reply('fs/getMetadata', { isDirectory: true })
+  await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({
+    method: 'thread/start', params: { cwd: '/same/é ', projectId: 'p', historyMode: 'paginated' },
+  }))
+  socket.reply('thread/start', { thread: { ...thread('created'), cwd: '/same/é ', projectId: null } })
+  expect((await creating)?.id).toBe('created')
+  expect(app.activeId).toBe('created')
+  expect(app.error).toContain('Move to Project')
+  expect(socket.sent.filter(frame => frame.method === 'thread/start')).toHaveLength(1)
+  expect(socket.sent.some(frame => frame.method === 'turn/start' || frame.method === 'thread/metadata/update')).toBe(false)
+  await app.select('a')
+  expect(app.draft).toBe('Draft for thread a')
+})
+
+test('reconciles an unconfirmed project creation by native read without replaying it', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  await vi.waitFor(() => expect(app.projects.status).toBe('ready'))
+  const creating = app.manageProject({ type: 'create', name: 'Duplicate', roots: [], metadata: {} })
+  const frames = () => socket.sent.filter(frame => frame.method === 'project/create')
+  expect(frames()[0]?.params).toMatchObject({ name: 'Duplicate', roots: [], idempotencyKey: expect.any(String) })
+  expect(await app.manageProject({ type: 'create', name: 'Duplicate', roots: [], metadata: {} })).toContain('Wait')
+  socket.reply('project/create', {})
+  await vi.waitFor(() => expect(socket.sent.filter(frame => frame.method === 'project/list')).toHaveLength(2))
+  socket.reply('project/list', { data: [nativeProject('written')], nextCursor: null })
+  expect(await creating).toContain('Check the refreshed projects')
+  expect(app.projects.records.has('written')).toBe(true)
+  expect(frames()).toHaveLength(1)
+})
+
+test('keeps newer assignment notifications while preserving section, cwd, receipts and project pages', async () => {
+  const a = { ...thread('a'), cwd: '/same', projectId: 'one' }
+  const { app, initialize } = setup()
+  const socket = await initialize({ deferProjects: true, listed: [a] })
+  socket.reply('project/list', { data: [nativeProject('one'), nativeProject('two')], nextCursor: null })
+  await vi.waitFor(() => expect(app.projects.status).toBe('ready'))
+  const page = app.listProjectThreads('one')
+  expect(socket.sent.at(-1)?.params).toMatchObject({ projectId: 'one', modelProviders: [], cursor: null })
+  socket.reply('thread/list', { data: [a], nextCursor: 'members' })
+  await page
+  const moving = app.manageThread('a', 'project', 'two')
+  expect(socket.sent.at(-1)?.params).toEqual({ threadId: 'a', projectId: 'two' })
+  socket.receive({ method: 'thread/project/updated', params: { threadId: 'a', projectId: null } })
+  socket.receive({ method: 'thread/section/changed', params: { threadId: 'a', sectionId: 'other-section' } })
+  socket.receive({ method: 'thread/readState/changed', params: {
+    threadId: 'a', readState: { firstUnread: null, revision: 'newer' },
+  } })
+  socket.reply('thread/metadata/update', { thread: { ...a, projectId: 'two', cwd: '/unexpected' } })
+  await moving
+  expect(app.threads.get('a')).toMatchObject({ projectId: null, cwd: '/same' })
+  expect(app.threadLists.sectionId('a')).toBe('other-section')
+  expect(app.threadLists.readState('a')?.revision).toBe('newer')
+  const removing = app.manageThread('a', 'project', '')
+  expect(socket.sent.at(-1)?.params).toEqual({ threadId: 'a', projectId: '' })
+  socket.reply('thread/metadata/update', { thread: { ...a, projectId: null } })
+  await removing
+  const more = app.listProjectThreads('one')
+  expect(socket.sent.at(-1)?.params).toMatchObject({ projectId: 'one', cursor: 'members' })
+  socket.reply('thread/list', { data: [], nextCursor: null })
+  await more
+  expect(app.projects.page('two').cursor).toBe(null)
+})
+
+test('deleting a project preserves project-only rows and ignores membership in an overlapping snapshot', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize({ deferProjects: true })
+  socket.reply('project/list', { data: [nativeProject('p')], nextCursor: null })
+  await vi.waitFor(() => expect(app.projects.status).toBe('ready'))
+  const child = { ...thread('older'), cwd: '/same', projectId: 'p' }
+  const loaded = app.listProjectThreads('p')
+  socket.reply('thread/list', { data: [child], nextCursor: null })
+  await loaded
+  expect(app.threadLists.pages.ordinary.ids.has('older')).toBe(false)
+
+  const refreshThreads = app.refreshThreadList('ordinary')
+  const deleting = app.manageProject({ type: 'delete', projectId: 'p' })
+  socket.receive({ method: 'project/changed', params: { projectId: 'p', changeType: 'deleted' } })
+  socket.reply('thread/list', { data: [child], nextCursor: null })
+  socket.reply('project/delete', {})
+  socket.reply('project/list', { data: [], nextCursor: null })
+  await vi.waitFor(() => expect(socket.sent.filter(frame => frame.method === 'project/list')).toHaveLength(3))
+  socket.reply('project/list', { data: [], nextCursor: null })
+  await Promise.all([refreshThreads, deleting])
+  expect(app.projects.records.has('p')).toBe(false)
+  expect(app.projects.pages.has('p')).toBe(false)
+  expect(app.threadLists.pages.ordinary.ids.has('older')).toBe(true)
+  expect(app.threads.get('older')).toMatchObject({ projectId: null, cwd: '/same' })
+  expect(socket.sent.some(frame => frame.method === 'thread/archive' || frame.method === 'thread/delete')).toBe(false)
+})
+
+test('checks the native record before replacing edited project fields', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize({ deferProjects: true })
+  socket.reply('project/list', { data: [nativeProject('p')], nextCursor: null })
+  await vi.waitFor(() => expect(app.projects.records.has('p')).toBe(true))
+  const editing = app.manageProject({ type: 'edit', expected: app.projects.records.get('p')!, name: 'My name' })
+  socket.reply('project/read', { project: nativeProject('p', 'Other client name') })
+  expect(await editing).toContain('Reopen the editor')
+  expect(socket.sent.some(frame => frame.method === 'project/update')).toBe(false)
+})
+
+test('uses the native local environment cwd and guards an unconfirmed thread start against replay', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const initial = app.initialWorkspace()
+  expect(socket.sent.at(-1)).toMatchObject({ method: 'environment/info', params: { environmentId: 'local' } })
+  socket.reply('environment/info', { cwd: 'file:///workspace/Team%20%C3%BC' })
+  expect(await initial).toBe('/workspace/Team ü')
+
+  const creating = app.create('/workspace/Team ü')
+  socket.reply('fs/getMetadata', { isDirectory: true })
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/start'))
+  socket.receive({ method: 'thread/started', params: { thread: { ...thread('live'), projectId: null } } })
+  socket.reply('thread/start', {})
+  expect(await creating).toBeUndefined()
+  await app.create('/workspace/Team ü')
+  expect(app.error).toContain('Could not confirm')
+  expect(socket.sent.filter(frame => frame.method === 'thread/start')).toHaveLength(1)
+  expect(app.threadLists.pages.ordinary.ids.has('live')).toBe(true)
+  socket.reply('thread/list', { data: [], nextCursor: null })
 })

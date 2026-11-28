@@ -12,6 +12,8 @@ import { parseWebSocketEndpoint, type Transport } from '../transport/websocket.t
 import { readComposerPreferences, resolveComposer, type ComposerPreferences, type EffectiveSettings } from './composer.ts'
 import { pinnedSectionId, ThreadLists, ThreadPage, type ListKind, type SearchScope } from './thread-lists.ts'
 import { Conversation } from './conversation.ts'
+import { Projects, type ProjectAction } from './projects.ts'
+import { isAbsoluteWorkspace, workspaceFromUri } from '../codex/workspace-path.ts'
 
 type Status = 'disconnected' | 'connecting' | 'connected'
 type Change =
@@ -21,7 +23,7 @@ type Change =
   | { type: 'plan'; threadId: string; turnId: string }
   | { type: 'item'; threadId: string; turnId: string; itemId: string; streaming?: boolean }
 
-export type ThreadAction = 'rename' | 'archive' | 'restore' | 'pin' | 'unpin' | 'read' | 'unread'
+export type ThreadAction = 'rename' | 'archive' | 'restore' | 'pin' | 'unpin' | 'read' | 'unread' | 'project'
 
 type Catalog = { status: 'loading' | 'ready' | 'error'; models: Model[] }
 
@@ -36,11 +38,14 @@ export class AppState {
   server = ''
   activeId: string | null
   creating = false
+  threadStartUnconfirmed = false
+  platformFamily = ''
+  projects = new Projects()
   threadLists = new ThreadLists()
   pinnedAvailable = false
   pinnedError = ''
   archivedView = false
-  search = { term: '', scope: 'titles' as SearchScope }
+  search: { term: string; scope: SearchScope; projectId?: string } = { term: '', scope: 'titles' }
   threadActionError = ''
   private readonly acknowledgedSectionMoves = new Map<string, string | null>()
   readonly pendingThreadActions = new Map<string, ThreadAction>()
@@ -280,6 +285,9 @@ export class AppState {
     this.server = ''
     this.creating = false
     this.threadLists = new ThreadLists()
+    this.projects = new Projects()
+    this.platformFamily = ''
+    this.threadStartUnconfirmed = false
     this.pinnedAvailable = false
     this.pinnedError = ''
     this.threadActionError = ''
@@ -319,10 +327,13 @@ export class AppState {
         this.client = undefined
         this.connection = 'disconnected'
         const executing = this.submitting.size || this.steering.size || this.active?.serverActive || this.active?.running
+        const projectChange = this.projects.pending || [...this.pendingThreadActions.values()].includes('project')
         this.error = initializing
           ? 'Connection closed during App Server initialization. Check the proxy and Codex version.'
           : executing
           ? 'Connection lost during execution. Reconnect and review the conversation before repeating any action.'
+          : this.creating || projectChange
+          ? 'Connection lost during a thread or project change. Reconnect and check the server state before trying again.'
           : `${error.message} Reconnect to refresh server state.`
         this.requests.clear()
         this.settledRequests.clear()
@@ -349,6 +360,7 @@ export class AppState {
       if (this.client !== client) return
       initializing = false
       this.server = info.userAgent
+      this.platformFamily = info.platformFamily ?? ''
     } catch (error) {
       if (this.client === client) {
         client.close()
@@ -356,6 +368,7 @@ export class AppState {
       }
       return
     }
+    void this.loadProjects()
     const selected = this.activeId
     const synchronization = Promise.all([
       this.listThreads(),
@@ -415,27 +428,180 @@ export class AppState {
     }
   }
 
+  loadProjects() {
+    const client = this.client
+    if (!client || !this.server) return
+    return this.projects.load(client, () => this.client === client, deleted => {
+      for (const id of deleted) this.removeProject(id)
+      this.emit({ type: 'threads' })
+    })
+  }
+
+  private removeProject(id: string) {
+    const { projects, threadLists: store } = this
+    const page = projects.pages.get(id)
+    if (page) for (const threadId of page.ids) store.pages.ordinary.ids.add(threadId)
+    projects.pages.delete(id)
+    projects.records.delete(id)
+    store.removeProject(id)
+    if (this.search.projectId === id) {
+      this.setSearch(this.search.term, this.search.scope)
+      if (this.search.term) void this.listThreads('search')
+    }
+  }
+
+  projectCollapsed(id: string) {
+    return this.preferences.get(this.preferenceKey(`project.collapsed.${id}`)) === 'true'
+  }
+
+  toggleProject(id: string) {
+    const collapsed = !this.projectCollapsed(id)
+    this.preferences.set(this.preferenceKey(`project.collapsed.${id}`), collapsed ? 'true' : '')
+    this.emit({ type: 'threads' })
+    if (!collapsed && !this.projects.page(id).loaded) void this.listProjectThreads(id)
+  }
+
+  async listProjectThreads(id: string, refresh = false) {
+    if (!this.projects.records.has(id) || this.connection !== 'connected') return
+    if (refresh) {
+      const old = this.projects.page(id)
+      const page = new ThreadPage()
+      // Preserve visible rows while restarting a failed pagination sequence.
+      page.ids = new Set(old.ids)
+      this.projects.pages.set(id, page)
+    }
+    await this.loadThreadPage('ordinary', this.projects.page(id), id)
+  }
+
+  get lastWorkspace() { return this.preferences.get(this.preferenceKey('workspace')) }
+
+  async initialWorkspace() {
+    const client = this.client
+    if (!client || this.connection !== 'connected') return
+    try {
+      const { cwd } = await client.localEnvironment()
+      if (this.client === client && cwd) return workspaceFromUri(cwd, this.platformFamily)
+    } catch {
+      // The local environment is optional. The user can enter an absolute path.
+    }
+  }
+
+  private directoryClient(path: string) {
+    const client = this.client
+    if (!client || this.connection !== 'connected') throw new Error('Connect to App Server to select a directory.')
+    if (!isAbsoluteWorkspace(path, this.platformFamily)) throw new Error('Enter an absolute path on the App Server host.')
+    return client
+  }
+
+  async browseWorkspace(path: string) {
+    return this.directoryClient(path).readDirectory(path)
+  }
+
+  async selectWorkspace(path: string) {
+    await this.directoryClient(path).validateDirectory(path)
+  }
+
+  async manageProject(action: ProjectAction) {
+    const client = this.client
+    const projects = this.projects
+    if (!client || this.connection !== 'connected' || projects.status !== 'ready' || projects.pending) {
+      return 'Wait for the project list to refresh.'
+    }
+    const projectId = action.type === 'edit' ? action.expected.id : 'projectId' in action ? action.projectId : undefined
+    if (projectId && !projects.records.has(projectId)) return 'This project is no longer available.'
+    const target = action.type === 'move' ? projects.moveTarget(action.projectId, action.direction) : undefined
+    if (action.type === 'move' && target === undefined) return 'This project is already at the end of the list in that direction.'
+    projects.pending = true
+    this.emit({ type: 'threads' })
+    let sent = false
+    let acknowledged = false
+    try {
+      if ('name' in action && action.name !== undefined && !action.name.trim()) throw new Error('Enter a project name.')
+      if ('roots' in action) {
+        for (const root of action.roots ?? []) await this.selectWorkspace(root.path)
+      }
+      if (this.client !== client) return
+      if (projectId && !projects.records.has(projectId)) return 'This project is no longer available.'
+      switch (action.type) {
+        case 'create':
+          sent = true
+          await client.createProject({ name: action.name, roots: action.roots, metadata: action.metadata,
+            idempotencyKey: crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint8Array(16)),
+              byte => byte.toString(16).padStart(2, '0')).join('') })
+          break
+        case 'edit': {
+          const { expected, name, roots, metadata } = action
+          const { project } = await client.readProject(expected.id)
+          if (this.client !== client) return
+          if ((name !== undefined && project.name !== expected.name)
+            || (roots !== undefined && JSON.stringify(project.roots) !== JSON.stringify(expected.roots))
+            || (metadata !== undefined && JSON.stringify(project.metadata) !== JSON.stringify(expected.metadata))) {
+            return 'The fields you edited have changed on App Server. Reopen the editor to see the latest values.'
+          }
+          sent = true
+          await client.updateProject({ projectId: expected.id, name, roots, metadata })
+          break
+        }
+        case 'delete':
+          sent = true
+          await client.deleteProject(action.projectId)
+          if (this.client === client) this.removeProject(action.projectId)
+          break
+        case 'move':
+          sent = true
+          await client.moveProject(action.projectId, target!)
+          break
+      }
+      acknowledged = true
+    } catch (error) {
+      if (!sent) return this.message(error)
+      if (this.client === client) {
+        projects.invalidate()
+        await this.loadProjects()
+        if (this.client !== client) return
+        return `Could not confirm the project change. ${this.message(error)} ${projects.status === 'ready'
+          ? 'Check the refreshed projects before trying again.' : 'Refresh projects before trying again.'}`
+      }
+    } finally {
+      if (this.client === client) {
+        if (acknowledged) {
+          projects.invalidate()
+          await this.loadProjects()
+        }
+        if (this.client === client) {
+          projects.pending = false
+          this.emit({ type: 'threads' })
+        }
+      }
+    }
+  }
+
   async listThreads(kind: ListKind = 'ordinary') {
+    await this.loadThreadPage(kind, this.threadLists.pages[kind])
+  }
+
+  private async loadThreadPage(kind: ListKind, page: ThreadPage, projectId?: string) {
     const client = this.client
     const store = this.threadLists
-    const page = store.pages[kind]
     if (!client || !this.server || page.loading || (page.loaded && page.cursor === null)) return
     const archived = kind === 'archived' || (kind === 'search' && this.archivedView)
-    const { term, scope } = this.search
+    const { term, scope, projectId: searchProject } = this.search
     if (kind === 'search' && !term) return
     const revision = store.begin()
     page.loading = true
     page.error = ''
     this.emit({ type: 'threads' })
     let awaitingRequests: Thread[] = []
-    const current = () => this.client === client && store.pages[kind] === page
+    const current = () => this.client === client
+      && (projectId ? this.projects.pages.get(projectId) : store.pages[kind]) === page
     try {
       const result = kind === 'search' && scope === 'messages'
         ? await client.searchMessages(term, archived, page.cursor)
         : await client.listThreads(page.cursor, {
           archived, modelProviders: [],
           ...(kind === 'pinned' && { sectionId: pinnedSectionId, sortKey: 'section_position', sortDirection: 'asc' }),
-          ...(kind === 'search' && { searchTerm: term }),
+          ...(kind === 'search' && { searchTerm: term, projectId: searchProject }),
+          ...(projectId && { projectId }),
         })
       if (!current()) return
       const threads = result.data.map(row => 'thread' in row ? row.thread : row)
@@ -462,8 +628,10 @@ export class AppState {
     for (const thread of awaitingRequests) void this.resume(thread.id)
   }
 
-  refreshThreadList(kind: ListKind) {
-    this.threadLists.pages[kind] = new ThreadPage()
+  refreshThreadList(kind: ListKind, retainRows = false) {
+    const page = new ThreadPage()
+    if (retainRows) page.ids = new Set(this.threadLists.pages[kind].ids)
+    this.threadLists.pages[kind] = page
     return this.listThreads(kind)
   }
 
@@ -476,8 +644,8 @@ export class AppState {
     if (this.search.term) void this.listThreads('search')
   }
 
-  setSearch(term: string, scope: SearchScope) {
-    this.search = { term: term.trim(), scope }
+  setSearch(term: string, scope: SearchScope, projectId?: string) {
+    this.search = { term: term.trim(), scope, projectId: scope === 'titles' ? projectId : undefined }
     this.threadLists.pages.search = new ThreadPage()
     this.emit({ type: 'threads' })
   }
@@ -574,7 +742,8 @@ export class AppState {
     if (store.isDeleted(id)) return
     const changed = store.archiveState(id) !== archived
     const { ordinary, pinned, archived: archivePage } = store.pages
-    const previousList = archived ? ordinary.ids.has(id) || pinned.ids.has(id) : archivePage.ids.has(id)
+    const previousList = archived ? ordinary.ids.has(id) || pinned.ids.has(id)
+      || [...this.projects.pages.values()].some(page => page.ids.has(id)) : archivePage.ids.has(id)
     if (snapshotRevision === undefined) store.applyArchiveEvent(id, archived)
     else store.setArchived(id, archived, snapshotRevision)
     if (archived) {
@@ -585,6 +754,7 @@ export class AppState {
     if (archived) {
       ordinary.ids.delete(id)
       pinned.ids.delete(id)
+      for (const page of this.projects.pages.values()) page.ids.delete(id)
     } else archivePage.ids.delete(id)
     if (!archived || this.archivedView || archivePage.loaded) {
       const page = archived ? archivePage : ordinary
@@ -637,6 +807,9 @@ export class AppState {
       if (this.pinnedAvailable) actions.push(this.threadLists.isPinned(id) ? 'unpin' : 'pin')
       actions.push('archive')
     }
+    if (!thread.ephemeral && this.projects.status === 'ready' && (this.projects.records.size || thread.projectId)) {
+      actions.push('project')
+    }
     const receipt = this.threadLists.readState(id)
     if (receipt) actions.push(receipt.firstUnread ? 'read' : 'unread')
     return actions
@@ -672,6 +845,19 @@ export class AppState {
       }
       sent = true
       switch (action) {
+        case 'project': {
+          const destination = name || null
+          if (destination && !this.projects.records.has(destination)) {
+            sent = false
+            throw new Error('The selected project is no longer available.')
+          }
+          const { thread } = await client.assignProject(id, destination)
+          if (this.client !== client) return
+          if (thread.projectId !== destination) throw new Error('App Server returned a different project assignment.')
+          if (!store.projectChangedAfter(id, revision)) store.setProject(id, thread.projectId)
+          if (this.search.projectId) this.refreshSearch(true)
+          break
+        }
         case 'rename':
           await client.renameThread(id, name)
           acknowledged = true
@@ -716,7 +902,10 @@ export class AppState {
       if (this.client !== client) return
       if (!refreshed) this.blockedThreadActions.set(id, action)
       if (!sent) this.threadActionError = this.message(error)
-      else if (acknowledged) {
+      else if (action === 'project' && error instanceof RpcRemoteError && refreshed
+        && this.conversations.get(id)?.historyLoaded && this.conversations.get(id)?.turns.size === 0) {
+        this.threadActionError = 'App Server rejected the assignment. A new conversation can be moved after its first turn is stored.'
+      } else if (acknowledged) {
         this.threadActionError = refreshed ? '' : 'App Server saved the name. Reconnect to refresh the displayed name.'
       } else {
         const instruction = refreshed ? 'Check the refreshed state before trying again.'
@@ -857,16 +1046,30 @@ export class AppState {
     }
   }
 
-  async create(cwd: string) {
-    const client = this.client
-    if (!client || this.connection !== 'connected' || this.creating || !cwd.trim()) return
+  async create(cwd: string, projectId?: string) {
+    if (this.creating || this.threadStartUnconfirmed) return
+    let client: CodexClient
+    try {
+      client = this.directoryClient(cwd)
+      if (projectId && (this.projects.status !== 'ready' || !this.projects.records.has(projectId))) {
+        throw new Error('The selected project is no longer available.')
+      }
+    } catch (error) {
+      this.report(error)
+      return
+    }
     const originalSelection = this.activeId
     const revision = this.threadLists.begin()
     this.creating = true
     this.error = ''
     this.emit({ type: 'controls' })
+    let sent = false
     try {
-      const result = await client.createThread(cwd.trim())
+      await client.validateDirectory(cwd)
+      if (this.client !== client) return
+      if (projectId && !this.projects.records.has(projectId)) throw new Error('The selected project is no longer available.')
+      sent = true
+      const result = await client.createThread(cwd, projectId)
       const { thread } = result
       if (this.client !== client) return
       const conversation = this.conversation(thread.id)
@@ -885,10 +1088,20 @@ export class AppState {
       conversation.acceptsInput = thread.canAcceptDirectInput !== false && thread.canAcceptDirectInput !== null
       conversation.ready = true
       this.emit({ type: 'threads' })
+      this.preferences.set(this.preferenceKey('workspace'), cwd)
       if (this.activeId === originalSelection) this.setSelection(thread.id)
+      if (projectId && thread.projectId !== projectId) {
+        this.report('The conversation was created without the requested project. Use Move to Project from its conversation actions once its first turn is stored.')
+      }
       return thread
     } catch (error) {
-      if (this.client === client) this.report(error)
+      if (this.client === client) {
+        if (sent && (!(error instanceof RpcRemoteError) || error.code === -32603)) {
+          this.threadStartUnconfirmed = true
+          void this.refreshThreadList('ordinary', true)
+          this.report('Could not confirm thread creation. Check the refreshed list and reconnect before creating another thread.')
+        } else this.report(error)
+      }
     } finally {
       if (this.client === client) {
         this.creating = false
@@ -1043,6 +1256,22 @@ export class AppState {
 
   private notify(event: ServerNotification) {
     switch (event.method) {
+      case 'project/changed':
+        this.projects.invalidate()
+        if (event.params.changeType === 'deleted') this.removeProject(event.params.projectId)
+        void this.loadProjects()
+        this.emit({ type: 'threads' })
+        break
+      case 'thread/project/updated': {
+        const { threadId, projectId } = event.params
+        this.threadLists.setProject(threadId, projectId)
+        if (this.search.projectId) this.refreshSearch(true)
+        this.emit({ type: 'threads' })
+        if (this.client && this.threadLists.archiveState(threadId) === undefined && !this.threads.has(threadId)) {
+          void this.lookupArchive(this.client, threadId, false).catch(() => {})
+        }
+        break
+      }
       case 'thread/started': {
         const { thread } = event.params
         const revision = this.threadLists.begin()
@@ -1069,6 +1298,7 @@ export class AppState {
       }
       case 'thread/deleted':
         this.threadLists.delete(event.params.threadId)
+        for (const page of this.projects.pages.values()) page.ids.delete(event.params.threadId)
         if (this.activeId === event.params.threadId) this.setSelection(null)
         this.emit({ type: 'threads' })
         break

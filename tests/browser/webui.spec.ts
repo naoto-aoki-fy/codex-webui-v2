@@ -18,7 +18,7 @@ const pin = { id: pinId, name: 'Pinned', appearance: null }
 const gamma = { ...beta, id: 'gamma', name: 'Gamma', cwd: '/workspace/gamma' }
 const pageOf = <T>(data: T[], nextCursor: string | null = null) => ({ data, nextCursor })
 
-async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/ws', remote = false, manage = false) {
+async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/ws', remote = false, manage = false, projectsEnabled = false) {
   const sockets: WebSocketRoute[] = []
   const closed: WebSocketRoute[] = []
   const frames: Frame[] = []
@@ -36,7 +36,16 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
     ? { ...alpha, name: 'Remote Alpha' }
     : alpha
 
-  const managed = new Map([alpha, beta, gamma].map(row => [row.id, { ...row, section: null as typeof pin | null }]))
+  const managed = new Map([alpha, beta, gamma].map(row => [row.id, {
+    ...row, name: row.name as string | null, section: null as typeof pin | null,
+    projectId: projectsEnabled && row.id === 'alpha' ? 'project-a' : null as string | null,
+  }]))
+  const projects = [
+    { id: 'project-a', name: 'Project A', roots: [{ path: '/workspace' }], metadata: {}, recencyAt: 3 },
+    { id: 'project-b', name: 'Project B', roots: [{ path: '/workspace' }], metadata: {}, recencyAt: null },
+  ]
+  let projectListFailure = false
+  let deferredDirectory: (() => void) | undefined
   const archivedIds = new Set(['gamma'])
   const pinnedIds: string[] = []
   const readStates: Record<string, { firstUnread: { type: 'threadStart' } | null; revision: string }> = {
@@ -55,8 +64,72 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
       frames.push(frame)
       const reply = (result: unknown) => send(socket, { id: frame.id, result })
       const threadId = String(frame.params?.threadId)
+      const params = frame.params ?? {}
+      const rejected = (code: number) => send(socket, { id: frame.id, error: { code, message: 'Fixture error' } })
+      const projectIndex = projects.findIndex(project => project.id === params.projectId)
+      const projectEvent = (projectId: string, changeType: string) => notify('project/changed', { projectId, changeType })
       switch (frame.method) {
         case 'initialize': reply({ userAgent: 'fixture/0.171.0' }); break
+        case 'project/list':
+          if (!projectsEnabled) rejected(-32601)
+          else if (projectListFailure) { projectListFailure = false; rejected(-32603) }
+          else if (params.cursor === 'next-project') reply(pageOf(projects.slice(1)))
+          else reply(pageOf(projects.slice(0, 1), projects.length > 1 ? 'next-project' : null))
+          break
+        case 'project/read': reply({ project: projects[projectIndex] }); break
+        case 'project/create': {
+          const project = { id: 'project-created', name: String(params.name),
+            roots: params.roots as typeof projects[number]['roots'], metadata: {}, recencyAt: null }
+          projects.push(project)
+          projectEvent(project.id, 'created')
+          reply({ project })
+          break
+        }
+        case 'project/update': {
+          const project = projects[projectIndex]
+          Object.assign(project, { ...params, projectId: undefined })
+          projectEvent(project.id, 'updated')
+          reply({ project })
+          break
+        }
+        case 'project/move': {
+          const [project] = projects.splice(projectIndex, 1)
+          const before = projects.findIndex(row => row.id === params.beforeProjectId)
+          projects.splice(before < 0 ? projects.length : before, 0, project)
+          projectEvent(project.id, 'updated')
+          reply({})
+          break
+        }
+        case 'project/delete': {
+          const [{ id }] = projects.splice(projectIndex, 1)
+          for (const row of managed.values()) if (row.projectId === id) row.projectId = null
+          projectEvent(id, 'deleted')
+          reply({})
+          break
+        }
+        case 'thread/metadata/update': {
+          const thread = managed.get(threadId)!
+          thread.projectId = String(params.projectId) || null
+          notify('thread/project/updated', { threadId, projectId: thread.projectId })
+          reply({ thread })
+          break
+        }
+        case 'environment/info':
+          if (projectsEnabled) reply({ cwd: 'file:///workspace' })
+          else rejected(-32601)
+          break
+        case 'fs/readDirectory':
+          if (params.path === '/workspace') reply({ entries: [
+            { fileName: 'Team ü', isDirectory: true, isFile: false },
+            { fileName: 'private', isDirectory: true, isFile: false },
+            { fileName: 'ignored.txt', isDirectory: false, isFile: true },
+          ] })
+          else if (params.path === '/workspace/Team ü') reply({ entries: [] })
+          else if (params.path === '/slow') deferredDirectory = () => reply({
+            entries: [{ fileName: 'Late directory', isDirectory: true }],
+          })
+          else rejected(-32603)
+          break
         case 'model/list':
           if (rejectNextCatalog) {
             rejectNextCatalog = false
@@ -76,7 +149,8 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
             const data = ids.map(id => managed.get(id)!).filter(row =>
               archivedIds.has(row.id) === !!params.archived
               && (!Array.isArray(params.includedThreadIds) || params.includedThreadIds.includes(row.id))
-              && (!params.searchTerm || row.name.includes(String(params.searchTerm))))
+              && (!Object.hasOwn(params, 'projectId') || row.projectId === params.projectId)
+              && (!params.searchTerm || row.name?.includes(String(params.searchTerm))))
             const offset = params.cursor === 'page-two' ? 1 : 0
             reply({ ...pageOf(data.slice(offset, offset + 1), data.length > offset + 1 ? 'page-two' : null), readStates })
           } else reply(mobileThreads ? pageOf([...mobileThreads].sort((a, b) => b.createdAt - a.createdAt)) : frame.params?.cursor === 'more'
@@ -129,8 +203,16 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
           reply(manage ? { thread: managed.get(threadId), readState: readStates[threadId] ?? null }
             : { thread: threadId === awaitingApproval.id ? awaitingApproval : firstThread })
           break
-        case 'fs/getMetadata': reply({ isDirectory: frame.params?.path === created.cwd }); break
-        case 'thread/start': reply({ thread: created, model: fastModel.model, reasoningEffort: 'medium' }); break
+        case 'fs/getMetadata':
+          reply({ isDirectory: params.path === created.cwd || (projectsEnabled
+            && (params.path === '/workspace' || params.path === '/workspace/Team ü')) }); break
+        case 'thread/start': {
+          const thread = projectsEnabled ? { ...created, cwd: String(params.cwd), section: null,
+            projectId: String(params.projectId ?? '') || null } : created
+          if (projectsEnabled && 'projectId' in thread) managed.set(thread.id, thread)
+          reply({ thread, model: fastModel.model, reasoningEffort: 'medium' })
+          break
+        }
         case 'thread/resume': {
           if (manage && (!managed.has(threadId) || archivedIds.has(threadId))) {
             send(socket, { id: frame.id, error: { code: -32600, message: 'Fixture cannot resume this thread' } })
@@ -201,6 +283,8 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
 
   return {
     frames, sockets, closed, responses, notify,
+    releaseDirectory() { deferredDirectory?.() },
+    failProjectList() { projectListFailure = true },
     deferAlpha() { deferAlpha = true },
     failNextCatalog() { rejectNextCatalog = true },
     deferSteering() { deferSteering = true },
@@ -1450,4 +1534,195 @@ test('keeps pending approvals accessible in a mobile sidebar with no search resu
   await page.getByRole('button', { name: 'Pending approvals' }).click()
   await expect(page.getByRole('dialog', { name: 'Command approval' })).toContainText('echo pending in sidebar')
   expect(fixture.responses.size).toBe(0)
+})
+
+test('creates, edits and reorders native projects with a browsable server workspace', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.failProjectList()
+  await page.goto('/')
+  await expect(page.locator('[data-thread-id=alpha]')).toBeVisible()
+  await page.getByRole('button', { name: 'Retry loading projects' }).click()
+  const a = page.getByRole('region', { name: 'Project A' })
+  const b = page.getByRole('region', { name: 'Project B' })
+  await expect(a.locator('[data-thread-id=alpha]')).toBeVisible()
+  await b.getByRole('button', { name: 'Load project threads' }).click()
+  await expect(b.getByText('No conversations in this project.')).toBeVisible()
+
+  await page.getByRole('button', { name: 'New project' }).click()
+  const dialog = page.locator('#project-dialog')
+  await expect(dialog.getByRole('heading')).toBeFocused()
+  await dialog.getByLabel('Project name').fill('Team <ü>')
+  const root = dialog.getByLabel(/Workspace root on/)
+  await root.fill('/workspace')
+  await dialog.getByRole('button', { name: 'Browse directory' }).click()
+  await dialog.getByRole('button', { name: 'private' }).click()
+  await expect(dialog.getByText(/You can still enter an absolute path/)).toBeVisible()
+  await expect(root).toHaveValue('/workspace')
+  await dialog.getByRole('button', { name: 'Retry directory' }).click()
+  await expect(dialog.getByRole('button', { name: 'Retry directory' })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Parent directory' }).click()
+  await dialog.getByRole('button', { name: 'Team ü' }).click()
+  await dialog.getByRole('button', { name: 'Use this directory' }).click()
+  await expect(root).toHaveValue('/workspace/Team ü')
+  await dialog.getByRole('button', { name: 'Create project' }).click()
+  await expect(dialog).toBeHidden()
+  expect(fixture.frames.find(frame => frame.method === 'project/create')?.params).toMatchObject({
+    name: 'Team <ü>', roots: [{ path: '/workspace/Team ü' }],
+  })
+  const team = page.getByRole('region', { name: 'Team <ü>' })
+  await team.getByRole('button', { name: 'Edit project Team <ü>' }).click()
+  await dialog.getByLabel('Project name').fill('Renamed project')
+  await dialog.getByText('Project metadata', { exact: true }).click()
+  await dialog.getByLabel(/Metadata as a JSON/).fill('{"kind":"fixture"}')
+  await dialog.getByRole('button', { name: 'Save project' }).click()
+  await expect(dialog).toBeHidden()
+  const changed = page.getByRole('region', { name: 'Renamed project' })
+  await changed.getByRole('button', { name: 'Move Renamed project up' }).click()
+  await expect.poll(() => page.locator('.project-group').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))))
+    .toEqual(['Project A', 'Renamed project', 'Project B'])
+  const toggle = a.getByRole('button', { name: 'Project A', exact: true })
+  await toggle.focus()
+  await page.keyboard.press('Enter')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(toggle).toBeFocused()
+  await page.reload()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(a.locator('[data-thread-id=alpha]')).toBeHidden()
+  expect(fixture.frames.filter(frame => frame.method === 'thread/readState/update')).toHaveLength(0)
+})
+
+test('preserves project thread history, draft, and cwd through moves, pinning, archive and project deletion', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  await page.goto('/')
+  const projectA = page.getByRole('region', { name: 'Project A' })
+  const projectB = page.getByRole('region', { name: 'Project B' })
+  const alphaLink = page.locator('[data-thread-id=alpha]')
+  await projectA.locator('[data-thread-id=alpha]').click()
+  await expect(page.locator('#conversation-project')).toHaveText('Project A')
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  await draft.fill('Keep this draft')
+  const open = page.getByRole('button', { name: 'Conversation actions' })
+  const actions = page.locator('#thread-actions-dialog')
+  const close = () => actions.getByRole('button', { name: 'Close', exact: true }).click()
+  const move = async (id: string) => {
+    await actions.getByRole('button', { name: 'Move to Project' }).click()
+    await actions.getByLabel('Destination project').selectOption(id)
+    await actions.getByRole('button', { name: 'Move to Project' }).click()
+    await expect(actions.getByRole('button', { name: 'Close', exact: true })).toBeVisible()
+  }
+  await open.click()
+  await move('project-b')
+  await expect(page.locator('#conversation-project')).toHaveText('Project B')
+  await expect(projectB.locator('[data-thread-id=alpha]')).toBeVisible()
+  await expect(alphaLink).toHaveCount(1)
+  await actions.getByRole('button', { name: 'Pin', exact: true }).click()
+  await expect(alphaLink).toContainText('Project B')
+  await expect(projectB.locator('[data-thread-id=alpha]')).toHaveCount(0)
+  await actions.getByRole('button', { name: 'Unpin' }).click()
+  await expect(projectB.locator('[data-thread-id=alpha]')).toBeVisible()
+  await move('')
+  await expect(page.locator('#conversation-project')).toBeHidden()
+  await move('project-b')
+  await actions.getByRole('button', { name: 'Archive', exact: true }).click()
+  await actions.getByRole('button', { name: 'Archive', exact: true }).click()
+  await expect(actions.getByRole('button', { name: 'Restore' })).toBeVisible()
+  await expect(page.locator('#conversation-project')).toHaveText('Project B')
+  await actions.getByRole('button', { name: 'Restore' }).click()
+  await expect(projectB.locator('[data-thread-id=alpha]')).toBeVisible()
+  await close()
+
+  await projectB.getByRole('button', { name: 'Delete project Project B' }).click()
+  const deletion = page.locator('#project-dialog')
+  await expect(deletion).toContainText('workspace files are preserved')
+  await deletion.getByRole('button', { name: 'Delete project', exact: true }).click()
+  await expect(projectB).toHaveCount(0)
+  await expect(alphaLink).toBeVisible()
+  await expect(page.locator('#conversation-project')).toBeHidden()
+  await expect(page.locator('#cwd')).toHaveText('/workspace/alpha')
+  await expect(page).toHaveURL(/#\/thread\/alpha$/)
+  await expect(draft).toHaveValue('Keep this draft')
+  expect(fixture.frames.filter(frame => frame.method === 'thread/metadata/update').map(frame => frame.params))
+    .toEqual(['project-b', '', 'project-b'].map(projectId => ({ threadId: 'alpha', projectId })))
+  expect(fixture.frames.filter(frame => frame.method === 'thread/archive')).toHaveLength(1)
+})
+
+test('creates one project thread on mobile and ignores superseded directory responses', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'New thread in Project B' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New thread' })
+  const path = dialog.getByLabel(/Working directory/)
+  await expect(path).toHaveValue('/workspace')
+  await expect(dialog.getByLabel('Project', { exact: true })).toHaveValue('project-b')
+  await path.fill('/slow')
+  await dialog.getByRole('button', { name: 'Browse directory' }).click()
+  await expect(dialog.getByText('Loading directories…')).toBeVisible()
+  await path.fill('/workspace/Team ü')
+  await dialog.getByRole('button', { name: 'Browse directory' }).click()
+  await expect(dialog.getByText('No child directories.')).toBeVisible()
+  fixture.releaseDirectory()
+  await expect(dialog.getByText('Late directory')).toHaveCount(0)
+  await expect(path).toHaveValue('/workspace/Team ü')
+  expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  await dialog.getByRole('button', { name: 'Create thread' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.locator('#conversation-project')).toHaveText('Project B')
+  await expect(page).toHaveURL(/#\/thread\/new$/)
+  expect(fixture.frames.filter(frame => frame.method === 'thread/start').map(frame => frame.params))
+    .toEqual([{ cwd: '/workspace/Team ü', projectId: 'project-b', historyMode: 'paginated' }])
+  expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
+})
+
+test('keeps a running thread and pending requests reachable during project navigation and search', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  await page.goto('/')
+  const a = page.getByRole('region', { name: 'Project A' })
+  await a.locator('[data-thread-id=alpha]').click()
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  await draft.fill('Start native test turn')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  fixture.request('pending', 'item/commandExecution/requestApproval', {
+    threadId: 'alpha', turnId: 'live', itemId: 'command', command: 'pending review command',
+  })
+  await a.getByRole('button', { name: 'Project A', exact: true }).click()
+  await expect(a.locator('[data-thread-id=alpha]')).toHaveCount(0)
+  const search = page.getByRole('searchbox', { name: 'Search threads' })
+  const filter = page.getByLabel('Title search project')
+  await filter.selectOption('project-b')
+  await search.fill('Alpha')
+  await expect(page.getByText('No matching threads.')).toBeVisible()
+  await filter.selectOption('project-a')
+  await expect(page.locator('[data-thread-id=alpha]')).toContainText('Waiting for approval')
+  await page.getByLabel('Search scope').selectOption('messages')
+  await search.fill('message needle')
+  await expect(filter).toBeHidden()
+  await page.locator('[data-thread-id=beta]').click()
+  await expect(page.getByRole('region', { name: 'Pending approvals' })).toContainText('pending review command')
+  await page.goBack()
+  await expect(page).toHaveURL(/#\/thread\/alpha$/)
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeEnabled()
+  expect(fixture.frames.some(frame => frame.method === 'thread/list'
+    && frame.params?.searchTerm === 'Alpha' && frame.params.projectId === 'project-a')).toBe(true)
+  expect(fixture.frames.some(frame => frame.method === 'thread/readState/update' || frame.method === 'turn/interrupt')).toBe(false)
+})
+
+test('uses endpoint-scoped project collapse preferences on a connection change', async ({ page, baseURL }) => {
+  const endpoint = new URL('/codex/ws', baseURL!.replace(/^http/, 'ws')).href
+  const second = 'wss://project.example.test/codex/ws'
+  const oldFixture = await installFixture(page, endpoint, false, true, true)
+  const newFixture = await installFixture(page, second, false, true, true)
+  await page.goto('/')
+  const project = page.getByRole('region', { name: 'Project A' })
+  const toggle = project.getByRole('button', { name: 'Project A', exact: true })
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await page.getByRole('button', { name: 'Connection Settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Connection Settings' })
+  await settings.getByLabel('WebSocket URL').fill(second)
+  await settings.getByRole('button', { name: 'Save and Connect' }).click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(project.locator('[data-thread-id=alpha]')).toBeVisible()
+  expect(oldFixture.closed).toHaveLength(1)
+  expect(newFixture.frames.filter(frame => frame.method === 'project/list')).toHaveLength(2)
 })
