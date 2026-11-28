@@ -23,9 +23,10 @@ GitHub Pages serves the static UI over HTTPS. The browser connects directly to T
 
 ### Publish the UI
 
-1. Run `npm ci` and `npm run build`.
-2. Publish the contents of `dist/` with `index.html` and `assets/` at the site root. For branch-based publishing, put those files and an empty `.nojekyll` in the root of your chosen publishing branch, then select that branch and `/(root)` in **Settings → Pages → Deploy from a branch**. For GitHub Actions publishing, upload `dist/` as the Pages artifact. [GitHub Pages publishing sources](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
-3. Open the published URL, for example `https://username.github.io/repository-name/`. Use just `https://username.github.io` as the Nginx Origin. An Origin includes the scheme and hostname (and a non-default port when present). Every project on the same Pages host shares that Origin. This deployment assumes that every project and all other content on that host are trusted.
+1. For the first deployment, set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. [GitHub Pages publishing sources](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+2. Push to `main`, or open **Actions → Deploy WebUI to GitHub Pages → Run workflow** and select `main`. The workflow runs `npm ci`, `npm test`, and `npm run build` in that order and publishes the static WebUI from `dist/` when all three succeed. Follow [Configure the PC](#configure-the-pc) to connect the published UI to the Codex App Server through Tailscale Serve.
+3. Open the public URL shown in the successful Actions run's `github-pages` deployment. Confirm that the WebUI appears, then reload with the browser's Network panel open and check that the JavaScript and CSS requests return HTTP 200. Vite's relative asset URLs resolve under the repository path, for example `/codex-webui-v2/`.
+4. Use just the scheme and hostname from the published URL as the Nginx Origin, for example `https://username.github.io`. Include the port if it is non-default. Every project on the same Pages host shares that Origin. This deployment assumes that every project and all other content on that host are trusted.
 
 ### Configure the PC
 
