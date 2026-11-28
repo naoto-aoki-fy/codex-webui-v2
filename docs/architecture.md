@@ -6,16 +6,26 @@ Codex WebUI is a static vanilla TypeScript application. The browser speaks direc
 | --- | --- |
 | `src/transport/websocket.ts` | Endpoint parsing, raw text frames, socket opening deadline and handler cleanup. |
 | `src/rpc/client.ts` | Per-connection request IDs, response correlation, timeouts, frame validation and retirement. |
-| `src/codex/` | Native operation shapes, handshake, thread subscriptions and supported server request responses. |
-| `src/state/` | Connection and selection, approvals, native Thread → Turn → Item reconciliation and history cursors. |
-| `src/storage/preferences.ts` | Browser-local endpoint, selection, drafts, and unconfirmed-send markers. It falls back to page memory when storage fails. |
+| `src/codex/` | Native operation shapes, handshake, thread subscriptions and capability discovery and server request responses. |
+| `src/state/` | Connection and selection, pending requests, composer settings, native Thread → Turn → Item reconciliation and history cursors. |
+| `src/storage/preferences.ts` | Browser-local endpoint, selection, composer preferences, drafts, and unconfirmed-send markers. It falls back to page memory when storage fails. |
 | `src/ui/` | Structured item rendering, safe text output, and explicit user actions. The timeline uses native turn and item IDs. |
 
-Only Codex persists conversation history. The current connection owns in-memory conversations for opened threads. Opened threads remain subscribed until disconnect so execution and approvals stay actionable while browsing another thread. A new connection retires these subscriptions, then refreshes the list and saved thread. The client also scans loaded threads for pending approval flags. Lifecycle events and completed items take precedence over overlapping history. Older pages fill gaps by ID. Command output renders the latest 64 Ki UTF-16 code units with an omission indicator when needed. Native history retains server-provided data.
+Only Codex persists conversation history. The current connection owns in-memory conversations for opened threads. Opened threads remain subscribed until disconnect so execution and approvals stay actionable while browsing another thread. A new connection retires these subscriptions, then refreshes the list and saved thread. The client also scans loaded threads for approval and user-input flags. Lifecycle events and completed items take precedence over overlapping history. Older pages fill gaps by ID. Command output renders the latest 64 Ki UTF-16 code units with an omission indicator when needed. Native history retains server-provided data.
 
 A normal page load or back/forward cache restore creates a fresh connection. After a network failure the user can use **Reconnect**. Manual recovery avoids a retry loop against an invalid endpoint or an unavailable proxy. A browser can suspend a healthy connection or delay reporting that it has died. If updates stall after waking the device, reconnect and inspect the refreshed thread. On mobile, use **Connection Settings → Save and Connect** while the socket still appears connected. Mutations always require user action.
 
-A custom endpoint scopes selection, drafts and unconfirmed-send state. The same-origin endpoint retains its original browser keys. Local storage is readable by scripts on the same browser origin. In a shared browser profile, use a dedicated trusted origin and avoid storing credentials in endpoint URLs or drafts.
+A custom endpoint scopes selection, composer preferences, drafts and unconfirmed-send state. The same-origin endpoint retains its original browser keys. Local storage is readable by scripts on the same browser origin. In a shared browser profile, use a dedicated trusted origin and avoid storing credentials in endpoint URLs or drafts.
+
+## Composer and pending requests
+
+Execution preferences live in the existing browser storage, keyed by endpoint and native thread ID. New threads inherit their server configuration. The app keeps the thread’s reported model, provider, effort, mode and tier in memory from start, resume and settings notifications. Preferences describe what to request on a future send. Historical response attribution is outside this phase.
+
+The Codex client retrieves catalog pages and collaboration presets. State caches them for the current connection and uses a provider-scoped catalog for a resumed thread when its provider is known. It also checks the thread’s Fast feature flag. `src/state/composer.ts` validates saved choices and builds native turn settings. Discovery runs on connection or when a provider or thread first needs it, with an explicit retry for a failed catalog. Connection retirement discards capability data and pending request objects. Threads, drafts and stored preferences keep their existing endpoint boundaries.
+
+Send and Steer use distinct controls and native operations. Each captures the submitted draft and its revision. An acknowledgment can clear only that submitted revision. The composer stays editable, and the existing interruption action remains available during steering. Unconfirmed delivery requires explicit history review before the next send.
+
+Structured questions and command and file approvals share the same pending request lifecycle. A single request can contain multiple questions. The question dialog retains unsubmitted answers in memory while the request is pending, masks fields marked secret, and drops those fields when the server resolves the request or the connection retires. Answers are sent using the original RPC request ID. Closing the dialog leaves the server request pending.
 
 ## Conversation rendering
 

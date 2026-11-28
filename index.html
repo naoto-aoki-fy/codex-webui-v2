@@ -51,6 +51,7 @@
           <span id="approval-summary-request"></span>
           <span id="approval-summary-thread"></span>
         </button>
+        <button id="user-input-summary" type="button" aria-haspopup="dialog" hidden></button>
         <form id="composer">
           <label for="draft">Message</label>
           <textarea id="draft" rows="3" placeholder="Write a prompt"></textarea>
@@ -60,12 +61,51 @@
               <button id="retry-thread" type="button" hidden>Retry opening thread</button>
               <button id="confirm-history" type="button" hidden>I reviewed the history</button>
             </div>
+            <button id="composer-settings" type="button" aria-haspopup="dialog" aria-label="Execution settings" disabled>
+              <span id="composer-settings-caption" class="desktop-only">Execution settings</span>
+              <span class="mobile-only">Settings</span>
+            </button>
             <button id="stop" type="button" hidden>Stop</button>
             <button id="send" type="button" class="primary">Send</button>
+            <button id="steer" type="button" class="primary" hidden>Steer</button>
           </div>
         </form>
       </main>
     </div>
+    <dialog id="composer-dialog" aria-labelledby="composer-heading">
+      <div class="execution-settings">
+        <h2 id="composer-heading" tabindex="-1" autofocus>Execution settings</h2>
+        <label for="composer-model">Model</label>
+        <select id="composer-model" aria-describedby="composer-model-info"></select>
+        <p id="composer-model-info" role="status"></p>
+        <button id="retry-models" type="button" hidden>Retry model catalog</button>
+        <div id="composer-effort-field" class="settings-field" hidden>
+          <label for="composer-effort">Reasoning effort</label>
+          <select id="composer-effort" aria-describedby="composer-effort-info"></select>
+          <p id="composer-effort-info"></p>
+        </div>
+        <label for="composer-mode">Collaboration mode</label>
+        <select id="composer-mode" aria-describedby="composer-mode-info"></select>
+        <p id="composer-mode-info"></p>
+        <div id="composer-tier-field" class="settings-field" hidden>
+          <label for="composer-tier">Speed</label>
+          <select id="composer-tier" aria-describedby="composer-tier-info"></select>
+          <p id="composer-tier-info"></p>
+        </div>
+        <form method="dialog" class="dialog-actions">
+          <button type="submit">Done</button>
+        </form>
+      </div>
+    </dialog>
+    <dialog id="user-input-dialog" aria-labelledby="user-input-heading">
+      <div class="user-input">
+        <div class="user-input-header">
+          <h2 id="user-input-heading" tabindex="-1" autofocus>Pending questions</h2>
+          <form method="dialog"><button type="submit">Close</button></form>
+        </div>
+        <div id="user-input-requests"></div>
+      </div>
+    </dialog>
     <dialog id="approval-dialog" aria-labelledby="approval-heading" aria-describedby="approval-thread">
       <div class="approval-header">
         <div>

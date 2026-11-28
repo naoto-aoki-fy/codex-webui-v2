@@ -7,6 +7,10 @@ import type { ThreadReadParams } from "./v2/ThreadReadParams"
 import type { ThreadStartParams } from "./v2/ThreadStartParams"
 import type { ThreadResumeParams } from "./v2/ThreadResumeParams"
 import type { ThreadTurnsListParams } from "./v2/ThreadTurnsListParams"
+import type { ModelListParams } from "./v2/ModelListParams"
+import type { CollaborationModeListParams } from "./v2/CollaborationModeListParams"
+import type { ExperimentalFeatureListParams } from "./v2/ExperimentalFeatureListParams"
+import type { TurnSteerParams } from "./v2/TurnSteerParams"
 import type { TurnStartParams } from "./v2/TurnStartParams"
 import type { TurnInterruptParams } from "./v2/TurnInterruptParams"
 import type { ErrorNotification } from "./v2/ErrorNotification"
@@ -25,8 +29,10 @@ import type { PlanDeltaNotification } from "./v2/PlanDeltaNotification"
 import type { ReasoningSummaryPartAddedNotification } from "./v2/ReasoningSummaryPartAddedNotification"
 import type { ReasoningSummaryTextDeltaNotification } from "./v2/ReasoningSummaryTextDeltaNotification"
 import type { ServerRequestResolvedNotification } from "./v2/ServerRequestResolvedNotification"
+import type { ThreadSettingsUpdatedNotification } from "./v2/ThreadSettingsUpdatedNotification"
 import type { CommandExecutionRequestApprovalParams } from "./v2/CommandExecutionRequestApprovalParams"
 import type { FileChangeRequestApprovalParams } from "./v2/FileChangeRequestApprovalParams"
+import type { ToolRequestUserInputParams } from "./v2/ToolRequestUserInputParams"
 import type { InitializeResponse } from "./InitializeResponse"
 import type { FsGetMetadataResponse } from "./v2/FsGetMetadataResponse"
 import type { ThreadListResponse } from "./v2/ThreadListResponse"
@@ -35,10 +41,15 @@ import type { ThreadReadResponse } from "./v2/ThreadReadResponse"
 import type { ThreadStartResponse } from "./v2/ThreadStartResponse"
 import type { ThreadResumeResponse } from "./v2/ThreadResumeResponse"
 import type { ThreadTurnsListResponse } from "./v2/ThreadTurnsListResponse"
+import type { ModelListResponse } from "./v2/ModelListResponse"
+import type { CollaborationModeListResponse } from "./v2/CollaborationModeListResponse"
+import type { ExperimentalFeatureListResponse } from "./v2/ExperimentalFeatureListResponse"
+import type { TurnSteerResponse } from "./v2/TurnSteerResponse"
 import type { TurnStartResponse } from "./v2/TurnStartResponse"
 import type { TurnInterruptResponse } from "./v2/TurnInterruptResponse"
 import type { CommandExecutionRequestApprovalResponse } from "./v2/CommandExecutionRequestApprovalResponse"
 import type { FileChangeRequestApprovalResponse } from "./v2/FileChangeRequestApprovalResponse"
+import type { ToolRequestUserInputResponse } from "./v2/ToolRequestUserInputResponse"
 import type { RequestId } from "./RequestId"
 
 export type { RequestId }
@@ -51,6 +62,10 @@ export type ClientRequest =
   | { "method": "thread/start", id: RequestId, params: ThreadStartParams, }
   | { "method": "thread/resume", id: RequestId, params: ThreadResumeParams, }
   | { "method": "thread/turns/list", id: RequestId, params: ThreadTurnsListParams, }
+  | { "method": "model/list", id: RequestId, params: ModelListParams, }
+  | { "method": "collaborationMode/list", id: RequestId, params: CollaborationModeListParams, }
+  | { "method": "experimentalFeature/list", id: RequestId, params: ExperimentalFeatureListParams, }
+  | { "method": "turn/steer", id: RequestId, params: TurnSteerParams, }
   | { "method": "turn/start", id: RequestId, params: TurnStartParams, }
   | { "method": "turn/interrupt", id: RequestId, params: TurnInterruptParams, }
 export type ServerNotification =
@@ -70,9 +85,11 @@ export type ServerNotification =
   | { "method": "item/reasoning/summaryPartAdded", "params": ReasoningSummaryPartAddedNotification }
   | { "method": "item/reasoning/summaryTextDelta", "params": ReasoningSummaryTextDeltaNotification }
   | { "method": "serverRequest/resolved", "params": ServerRequestResolvedNotification }
+  | { "method": "thread/settings/updated", "params": ThreadSettingsUpdatedNotification }
 export type ServerRequest =
   | { "method": "item/commandExecution/requestApproval", id: RequestId, params: CommandExecutionRequestApprovalParams, }
   | { "method": "item/fileChange/requestApproval", id: RequestId, params: FileChangeRequestApprovalParams, }
+  | { "method": "item/tool/requestUserInput", id: RequestId, params: ToolRequestUserInputParams, }
 export type Results = {
   "initialize": InitializeResponse
   "fs/getMetadata": FsGetMetadataResponse
@@ -82,10 +99,15 @@ export type Results = {
   "thread/start": ThreadStartResponse
   "thread/resume": ThreadResumeResponse
   "thread/turns/list": ThreadTurnsListResponse
+  "model/list": ModelListResponse
+  "collaborationMode/list": CollaborationModeListResponse
+  "experimentalFeature/list": ExperimentalFeatureListResponse
+  "turn/steer": TurnSteerResponse
   "turn/start": TurnStartResponse
   "turn/interrupt": TurnInterruptResponse
 }
-export type ApprovalResults = {
+export type ServerRequestResults = {
   "item/commandExecution/requestApproval": CommandExecutionRequestApprovalResponse
   "item/fileChange/requestApproval": FileChangeRequestApprovalResponse
+  "item/tool/requestUserInput": ToolRequestUserInputResponse
 }

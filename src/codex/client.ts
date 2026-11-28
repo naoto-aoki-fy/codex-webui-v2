@@ -1,19 +1,46 @@
 import type {
-  ApprovalResults, ClientRequest, Results, ServerNotification, ServerRequest,
+  ServerRequestResults, ClientRequest, Results, ServerNotification, ServerRequest,
 } from '../protocol/generated/mvp.ts'
+import type { TurnStartParams } from '../protocol/generated/v2/TurnStartParams.ts'
 import { RpcClient, RpcProtocolError } from '../rpc/client.ts'
 import type { Transport } from '../transport/websocket.ts'
-import { validApproval, validNotification, validResult } from './wire.ts'
+import { validServerRequest, validNotification, validResult } from './wire.ts'
 
 type Events = {
   notification(event: ServerNotification): void
-  approval(request: ServerRequest): void
+  request(request: ServerRequest): void
   disconnected(error: Error): void
   warning(message: string): void
 }
 
 export type ApprovalDecision = 'accept' | 'decline' | 'cancel'
-export type Approval = ServerRequest
+export type UserInputRequest = Extract<ServerRequest, { method: 'item/tool/requestUserInput' }>
+export type Approval = Exclude<ServerRequest, UserInputRequest>
+export type UserInputAnswers = ReadonlyMap<string, { option?: number; text?: string }>
+export type TurnSettings = Pick<TurnStartParams, 'model' | 'effort' | 'collaborationMode' | 'serviceTierForTurn'>
+
+type NativeAnswers = ServerRequestResults[UserInputRequest['method']]['answers']
+
+export function userInputAnswers(questions: UserInputRequest['params']['questions'], values: UserInputAnswers) {
+  const answers: NativeAnswers = Object.create(null)
+  for (const question of questions) {
+    const value = values.get(question.id)
+    const options = question.options ?? []
+    const entry: string[] = []
+    if (!options.length || (question.isOther && value?.option === options.length)) {
+      const text = value?.text?.trim()
+      if (!text) return
+      if (options.length) entry.push('None of the above')
+      entry.push(`user_note: ${text}`)
+    } else {
+      const option = value?.option == null ? undefined : options[value.option]
+      if (!option) return
+      entry.push(option.label)
+    }
+    answers[question.id] = { answers: entry }
+  }
+  return answers
+}
 
 const history = { limit: 25, itemsView: 'full', sortDirection: 'desc' } as const
 
@@ -29,16 +56,17 @@ export class CodexClient {
       },
       request: request => {
         const { method, params, id } = request
-        const supported = method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval'
-        if (supported && validApproval(method, params)) {
-          events.approval(request as ServerRequest)
+        const supported = method === 'item/commandExecution/requestApproval'
+          || method === 'item/fileChange/requestApproval' || method === 'item/tool/requestUserInput'
+        if (supported && validServerRequest(method, params)) {
+          events.request(request as ServerRequest)
           return
         }
         try {
           this.rpc.rejectRequest(id, supported
-            ? { code: -32602, message: 'Invalid approval parameters.' }
+            ? { code: -32602, message: 'Invalid server request parameters.' }
             : { code: -32601, message: 'Unsupported server request.' })
-          events.warning(supported ? 'App Server sent an invalid approval request.'
+          events.warning(supported ? 'App Server sent an invalid server request.'
             : 'App Server requested an unsupported action. Use a compatible Codex client.')
         } catch {
           events.warning('Could not reply to an App Server request. Reconnect to refresh server state.')
@@ -90,8 +118,53 @@ export class CodexClient {
     return this.call('thread/turns/list', { threadId, cursor, ...history })
   }
 
-  startTurn(threadId: string, text: string) {
-    return this.call('turn/start', { threadId, input: [{ type: 'text', text, text_elements: [] }] })
+  async listModels(modelProvider?: string) {
+    const models = new Map<string, Results['model/list']['data'][number]>()
+    for await (const page of this.pages(cursor => this.call('model/list', { cursor, limit: 40, modelProvider }))) {
+      for (const model of page.data) {
+        if (!model.hidden && !models.has(model.id)) models.set(model.id, model)
+      }
+    }
+    return [...models.values()]
+  }
+
+  listCollaborationModes() {
+    return this.call('collaborationMode/list', {})
+  }
+
+  async fastModeEnabled(threadId: string) {
+    for await (const page of this.pages(cursor => this.call('experimentalFeature/list', { threadId, cursor }))) {
+      const feature = page.data.find(feature => feature.name === 'fast_mode')
+      if (feature) return feature.enabled
+    }
+    return false
+  }
+
+  private async *pages<T>(load: (cursor: string | null) => Promise<{ data: T[]; nextCursor: string | null }>) {
+    const seen = new Set<string>()
+    let cursor: string | null = null
+    do {
+      const page = await load(cursor)
+      yield page
+      cursor = page.nextCursor ?? null
+      if (cursor !== null) {
+        if (seen.has(cursor)) throw new RpcProtocolError('App Server repeated a capability page cursor.')
+        seen.add(cursor)
+      }
+    } while (cursor !== null)
+  }
+
+  startTurn(threadId: string, text: string, settings: TurnSettings) {
+    return this.call('turn/start', { threadId, input: this.textInput(text), ...settings })
+  }
+
+  async steer(threadId: string, expectedTurnId: string, text: string) {
+    const { turnId } = await this.call('turn/steer', { threadId, expectedTurnId, input: this.textInput(text) })
+    if (turnId !== expectedTurnId) throw new RpcProtocolError('Unexpected turn in turn/steer response.')
+  }
+
+  private textInput(text: string): TurnStartParams['input'] {
+    return [{ type: 'text', text, text_elements: [] }]
   }
 
   interrupt(threadId: string, turnId: string) {
@@ -99,8 +172,12 @@ export class CodexClient {
   }
 
   respond(approval: Approval, decision: ApprovalDecision) {
-    const result: ApprovalResults[Approval['method']] = { decision }
+    const result: ServerRequestResults[Approval['method']] = { decision }
     this.rpc.respond(approval.id, result)
+  }
+
+  answer(request: UserInputRequest, answers: NativeAnswers) {
+    this.rpc.respond(request.id, { answers })
   }
 
   private async call<M extends ClientRequest['method']>(

@@ -1,5 +1,7 @@
 import type { AppState } from '../state/app.ts'
 import { mountApprovals } from './approvals.ts'
+import { mountComposerSettings } from './composer.ts'
+import { mountUserInput } from './user-input.ts'
 import { byId, threadTitle } from './elements.ts'
 import { element } from './items.ts'
 import { Timeline } from './timeline.ts'
@@ -27,6 +29,7 @@ export function mount(app: AppState) {
   const composer = byId<HTMLFormElement>('composer')
   const draft = byId<HTMLTextAreaElement>('draft')
   const send = byId<HTMLButtonElement>('send')
+  const steer = byId<HTMLButtonElement>('steer')
   const stop = byId<HTMLButtonElement>('stop')
   const retry = byId<HTMLButtonElement>('retry-thread')
   const confirmHistory = byId<HTMLButtonElement>('confirm-history')
@@ -47,6 +50,9 @@ export function mount(app: AppState) {
   layout.dataset.screen = screen
   const conversationVisible = () => !mobile.matches || screen === 'conversation'
   const renderApprovals = mountApprovals(app, mobile, heading, selectThread)
+
+  const renderComposerSettings = mountComposerSettings(app)
+  const renderUserInput = mountUserInput(app)
 
   function setScreen(next: 'threads' | 'conversation') {
     if (screen === next) return
@@ -165,15 +171,20 @@ export function mount(app: AppState) {
     const stopHidden = !active?.running
     const draftWidthChanged = stop.hidden !== stopHidden
     if (draftChanged) draft.value = value
+    send.hidden = !!active?.running
     send.disabled = !app.canSend
+    steer.hidden = !active?.running
+    steer.disabled = !app.canSteer
     stop.hidden = stopHidden
-    stop.disabled = !connected || !id || !active?.ready || !active.running?.started || app.interrupting.has(id)
+    stop.disabled = !app.canStop
     retry.hidden = !connected || !id || !!active?.ready || !!active?.loading
     confirmHistory.hidden = !app.canConfirmHistoryReview
-    threadStatus.textContent = id && app.submitting.has(id) ? 'Submitting…'
+    threadStatus.textContent = id && app.steering.has(id) ? 'Steering…'
+      : id && app.submitting.has(id) ? 'Submitting…'
       : connected && active?.running && !active.running.started ? 'Turn queued'
       : connected && (active?.running || active?.serverActive) ? 'Turn running'
-      : app.uncertainSubmission ? 'Previous send unconfirmed. Review the refreshed history before sending again.'
+      : app.uncertainSubmission ? 'Previous message unconfirmed. Review the refreshed history before sending again.'
+      : app.checkingComposerSettings ? 'Checking saved execution settings…'
       : connected && active?.ready && !active.acceptsInput ? 'Direct input is unavailable' : ''
     threadStatus.parentElement!.hidden = retry.hidden && confirmHistory.hidden && !threadStatus.textContent
     if (mobile.matches && (draftChanged || draftWidthChanged)) preserveBottom(resizeComposer)
@@ -214,16 +225,25 @@ export function mount(app: AppState) {
         timeline.history(app.active)
         renderThreads()
         renderApprovals()
+        renderUserInput()
         renderControls()
+        renderComposerSettings()
         restoreHistoryPosition()
         break
       case 'threads':
         renderThreads()
         renderControls()
         renderApprovals()
+        renderUserInput()
+        renderComposerSettings()
         break
-      case 'approvals':
+      case 'composer':
+        renderComposerSettings()
+        renderControls()
+        break
+      case 'requests':
         renderApprovals()
+        renderUserInput()
         break
       case 'controls':
         if (app.connection === 'disconnected') cancelStreamingFrame()
@@ -231,6 +251,7 @@ export function mount(app: AppState) {
         break
       case 'history':
         renderApprovals()
+        renderComposerSettings()
         if (change.threadId === app.activeId) {
           timeline.history(app.active, !older.hidden)
           renderControls()
@@ -307,6 +328,7 @@ export function mount(app: AppState) {
   }
   composer.onsubmit = event => event.preventDefault()
   send.onclick = () => { void app.submit() }
+  steer.onclick = () => { void app.steer() }
   create.onclick = () => {
     createError.hidden = true
     dialog.showModal()

@@ -57,6 +57,26 @@ function page(value: unknown, entry: (entry: unknown) => boolean) {
   return isRecord(value) && optionalText(value.nextCursor) && Array.isArray(value.data) && value.data.every(entry)
 }
 
+function model(value: unknown) {
+  return isRecord(value) && id(value.id) && id(value.model) && id(value.displayName)
+    && typeof value.description === 'string' && typeof value.hidden === 'boolean'
+    && typeof value.isDefault === 'boolean' && optionalText(value.defaultReasoningEffort)
+    && optionalText(value.defaultServiceTier)
+    && (value.availabilityNux == null || (isRecord(value.availabilityNux) && id(value.availabilityNux.message)))
+    && (value.supportedReasoningEfforts == null || (Array.isArray(value.supportedReasoningEfforts)
+      && value.supportedReasoningEfforts.every(entry => isRecord(entry) && id(entry.reasoningEffort)
+        && typeof entry.description === 'string')))
+    && (value.serviceTiers == null || (Array.isArray(value.serviceTiers) && value.serviceTiers.every(entry =>
+      isRecord(entry) && id(entry.id) && id(entry.name) && typeof entry.description === 'string')))
+}
+
+function executionSettings(value: unknown) {
+  return isRecord(value) && optionalText(value.model) && optionalText(value.modelProvider)
+    && optionalText(value.reasoningEffort) && optionalText(value.effort) && optionalText(value.serviceTier)
+    && (value.collaborationMode == null || (isRecord(value.collaborationMode)
+      && id(value.collaborationMode.mode)))
+}
+
 // Check fields consumed by the application. Generated types define the full wire contract.
 export function validResult(method: string, value: unknown) {
   if (!isRecord(value)) return false
@@ -67,9 +87,17 @@ export function validResult(method: string, value: unknown) {
     case 'thread/loaded/list': return page(value, id)
     case 'thread/turns/list': return page(value, turn)
     case 'thread/read':
-    case 'thread/start': return thread(value.thread)
+      return thread(value.thread)
+    case 'thread/start': return thread(value.thread) && executionSettings(value)
     case 'thread/resume':
-      return thread(value.thread) && (value.initialTurnsPage == null || page(value.initialTurnsPage, turn))
+      return thread(value.thread) && executionSettings(value) && (value.initialTurnsPage == null || page(value.initialTurnsPage, turn))
+    case 'model/list': return page(value, model)
+    case 'experimentalFeature/list': return page(value, entry =>
+      isRecord(entry) && id(entry.name) && typeof entry.enabled === 'boolean')
+    case 'collaborationMode/list': return Array.isArray(value.data) && value.data.every(mode =>
+      isRecord(mode) && id(mode.name) && optionalText(mode.mode) && optionalText(mode.model)
+      && optionalText(mode.reasoning_effort))
+    case 'turn/steer': return id(value.turnId)
     case 'turn/start': return turn(value.turn)
     default: return true
   }
@@ -82,6 +110,7 @@ export function validNotification(method: string, value: unknown): boolean | und
   switch (method) {
     case 'thread/started': return thread(params.thread)
     case 'thread/name/updated': return threadId && optionalText(params.threadName)
+    case 'thread/settings/updated': return threadId && executionSettings(params.threadSettings)
     case 'thread/status/changed': return threadId && status(params.status)
     case 'turn/started':
     case 'turn/completed': return threadId && turn(params.turn)
@@ -105,9 +134,21 @@ export function validNotification(method: string, value: unknown): boolean | und
   }
 }
 
-export function validApproval(method: string, value: unknown) {
-  if (!isRecord(value) || !id(value.threadId) || !id(value.turnId) || !id(value.itemId)
-    || !optionalText(value.reason)) return false
+export function validServerRequest(method: string, value: unknown) {
+  if (!isRecord(value) || !id(value.threadId) || !id(value.turnId) || !id(value.itemId)) return false
+  if (method === 'item/tool/requestUserInput') {
+    const seen = new Set<string>()
+    return typeof value.isBlocking === 'boolean' && Array.isArray(value.questions) && value.questions.length > 0
+      && value.questions.every(question => {
+        if (!isRecord(question) || typeof question.id !== 'string' || !question.id || seen.has(question.id)
+          || typeof question.header !== 'string' || !id(question.question)
+          || typeof question.isOther !== 'boolean' || typeof question.isSecret !== 'boolean') return false
+        seen.add(question.id)
+        return question.options === null || (Array.isArray(question.options) && question.options.every(option =>
+          isRecord(option) && id(option.label) && typeof option.description === 'string'))
+      })
+  }
+  if (!optionalText(value.reason)) return false
   if (method === 'item/fileChange/requestApproval') return optionalText(value.grantRoot)
   const { kind, availableDecisions, networkApprovalContext } = value
   return (kind === undefined || kind === 'command' || kind === 'humanCommand' || kind === 'writeStdin')

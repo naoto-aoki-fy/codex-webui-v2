@@ -1,3 +1,4 @@
+import type { EffectiveSettings } from './composer.ts'
 import type { FileUpdateChange } from '../protocol/generated/v2/FileUpdateChange.ts'
 import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
 import type { ThreadStatus } from '../protocol/generated/v2/ThreadStatus.ts'
@@ -38,6 +39,10 @@ export class Conversation {
   serverActive = false
   acceptsInput = true
   statusRevision = 0
+  executionRevision = 0
+  execution: EffectiveSettings = {}
+  fastModeEnabled?: boolean
+  steerUnconfirmed = false
   status?: ThreadStatus
   nameObserved = false
   name: string | null = null
