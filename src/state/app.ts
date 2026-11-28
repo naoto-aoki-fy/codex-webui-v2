@@ -70,8 +70,9 @@ export class AppState {
 
   get canSend() {
     const id = this.activeId
-    return !!id && this.connection === 'connected' && !!this.active?.ready
-      && this.active.acceptsInput && !this.active.serverActive && !this.active.running
+    const active = this.active
+    return !!id && this.connection === 'connected' && !!active?.ready
+      && active.acceptsInput && !active.serverActive && !active.running
       && !this.submitting.has(id) && !!this.draft.trim()
   }
 
@@ -172,6 +173,7 @@ export class AppState {
     try {
       const result = await client.resumeThread(id).catch(error => {
         if (this.client === client && this.activeId === id) this.report(error)
+        return undefined
       })
       if (this.client !== client) return
       if (!result && conversation.historyLoaded) return

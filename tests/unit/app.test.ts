@@ -8,7 +8,7 @@ const resume = (id: string) => ({
   thread: thread(id), initialTurnsPage: { data: [], nextCursor: null },
 })
 
-test('reconnect restores selection and draft, and drops stale responses and approvals', async () => {
+function setup() {
   const sockets: MockTransport[] = []
   const app = new AppState(() => {
     const socket = new MockTransport()
@@ -29,7 +29,11 @@ test('reconnect restores selection and draft, and drops stale responses and appr
     await connecting
     return socket
   }
+  return { app, initialize }
+}
 
+test('reconnect restores selection and draft, and drops stale responses and approvals', async () => {
+  const { app, initialize } = setup()
   const socket = await initialize()
   const openingA = app.select('a')
   const requestA = socket.sent.at(-1)!
@@ -64,4 +68,32 @@ test('reconnect restores selection and draft, and drops stale responses and appr
   expect(replacement.sent.map(frame => frame.method)).toEqual([
     'initialize', 'initialized', 'thread/list', 'thread/resume',
   ])
+})
+
+test('shows stored history when resume fails and makes it writable after an explicit retry', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const opening = app.select('a')
+  socket.receive({
+    id: socket.sent.at(-1)?.id,
+    error: { code: -32600, message: 'Model provider mismatch' },
+  })
+  await tick()
+  await tick()
+  socket.reply('thread/turns/list', {
+    data: [{ id: 'stored', status: 'completed', error: null, items: [] }],
+    nextCursor: null,
+  })
+  await opening
+  app.draft = 'A draft'
+  expect(app.active?.turns.has('stored')).toBe(true)
+  expect(app.error).toBe('Model provider mismatch')
+  expect(app.canSend).toBe(false)
+
+  const retrying = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await retrying
+  expect(app.error).toBe('')
+  expect(app.active?.turns.has('stored')).toBe(true)
+  expect(app.canSend).toBe(true)
 })
