@@ -970,6 +970,10 @@ test('changes regular date sort parameters and fences delayed pages and their cu
   socket.reply('thread/list', { data: [thread('title')], nextCursor: null })
   await titlePage
   expect(app.ordinaryThreadIds()).toEqual(['first', 'second', 'title'])
+
+  socket.disconnect()
+  app.setThreadOrder('updated-desc')
+  expect(app.ordinaryThreadIds()).toEqual(['first', 'second', 'title'])
 })
 
 test('restores sidebar settings from per-connection preferences and defaults invalid values', async () => {
@@ -1002,4 +1006,26 @@ test('restores sidebar settings from per-connection preferences and defaults inv
   expect(settings(app)).toEqual(local)
   expect(back.sent.find(frame => frame.method === 'thread/list')?.params)
     .toMatchObject({ sortKey: 'created_at', sortDirection: 'asc' })
+})
+
+test('keeps newly started threads visible across date sorts until a regular page lists them', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  socket.receive({ method: 'thread/started', params: { thread: thread('live') } })
+  expect(app.ordinaryThreadIds()).toEqual(['live', 'a', 'b'])
+
+  const sorting = app.setThreadOrder('created-asc')
+  socket.reply('thread/list', { data: [thread('old')], nextCursor: 'more' })
+  await sorting
+  expect(app.ordinaryThreadIds()).toEqual(['live', 'old'])
+
+  const loading = app.listThreads()
+  socket.reply('thread/list', { data: [thread('live')], nextCursor: null })
+  await loading
+  expect(app.ordinaryThreadIds()).toEqual(['live', 'old'])
+
+  const resorting = app.setThreadOrder('created-desc')
+  socket.reply('thread/list', { data: [thread('newest')], nextCursor: 'more' })
+  await resorting
+  expect(app.ordinaryThreadIds()).toEqual(['newest'])
 })
