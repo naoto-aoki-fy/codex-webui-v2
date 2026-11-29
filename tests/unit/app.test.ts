@@ -269,7 +269,7 @@ test('persists settings by endpoint and thread with in-memory storage fallback',
   const a = await initialize({ deferCatalog: true })
   const b = await initialize({ endpoint: 'wss://remote.example.test/codex/ws' })
   a.reply('model/list', { data: [], nextCursor: null })
-  expect(app.catalog?.models.map(model => model.id)).toEqual([fastModel.id, otherModel.id])
+  await vi.waitFor(() => expect(app.catalog?.models.map(model => model.id)).toEqual([fastModel.id, otherModel.id]))
   const opening = app.select('a')
   b.reply('thread/resume', resume('a'))
   await opening
@@ -284,7 +284,8 @@ test('persists settings by endpoint and thread with in-memory storage fallback',
   const restored = setup(preferences)
   await restored.initialize()
   expect(restored.app.draft).toBe('Independent draft')
-  expect(restored.app.composerSettings.settings).toEqual({ model: otherModel.model, effort: 'high' })
+  await vi.waitFor(() => expect(restored.app.composerSettings.settings)
+    .toEqual({ model: otherModel.model, effort: 'high' }))
   const local = await restored.initialize({ endpoint: 'wss://another.example.test/codex/ws' })
   const select = restored.app.select('a')
   local.reply('thread/resume', resume('a'))
