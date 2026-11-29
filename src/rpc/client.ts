@@ -119,14 +119,14 @@ export class RpcClient {
     return request
   }
 
-  call(method: string, params: unknown, signal?: AbortSignal): Promise<unknown> {
+  call(method: string, params: unknown, signal?: AbortSignal, timeoutMs = this.timeoutMs): Promise<unknown> {
     if (signal?.aborted) return Promise.reject(signal.reason)
     const id = ++this.nextId
     return new Promise((resolve, reject) => {
       const abort = () => this.finish(id, pending).reject(signal?.reason)
       const timer = setTimeout(() => {
         this.finish(id, pending).reject(new RpcTimeout(`${method} timed out. Check the server state before repeating an action.`))
-      }, this.timeoutMs)
+      }, timeoutMs)
       const pending: Pending = { method, timer, resolve, reject }
       if (signal) {
         pending.detach = () => signal.removeEventListener('abort', abort)

@@ -12,6 +12,7 @@ import list from '../history/scripts/thread-list.py?raw'
 
 const script = storage + '\n' + list
 const pageSize = 40
+const listTimeoutMs = 60_000
 const invalid = 'App Server returned an invalid SQLite list response.'
 
 type SortKey = 'updated_at' | 'created_at' | 'section_position' | 'title'
@@ -58,7 +59,8 @@ export class SqliteSidebar {
       exitCode = await this.client.commands.run(['python3', '-I', '-c', script,
         JSON.stringify({ codexHome: this.codexHome, sqliteHome: this.sqliteHome, feature, ...args })], {
         sandboxPolicy: { type: 'dangerFullAccess' },
-        timeoutMs: 10_000, stdoutLimit: 512 * 1024, stderrLimit: 2048,
+        timeoutMs: listTimeoutMs, responseTimeoutMs: listTimeoutMs,
+        stdoutLimit: 512 * 1024, stderrLimit: 2048,
         output: (stream, bytes) => { if (stream === 'stdout') stdout += decoder.decode(bytes, { stream: true }) },
       })
     } catch (error) {
