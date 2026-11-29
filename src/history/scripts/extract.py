@@ -16,6 +16,19 @@ def positive(value):
     return type(value) is int and 0 < value <= 2**53 - 1
 
 
+def unique_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise Unavailable("invalid")
+        obj[key] = value
+    return obj
+
+
+def invalid_constant(_value):
+    raise Unavailable("invalid")
+
+
 class Reader:
     def __init__(self, request):
         self.home = path_parts(request["codexHome"])
@@ -66,7 +79,8 @@ class Reader:
         self.remaining -= len(raw)
         if not raw.endswith(b"\n"):
             raise Unavailable("invalid")
-        record = json.loads(raw) if decode else None
+        record = (json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object, parse_constant=invalid_constant)
+                  if decode else None)
         if decode and (not isinstance(record, dict) or not isinstance(record.get("payload"), dict)
                        or not isinstance(record.get("type"), str)):
             raise Unavailable("invalid")

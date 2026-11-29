@@ -116,6 +116,20 @@ class HistoricalMetadata(unittest.TestCase):
                 stream.write(tail)
             self.assertIn(self.recover()["status"], ("invalid", "limit"))
 
+    def test_rejects_duplicate_evidence_and_nonstandard_json(self):
+        for before, after in (
+            (b'"model": "model1"', b'"model": "other", "model": "model1"'),
+            (b'"ordinal": 2', b'"ordinal": 99, "ordinal": 2'),
+            (b'"model": "model1"', b'"model": "model1", "unrecognized": NaN'),
+        ):
+            write(self.path, lifecycle_records())
+            contents = self.path.read_bytes()
+            self.assertIn(before, contents)
+            self.path.write_bytes(contents.replace(before, after, 1))
+            result = self.recover()
+            self.assertEqual(result["status"], "invalid")
+            self.assertNotIn("turns", result)
+
     def test_unsafe_files_and_wrong_owners(self):
         archive = rollout(self.home, archive=True)
         write(archive, lifecycle_records())
