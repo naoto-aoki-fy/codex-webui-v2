@@ -95,8 +95,10 @@ def source_files(home, db):
     }
 
 
-def recover(server, commands, script, home, db, thread):
+def recover(server, commands, script, home, db, thread, *, use_directory_override=True):
     args, history = request_for(server, home, db, thread)
+    if not use_directory_override:
+        args["sqliteHome"] = ""
     before = source_files(home, db)
     result, stdout, stderr, caps = commands.finish(commands.start(
         script, json.dumps(args), overrides=POLICY, timeout=10_000, cap=131073))
@@ -274,7 +276,8 @@ trust_level = "trusted"
         # publish its actual compressed files and leave the SQLite index intact.
         aged = time.time() - 8 * 24 * 60 * 60
         for path in home.rglob("rollout-*.jsonl"):
-            os.utime(path, (aged, aged))
+            if not path.name.endswith(f"{multiple}.jsonl"):
+                os.utime(path, (aged, aged))
         with Server(cli, work, home) as server:
             assert server.result("rollout/compress") == {}
             end = time.monotonic() + 15
@@ -298,14 +301,18 @@ trust_level = "trusted"
             assert_turn(native, newer, historic, "gpt-5.2", "medium")
         # Reopen actual generated history under the restricted default
         # profile. The metadata command must still run in the executor mount
-        # namespace and read the alternate SQLite storage through its override.
-        (home / "config.toml").write_text(config)
-        with Server(cli, work, home) as server:
+        # namespace. Discover the alternate SQLite home through the inherited
+        # environment on both sides, without an explicit directory override.
+        (home / "config.toml").write_text(config.replace(f"sqlite_home = {json.dumps(str(db))}\n", ""))
+        with Server(cli, work, home, sqlite_home=db) as server:
             commands = Commands(server, work)
             namespace = os.readlink(f"/proc/{server.native.pid}/ns/mnt")
             checked = f"import os; assert os.readlink('/proc/self/ns/mnt') == {namespace!r}\n" + script
             native, _ = recover(server, commands, checked, home, db, nested)
             assert_turn(native, first, paged, "gpt-5.4", "low")
+            evidence, _ = recover(server, commands, checked, home, db, multiple, use_directory_override=False)
+            assert evidence["indexUsed"], evidence
+            assert_turn(evidence, multiple_turn, multiple, "gpt-5.4", "low")
             stuck = commands.start("import time; print('R', flush=True); time.sleep(20)\n" + script,
                                    overrides=POLICY)
             commands.ready(stuck)
