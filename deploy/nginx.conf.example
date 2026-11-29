@@ -49,6 +49,8 @@ server {
         proxy_set_header X-Codex-App-Server-Compression $codex_compression_offer;
         proxy_hide_header X-Codex-App-Server-Compression;
         proxy_hide_header Sec-WebSocket-Protocol;
+        # This add_header replaces inherited add_header directives on Nginx 1.20.1.
+        # Include any common headers here as well as in the parent context.
         add_header Sec-WebSocket-Protocol $codex_ws_protocol always;
         proxy_set_header Origin "";
         proxy_set_header Authorization "";
