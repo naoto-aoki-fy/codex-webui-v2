@@ -111,6 +111,7 @@ export function validResult(method: string, value: unknown) {
     case 'command/exec/write':
     case 'command/exec/terminate': return Object.keys(value).length === 0
     case 'initialize': return id(value.userAgent) && optionalText(value.platformFamily)
+      && optionalText(value.platformOs) && optionalText(value.codexHome)
     case 'fs/getMetadata': return typeof value.isDirectory === 'boolean'
       && typeof value.isFile === 'boolean' && typeof value.isSymlink === 'boolean'
       && typeof value.createdAtMs === 'number' && Number.isFinite(value.createdAtMs)
@@ -175,6 +176,7 @@ export function validNotification(method: string, value: unknown): boolean | und
     case 'thread/name/updated': return hasThread && optionalText(params.threadName)
     case 'thread/archived':
     case 'thread/unarchived':
+    case 'thread/reverted':
     case 'thread/deleted': return hasThread
     case 'thread/section/changed': return hasThread && (params.sectionId === null || id(params.sectionId))
     case 'thread/project/updated': return hasThread && projectId(params.projectId)
@@ -185,6 +187,7 @@ export function validNotification(method: string, value: unknown): boolean | und
     case 'thread/status/changed': return hasThread && status(params.status)
     case 'turn/started':
     case 'turn/completed': return hasThread && turn(params.turn)
+    case 'model/rerouted': return turnId && id(params.fromModel) && id(params.toModel)
     case 'item/started':
     case 'item/completed': return turnId && item(params.item)
     case 'item/agentMessage/delta':

@@ -1,6 +1,7 @@
 import {
   CodexClient, userInputAnswers, type Approval, type ApprovalDecision, type UserInputAnswers, type UserInputRequest,
 } from '../codex/client.ts'
+import { HistoryLoading } from '../history/loading.ts'
 import { isThreadId } from '../codex/wire.ts'
 import type { RequestId, ServerNotification, ServerRequest } from '../protocol/generated/mvp.ts'
 import type { CollaborationModeMask } from '../protocol/generated/v2/CollaborationModeMask.ts'
@@ -24,7 +25,7 @@ import { isAbsoluteWorkspace, workspaceFromUri } from '../codex/workspace-path.t
 
 type Status = 'disconnected' | 'connecting' | 'connected'
 type Change =
-  | { type: 'controls' | 'threads' | 'selection' | 'requests' | 'composer' }
+  | { type: 'controls' | 'threads' | 'selection' | 'requests' | 'composer' | 'metadata' }
   | { type: 'history'; threadId: string }
   | { type: 'turn'; threadId: string; turnId: string }
   | { type: 'plan'; threadId: string; turnId: string }
@@ -70,6 +71,9 @@ export class AppState {
   readonly steering = new Set<string>()
   private readonly attachmentDrafts: Attachments
   private filesystem?: WorkspaceFilesystem
+  historyMetadata?: HistoryLoading
+  private readonly reroutes = new Set<string>()
+  private reroutesOverflowed = false
   private readonly draftRevisions = new Map<string, number>()
   readonly submitting = new Set<string>()
   readonly interrupting = new Map<string, string>()
@@ -103,9 +107,18 @@ export class AppState {
     } catch { return '' }
   }
 
-  saveEndpoint(input: string, directory?: string) {
+  get historyDirectory() { return this.preferences.get(this.preferenceKey('history-directory')) }
+
+  historyDirectoryFor(input: string) {
+    try {
+      return this.preferences.get(this.preferenceKey('history-directory', parseWebSocketEndpoint(input) || this.defaultEndpoint))
+    } catch { return '' }
+  }
+
+  saveEndpoint(input: string, directory?: string, historyDirectory?: string) {
     const endpoint = parseWebSocketEndpoint(input)
     if (directory && !absoluteCommandPath(directory)) throw new Error('Use a normalized absolute Linux path for the attachment directory.')
+    if (historyDirectory && !absoluteCommandPath(historyDirectory)) throw new Error('Use a normalized absolute Linux path for the SQLite history directory.')
     if (endpoint !== this.endpoint) {
       this.endpoint = endpoint
       this.preferences.set('endpoint', endpoint)
@@ -114,6 +127,7 @@ export class AppState {
       this.search = { term: '', scope: 'titles' }
     }
     if (directory !== undefined) this.preferences.set(this.preferenceKey('attachment-directory'), directory)
+    if (historyDirectory !== undefined) this.preferences.set(this.preferenceKey('history-directory'), historyDirectory)
     return this.connect()
   }
 
@@ -185,6 +199,21 @@ export class AppState {
 
   private emit(change: Change) {
     for (const listener of this.listeners) listener(change)
+    if (change.type === 'selection' || (change.type === 'history' && change.threadId === this.activeId)) {
+      this.refreshHistoricalMetadata()
+    }
+  }
+
+  refreshHistoricalMetadata(invalidate = false) {
+    if (invalidate) {
+      this.historyMetadata?.clear()
+      this.emit({ type: 'metadata' })
+    }
+    if (this.activeId && this.active) this.historyMetadata?.request(this.activeId, this.active, this.historyDirectory)
+  }
+
+  historicalModelConflict(ownerId: string, turnId: string) {
+    return this.reroutesOverflowed || this.reroutes.has(JSON.stringify([ownerId, turnId]))
   }
 
   conversation(threadId: string) {
@@ -437,6 +466,10 @@ export class AppState {
     const previous = this.client
     this.client = undefined
     this.filesystem = undefined
+    this.historyMetadata?.clear()
+    this.historyMetadata = undefined
+    this.reroutes.clear()
+    this.reroutesOverflowed = false
     previous?.close()
     this.connection = 'connecting'
     this.error = ''
@@ -488,6 +521,9 @@ export class AppState {
         if (this.client !== client) return
         this.client = undefined
         this.filesystem = undefined
+        this.historyMetadata?.clear()
+        this.historyMetadata = undefined
+        this.emit({ type: 'metadata' })
         this.connection = 'disconnected'
         const executing = this.submitting.size || this.steering.size || this.active?.serverActive || this.active?.running
         const projectChange = this.projects.pending || [...this.pendingThreadActions.values()].includes('project')
@@ -530,6 +566,11 @@ export class AppState {
       initializing = false
       this.server = info.userAgent
       this.platformFamily = info.platformFamily ?? ''
+      if (info.platformOs === 'linux' && typeof info.codexHome === 'string' && absoluteCommandPath(info.codexHome)) {
+        this.historyMetadata = new HistoryLoading(client, info.codexHome, () => {
+          if (this.client === client) this.emit({ type: 'metadata' })
+        })
+      }
     } catch (error) {
       if (this.client === client) {
         client.close()
@@ -857,6 +898,7 @@ export class AppState {
 
   private setSelection(id: string | null) {
     this.selectionRevision++
+    this.historyMetadata?.clear()
     this.activeId = id
     if (!id || this.threads.has(id)) this.preferences.set(this.preferenceKey('selected'), id ?? '')
     this.error = ''
@@ -951,6 +993,8 @@ export class AppState {
       if (live) live.ready = false
     }
     if (!changed) return
+    if (this.activeId === id || [...(this.historyMetadata?.snapshot?.turns.values() ?? [])]
+      .some(turn => turn.ownerId === id)) this.refreshHistoricalMetadata(true)
     if (archived) {
       ordinary.ids.delete(id)
       pinned.ids.delete(id)
@@ -1172,7 +1216,7 @@ export class AppState {
           resumeError = error
         }
       }
-      if (this.client !== client || this.threadLists.isDeleted(id)) return
+      if (this.client !== client || this.conversations.get(id) !== conversation || this.threadLists.isDeleted(id)) return
       if (result) {
         this.threadLists.merge(result.thread, revision)
         this.threadLists.setArchived(id, false, revision)
@@ -1180,14 +1224,14 @@ export class AppState {
       if (!result && !subscribed && !this.threadLists.archiveState(id)) {
         // Thread has no archive field. Use a server-filtered ID lookup after a failed resume.
         await this.lookupArchive(client, id, true).catch(() => false)
-        if (this.client !== client || this.threadLists.isDeleted(id)) return
+        if (this.client !== client || this.conversations.get(id) !== conversation || this.threadLists.isDeleted(id)) return
         if (this.activeId === id && !this.threadLists.archiveState(id)) {
           this.report(`Could not resume the thread. ${this.message(resumeError)}`)
         }
       }
       if (!result && !subscribed && conversation.historyLoaded) return
       const page = result?.initialTurnsPage ?? await client.listTurns(id, null)
-      if (this.client !== client || this.threadLists.isDeleted(id)) return
+      if (this.client !== client || this.conversations.get(id) !== conversation || this.threadLists.isDeleted(id)) return
       if (fork && !page.data.length) throw new Error('App Server has not returned the stored turns yet.')
       if (fork?.cutoff) {
         const newest = page.data[0]
@@ -1224,13 +1268,13 @@ export class AppState {
       this.emit({ type: 'history', threadId: id })
       this.emit({ type: 'threads' })
     } catch (error) {
-      if (this.client === client && this.activeId === id) {
+      if (this.client === client && this.conversations.get(id) === conversation && this.activeId === id) {
         this.report(fork
           ? `The fork was created, but its history could not be verified or loaded. Use Retry conversation. ${this.message(error)}`
           : `Could not synchronize conversation history. ${this.message(error)}`)
       }
     } finally {
-      if (this.client === client) {
+      if (this.client === client && this.conversations.get(id) === conversation) {
         conversation.loading = false
         this.emit({ type: 'controls' })
         if (this.activeId === id && !conversation.ready && this.threadLists.archiveState(id) === false
@@ -1248,14 +1292,14 @@ export class AppState {
     this.emit({ type: 'controls' })
     try {
       const page = await client.listTurns(id, conversation.cursor)
-      if (this.client !== client) return
+      if (this.client !== client || this.conversations.get(id) !== conversation) return
       conversation.mergePage(page.data)
       conversation.cursor = page.nextCursor
       this.emit({ type: 'history', threadId: id })
     } catch (error) {
-      if (this.client === client && this.activeId === id) this.report(error)
+      if (this.client === client && this.conversations.get(id) === conversation && this.activeId === id) this.report(error)
     } finally {
-      if (this.client === client) {
+      if (this.client === client && this.conversations.get(id) === conversation) {
         conversation.loading = false
         this.emit({ type: 'controls' })
       }
@@ -1651,6 +1695,17 @@ export class AppState {
         if (!archived && this.activeId === threadId) void this.resume(threadId)
         break
       }
+      case 'thread/reverted': {
+        const { threadId } = event.params
+        this.conversations.delete(threadId)
+        if (this.activeId === threadId) {
+          this.historyMetadata?.clear()
+          this.emit({ type: 'metadata' })
+          this.emit({ type: 'history', threadId })
+          void this.resume(threadId)
+        }
+        break
+      }
       case 'thread/deleted':
         this.forkHistoryChecks.delete(event.params.threadId)
         this.threadLists.delete(event.params.threadId)
@@ -1689,6 +1744,13 @@ export class AppState {
         this.emit({ type: 'threads' })
         break
       }
+      case 'model/rerouted': {
+        const { threadId, turnId } = event.params
+        if (this.reroutes.size < 1024) this.reroutes.add(JSON.stringify([threadId, turnId]))
+        else this.reroutesOverflowed = true
+        this.emit({ type: 'metadata' })
+        break
+      }
       case 'turn/started':
       case 'turn/completed': {
         const { threadId, turn } = event.params
@@ -1699,7 +1761,10 @@ export class AppState {
           this.interrupting.delete(threadId)
         }
         this.emit({ type: 'turn', threadId, turnId: turn.id })
-        if (this.activeId === threadId) this.emit({ type: 'controls' })
+        if (this.activeId === threadId) {
+          this.emit({ type: 'controls' })
+          if (event.method === 'turn/completed') this.refreshHistoricalMetadata()
+        }
         break
       }
       case 'item/started':

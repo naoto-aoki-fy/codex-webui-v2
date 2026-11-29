@@ -42,12 +42,14 @@ import type { ThreadStatusChangedNotification } from "./v2/ThreadStatusChangedNo
 import type { ThreadArchivedNotification } from "./v2/ThreadArchivedNotification"
 import type { ThreadUnarchivedNotification } from "./v2/ThreadUnarchivedNotification"
 import type { ThreadDeletedNotification } from "./v2/ThreadDeletedNotification"
+import type { ThreadRevertedNotification } from "./v2/ThreadRevertedNotification"
 import type { ThreadSectionChangedNotification } from "./v2/ThreadSectionChangedNotification"
 import type { ThreadReadStateChangedNotification } from "./v2/ThreadReadStateChangedNotification"
 import type { ProjectChangedNotification } from "./v2/ProjectChangedNotification"
 import type { ThreadProjectUpdatedNotification } from "./v2/ThreadProjectUpdatedNotification"
 import type { TurnStartedNotification } from "./v2/TurnStartedNotification"
 import type { TurnCompletedNotification } from "./v2/TurnCompletedNotification"
+import type { ModelReroutedNotification } from "./v2/ModelReroutedNotification"
 import type { ItemStartedNotification } from "./v2/ItemStartedNotification"
 import type { ItemCompletedNotification } from "./v2/ItemCompletedNotification"
 import type { AgentMessageDeltaNotification } from "./v2/AgentMessageDeltaNotification"
@@ -148,12 +150,14 @@ export type ServerNotification =
   | { "method": "thread/archived", "params": ThreadArchivedNotification }
   | { "method": "thread/unarchived", "params": ThreadUnarchivedNotification }
   | { "method": "thread/deleted", "params": ThreadDeletedNotification }
+  | { "method": "thread/reverted", "params": ThreadRevertedNotification }
   | { "method": "thread/section/changed", "params": ThreadSectionChangedNotification }
   | { "method": "thread/readState/changed", "params": ThreadReadStateChangedNotification }
   | { "method": "project/changed", "params": ProjectChangedNotification }
   | { "method": "thread/project/updated", "params": ThreadProjectUpdatedNotification }
   | { "method": "turn/started", "params": TurnStartedNotification }
   | { "method": "turn/completed", "params": TurnCompletedNotification }
+  | { "method": "model/rerouted", "params": ModelReroutedNotification }
   | { "method": "item/started", "params": ItemStartedNotification }
   | { "method": "item/completed", "params": ItemCompletedNotification }
   | { "method": "item/agentMessage/delta", "params": AgentMessageDeltaNotification }

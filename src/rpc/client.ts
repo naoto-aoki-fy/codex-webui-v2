@@ -24,11 +24,13 @@ export class RpcTimeout extends Error {}
 export class RpcProtocolError extends Error {}
 export class RpcRemoteError extends Error {
   readonly permissionDenied: boolean
+  readonly commandStartFailed: boolean
 
   constructor(readonly code: number, method: string, message = '') {
     super(code === -32601
       ? `App Server does not support ${method}. Check the Codex version.`
       : `App Server rejected ${method} (RPC code ${code}).`)
+    this.commandStartFailed = method === 'command/exec' && message.startsWith('failed to spawn command:')
     this.permissionDenied = method.startsWith('fs/') && /permission denied|access is denied|operation not permitted/i.test(message)
   }
 }

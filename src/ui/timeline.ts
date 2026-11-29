@@ -1,3 +1,4 @@
+import type { Snapshot, TurnMetadata } from '../history/metadata.ts'
 import type { Conversation, TurnView } from '../state/conversation.ts'
 import { finalForkResponse } from '../state/conversation.ts'
 import { element, executionPlan, ItemElement } from './items.ts'
@@ -20,6 +21,9 @@ class TurnElement {
   private readonly items = new Map<string, ItemElement>()
   private readonly fork = element('button', 'fork-response')
   private forkItem?: string
+  private metadata?: TurnMetadata
+  private conflict = false
+  private singleResponse = false
 
   constructor(
     onFork: (trigger: HTMLButtonElement, itemId: string) => void,
@@ -59,7 +63,7 @@ class TurnElement {
       this.items.set(id, view)
       this.content.append(view.node)
     }
-    view.update(item)
+    view.update(item, this.metadata, this.conflict, this.singleResponse)
     return view.node
   }
 
@@ -72,6 +76,17 @@ class TurnElement {
       if (!node) continue
       if (node !== cursor) this.content.insertBefore(node, cursor)
       cursor = node.nextElementSibling
+    }
+  }
+
+  updateMetadata(turn: TurnView, metadata: TurnMetadata | undefined, conflict: boolean) {
+    this.metadata = metadata
+    this.conflict = conflict
+    this.singleResponse = !!metadata?.singleResponse && turn.itemsView === 'full'
+      && [...turn.items.values()].filter(item => item.item?.type === 'agentMessage').length === 1
+    for (const [id, view] of this.items) {
+      const item = turn.items.get(id)
+      if (item) view.updateMetadata(item, metadata, conflict, this.singleResponse)
     }
   }
 
@@ -90,13 +105,23 @@ export class Timeline {
   private readonly turns = new Map<string, TurnElement>()
 
   private forksAvailable = false
+  private snapshot?: Snapshot
 
   constructor(
     private readonly root: HTMLElement,
     private readonly scroll: HTMLElement,
     private readonly onFork: (trigger: HTMLButtonElement, turnId: string, itemId: string) => void,
     private readonly inspectFile?: (path: string, trigger: HTMLButtonElement) => void,
+    private readonly modelConflict?: (ownerId: string | undefined, turnId: string) => boolean,
   ) {}
+
+  metadata(conversation: Conversation | undefined, snapshot?: Snapshot) {
+    this.snapshot = snapshot
+    for (const turn of conversation?.turns.values() ?? []) {
+      const metadata = snapshot?.turns.get(turn.id)
+      this.turns.get(turn.id)?.updateMetadata(turn, metadata, !!this.modelConflict?.(metadata?.ownerId, turn.id))
+    }
+  }
 
   setForkAvailable(available: boolean) {
     if (this.forksAvailable === available) return
@@ -108,6 +133,7 @@ export class Timeline {
     for (const turn of this.turns.values()) turn.dispose()
     this.root.replaceChildren()
     this.turns.clear()
+    this.snapshot = undefined
   }
 
   history(conversation: Conversation | undefined, keepPosition = false) {
@@ -169,6 +195,8 @@ export class Timeline {
       const id = turn.id
       view = new TurnElement((trigger, itemId) => this.onFork(trigger, id, itemId), this.inspectFile)
       view.updateHeader(turn)
+      const metadata = this.snapshot?.turns.get(id)
+      view.updateMetadata(turn, metadata, !!this.modelConflict?.(metadata?.ownerId, id))
       this.turns.set(turn.id, view)
       this.root.append(view.node)
     }

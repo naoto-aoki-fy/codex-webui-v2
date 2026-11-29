@@ -50,10 +50,10 @@ const operations = {
 const notifications = [
   'command/exec/outputDelta',
   'error', 'thread/started', 'thread/name/updated', 'thread/status/changed',
-  'thread/archived', 'thread/unarchived', 'thread/deleted',
+  'thread/archived', 'thread/unarchived', 'thread/deleted', 'thread/reverted',
   'thread/section/changed', 'thread/readState/changed',
   'project/changed', 'thread/project/updated',
-  'turn/started', 'turn/completed', 'item/started', 'item/completed',
+  'turn/started', 'turn/completed', 'model/rerouted', 'item/started', 'item/completed',
   'item/agentMessage/delta', 'item/commandExecution/outputDelta',
   'item/fileChange/patchUpdated', 'turn/plan/updated', 'item/plan/delta',
   'item/reasoning/summaryPartAdded', 'item/reasoning/summaryTextDelta',

@@ -25,6 +25,10 @@ export function mount(app: AppState) {
   const endpoint = byId<HTMLInputElement>('endpoint')
   const attachmentDirectory = byId<HTMLInputElement>('attachment-directory')
   const endpointError = byId('endpoint-error')
+  const historyDirectory = byId<HTMLInputElement>('history-directory')
+  const metadataControls = byId('history-metadata-controls')
+  const metadataStatus = byId('history-metadata-status')
+  const metadataRefresh = byId<HTMLButtonElement>('refresh-metadata')
   const statuses = document.querySelectorAll<HTMLElement>('[data-connection-status]')
   const error = byId('error')
   const listError = byId('list-error')
@@ -69,7 +73,8 @@ export function mount(app: AppState) {
   const scroll = byId('scroll')
   const timeline = new Timeline(byId('timeline'), scroll,
     (trigger, turnId, itemId) => openFork(trigger, { turnId, itemId }),
-    (path, trigger) => workspaceFiles.open(path, trigger))
+    (path, trigger) => workspaceFiles.open(path, trigger),
+    (owner, turnId) => app.historicalModelConflict(owner ?? app.activeId ?? '', turnId))
   let screen = app.activeId ? 'conversation' : 'threads'
   const historyPositions = new Map<string, number>()
   let renderedThread: string | undefined
@@ -134,7 +139,14 @@ export function mount(app: AppState) {
     renderApprovals()
   })
 
+  function renderMetadataControls() {
+    metadataControls.hidden = !app.historyMetadata || !app.active?.turns.size
+    const status = app.historyMetadata?.status ?? ''
+    if (metadataStatus.textContent !== status) metadataStatus.textContent = status
+  }
+
   function renderControls() {
+    renderMetadataControls()
     const active = app.active
     const id = app.activeId
     const thread = id ? app.threads.get(id) : undefined
@@ -285,6 +297,10 @@ export function mount(app: AppState) {
         if (app.connection === 'disconnected') cancelStreamingFrame()
         renderControls()
         break
+      case 'metadata':
+        timeline.metadata(app.active, app.historyMetadata?.snapshot)
+        renderMetadataControls()
+        break
       case 'history':
         renderApprovals()
         renderComposerSettings()
@@ -375,12 +391,14 @@ export function mount(app: AppState) {
     endpointError.textContent = ''
     endpoint.removeAttribute('aria-invalid')
     attachmentDirectory.removeAttribute('aria-invalid')
+    historyDirectory.removeAttribute('aria-invalid')
   }
   for (const button of settings) {
     button.onclick = () => {
       byId('connection-endpoint').textContent = app.connectionEndpoint
       endpoint.value = app.customEndpoint
       attachmentDirectory.value = app.attachmentDirectory
+      historyDirectory.value = app.historyDirectory
       clearEndpointError()
       connectionDialog.showModal()
       if (!mobile.matches) endpoint.focus()
@@ -390,20 +408,23 @@ export function mount(app: AppState) {
   endpoint.oninput = () => {
     clearEndpointError()
     attachmentDirectory.value = app.attachmentDirectoryFor(endpoint.value)
+    historyDirectory.value = app.historyDirectoryFor(endpoint.value)
   }
-  attachmentDirectory.oninput = clearEndpointError
+  attachmentDirectory.oninput = historyDirectory.oninput = clearEndpointError
   connectionForm.onsubmit = event => {
     event.preventDefault()
     try {
-      void app.saveEndpoint(endpoint.value, attachmentDirectory.value)
+      void app.saveEndpoint(endpoint.value, attachmentDirectory.value, historyDirectory.value)
       connectionDialog.close()
     } catch (error) {
       endpointError.textContent = error instanceof Error ? error.message : String(error)
-      const field = endpointError.textContent.startsWith('Use a normalized') ? attachmentDirectory : endpoint
+      const field = endpointError.textContent.includes('SQLite history directory') ? historyDirectory
+        : endpointError.textContent.includes('attachment directory') ? attachmentDirectory : endpoint
       field.setAttribute('aria-invalid', 'true')
       field.focus()
     }
   }
+  metadataRefresh.onclick = () => app.refreshHistoricalMetadata(true)
   older.onclick = () => { void app.loadOlder() }
   retry.onclick = () => { if (app.activeId) void app.select(app.activeId) }
   confirmHistory.onclick = () => app.confirmHistoryReview()

@@ -519,3 +519,31 @@ dialog :is(select, summary):focus-visible {
   max-width: 100%;
   overflow-wrap: anywhere;
 }
+
+#history-metadata-controls {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .3rem .6rem;
+  padding-bottom: .45rem;
+  color: var(--muted);
+  font-size: .8rem;
+}
+.response-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .15rem .65rem;
+  margin-top: .4rem;
+  color: var(--muted);
+  font-size: .75rem;
+  overflow-wrap: anywhere;
+}
+.response-metadata button {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  text-decoration: underline dotted;
+  font: inherit;
+}

@@ -1,3 +1,5 @@
+import { ResponseMetadata } from './response-metadata.ts'
+import type { TurnMetadata } from '../history/metadata.ts'
 import { uploadedPaths } from '../codex/workspace-path.ts'
 import type { UserInput } from '../protocol/generated/v2/UserInput.ts'
 import type { TurnPlanUpdatedNotification } from '../protocol/generated/v2/TurnPlanUpdatedNotification.ts'
@@ -280,12 +282,19 @@ export class ItemElement {
   readonly node = element('article', 'item')
   private renderer?: Renderer
   private events?: AbortController
+  private metadata?: ResponseMetadata
 
   constructor(private readonly inspectFile?: (path: string, trigger: HTMLButtonElement) => void) {}
 
   dispose() { this.events?.abort() }
 
-  update(view: ItemView) {
+  updateMetadata(view: ItemView, turn?: TurnMetadata, conflict?: boolean, singleResponse?: boolean) {
+    const item = turn?.items.get(view.id) ?? (singleResponse && view.item?.type === 'agentMessage' && turn?.singleResponse
+      ? { timestamp: null, ...turn.singleResponse } : undefined)
+    this.metadata?.update(view, item, !!item && turn?.inherited, conflict)
+  }
+
+  update(view: ItemView, turn?: TurnMetadata, conflict?: boolean, singleResponse?: boolean) {
     const type = view.item?.type ?? view.stream ?? 'unknown'
     if (!this.renderer || type !== this.node.dataset.type) {
       this.dispose()
@@ -293,6 +302,7 @@ export class ItemElement {
       this.node.hidden = false
       this.node.dataset.type = type
       this.node.replaceChildren()
+      this.metadata = undefined
       const { signal } = this.events
       switch (type) {
         case 'userMessage': this.renderer = userMessage(this.node, this.inspectFile); break
@@ -305,7 +315,12 @@ export class ItemElement {
           titled(this.node, type === 'unknown' ? 'Item' : type)
           this.renderer = () => {}
       }
+      if (type === 'userMessage' || type === 'agentMessage') {
+        this.metadata = new ResponseMetadata()
+        this.node.append(this.metadata.node)
+      }
     }
     this.renderer(view)
+    this.updateMetadata(view, turn, conflict, singleResponse)
   }
 }
