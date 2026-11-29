@@ -26,7 +26,7 @@ import { isAbsoluteWorkspace, workspaceFromUri } from '../codex/workspace-path.t
 type Status = 'disconnected' | 'connecting' | 'connected'
 type Change =
   | { type: 'controls' | 'threads' | 'selection' | 'requests' | 'composer' | 'metadata' }
-  | { type: 'history'; threadId: string }
+  | { type: 'history'; threadId: string; pageTurnIds?: string[] }
   | { type: 'turn'; threadId: string; turnId: string }
   | { type: 'plan'; threadId: string; turnId: string }
   | { type: 'item'; threadId: string; turnId: string; itemId: string; streaming?: boolean }
@@ -200,16 +200,16 @@ export class AppState {
   private emit(change: Change) {
     for (const listener of this.listeners) listener(change)
     if (change.type === 'selection' || (change.type === 'history' && change.threadId === this.activeId)) {
-      this.refreshHistoricalMetadata()
+      this.refreshHistoricalMetadata(false, change.type === 'history' ? change.pageTurnIds : undefined)
     }
   }
 
-  refreshHistoricalMetadata(invalidate = false) {
+  refreshHistoricalMetadata(invalidate = false, pageTurnIds?: string[]) {
     if (invalidate) {
       this.historyMetadata?.clear()
       this.emit({ type: 'metadata' })
     }
-    if (this.activeId && this.active) this.historyMetadata?.request(this.activeId, this.active, this.historyDirectory)
+    if (this.activeId && this.active) this.historyMetadata?.request(this.activeId, this.active, this.historyDirectory, pageTurnIds)
   }
 
   historicalModelConflict(ownerId: string, turnId: string) {
@@ -1295,7 +1295,7 @@ export class AppState {
       if (this.client !== client || this.conversations.get(id) !== conversation) return
       conversation.mergePage(page.data)
       conversation.cursor = page.nextCursor
-      this.emit({ type: 'history', threadId: id })
+      this.emit({ type: 'history', threadId: id, pageTurnIds: page.data.map(turn => turn.id) })
     } catch (error) {
       if (this.client === client && this.conversations.get(id) === conversation && this.activeId === id) this.report(error)
     } finally {

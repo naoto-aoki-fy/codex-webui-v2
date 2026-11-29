@@ -2,7 +2,8 @@ import { expect, test, vi } from 'vitest'
 import { CodexClient } from '../../src/codex/client.ts'
 import { parseMetadata, recoverMetadata, type Target } from '../../src/history/metadata.ts'
 import { historicalTimestamp } from '../../src/ui/response-metadata.ts'
-import type { ItemView } from '../../src/state/conversation.ts'
+import { metadataBatches } from '../../src/history/loading.ts'
+import { Conversation, type ItemView } from '../../src/state/conversation.ts'
 import { MockTransport } from './mock-transport.ts'
 
 const id = '00000000-0000-4000-a000-000000000001'
@@ -84,4 +85,23 @@ test('reports a server policy rejection without trying another command', async (
   await checked
   expect(transport.sent.filter(frame => frame.method === 'command/exec')).toHaveLength(1)
   client.close()
+})
+
+
+test('prioritizes newly paginated turns beyond the bounded newest window', () => {
+  const conversation = new Conversation()
+  for (let index = 0; index < 125; index++) {
+    const turn = conversation.getOrCreateTurn(String(index))
+    turn.status = 'completed'
+    turn.items.set('response', {
+      id: 'response', item: { id: 'response', type: 'agentMessage', text: '', phase: null,
+        moderation: null, memoryCitation: null, delivery: null, questions: null },
+      delta: '', live: false, completed: true,
+    })
+  }
+  const older = Array.from({ length: 25 }, (_, index) => String(24 - index))
+  const batches = metadataBatches(conversation, older)
+  expect(batches).toHaveLength(4)
+  expect(batches[0].map(turn => turn.id)).toEqual(older)
+  expect(new Set(batches.flat().map(turn => turn.id)).size).toBe(100)
 })
