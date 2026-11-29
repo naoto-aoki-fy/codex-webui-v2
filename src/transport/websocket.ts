@@ -84,9 +84,9 @@ export class WebSocketTransport implements Transport {
         this.socket = socket
         socket.binaryType = 'arraybuffer'
         let opened = false
-        const failed = (error: Error) => {
+        const failed = (error: Error, allowFallback = !opened) => {
           if (this.socket !== socket) return
-          if (!opened && offerProtocols) {
+          if (allowFallback && offerProtocols) {
             detach()
             attempt(false)
           } else {
@@ -106,7 +106,7 @@ export class WebSocketTransport implements Transport {
               this.streams = streams
               clearTimeout(timeout)
               resolve()
-            }, () => failed(new TransportError('Could not initialize WebSocket compression.')))
+            }, () => failed(new TransportError('Could not initialize WebSocket compression.'), true))
           } else {
             clearTimeout(timeout)
             resolve()

@@ -83,9 +83,10 @@ test('flushes a multi-block message containing UTF-8 split across input blocks',
 
 test.each(['corruption', 'truncation', 'overflow', 'invalid UTF-8', 'text frame'])(
   'retires a compressed connection on %s without falling back', async failure => {
-    const { events, ready, socket } = connect()
+    const { transport, events, ready, socket } = connect()
     socket.open('codex-zstd-stream-v1')
     await ready
+    transport.send('{"id":1,"method":"initialize"}')
     // An open zstd frame with a 1 MiB window, followed by invalid or RLE blocks.
     const frame = [0x28, 0xb5, 0x2f, 0xfd, 0, 0x50]
     let data: string | ArrayBuffer
