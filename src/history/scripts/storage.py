@@ -246,7 +246,11 @@ def database(parts, name, schema):
             yield conn
         finally:
             conn.close()
-        if before != _database_files(fd, name):
+        after = _database_files(fd, name)
+        # SQLite can initialize its WAL coordination files when opening a
+        # clean database in WAL mode, even with mode=ro.
+        initialized_wal = before.keys() == {""} and after.keys() == {"", "-wal", "-shm"} and before[""] == after[""]
+        if before != after and not initialized_wal:
             raise Unavailable("changed")
 
 

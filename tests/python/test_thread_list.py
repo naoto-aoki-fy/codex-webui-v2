@@ -21,6 +21,7 @@ class ThreadListTest(unittest.TestCase):
         self.index.mkdir()
         self.path = self.index / "state_5.sqlite"
         conn = sqlite3.connect(self.path)
+        self.writer = conn
         self.addCleanup(conn.close)
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("""
@@ -72,6 +73,13 @@ class ThreadListTest(unittest.TestCase):
                          [f"thread-{i:02}" for i in range(80)])
         self.assertEqual(self.fetch(configured=False), {"status": "unavailable"})
         self.assertFalse((self.home / "state_5.sqlite").exists())
+
+    def test_first_read_after_the_writer_closes_a_wal_database(self):
+        self.writer.close()
+        self.assertFalse(self.path.with_name("state_5.sqlite-wal").exists())
+        before = self.path.read_bytes()
+        self.assertEqual(self.fetch()["rows"][0][0], "thread-82")
+        self.assertEqual(self.path.read_bytes(), before)
 
 
 if __name__ == "__main__":
