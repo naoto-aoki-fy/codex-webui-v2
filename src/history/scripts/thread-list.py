@@ -1,38 +1,175 @@
-"""Read a keyset page of thread metadata from the local Codex state database."""
+"""Read sidebar metadata from the Codex 0.171.0 local state index."""
 
-THREAD_LIST_SCHEMA = {"threads": {"id", "title", "cwd", "updated_at", "created_at", "archived"}}
-THREAD_LIST_PAGE_SIZE = 40
+PAGE_SIZE = 40
+NULL_ORDER = -9223372036854775808
+PINNED_SECTION_ID = "01984de2-8f74-7c91-a3b2-5c5e937cf318"
+# Literal values also let SQLite use the native interactive partial indexes.
+INTERACTIVE = """source IN ('cli', 'vscode', '{"custom":"atlas"}', '{"custom":"chatgpt"}')"""
+THREAD_COLUMNS = {"id", "name", "title", "preview", "cwd", "updated_at_ms", "created_at_ms",
+                  "source", "archived", "attached_thread_parent_id"}
+PROJECT_COLUMNS = {"id", "name", "metadata", "position", "created_at_ms", "updated_at_ms"}
+SORT_COLUMNS = {
+    "updated_at": "updated_at_ms",
+    "created_at": "created_at_ms",
+    "section_position": "section_position",
+    "title": "COALESCE(NULLIF(name, ''), NULLIF(title, ''), NULLIF(preview, ''), 'New thread')",
+}
 
 
-def thread_candidates(request):
-    parts = sqlite_home(path_parts(request["codexHome"]), request.get("sqliteHome"))
-    column, direction = request["sortKey"], request["sortDirection"]
-    if column not in ("updated_at", "created_at") or direction not in ("asc", "desc"):
+class UnsupportedListSchema(Exception):
+    pass
+
+
+def columns(conn, table):
+    if conn.execute("SELECT type FROM sqlite_master WHERE name = ?", (table,)).fetchone() != ("table",):
+        return set()
+    return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def require(conn, table, required):
+    if not required <= columns(conn, table):
+        raise UnsupportedListSchema
+
+
+def projects_page(conn, request):
+    sort = request["sortKey"]
+    required = PROJECT_COLUMNS if sort == "position" else PROJECT_COLUMNS - {"position"}
+    require(conn, "projects", required)
+    require(conn, "project_roots", {"project_id", "position", "path"})
+    recency = {"project_id", "archived", "recency_at_ms"} <= columns(conn, "threads")
+    if sort == "recencyAt" and not recency:
+        raise UnsupportedListSchema
+    recent = """(SELECT MAX(recency_at_ms) FROM threads
+                  WHERE project_id = projects.id AND archived = 0)""" if recency else "NULL"
+    if sort == "position":
+        key, direction, operator = "position", "ASC", ">"
+    elif sort == "recencyAt":
+        key, direction, operator = f"COALESCE(recency, {NULL_ORDER})", "DESC", "<"
+    else:
         raise Unavailable("invalid")
-    operator = ">" if direction == "asc" else "<"
-    archived = int(request["archived"])
-    after = f"AND ({column}, id) {operator} (?, ?)"
-    where, parameters = "archived = ?", (archived,)
-    cursor = request["cursor"]
-    if cursor is not None:
-        where += " " + after
-        parameters += tuple(cursor)
-    with database(parts, "state_5.sqlite", THREAD_LIST_SCHEMA) as conn:
-        rows = conn.execute(f"""
-            SELECT id, title, cwd, updated_at, created_at
-            FROM threads WHERE {where}
-            ORDER BY {column} {direction}, id {direction} LIMIT ?
-        """, (*parameters, THREAD_LIST_PAGE_SIZE)).fetchall()
-        more = False
-        if len(rows) == THREAD_LIST_PAGE_SIZE:
-            last = rows[-1]
-            more = conn.execute(f"SELECT 1 FROM threads WHERE archived = ? {after} LIMIT 1",
-                                (archived, last[3 if column == "updated_at" else 4], last[0])).fetchone() is not None
-    return {"rows": rows, "more": more}
+    where, params = "", []
+    if request["cursor"] is not None:
+        anchor, id = request["cursor"]
+        where = f"WHERE ({key}, id) {operator} (?, ?)"
+        params = [NULL_ORDER if anchor is None else anchor, id]
+    rows = conn.execute(f"""
+        WITH records AS (SELECT *, {recent} AS recency FROM projects)
+        SELECT id, name, metadata, created_at_ms, updated_at_ms, recency, {key}
+        FROM records {where} ORDER BY {key} {direction}, id {direction} LIMIT ?
+    """, (*params, PAGE_SIZE + 1)).fetchall()
+    data = []
+    for id, name, metadata, created, updated, recency_at, _ in rows[:PAGE_SIZE]:
+        roots = conn.execute("SELECT path FROM project_roots WHERE project_id = ? ORDER BY position",
+                             (id,)).fetchall()
+        data.append({"id": id, "name": name, "metadata": json.loads(metadata),
+                     "createdAt": created // 1000, "updatedAt": updated // 1000,
+                     "recencyAt": recency_at // 1000 if recency_at is not None else None,
+                     "roots": [{"path": path} for path, in roots]})
+    return {"rows": data, "cursor": page_cursor(rows)}
+
+
+def thread_page(conn, request):
+    available = columns(conn, "threads")
+    section = request.get("sectionId")
+    key = request["sortKey"]
+    required = set(THREAD_COLUMNS)
+    if section is not None:
+        required.add("thread_section_id")
+    if key == "section_position":
+        required.add("section_position")
+    if "projectId" in request:
+        required.add("project_id")
+    if not required <= available:
+        raise UnsupportedListSchema
+    direction = request["sortDirection"]
+    if key not in SORT_COLUMNS or direction not in ("asc", "desc"):
+        raise Unavailable("invalid")
+    sort = SORT_COLUMNS[key]
+    if key == "section_position":
+        sort = f"COALESCE(section_position, {NULL_ORDER})"
+    where = ["archived = ?", INTERACTIVE, "attached_thread_parent_id IS NULL"]
+    params = [int(request["archived"])]
+    if not request["archived"] and section is None:
+        where.append("preview <> ''")
+    if section is not None:
+        where.append("thread_section_id = ?")
+        params.append(section)
+    if "projectId" in request:
+        where.append("project_id IS ?")
+        params.append(request["projectId"])
+    if "cwd" in request:
+        where.append("cwd = ?")
+        params.append(request["cwd"])
+    if term := request.get("searchTerm"):
+        where.append("(instr(COALESCE(name, ''), ?) > 0 OR instr(title, ?) > 0 OR instr(preview, ?) > 0)")
+        params.extend([term] * 3)
+    ids = request.get("includedThreadIds")
+    if ids is not None:
+        if not ids:
+            where.append("0")
+        if len(ids) > PAGE_SIZE:
+            raise Unavailable("invalid")
+        where.append("id IN (" + ",".join("?" for _ in ids) + ")")
+        params.extend(ids)
+    if request["cursor"] is not None:
+        anchor, id = request["cursor"]
+        if anchor is None:
+            anchor = NULL_ORDER
+        op = ">" if direction == "asc" else "<"
+        where.append(f"({sort}, id) {op} (?, ?)")
+        params.extend([anchor, id])
+    project = "project_id" if "project_id" in available else "NULL"
+    section_id = "thread_section_id" if "thread_section_id" in available else "NULL"
+    rows = conn.execute(f"""
+        SELECT id, COALESCE(NULLIF(name, ''), NULLIF(title, '')), preview, cwd,
+               updated_at_ms, created_at_ms, {project}, {section_id}, {sort}
+        FROM threads WHERE {" AND ".join(where)}
+        ORDER BY {sort} {direction}, id {direction} LIMIT ?
+    """, (*params, PAGE_SIZE + 1)).fetchall()
+    page = rows[:PAGE_SIZE]
+    receipts = None
+    if {"thread_id", "first_unread_turn", "revision"} <= columns(conn, "thread_read_receipts"):
+        receipts = {row[0]: [None, f"initial:{row[0]}"] for row in page}
+        if page:
+            placeholders = ",".join("?" for _ in page)
+            for id, position, revision in conn.execute(
+                f"SELECT thread_id, first_unread_turn, revision FROM thread_read_receipts "
+                f"WHERE thread_id IN ({placeholders})", tuple(receipts),
+            ):
+                receipts[id] = [position, revision]
+    return {"rows": [row[:-1] for row in page], "cursor": page_cursor(rows), "receipts": receipts,
+            "projects": "project_id" in available, "sections": "thread_section_id" in available}
+
+
+def page_cursor(rows):
+    if len(rows) <= PAGE_SIZE:
+        return None
+    last = rows[PAGE_SIZE - 1]
+    return [None if last[-1] == NULL_ORDER else last[-1], last[0]]
+
+
+def sidebar_list(request):
+    parts = sqlite_home(path_parts(request["codexHome"]), request.get("sqliteHome"))
+    feature = request["feature"]
+    with database(parts, "state_5.sqlite", {}) as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").fetchone():
+            if feature == "pinned":
+                return {"available": False}
+            return {"rows": [], "cursor": None, "receipts": {}, "projects": True, "sections": True}
+        if feature == "projects":
+            return projects_page(conn, request)
+        if feature == "pinned":
+            require(conn, "thread_sections", {"id"})
+            available = conn.execute("SELECT 1 FROM thread_sections WHERE id = ?",
+                                     (PINNED_SECTION_ID,)).fetchone()
+            return {"available": available is not None}
+        return thread_page(conn, request)
 
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(thread_candidates(json.loads(sys.argv[1]))))
-    except (OSError, Unavailable) + ((sqlite3.Error,) if sqlite3 else ()):
+        print(json.dumps(sidebar_list(json.loads(sys.argv[1]))))
+    except UnsupportedListSchema:
+        print('{"status":"unsupported"}')
+    except (OSError, Unavailable, ValueError) + ((sqlite3.Error,) if sqlite3 else ()):
         print('{"status":"unavailable"}')

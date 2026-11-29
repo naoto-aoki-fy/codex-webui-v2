@@ -3,7 +3,7 @@ import {
 } from '../codex/client.ts'
 import { HistoryLoading } from '../history/loading.ts'
 import { isThreadId } from '../codex/wire.ts'
-import { listSqliteThreads } from '../codex/sqlite-thread-list.ts'
+import { SqliteSidebar, type SqliteThreadFilters } from '../codex/sqlite-thread-list.ts'
 import type { RequestId, ServerNotification, ServerRequest } from '../protocol/generated/mvp.ts'
 import type { CollaborationModeMask } from '../protocol/generated/v2/CollaborationModeMask.ts'
 import type { Model } from '../protocol/generated/v2/Model.ts'
@@ -47,7 +47,7 @@ export class AppState {
   connection: Status = 'disconnected'
   error = ''
   server = ''
-  private codexHome = ''
+  private sqliteSidebar?: SqliteSidebar
   activeId: string | null
   creating = false
   threadStartUnconfirmed = false
@@ -167,10 +167,9 @@ export class AppState {
     if (this.threadOrder === order) return
     this.preferences.set(this.preferenceKey('threadOrder'), order)
     const sort = threadListSort(order)
-    if (sort && sort !== this.regularThreadSort) {
-      this.regularThreadSort = sort
-      if (this.client && this.server) return this.refreshThreadList('ordinary')
-    }
+    const refresh = (sort && sort !== this.regularThreadSort) || this.sqliteSidebar
+    if (sort) this.regularThreadSort = sort
+    if (refresh && this.client && this.server) return this.refreshThreadList('ordinary')
     this.emit({ type: 'threads' })
   }
 
@@ -478,7 +477,7 @@ export class AppState {
     this.connection = 'connecting'
     this.error = ''
     this.server = ''
-    this.codexHome = ''
+    this.sqliteSidebar = undefined
     this.creating = false
     this.forking = undefined
     this.forkFeedback = undefined
@@ -572,7 +571,7 @@ export class AppState {
       this.server = info.userAgent
       this.platformFamily = info.platformFamily ?? ''
       if (info.platformOs === 'linux' && typeof info.codexHome === 'string' && absoluteCommandPath(info.codexHome)) {
-        this.codexHome = info.codexHome
+        this.sqliteSidebar = new SqliteSidebar(client, info.codexHome, this.historyDirectory)
         this.historyMetadata = new HistoryLoading(client, info.codexHome, () => {
           if (this.client === client) this.emit({ type: 'metadata' })
         })
@@ -630,15 +629,18 @@ export class AppState {
 
   private async discoverPinned(client: CodexClient) {
     try {
-      const section = await client.pinnedSection(pinnedSectionId)
+      this.pinnedError = ''
+      const supported = this.sqliteSidebar ? await this.sqliteSidebar.pinned() : undefined
       if (this.client !== client) return
-      this.pinnedAvailable = !!section
-      if (section) await this.listThreads('pinned')
+      const available = supported ?? !!(await client.pinnedSection(pinnedSectionId))
+      if (this.client !== client) return
+      this.pinnedAvailable = available
+      if (available) await this.listThreads('pinned')
       else this.emit({ type: 'threads' })
     } catch (error) {
       if (this.client !== client) return
       if (!(error instanceof RpcRemoteError && error.code === -32601)) {
-        this.pinnedError = `Could not discover the Pinned section. Reconnect to retry. ${this.message(error)}`
+        this.pinnedError = `Could not load the Pinned section. ${this.message(error)}`
       }
       this.emit({ type: 'threads' })
     }
@@ -656,10 +658,21 @@ export class AppState {
   loadProjects() {
     const client = this.client
     if (!client || !this.server) return
-    return this.projects.load(client, () => this.client === client, deleted => {
+    const sqlite = this.sqliteSidebar
+    return this.projects.load(async (sort, current) => {
+      if (sqlite) {
+        const records = await sqlite.projects(sort, current)
+        if (records || !current()) return records
+      }
+      return client.listProjects(sort, current)
+    }, () => this.client === client, deleted => {
       for (const id of deleted) this.removeProject(id)
       this.emit({ type: 'threads' })
     })
+  }
+
+  retryPinned() {
+    if (this.client && this.pinnedError) return this.discoverPinned(this.client)
   }
 
   private removeProject(id: string) {
@@ -818,6 +831,31 @@ export class AppState {
     }
   }
 
+  private async readSidebarThreads(
+    client: CodexClient, feature: string, filters: SqliteThreadFilters, cursor: string | null, current: () => boolean,
+  ) {
+    const sql = await this.sqliteSidebar?.threads(feature, filters, cursor)
+    if (!sql || !current()) return
+    const { data, readStates } = sql
+    if (!data.length || (readStates && data.every(row => row.projectId !== undefined && row.sectionId !== undefined))) {
+      return sql
+    }
+
+    // Older schemas can still provide the rows and cursor. Read only the missing
+    // display fields for this page from the server.
+    const fallback = await client.listThreads(null, { archived: filters.archived, modelProviders: [],
+      sectionId: filters.sectionId, includedThreadIds: data.map(row => row.id) })
+    const nativeRows = new Map(fallback.data.map(thread => [thread.id, thread]))
+    for (const row of data) {
+      const thread = nativeRows.get(row.id)
+      if (row.projectId === undefined) row.projectId = thread?.projectId
+      if (row.sectionId === undefined && thread) row.sectionId = thread.section?.id ?? null
+    }
+    const receipts = readStates ?? new Map(data.flatMap(({ id }) => Object.hasOwn(fallback.readStates ?? {}, id)
+      ? [[id, fallback.readStates![id]] as const] : []))
+    return { ...sql, readStates: receipts }
+  }
+
   async listThreads(kind: ListKind = 'ordinary') {
     await this.loadThreadPage(kind, this.threadLists.pages[kind])
   }
@@ -827,7 +865,6 @@ export class AppState {
     const store = this.threadLists
     if (!client || !this.server || page.loading || (page.loaded && page.cursor === null)) return
     const archived = kind === 'archived' || (kind === 'search' && this.archivedView)
-    const sqlite = !projectId && (kind === 'ordinary' || kind === 'archived')
     const { term, scope, projectId: searchProject } = this.search
     if (kind === 'search' && !term) return
     const revision = store.begin()
@@ -838,26 +875,48 @@ export class AppState {
     const current = () => this.client === client
       && (projectId ? this.projects.pages.get(projectId) : store.pages[kind]) === page
     try {
-      const result = sqlite
-        ? await listSqliteThreads(client, this.codexHome, this.historyDirectory, archived,
-          archived ? threadOrders['updated-desc'] : this.regularThreadSort, page.cursor, current)
-        : kind === 'search' && scope === 'messages'
-          ? await client.searchMessages(term, archived, page.cursor)
-          : await client.listThreads(page.cursor, {
-            archived, modelProviders: [],
-            ...(kind === 'pinned' && { sectionId: pinnedSectionId, sortKey: 'section_position', sortDirection: 'asc' }),
-            ...(kind === 'search' && { searchTerm: term, projectId: searchProject }),
-            ...(projectId && { projectId }),
-          })
-      if (!result || !current()) return
+      const sort = kind === 'pinned' ? { sortKey: 'section_position', sortDirection: 'asc' } as const
+        : kind === 'archived' ? threadOrders['updated-desc']
+        : projectId || kind === 'search' ? threadOrders['created-desc']
+        : this.sqliteSidebar ? threadOrders[this.threadOrder] : this.regularThreadSort
+      const filters: SqliteThreadFilters = {
+        archived, ...sort,
+        ...(kind === 'pinned' && { sectionId: pinnedSectionId }),
+        ...(kind === 'search' && { searchTerm: term, projectId: searchProject }),
+        ...(projectId && { projectId }),
+      }
+      const messages = kind === 'search' && scope === 'messages'
+      const feature = projectId ? 'projectMembers' : filters.projectId !== undefined ? 'projectTitles'
+        : kind === 'pinned' ? 'pinnedMembers' : kind
+      const sql = !messages && this.sqliteSidebar && (!page.loaded || page.sqlite)
+        ? await this.readSidebarThreads(client, feature, filters, page.cursor, current)
+        : undefined
+      if (!current()) return
+      if (sql) {
+        for (const row of sql.data) {
+          store.mergeRow(row, revision, sql.readStates?.get(row.id) ?? null)
+          store.setArchived(row.id, archived, revision)
+          if (kind === 'ordinary') store.markListed(row.id)
+        }
+        page.sqlite = true
+        page.append(sql.data.map(row => row.id), sql.nextCursor)
+        return
+      }
+      if (page.sqlite) throw new Error('The SQLite list schema changed. Refresh this list.')
+      const result = messages
+        ? await client.searchMessages(term, archived, page.cursor)
+        : await client.listThreads(page.cursor, { ...filters, modelProviders: [],
+          ...(filters.sortKey === 'title' ? this.regularThreadSort : {
+            sortKey: filters.sortKey, sortDirection: filters.sortDirection,
+          }),
+        })
+      if (!current()) return
       const threads = result.data.map(row => 'thread' in row ? row.thread : row)
       for (const thread of threads) {
         const receipt = 'readStates' in result
           ? Object.hasOwn(result.readStates ?? {}, thread.id) ? result.readStates![thread.id] : null
           : undefined
         store.merge(thread, revision, receipt)
-        const details = 'details' in result ? result.details.get(thread.id) : undefined
-        if (details && !store.archiveChangedAfter(thread.id, revision)) store.setListDetails(thread.id, details, revision)
         store.setArchived(thread.id, archived, revision)
         if (kind === 'ordinary') store.markListed(thread.id)
       }
@@ -911,7 +970,7 @@ export class AppState {
     this.selectionRevision++
     this.historyMetadata?.clear()
     this.activeId = id
-    if (!id || this.threads.has(id)) this.preferences.set(this.preferenceKey('selected'), id ?? '')
+    if (!id || this.threadLists.has(id)) this.preferences.set(this.preferenceKey('selected'), id ?? '')
     this.error = ''
     this.emit({ type: 'selection' })
     void this.refreshModels(this.active?.execution.modelProvider)
@@ -987,7 +1046,7 @@ export class AppState {
     for (const candidate of affected) {
       const live = this.conversations.get(candidate)
       if (live?.running || live?.serverActive || live?.loading
-        || this.threads.get(candidate)?.status.type === 'active'
+        || this.threadLists.displayThread(candidate)?.status.type === 'active'
         || this.submitting.has(candidate) || this.steering.has(candidate) || this.forking === candidate) return true
     }
     return [...this.requests.values()].some(request => affected.has(request.params.threadId))
@@ -1030,11 +1089,30 @@ export class AppState {
     const revision = store.begin()
     // Use ordinary listing filters when adding a lifecycle event's ID. Archive
     // and restore can also emit events for children excluded from sidebar lists.
-    const result = await client.listThreads(null, { archived, includedThreadIds: [id], modelProviders: [] }).catch(() => undefined)
-    if (this.client !== client || store.archiveState(id) !== archived || store.isDeleted(id)) return
-    const thread = result?.data.find(thread => thread.id === id)
-    if (!thread) return
-    store.merge(thread, revision, Object.hasOwn(result?.readStates ?? {}, id) ? result!.readStates![id] : null)
+    const current = () => this.client === client && !store.isDeleted(id)
+      && (store.archiveState(id) ?? archived) === archived
+    try {
+      const filters = { archived, includedThreadIds: [id], ...threadOrders['updated-desc'] }
+      const sql = this.sqliteSidebar
+        ? await this.readSidebarThreads(client, archived ? 'archived' : 'ordinary', filters, null, current)
+        : undefined
+      if (!current()) return
+      if (sql) {
+        const row = sql.data.find(row => row.id === id)
+        if (!row) return
+        store.mergeRow(row, revision, sql.readStates?.get(id) ?? null)
+      } else {
+        const result = await client.listThreads(null, { archived, includedThreadIds: [id], modelProviders: [] })
+        if (!current()) return
+        const thread = result.data.find(thread => thread.id === id)
+        if (!thread) return
+        store.merge(thread, revision, Object.hasOwn(result.readStates ?? {}, id) ? result.readStates![id] : null)
+      }
+    } catch {
+      // A failed event refresh can be recovered by explicitly refreshing the list.
+      return
+    }
+    store.setArchived(id, archived, revision)
     const page = archived ? store.pages.archived : store.pages.ordinary
     page.ids = new Set([id, ...page.ids])
     if (!archived && this.pinnedAvailable && store.isPinned(id)) void this.refreshThreadList('pinned')
@@ -1050,14 +1128,14 @@ export class AppState {
     }
     // A notification can describe a move within the same section. Only the
     // ordering read includes the native position and pagination anchor.
-    const refresh = this.pinnedAvailable && (wasPinned || section === pinnedSectionId || (notified && !this.threads.has(id)))
+    const refresh = this.pinnedAvailable && (wasPinned || section === pinnedSectionId || (notified && !store.has(id)))
       ? this.refreshThreadList('pinned') : undefined
     this.emit({ type: 'threads' })
     return refresh
   }
 
   threadActions(id: string): ThreadAction[] {
-    const thread = this.threads.get(id)
+    const thread = this.threadLists.displayThread(id)
     if (!thread || this.connection !== 'connected' || this.blockedThreadActions.has(id)) return []
     const actions: ThreadAction[] = []
     if (this.threadLists.archiveState(id)) actions.push('restore')
@@ -1681,8 +1759,8 @@ export class AppState {
         this.threadLists.setProject(threadId, projectId)
         if (this.search.projectId) this.refreshSearch(true)
         this.emit({ type: 'threads' })
-        if (this.client && this.threadLists.archiveState(threadId) === undefined && !this.threads.has(threadId)) {
-          void this.lookupArchive(this.client, threadId, false).catch(() => {})
+        if (this.client && this.threadLists.archiveState(threadId) === undefined && !this.threadLists.has(threadId)) {
+          void this.refreshLifecycleRow(this.client, threadId, false)
         }
         break
       }

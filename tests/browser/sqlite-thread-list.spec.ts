@@ -1,263 +1,196 @@
 import { expect, test, type Page, type WebSocketRoute } from '@playwright/test'
-import type { ThreadListParams } from '../../src/protocol/generated/v2/ThreadListParams.ts'
-import { replyToThreadCandidates, type CandidateRequest } from '../fixtures/thread-candidates.ts'
+import { replySqlite, replyToThreadCandidates, type CandidateRequest } from '../fixtures/thread-candidates.ts'
 
-const row = (id: string, updatedAt: number, cwd = '/sqlite/main', name = 'Same title') =>
-  ({ id, name, cwd, createdAt: 1, updatedAt })
-const sequence = (prefix: string, count: number, updatedAt: number) =>
-  Array.from({ length: count }, (_, index) => row(prefix + String(index).padStart(2, '0'), updatedAt))
-const regular = [
-  ...sequence('excluded-', 40, 300),
-  ...sequence('recent-', 39, 200),
-  row('excluded-mid', 150),
-  ...sequence('older-', 5, 100),
-]
-const archived = [row('archived', 999, '/sqlite/archive', 'Archived fixture')]
-const descendingIds = (prefix: string, count: number) => sequence(prefix, count, 0).map(({ id }) => id).reverse()
+const pin = { id: '01984de2-8f74-7c91-a3b2-5c5e937cf318', name: 'Pinned', appearance: null }
+const project = { id: 'workspace', name: 'Workspace', roots: [{ path: '/sqlite/main' }],
+  metadata: {}, createdAt: 1, updatedAt: 1, recencyAt: 2 }
+const empty = { ...project, id: 'empty', name: 'Empty', roots: [], recencyAt: null }
+const rows = Array.from({ length: 45 }, (_, index) => ({
+  id: 'row-' + String(index).padStart(2, '0'), name: 'Same title', cwd: '/sqlite/main',
+  createdAt: 1, updatedAt: 2, projectId: project.id,
+}))
+const pinned = { ...rows[0], id: 'pin', name: 'Pinned fixture', section: pin }
+const archived = { ...rows[0], id: 'archived', name: 'Archived fixture' }
+const readStates = { 'row-44': { firstUnread: { type: 'threadStart' as const }, revision: 'receipt' } }
+const listApis = ['thread/list', 'project/list', 'threadSection/list']
 
-async function installFixture(page: Page, ignoresCandidateIds = false) {
+async function installFixture(page: Page, initialMissing: string[] = []) {
   const requests: CandidateRequest[] = []
-  const nativeRequests: ThreadListParams[] = []
-  const matches: string[][] = []
-  const resumed: string[] = []
+  const calls: { method: string; params: Record<string, unknown> }[] = []
   const sockets: WebSocketRoute[] = []
-  let failure: 'reject' | 'database' | undefined
-  let nativeFailure: 'rpc' | 'cursor' | undefined
-  let unreadId = 'recent-38'
-  let defer = false
-  let delayed: (() => void) | undefined
-  let rows = regular
+  const resumed: string[] = []
+  let missing = new Set(initialMissing)
+  let failure = false
+  let delay = false
+  let release: (() => void) | undefined
 
   await page.routeWebSocket('**/codex/ws', socket => {
     sockets.push(socket)
     socket.onMessage(raw => {
       const { id, method, params } = JSON.parse(String(raw))
       if (id === undefined) return
-      const send = (message: object) => socket.send(JSON.stringify(message))
-      const reply = (result: unknown) => send({ id, result })
-      const native = (threadId: string) => ({
-        id: threadId, name: 'Native ' + threadId, cwd: '/native',
-        status: threadId === 'recent-37' ? { type: 'active', activeFlags: [] } : { type: 'idle' },
+      calls.push({ method, params })
+      const reply = (result: unknown) => socket.send(JSON.stringify({ id, result }))
+      const native = (threadId: string, active = false) => ({
+        id: threadId, name: 'Native ' + threadId, cwd: '/native', projectId: project.id,
+        status: active ? { type: 'active', activeFlags: [] } : { type: 'idle' },
       })
       switch (method) {
         case 'initialize': return reply({ userAgent: 'fixture', platformOs: 'linux', codexHome: '/codex-home' })
         case 'command/exec': {
+          const frame = { id, processId: params.processId }
           expect(params.command.slice(0, 3)).toEqual(['python3', '-I', '-c'])
           expect(params.sandboxPolicy).toEqual({ type: 'dangerFullAccess' })
           const request = JSON.parse(params.command[4])
           expect(request.codexHome).toBe('/codex-home')
           requests.push(request)
-          if (failure === 'reject') return send({ id, error: { code: -32602, message: 'Fixture rejected command' } })
-          if (failure === 'database') {
-            send({ method: 'command/exec/outputDelta', params: { processId: params.processId, stream: 'stdout',
-              capReached: false, deltaBase64: Buffer.from('{"status":"unavailable"}').toString('base64') } })
-            return reply({ exitCode: 0, stdout: '', stderr: '' })
+          const { feature } = request
+          if (missing.has(feature)) {
+            return replySqlite(socket, frame, { status: 'unsupported' })
           }
-          return replyToThreadCandidates(socket, { id, processId: params.processId }, request,
-            request.archived ? archived : rows)
-        }
-        case 'thread/list': {
-          nativeRequests.push(params)
-          const ids = params.includedThreadIds as string[] | undefined
-          expect(params).toMatchObject({ modelProviders: [], archived: expect.any(Boolean) })
-          expect(params.sourceKinds).toBeUndefined()
-          if (ids) {
-            expect(ids.length).toBeLessThanOrEqual(40)
-            matches.push(ids)
+          if (feature === 'projects') {
+            return replySqlite(socket, frame, { rows: [project, empty], cursor: null })
           }
-          let nextCursor: string | null = null
-          let threadIds: string[]
-          if (ignoresCandidateIds && params.cursor === null) {
-            threadIds = ['native-only']
-            nextCursor = '0'
-          } else if (ignoresCandidateIds) {
-            if (nativeFailure === 'rpc') return send({ id, error: { code: -32603, message: 'Native list failed' } })
-            const offset = Number(params.cursor)
-            const eligible = (params.archived ? archived : rows).map(row => row.id).filter(id => !id.startsWith('excluded-'))
-            threadIds = eligible.slice(offset, offset + 40)
-            nextCursor = nativeFailure === 'cursor' ? params.cursor : eligible.length > offset + 40 ? String(offset + 40) : null
-          } else {
-            threadIds = ids!.filter(id => !id.startsWith('excluded-')).reverse()
-          }
-          const readStates = Object.fromEntries([unreadId, 'native-only'].filter(id => threadIds.includes(id))
-            .map(id => [id, { firstUnread: { type: 'threadStart' }, revision: 'receipt' }]))
-          const result = { data: threadIds.map(native), nextCursor, readStates }
-          if (defer && (!ignoresCandidateIds || (!ids && params.cursor !== null))) {
-            defer = false
-            delayed = () => reply(result)
-          } else reply(result)
+          if (feature === 'pinned') return replySqlite(socket, frame, { available: true })
+          if (feature === 'ordinary' && failure) return replySqlite(socket, frame, { status: 'unavailable' })
+          const selected = feature === 'pinnedMembers' ? [pinned]
+            : request.archived ? [archived] : request.searchTerm ? [rows[44]]
+            : feature === 'projectMembers' ? rows : [...rows, pinned]
+          const send = () => replyToThreadCandidates(socket, frame, request, selected,
+            missing.has('receipts') && feature === 'ordinary' ? null : readStates)
+          if (delay && feature === 'projectMembers') {
+            delay = false
+            release = send
+          } else send()
           return
         }
+        case 'thread/loaded/list': return reply({ data: ['row-43'], nextCursor: null })
+        case 'thread/read': return reply({ thread: native(params.threadId, true) })
         case 'thread/resume':
           resumed.push(params.threadId)
           return reply({ thread: native(params.threadId), initialTurnsPage: { data: [], nextCursor: null } })
+        case 'thread/list':
+          if (params.includedThreadIds) {
+            return reply({ data: params.includedThreadIds.map((threadId: string) => native(threadId)),
+              nextCursor: null, readStates })
+          }
+          return reply({ data: [native('legacy-member')], nextCursor: null })
+        case 'project/list': return reply({ data: [project, empty], nextCursor: null })
+        case 'threadSection/list': return reply({ data: [pin], nextCursor: null })
         default: return reply({ data: [], nextCursor: null })
       }
     })
   })
-  return { requests, nativeRequests, matches, resumed, sockets, setRows: (value: typeof regular) => { rows = value },
-    failNativeWith: (value?: typeof nativeFailure) => { nativeFailure = value },
-    setUnreadId: (id: string) => { unreadId = id },
-    failWith: (value?: typeof failure) => { failure = value },
-    deferMatch: () => { defer = true }, hasDelayed: () => !!delayed, release: () => delayed!() }
+  return { requests, calls, sockets, resumed, fallback: () => calls.filter(call => listApis.includes(call.method)),
+    fail: (value: boolean) => { failure = value },
+    upgrade: () => { missing = new Set() },
+    delay: () => { delay = true }, hasDelayed: () => !!release, release: () => release!() }
 }
 
-test('fills a regular page past excluded batches and opens same-title rows by ID in the cwd view', async ({ page }) => {
+const workspace = (page: Page) => page.getByRole('region', { name: 'Workspace', exact: true })
+const members = (page: Page) => workspace(page).locator('[data-thread-id]')
+async function expand(page: Page) {
+  const toggle = workspace(page).getByRole('button', { name: 'Workspace', exact: true })
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await toggle.click()
+}
+
+test('loads the default Projects view, expansion, keyset pages, pins, cwd and title search without list RPCs', async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/')
-  await page.getByRole('radio', { name: 'Threads', exact: true }).check()
+  await expect(page.getByRole('radio', { name: 'Projects', exact: true })).toBeChecked()
+  await expect(page.getByRole('region', { name: 'Empty' })).toBeVisible()
   const list = page.locator('#threads')
-  const openers = list.locator('[data-thread-id]')
-  await expect(openers).toHaveCount(40)
-  expect(fixture.matches.map(ids => ids.length)).toEqual([40, 40, 5])
-  expect(fixture.nativeRequests).toHaveLength(3)
-  expect(fixture.requests.map(request => request.cursor)).toEqual([null, [300, 'excluded-00'], [150, 'excluded-mid']])
-  await expect(openers.first()).toHaveAttribute('data-thread-id', 'recent-38')
-  await expect(openers.first()).toContainText('Unread')
-
-  await page.getByRole('button', { name: 'More threads', exact: true }).click()
-  await expect(openers).toHaveCount(44)
-  expect(fixture.requests.at(-1)?.cursor).toEqual([100, 'older-04'])
-  await expect(page.getByRole('button', { name: 'More threads', exact: true })).toBeHidden()
-
-  await page.getByRole('radio', { name: 'Working directories' }).check()
-  const group = list.getByRole('region', { name: '/sqlite/main' })
-  const first = group.locator('[data-thread-id=recent-38]')
-  const second = group.locator('[data-thread-id=older-00]')
-  await expect(first).toContainText('Same title')
-  await expect(second).toContainText('Same title')
+  await expect(list.locator('[data-thread-id=pin]')).toContainText('Pinned fixture')
+  const first = members(page).first()
+  await expect(first).toHaveAttribute('data-thread-id', 'row-44')
+  await expect(first).toContainText('Unread')
+  await expect(members(page).nth(1)).toContainText('Running')
+  const before = await first.textContent()
+  await expand(page)
+  await expect(members(page)).toHaveCount(40)
+  await expect(first).toHaveText(before!)
+  await workspace(page).getByRole('button', { name: 'More project threads' }).click()
+  await expect(members(page)).toHaveCount(45)
+  expect(fixture.requests.filter(request => request.feature === 'projectMembers')
+    .map(request => request.cursor)).toEqual([null, [1000, 'row-05']])
   await first.click()
-  await second.click()
-  expect(fixture.resumed).toEqual(['recent-38', 'older-00'])
-  await expect(second).toContainText('Same title')
-
-  await page.getByRole('button', { name: 'Archived conversations', exact: true }).click()
-  await expect(openers).toHaveCount(1)
-  await expect(openers.first()).toContainText('Archived fixture')
-  expect(fixture.requests.at(-1)).toMatchObject({ archived: true, sortKey: 'updated_at', sortDirection: 'desc' })
-})
-
-test('scans past native-only rows once per SQLite page across the regular, cwd and archive views', async ({ page }) => {
-  const fixture = await installFixture(page, true)
-  await page.goto('/')
-  await page.getByRole('radio', { name: 'Threads', exact: true }).check()
-  const list = page.locator('#threads')
-  const openers = list.locator('[data-thread-id]')
-  const ids = () => openers.evaluateAll(rows => rows.map(row => row.getAttribute('data-thread-id')))
-  const recent = descendingIds('recent-', 39)
-  const older = descendingIds('older-', 5)
-  await expect(openers).toHaveCount(40)
-  expect(await ids()).toEqual([...recent, older[0]])
-  await expect(list.getByText('Unread', { exact: true })).toHaveCount(1)
-  await expect(openers.first()).toContainText('Unread')
-  await expect(openers.nth(1)).toContainText('Running')
-  expect(fixture.requests.map(request => request.cursor)).toEqual([null, [300, 'excluded-00'], [150, 'excluded-mid']])
-  expect(fixture.matches).toEqual([descendingIds('excluded-', 40)])
-  const nativeScans = () => fixture.nativeRequests.filter(request => !Object.hasOwn(request, 'includedThreadIds'))
-    .map(({ archived, cursor, useStateDbOnly }) => ({ archived, cursor, useStateDbOnly }))
-  const regularScan = [null, '0', '40'].map(cursor => ({ archived: false, cursor, useStateDbOnly: true }))
-  expect(nativeScans()).toEqual(regularScan)
-
-  fixture.setUnreadId('older-03')
-  await page.getByRole('button', { name: 'More threads', exact: true }).click()
-  await expect(openers).toHaveCount(44)
-  expect(await ids()).toEqual([...recent, ...older])
-  await expect(openers.nth(40)).toContainText('Unread')
-  await expect(openers.nth(41)).not.toContainText('Unread')
-  expect(fixture.requests.at(-1)?.cursor).toEqual([100, 'older-04'])
-  expect(fixture.matches.at(-1)).toEqual(older.slice(1))
-  expect(nativeScans().slice(3)).toEqual(regularScan)
-  await expect(page.getByRole('button', { name: 'More threads', exact: true })).toBeHidden()
+  await members(page).last().click()
+  expect(fixture.resumed).toEqual(['row-44', 'row-00'])
 
   await page.getByRole('radio', { name: 'Working directories' }).check()
-  const group = list.getByRole('region', { name: '/sqlite/main' })
-  await expect(group.getByRole('button', { name: /^Same title/ })).toHaveCount(44)
-  await expect(list.getByRole('region', { name: '/native' })).toHaveCount(0)
+  await expect(list.getByRole('region', { name: '/sqlite/main' })).toBeVisible()
+  await page.getByRole('button', { name: 'More threads', exact: true }).click()
+  await expect(list.locator('[data-thread-id=row-00]')).toBeVisible()
 
-  fixture.setUnreadId('archived')
-  await page.getByRole('button', { name: 'Archived conversations', exact: true }).click()
-  await expect(openers).toHaveCount(1)
-  await expect(openers.first()).toHaveAttribute('data-thread-id', 'archived')
-  await expect(openers.first()).toContainText('Archived fixture')
-  await expect(openers.first()).toContainText('Unread')
-  expect(fixture.requests.at(-1)?.archived).toBe(true)
-  expect(fixture.nativeRequests.at(-3)).toMatchObject({ archived: true, includedThreadIds: ['archived'], cursor: null })
-  expect(nativeScans().slice(6)).toEqual([
-    { archived: true, cursor: null, useStateDbOnly: true },
-    { archived: true, cursor: '0', useStateDbOnly: true },
+  await page.getByRole('button', { name: 'Archived conversations' }).click()
+  await expect(list.locator('[data-thread-id=archived]')).toContainText('Archived fixture')
+  await page.getByRole('button', { name: 'Back to threads' }).click()
+  await page.getByRole('searchbox', { name: 'Search threads' }).fill('Same')
+  await expect(list.locator('[data-thread-id=row-44]')).toBeVisible()
+  await expect.poll(() => fixture.requests.some(request => request.feature === 'search')).toBe(true)
+  expect(fixture.fallback()).toEqual([])
+  expect(fixture.calls.filter(call => call.method === 'thread/read').map(call => call.params.threadId)).toEqual(['row-43'])
+})
+
+test('uses the native API only for missing features and probes again on reconnect', async ({ page }) => {
+  const fixture = await installFixture(page, ['projects', 'projectMembers'])
+  await page.goto('/')
+  await expect(workspace(page)).toBeVisible()
+  await expand(page)
+  await expect(workspace(page).locator('[data-thread-id=legacy-member]')).toBeVisible()
+  expect(fixture.fallback().map(call => [call.method, call.params.projectId])).toEqual([
+    ['project/list', undefined], ['thread/list', project.id],
   ])
+  fixture.upgrade()
+  await page.getByRole('button', { name: 'Connection Settings' }).click()
+  await page.getByRole('button', { name: 'Save and Connect' }).click()
+  await expect.poll(() => fixture.sockets.length).toBe(2)
+  await expand(page)
+  await expect(members(page)).toHaveCount(40)
+  expect(fixture.fallback()).toHaveLength(2)
 })
 
-test('retries native scan failures and repeated cursors from the beginning', async ({ page }) => {
-  const fixture = await installFixture(page, true)
-  fixture.failNativeWith('rpc')
+test('uses native section discovery and receipt enrichment while keeping SQLite rows and cursors', async ({ page }) => {
+  const fixture = await installFixture(page, ['pinned', 'receipts'])
   await page.goto('/')
-  const feedback = page.locator('#thread-list-feedback')
-  const retry = page.getByRole('button', { name: 'Retry loading threads' })
-  const openers = page.locator('#threads [data-thread-id]')
-  await expect(retry).toBeVisible()
-  await expect(openers).toHaveCount(0)
-
-  fixture.failNativeWith('cursor')
-  await retry.click()
-  await expect(feedback).toContainText('App Server repeated a page cursor.')
-  await expect(openers).toHaveCount(0)
-
-  fixture.failNativeWith()
-  await retry.click()
-  await expect(openers).toHaveCount(40)
-  expect(fixture.nativeRequests.map(request => request.cursor)).toEqual([null, null, '0', null, null, '0', null, null, '0', '40'])
+  await expect(page.locator('#threads [data-thread-id=pin]')).toContainText('Pinned fixture')
+  await expect(members(page).first()).toHaveAccessibleName('Same title /sqlite/main Unread')
+  await page.getByRole('button', { name: 'More threads', exact: true }).click()
+  await expect(members(page)).toHaveCount(45)
+  expect(fixture.fallback().map(({ method }) => method).sort()).toEqual([
+    'thread/list', 'thread/list', 'threadSection/list',
+  ])
+  expect(fixture.fallback().filter(({ method }) => method === 'thread/list')
+    .map(({ params }) => (params.includedThreadIds as string[]).length)).toEqual([40, 6])
+  expect(fixture.requests.filter(request => request.feature === 'ordinary').map(request => request.cursor))
+    .toEqual([null, [2000, 'row-05']])
 })
 
-for (const replacement of ['reconnect', 'sort'] as const) {
-  test(`discards a pending native scan after ${replacement === 'reconnect' ? 'reconnecting' : 'changing list order'}`, async ({ page }) => {
-    const fixture = await installFixture(page, true)
-    fixture.deferMatch()
-    await page.goto('/')
-    await page.getByRole('radio', { name: 'Threads', exact: true }).check()
-    await expect.poll(fixture.hasDelayed).toBe(true)
-    fixture.setRows([row('fresh', 2, '/sqlite/new', 'Fresh row')])
-    if (replacement === 'reconnect') {
-      await fixture.sockets[0].close({ code: 1011 })
-      await page.getByRole('button', { name: 'Reconnect' }).click()
-    } else {
-      await page.getByLabel('Thread sort order').selectOption('updated-asc')
-    }
-    await expect(page.locator('[data-thread-id=fresh]')).toContainText('Fresh row')
-    fixture.release()
-    fixture.sockets.at(-1)!.send(JSON.stringify({ method: 'thread/name/updated',
-      params: { threadId: 'fresh', threadName: 'Renamed fresh row' } }))
-    await expect(page.locator('[data-thread-id=fresh]')).toContainText('Renamed fresh row')
-    await expect(page.locator('#threads [data-thread-id]')).toHaveCount(1)
-    await expect(page.locator('[data-thread-id=recent-38]')).toHaveCount(0)
-    expect(fixture.nativeRequests.map(request => request.cursor)).toEqual([null, null, '0', null, null, '0'])
-  })
-}
-
-test('retries list failures and discards an in-flight match after reconnecting', async ({ page }) => {
+test('retries read failures and preserves notifications that arrive during an older page', async ({ page }) => {
   const fixture = await installFixture(page)
-  fixture.setRows([row('stale', 1, '/sqlite/old', 'Stale row')])
-  fixture.failWith('reject')
+  fixture.fail(true)
   await page.goto('/')
-  const feedback = page.locator('#thread-list-feedback')
-  const retry = page.getByRole('button', { name: 'Retry loading threads' })
-  await expect(feedback).toContainText('App Server rejected the SQLite list command.')
-  expect(fixture.matches).toHaveLength(0)
-  fixture.failWith('database')
-  await retry.click()
-  await expect(feedback).toContainText('The read-only SQLite thread database is unavailable')
-  expect(fixture.matches).toHaveLength(0)
+  await expect(page.getByText(/SQLite sidebar database is unavailable/)).toBeVisible()
+  expect(fixture.fallback()).toEqual([])
+  fixture.fail(false)
+  await page.getByRole('button', { name: 'Retry loading threads' }).click()
+  await expect(members(page).first()).toContainText('Unread')
 
-  fixture.failWith()
-  fixture.deferMatch()
-  await retry.click()
+  fixture.delay()
+  await expand(page)
   await expect.poll(fixture.hasDelayed).toBe(true)
-  await fixture.sockets[0].close({ code: 1011 })
-  fixture.setRows([row('fresh', 2, '/sqlite/new', 'Fresh row')])
-  await page.getByRole('button', { name: 'Reconnect' }).click()
-  await expect(page.locator('[data-thread-id=fresh]')).toContainText('Fresh row')
+  const socket = fixture.sockets.at(-1)!
+  const notify = (method: string, params: object) => socket.send(JSON.stringify({ method, params }))
+  notify('thread/name/updated', { threadId: 'row-44', threadName: 'New name' })
+  notify('thread/readState/changed', { threadId: 'row-44', readState: { firstUnread: null, revision: 'new' } })
+  notify('thread/project/updated', { threadId: 'row-42', projectId: null })
+  await expect(members(page).first()).toContainText('New name')
   fixture.release()
-  await expect(page.locator('#threads [data-thread-id]')).toHaveCount(1)
-  await expect(page.locator('[data-thread-id=stale]')).toHaveCount(0)
-  await expect(feedback).toBeHidden()
+  await expect(workspace(page).getByRole('button', { name: 'More project threads' })).toBeVisible()
+  await expect(members(page).first()).toContainText('New name')
+  await expect(members(page).first()).not.toContainText('Unread')
+  await expect(workspace(page).locator('[data-thread-id=row-42]')).toHaveCount(0)
+  expect(fixture.fallback()).toEqual([])
 })

@@ -1,10 +1,9 @@
 import type { Thread } from '../protocol/generated/v2/Thread.ts'
 import type { ThreadReadState } from '../protocol/generated/v2/ThreadReadState.ts'
 import type { SortDirection } from '../protocol/generated/v2/SortDirection.ts'
-import type { ThreadListDetails } from '../codex/sqlite-thread-list.ts'
+import type { ThreadListRow } from '../codex/sqlite-thread-list.ts'
 
-// The built-in identity is fixed by the pinned Codex state API. Discover support
-// through threadSection/list because custom sections can also be named Pinned.
+// Custom sections can share the built-in section's display name.
 export const pinnedSectionId = '01984de2-8f74-7c91-a3b2-5c5e937cf318'
 export type ListKind = 'ordinary' | 'pinned' | 'archived' | 'search'
 export type SearchScope = 'titles' | 'messages'
@@ -32,7 +31,7 @@ export function threadListSort(order: ThreadOrder) {
   return sort.sortKey === 'title' ? undefined : sort
 }
 
-export function threadTitle(thread?: Thread, fallback = 'Conversation') {
+export function threadTitle(thread?: Pick<Thread, 'name' | 'preview'>, fallback = 'Conversation') {
   return thread?.name || thread?.preview || (thread ? 'New thread' : fallback)
 }
 
@@ -40,7 +39,7 @@ function compare<T extends string | number>(a: T, b: T) {
   return a < b ? -1 : a > b ? 1 : 0
 }
 
-function updatedAt(thread: Thread) {
+function updatedAt(thread: Pick<Thread, 'updatedAt' | 'createdAt'>) {
   return thread.updatedAt ?? thread.createdAt ?? -Infinity
 }
 
@@ -51,6 +50,7 @@ export class ThreadPage {
   loaded = false
   loading = false
   error = ''
+  sqlite = false
 
   append(ids: string[], cursor: string | null) {
     for (const id of ids) this.ids.add(id)
@@ -73,7 +73,7 @@ export class ThreadLists {
     ordinary: new ThreadPage(), pinned: new ThreadPage(), archived: new ThreadPage(), search: new ThreadPage(),
   }
   private readonly snapshots = new Map<string, number>()
-  private readonly listDetails = new Map<string, Change<ThreadListDetails>>()
+  private readonly listRows = new Map<string, Change<ThreadListRow>>()
   private readonly names = new Map<string, Change<Thread['name']>>()
   private readonly projects = new Map<string, Change<string | null>>()
   private readonly deletedProjects = new Set<string>()
@@ -88,26 +88,55 @@ export class ThreadLists {
 
   begin() { return ++this.revision }
 
-  setListDetails(id: string, value: ThreadListDetails, revision: number) {
-    if (!this.deleted.has(id) && (this.listDetails.get(id)?.revision ?? 0) <= revision) {
-      this.listDetails.set(id, { value, revision })
+  has(id: string) { return this.listRows.has(id) || this.metadata.has(id) }
+
+  mergeRow(row: ThreadListRow, revision: number, receipt?: ThreadReadState | null) {
+    if (this.deleted.has(row.id)) return
+    this.mergeReceipt(row.id, revision, receipt)
+    const previous = this.listRows.get(row.id)
+    if (!previous || previous.revision <= revision) this.listRows.set(row.id, { value: row, revision })
+  }
+
+  private mergeReceipt(id: string, revision: number, receipt?: ThreadReadState | null) {
+    if (receipt !== undefined && (this.receipts.get(id)?.revision ?? 0) <= revision) {
+      this.receipts.set(id, { value: receipt, revision })
     }
   }
 
   displayThread(id: string) {
-    const thread = this.metadata.get(id)!
-    const details = this.listDetails.get(id)
-    if (!details) return thread
+    const thread = this.metadata.get(id)
+    const row = this.listRows.get(id)
+    if (!row && !thread) return
     const name = this.names.get(id)
-    return { ...thread, ...details.value, name: name && name.revision > details.revision ? name.value : details.value.name }
+    const status = this.statuses.get(id)
+    return {
+      id,
+      name: row ? name && name.revision > row.revision ? name.value : row.value.name : thread!.name,
+      preview: row?.value.preview || thread?.preview || '',
+      cwd: row?.value.cwd ?? thread!.cwd,
+      updatedAt: row?.value.updatedAt ?? thread!.updatedAt,
+      createdAt: row?.value.createdAt ?? thread!.createdAt,
+      projectId: this.projectId(id),
+      status: status && status.revision > (this.snapshots.get(id) ?? 0)
+        ? status.value : thread?.status ?? { type: 'notLoaded' as const },
+      ephemeral: thread?.ephemeral ?? false,
+    }
+  }
+
+  projectId(id: string) {
+    const row = this.listRows.get(id)
+    const snapshot = this.snapshots.get(id) ?? 0
+    const event = this.projects.get(id)
+    const fromRow = row && row.value.projectId !== undefined && row.revision >= snapshot
+    const projectId = event && event.revision > (fromRow ? row.revision : snapshot)
+      ? event.value : fromRow ? row.value.projectId : this.metadata.get(id)?.projectId
+    return projectId && !this.deletedProjects.has(projectId) ? projectId : null
   }
 
   merge(thread: Thread, revision: number, receipt?: ThreadReadState | null) {
     const { id } = thread
     if (this.deleted.has(id)) return
-    if (receipt !== undefined && (this.receipts.get(id)?.revision ?? 0) <= revision) {
-      this.receipts.set(id, { value: receipt, revision })
-    }
+    this.mergeReceipt(id, revision, receipt)
     if ((this.snapshots.get(id) ?? 0) > revision) return
     const name = this.names.get(id)
     const status = this.statuses.get(id)
@@ -163,7 +192,11 @@ export class ThreadLists {
 
   sectionId(id: string) {
     const section = this.sections.get(id)
-    return section && section.revision > (this.snapshots.get(id) ?? 0) ? section.value : this.metadata.get(id)?.section?.id ?? null
+    const row = this.listRows.get(id)
+    const snapshot = this.snapshots.get(id) ?? 0
+    const fromRow = row && row.value.sectionId !== undefined && row.revision >= snapshot
+    return section && section.revision > (fromRow ? row.revision : snapshot)
+      ? section.value : fromRow ? row.value.sectionId ?? null : this.metadata.get(id)?.section?.id ?? null
   }
 
   isPinned(id: string) { return this.sectionId(id) === pinnedSectionId }
@@ -189,7 +222,7 @@ export class ThreadLists {
     this.deleted.add(id)
     this.unlistedStarts.delete(id)
     this.metadata.delete(id)
-    this.listDetails.delete(id)
+    this.listRows.delete(id)
     this.receipts.delete(id)
     for (const page of Object.values(this.pages)) page.ids.delete(id)
   }
@@ -202,7 +235,7 @@ export class ThreadLists {
   }
 
   ordinaryIds(ids: Iterable<string>, showPinned: boolean) {
-    return [...ids].filter(id => this.metadata.has(id) && this.archiveState(id) !== true
+    return [...ids].filter(id => this.has(id) && this.archiveState(id) !== true
       && (!showPinned || !this.isPinned(id)))
   }
 
@@ -223,8 +256,8 @@ export class ThreadLists {
     const { sortKey, sortDirection } = threadOrders[order]
     const direction = sortDirection === 'asc' ? 1 : -1
     return [...ids].sort((a, b) => {
-      const first = this.displayThread(a)
-      const second = this.displayThread(b)
+      const first = this.displayThread(a)!
+      const second = this.displayThread(b)!
       const primary = sortKey === 'title' ? threadTitle(first).localeCompare(threadTitle(second))
         : sortKey === 'created_at' ? compare(first.createdAt ?? -Infinity, second.createdAt ?? -Infinity)
         : compare(updatedAt(first), updatedAt(second))
@@ -235,7 +268,7 @@ export class ThreadLists {
   groupByCwd(sortedIds: string[], order: CwdOrder) {
     const groups = new Map<string, { cwd: string; ids: string[]; latestUpdate: number }>()
     for (const id of sortedIds) {
-      const thread = this.displayThread(id)
+      const thread = this.displayThread(id)!
       const cwd = thread.cwd ?? ''
       let group = groups.get(cwd)
       if (!group) groups.set(cwd, group = { cwd, ids: [], latestUpdate: -Infinity })
@@ -252,7 +285,7 @@ export class ThreadLists {
   ids(kind: ListKind, searchArchived: boolean, showPinned = true) {
     if (kind === 'ordinary') return this.ordinaryIds(this.pages.ordinary.ids, showPinned)
     return [...this.pages[kind].ids].filter(id => {
-      if (!this.metadata.has(id)) return false
+      if (!this.has(id)) return false
       const archived = this.archiveState(id) === true
       if (kind === 'pinned') return !archived && this.isPinned(id)
       return archived === (kind === 'archived' || searchArchived)

@@ -1,4 +1,4 @@
-import { replyToThreadCandidates } from '../fixtures/thread-candidates.ts'
+import { replySqlite, replyToThreadCandidates } from '../fixtures/thread-candidates.ts'
 import { expect, test } from '@playwright/test'
 import { fastModel, modes, otherModel } from '../fixtures/composer.ts'
 
@@ -44,6 +44,9 @@ test('shows native item times while recovery runs and keeps historical attributi
           if (typeof args.archived === 'boolean') {
             return replyToThreadCandidates(socket, { id: frame.id, processId: frame.params.processId },
               args, [{ ...thread, createdAt: 1 }])
+          }
+          if (args.feature) {
+            return replySqlite(socket, { id: frame.id, processId: frame.params.processId }, { status: 'unsupported' })
           }
           requests.push(args.turns.map((turn: { id: string }) => turn.id))
           const send = () => {
