@@ -119,7 +119,8 @@ export class SqliteSidebar {
     if (readStates) {
       if (!isRecord(receipts)) throw new Error(invalid)
       for (const [id] of rows) {
-        const receipt = Object.hasOwn(receipts, id) ? receipts[id] : undefined
+        if (!Object.hasOwn(receipts, id)) continue
+        const receipt = receipts[id]
         if (!Array.isArray(receipt) || receipt.length !== 2 || !nullableText(receipt[0])
           || typeof receipt[1] !== 'string' || !receipt[1]) throw new Error(invalid)
         const [position, revision] = receipt
