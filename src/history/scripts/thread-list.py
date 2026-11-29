@@ -121,24 +121,27 @@ def thread_page(conn, request):
         params.extend([anchor, id])
     project = "project_id" if "project_id" in available else "NULL"
     section_id = "thread_section_id" if "thread_section_id" in available else "NULL"
+    has_receipts = "thread_source" in available and (
+        {"thread_id", "first_unread_turn", "revision"} <= columns(conn, "thread_read_receipts"))
+    receipt_target = "(thread_source IS NULL OR thread_source = 'user')" if has_receipts else "0"
     rows = conn.execute(f"""
         SELECT id, {DISPLAY_NAME}, cwd,
-               updated_at_ms, created_at_ms, {project}, {section_id}, {sort}
+               updated_at_ms, created_at_ms, {project}, {section_id}, {receipt_target}, {sort}
         FROM threads WHERE {" AND ".join(where)}
         ORDER BY {sort} {direction}, id {direction} LIMIT ?
     """, (*params, PAGE_SIZE + 1)).fetchall()
     page = rows[:PAGE_SIZE]
     receipts = None
-    if {"thread_id", "first_unread_turn", "revision"} <= columns(conn, "thread_read_receipts"):
-        receipts = {row[0]: [None, f"initial:{row[0]}"] for row in page}
-        if page:
-            placeholders = ",".join("?" for _ in page)
+    if has_receipts:
+        receipts = {row[0]: [None, f"initial:{row[0]}"] for row in page if row[-2]}
+        if receipts:
+            placeholders = ",".join("?" for _ in receipts)
             for id, position, revision in conn.execute(
                 f"SELECT thread_id, first_unread_turn, revision FROM thread_read_receipts "
                 f"WHERE thread_id IN ({placeholders})", tuple(receipts),
             ):
                 receipts[id] = [position, revision]
-    return {"rows": [row[:-1] for row in page], "cursor": page_cursor(rows), "receipts": receipts,
+    return {"rows": [row[:-2] for row in page], "cursor": page_cursor(rows), "receipts": receipts,
             "projects": "project_id" in available, "sections": "thread_section_id" in available}
 
 
@@ -156,7 +159,7 @@ def sidebar_list(request):
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").fetchone():
             if feature == "pinned":
                 return {"available": False}
-            return {"rows": [], "cursor": None, "receipts": {}, "projects": True, "sections": True}
+            return {"rows": [], "cursor": None, "receipts": None, "projects": True, "sections": True}
         if feature == "projects":
             return projects_page(conn, request)
         if feature == "pinned":

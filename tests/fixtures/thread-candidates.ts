@@ -10,7 +10,8 @@ export type CandidateRequest = {
 }
 
 type Row = { id: string; name: string | null; cwd: string; createdAt: number; updatedAt?: number;
-  title?: string; projectId?: string | null; section?: { id: string } | null; position?: number }
+  title?: string; projectId?: string | null; section?: { id: string } | null; position?: number
+  threadSource?: 'user' | 'automation' | null }
 
 export function replySqlite(socket: WebSocketRoute, frame: { id: string | number; processId: string }, value: unknown) {
   socket.send(JSON.stringify({ method: 'command/exec/outputDelta', params: {
@@ -49,11 +50,12 @@ export function replyToThreadCandidates(
       row.createdAt * 1000, metadata.projects ? row.projectId ?? null : null,
       metadata.sections ? row.section?.id ?? null : null]),
     ...metadata,
-    receipts: readStates && Object.fromEntries(page.map(({ id }) => {
-      const receipt = readStates[id]
-      const position = receipt?.firstUnread
-      return [id, [position?.type === 'threadStart' ? '' : position?.turnId ?? null,
-        receipt?.revision ?? 'initial:' + id]]
-    })),
+    receipts: readStates && Object.fromEntries(page.filter(row => row.threadSource == null || row.threadSource === 'user')
+      .map(({ id }) => {
+        const receipt = readStates[id]
+        const position = receipt?.firstUnread
+        return [id, [position?.type === 'threadStart' ? '' : position?.turnId ?? null,
+          receipt?.revision ?? 'initial:' + id]]
+      })),
   })
 }

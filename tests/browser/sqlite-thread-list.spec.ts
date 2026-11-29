@@ -8,10 +8,14 @@ const empty = { ...project, id: 'empty', name: 'Empty', roots: [], recencyAt: nu
 const rows = Array.from({ length: 45 }, (_, index) => ({
   id: 'row-' + String(index).padStart(2, '0'), name: 'Same title', cwd: '/sqlite/main',
   createdAt: 1, updatedAt: 2, projectId: project.id,
+  threadSource: index === 44 || index === 41 ? 'user' as const
+    : index === 42 || index === 38 ? 'automation' as const : null,
 }))
 const pinned = { ...rows[0], id: 'pin', name: 'Pinned fixture', section: pin }
 const archived = { ...rows[0], id: 'archived', name: 'Archived fixture' }
 const readStates = { 'row-44': { firstUnread: { type: 'threadStart' as const }, revision: 'receipt' } }
+const sqliteReadStates = { ...readStates, 'row-42': readStates['row-44'],
+  'row-39': { firstUnread: { type: 'turn' as const, turnId: 'stored-turn' }, revision: 'legacy-receipt' } }
 const listApis = ['thread/list', 'project/list', 'threadSection/list']
 
 async function installFixture(page: Page, initialMissing: string[] = []) {
@@ -60,8 +64,10 @@ async function installFixture(page: Page, initialMissing: string[] = []) {
             : request.archived ? [archived] : request.searchTerm ? [rows[44]]
             : feature === 'projectMembers' ? rows : [...rows, pinned]
           const oldSchema = feature === 'ordinary' && missing.has('membership')
+          const unknownReceipts = feature === 'ordinary'
+            && (oldSchema || missing.has('receipts') || missing.has('thread_source'))
           const send = () => replyToThreadCandidates(socket, frame, request, selected,
-            feature === 'ordinary' && (oldSchema || missing.has('receipts')) ? null : readStates,
+            unknownReceipts ? null : sqliteReadStates,
             oldSchema ? { projects: false, sections: false } : undefined)
           if (feature === delayedFeature) {
             delayedFeature = undefined
@@ -75,6 +81,9 @@ async function installFixture(page: Page, initialMissing: string[] = []) {
         }
         case 'thread/loaded/list': return reply({ data: ['row-43'], nextCursor: null })
         case 'thread/read': return reply({ thread: native(params.threadId, true) })
+        case 'thread/readState/update': return reply({ readState: {
+          firstUnread: params.operation.type === 'read' ? null : { type: 'threadStart' }, revision: 'updated',
+        } })
         case 'thread/resume':
           resumed.push(params.threadId)
           return reply({ thread: native(params.threadId), initialTurnsPage: {
@@ -238,6 +247,59 @@ test('collects only SQLite candidates across native pages and stops after the la
   ])
   expect(fixture.requests.filter(request => request.feature === 'ordinary').map(request => request.cursor))
     .toEqual([null, [2000, 'row-05']])
+})
+
+test('shows automation rows and limits read actions to user and legacy rows without supplemental lists', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/')
+  await expect(page.locator('#status')).toHaveText('Connected')
+  const actions = page.locator('#thread-actions-dialog')
+  const openActions = (id: string) => workspace(page).locator(`[data-action-thread=${id}]`).click()
+  const readCalls = () => fixture.calls.filter(call => call.method === 'thread/readState/update')
+    .map(call => call.params)
+
+  for (const id of ['row-42', 'row-38']) {
+    const row = workspace(page).locator(`[data-thread-id=${id}]`)
+    await expect(row).toBeVisible()
+    await expect(row).not.toContainText('Unread')
+    await openActions(id)
+    await expect(actions.getByRole('button', { name: 'Mark as read', exact: true })).toHaveCount(0)
+    await expect(actions.getByRole('button', { name: 'Mark as unread', exact: true })).toHaveCount(0)
+    await actions.getByRole('button', { name: 'Close' }).click()
+  }
+  expect(readCalls()).toEqual([])
+
+  const targets = [
+    { id: 'row-44', operation: 'read', revision: 'receipt' },
+    { id: 'row-39', operation: 'read', revision: 'legacy-receipt' },
+    { id: 'row-41', operation: 'unread', revision: 'initial:row-41' },
+    { id: 'row-40', operation: 'unread', revision: 'initial:row-40' },
+  ]
+  for (const { id, operation } of targets) {
+    const row = workspace(page).locator(`[data-thread-id=${id}]`)
+    if (operation === 'read') await expect(row).toContainText('Unread')
+    else await expect(row).not.toContainText('Unread')
+    await openActions(id)
+    await actions.getByRole('button', { name: `Mark as ${operation}`, exact: true }).click()
+    if (operation === 'read') await expect(row).not.toContainText('Unread')
+    else await expect(row).toContainText('Unread')
+    await actions.getByRole('button', { name: 'Close' }).click()
+  }
+  expect(readCalls()).toEqual(targets.map(({ id, operation, revision }) =>
+    ({ threadId: id, operation: { type: operation }, expectedRevision: revision })))
+  expect(fixture.fallback()).toEqual([])
+})
+
+test('uses native receipt eligibility when the old SQLite schema lacks thread_source', async ({ page }) => {
+  const fixture = await installFixture(page, ['thread_source'])
+  await page.goto('/')
+  await expect(members(page).first()).toHaveAccessibleName('Same title /sqlite/main Unread')
+  const row = workspace(page).locator('[data-thread-id=row-42]')
+  await expect(row).toBeVisible()
+  await expect(row).not.toContainText('Unread')
+  await workspace(page).locator('[data-action-thread=row-42]').click()
+  await expect(page.locator('#thread-actions-dialog').getByRole('button', { name: /Mark as (un)?read/ })).toHaveCount(0)
+  expect(fixture.fallback().map(call => call.method)).toEqual(['thread/list'])
 })
 
 test('retries read failures and preserves notifications that arrive during an older page', async ({ page }) => {

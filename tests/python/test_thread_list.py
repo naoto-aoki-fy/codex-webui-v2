@@ -31,7 +31,7 @@ class ThreadListTest(unittest.TestCase):
                 updated_at_ms INTEGER NOT NULL, created_at_ms INTEGER NOT NULL,
                 recency_at_ms INTEGER NOT NULL, archived INTEGER NOT NULL,
                 attached_thread_parent_id TEXT, project_id TEXT, thread_section_id TEXT,
-                section_position INTEGER);
+                section_position INTEGER, thread_source TEXT);
             CREATE TABLE projects (id TEXT PRIMARY KEY, position INTEGER, name TEXT,
                 metadata TEXT, created_at_ms INTEGER, updated_at_ms INTEGER);
             CREATE TABLE project_roots (project_id TEXT, position INTEGER, path TEXT);
@@ -169,6 +169,46 @@ class ThreadListTest(unittest.TestCase):
                          {"name": ["", "r1"], "title": ["turn-a", "r2"], "preview": [None, "r3"],
                           "other": [None, "initial:other"]})
 
+    def test_read_receipts_include_only_target_sources_with_saved_or_initial_status(self):
+        expected = {}
+        ids = []
+        for label, source in [("null", None), ("user", "user"), ("automation", "automation")]:
+            saved = f"{label}-saved"
+            initial = f"{label}-initial"
+            ids.extend([saved, initial])
+            self.insert(saved, thread_source=source)
+            self.insert(initial, thread_source=source)
+            self.writer.execute("INSERT INTO thread_read_receipts VALUES (?, ?, ?)", (saved, "", f"rev:{saved}"))
+            if source != "automation":
+                expected[saved] = ["", f"rev:{saved}"]
+                expected[initial] = [None, f"initial:{initial}"]
+        self.writer.commit()
+        page = self.fetch()
+        self.assertEqual([row[0] for row in page["rows"]], sorted(ids, reverse=True))
+        self.assertEqual(page["receipts"], expected)
+        self.assertEqual(self.fetch(includedThreadIds=["automation-saved"])["receipts"], {})
+
+    def test_missing_source_column_or_receipt_table_yields_unknown_receipts(self):
+        self.insert("ordinary")
+        self.writer.execute("DROP TABLE thread_read_receipts")
+        self.writer.commit()
+        without_table = self.fetch()
+        self.assertEqual([row[0] for row in without_table["rows"]], ["ordinary"])
+        self.assertIsNone(without_table["receipts"])
+
+        self.writer.executescript("""
+            CREATE TABLE thread_read_receipts (thread_id TEXT, first_unread_turn TEXT, revision TEXT);
+            INSERT INTO thread_read_receipts VALUES ('ordinary', '', 'saved');
+            ALTER TABLE threads RENAME TO modern_threads;
+            CREATE TABLE threads AS SELECT id, name, title, preview, cwd, source, updated_at_ms,
+                created_at_ms, recency_at_ms, archived, attached_thread_parent_id, project_id,
+                thread_section_id, section_position FROM modern_threads;
+            DROP TABLE modern_threads;
+        """)
+        without_source = self.fetch()
+        self.assertEqual(without_source["rows"], without_table["rows"])
+        self.assertIsNone(without_source["receipts"])
+
     def test_body_search_keeps_long_japanese_previews_out_of_rows_and_cursors(self):
         body = "検索対象の本文"
         for i in range(45):
@@ -236,7 +276,9 @@ class ThreadListTest(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), before)
         with sqlite3.connect(self.home / "state_5.sqlite"):
             pass
-        self.assertEqual(self.ids(sqliteHome=str(self.home)), [])
+        empty = self.fetch(sqliteHome=str(self.home))
+        self.assertEqual(empty["rows"], [])
+        self.assertIsNone(empty["receipts"])
         self.assertEqual(self.fetch(sqliteHome=str(self.home), feature="pinned"), {"available": False})
 
 
