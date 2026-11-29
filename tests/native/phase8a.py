@@ -21,6 +21,16 @@ class HistoryModel(Model):
     def events_for(self, body):
         contents = {part.get("text") for record in body["input"] for part in record.get("content", [])
                     if isinstance(part, dict)}
+        if ("Spawn history fixture" in contents and "Subagent history fixture" not in contents
+                and not any(record.get("call_id") == "fixture-spawn" for record in body["input"])):
+            # The pinned API accepts a namespaced function call for collab.
+            return [("response.output_item.done", {"item": {
+                "id": "fixture-spawn-item", "type": "function_call", "namespace": "multi_agent_v1",
+                "name": "spawn_agent", "call_id": "fixture-spawn", "arguments": json.dumps({
+                    "message": "Subagent history fixture", "fork_context": True,
+                    "model": "gpt-5.5", "reasoning_effort": "high",
+                }),
+            }})]
         events = super().events_for(body)
         item = events[0][1]["item"]
         if "Steering history fixture" in contents:
@@ -87,10 +97,15 @@ def request_for(server, home, db, thread):
                 mode=native["historyMode"], codexHome=str(home), sqliteHome=str(db), turns=targets), history
 
 
+def rollout_files(home, pattern):
+    for directory in ("sessions", "archived_sessions"):
+        yield from (home / directory).rglob(pattern)
+
+
 def source_files(home, db):
     return {
         str(path): sha256(path.read_bytes()).digest()
-        for path in [*home.rglob("rollout-*.jsonl*"), *db.glob("*.sqlite*")]
+        for path in [*rollout_files(home, "rollout-*.jsonl*"), *db.glob("*.sqlite*")]
         if path.is_file() and not path.name.endswith("-shm")
     }
 
@@ -135,6 +150,8 @@ approval_policy = "never"
 sqlite_home = {json.dumps(str(db))}
 default_permissions = "fixture"
 check_for_update_on_startup = false
+features.collab = true
+features.plugins = false
 [permissions.fixture.filesystem]
 ":root" = "read"
 {json.dumps(str(db))} = "deny"
@@ -211,6 +228,40 @@ trust_level = "trusted"
             server.result("thread/unarchive", threadId=paged)
             server.result("thread/resume", threadId=paged, excludeTurns=True)
 
+            agent_parent = server.result("thread/start", cwd=str(work), historyMode="paginated")["thread"]["id"]
+            parent_turn = send_turn(server, agent_parent, "gpt-5.4", "low", "Parent history fixture")
+            spawn = server.result("turn/start", threadId=agent_parent, input=[
+                {"type": "text", "text": "Spawn history fixture", "text_elements": []}
+            ])["turn"]["id"]
+            server.until(lambda frame: frame.get("method") == "turn/completed" and
+                         frame["params"]["turn"]["id"] == spawn)
+            children = server.result("thread/list", parentThreadId=agent_parent, modelProviders=[])["data"]
+            assert len(children) == 1, children
+            subagent = children[0]["id"]
+            deadline = time.monotonic() + 8
+            while True:
+                args, history = request_for(server, home, db, subagent)
+                if history and all(turn["status"] == "completed" for turn in history):
+                    break
+                assert time.monotonic() < deadline, history
+                time.sleep(0.1)
+            assert all(turn["id"] not in (parent_turn, spawn) for turn in history)
+            assert Model.requests.qsize() == 3
+            requests = [Model.requests.get_nowait() for _ in range(3)]
+            child_request = next(request for request in requests if request["model"] == "gpt-5.5")
+            child_inputs = {part.get("text") for record in child_request["input"]
+                            for part in record.get("content", []) if isinstance(part, dict)}
+            assert "Parent history fixture" in child_inputs
+            evidence, _ = recover(server, commands, checked, home, db, subagent)
+            assert_turn(evidence, history[-1]["id"], subagent, "gpt-5.5", "high")
+            parent_args, _ = request_for(server, home, db, agent_parent)
+            args["turns"].extend(parent_args["turns"])
+            _, stdout, stderr, caps = commands.finish(commands.start(checked, json.dumps(args), overrides=POLICY))
+            assert not stderr and not caps
+            evidence = json.loads(stdout)
+            assert evidence["status"] == "ok"
+            assert {turn["id"] for turn in evidence["turns"]} == {turn["id"] for turn in history}
+
             attach_parent = server.result("thread/start", cwd=str(work), historyMode="paginated")["thread"]["id"]
             parent_turn = send_turn(server, attach_parent, "gpt-5.4", "low")
             destination = server.result("thread/fork", threadId=attach_parent, attachToSource=True,
@@ -275,18 +326,18 @@ trust_level = "trusted"
         # Age the disposable rollouts, then let the native maintenance worker
         # publish its actual compressed files and leave the SQLite index intact.
         aged = time.time() - 8 * 24 * 60 * 60
-        for path in home.rglob("rollout-*.jsonl"):
-            if not path.name.endswith(f"{multiple}.jsonl"):
+        expected_compressed = (legacy, paged, historic)
+        for thread in expected_compressed:
+            for path in rollout_files(home, f"*{thread}.jsonl"):
                 os.utime(path, (aged, aged))
         with Server(cli, work, home) as server:
             assert server.result("rollout/compress") == {}
             end = time.monotonic() + 15
-            expected_compressed = (legacy, paged, historic)
             while time.monotonic() < end:
-                if all(list(home.rglob(f"*{thread}.jsonl.zst")) for thread in expected_compressed):
+                if all(list(rollout_files(home, f"*{thread}.jsonl.zst")) for thread in expected_compressed):
                     break
                 time.sleep(0.1)
-            assert all(list(home.rglob(f"*{thread}.jsonl.zst")) for thread in expected_compressed), (
+            assert all(list(rollout_files(home, f"*{thread}.jsonl.zst")) for thread in expected_compressed), (
                 "Native compression did not publish the migrated rollout and its separate lineage fixtures."
             )
             commands = Commands(server, work)
