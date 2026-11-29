@@ -173,3 +173,25 @@ test('a saved item list taken while running leaves new streamed items and deltas
   expect(view.items.get('new')?.delta).toBe('New notification')
   expect(view.itemOrderConfirmed).toBeUndefined()
 })
+
+test('only offers a fork at a final response verified in the stored item order', () => {
+  const conversation = new Conversation()
+  const saved = { ...turn('turn', 'completed'), itemsView: 'summary' as const }
+  conversation.refreshHistory([saved], null)
+  const view = conversation.turns.get(saved.id)!
+  const final = { ...message('live-final', 'Live response'), phase: 'final_answer' as const }
+  conversation.updateItem(saved.id, final, true)
+  const commentary = { turnId: saved.id, item: message('earlier', 'Saved commentary'),
+    startedAtMs: null, completedAtMs: 1 }
+  conversation.mergeSavedItems(view, [commentary], saved.status)
+  expect(view.items.get(final.id)?.item).toEqual(final)
+  expect(finalForkResponse(view)).toBeUndefined()
+})
+
+test('a late running summary keeps the saved read eligible to confirm a completed turn', () => {
+  const conversation = new Conversation()
+  const saved = { ...turn('turn', 'inProgress'), itemsView: 'summary' as const }
+  conversation.updateTurn({ ...saved, status: 'completed' }, 'event')
+  conversation.refreshHistory([saved], null)
+  expect(conversation.turns.get(saved.id)?.savedHistory?.status).toBe('completed')
+})

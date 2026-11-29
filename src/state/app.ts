@@ -1446,10 +1446,11 @@ export class AppState {
     const conversation = this.active
     const client = this.client
     if (!id || !conversation || !client) return
-    for (const turnId of this.visibleHistoryTurns) {
+    const queued = [...conversation.turns.values()].filter(turn => turn.itemsRead === 'queued').map(turn => turn.id)
+    for (const turnId of new Set([...queued, ...this.visibleHistoryTurns])) {
       if (this.savedItemReads.size >= 2) break
       const turn = conversation.turns.get(turnId)
-      if (!turn?.savedHistory || turn.itemOrderConfirmed || turn.itemsRead) continue
+      if (!turn?.savedHistory || turn.itemOrderConfirmed || (turn.itemsRead && turn.itemsRead !== 'queued')) continue
       void this.loadSavedItems(client, id, conversation, turn)
     }
   }
@@ -1465,8 +1466,7 @@ export class AppState {
       void this.retryForkBoundary(client, id, conversation, turn, fork)
       return
     }
-    turn.itemsRead = undefined
-    this.visibleHistoryTurns = [turnId, ...this.visibleHistoryTurns.filter(id => id !== turnId)]
+    turn.itemsRead = 'queued'
     this.emit({ type: 'historyItems', threadId: id, turnId })
     this.loadVisibleHistoryItems()
   }
@@ -1512,7 +1512,9 @@ export class AppState {
       await Promise.race(this.savedItemReads.values())
       if (this.client !== client || this.conversations.get(id) !== conversation) return
     }
-    await (this.savedItemReads.get(turn) ?? this.loadSavedItems(client, id, conversation, turn))
+    if (!turn.itemOrderConfirmed) {
+      await (this.savedItemReads.get(turn) ?? this.loadSavedItems(client, id, conversation, turn))
+    }
   }
 
   private loadSavedItems(client: CodexClient, id: string, conversation: Conversation, turn: TurnView) {

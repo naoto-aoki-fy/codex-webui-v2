@@ -36,8 +36,9 @@ export type TurnView = {
   failed?: boolean
   items: Map<string, ItemView>
   itemOrderConfirmed?: boolean
+  lastConfirmedFinalResponseId?: string
   savedHistory?: { page: HistoryPage; status: Turn['status'] }
-  itemsRead?: ReadStatus | 'loaded'
+  itemsRead?: ReadStatus | 'queued' | 'loaded'
   plan?: TurnPlanUpdatedNotification
 }
 
@@ -47,7 +48,8 @@ export function finalForkResponse(turn: TurnView) {
   if (turn.status !== 'completed' || !turn.itemOrderConfirmed) return
   let last: ItemView | undefined
   for (const view of turn.items.values()) last = view
-  if (last?.completed && last.item?.type === 'agentMessage' && last.item.phase === 'final_answer') {
+  if (last && last.id === turn.lastConfirmedFinalResponseId && last.completed
+    && last.item?.type === 'agentMessage' && last.item.phase === 'final_answer') {
     return last.id
   }
 }
@@ -73,7 +75,9 @@ export class Conversation {
     for (const id of previous.failedReads) this.failedReads.add(id)
     for (const [id, outputs] of previous.retainedOutputs) this.retainedOutputs.set(id, new Map(outputs))
     for (const turn of previous.turns.values()) {
-      if (turn.itemsRead === 'error' || turn.itemsRead === 'loading') this.failedReads.add(turn.id)
+      if (turn.itemsRead === 'error' || turn.itemsRead === 'loading' || turn.itemsRead === 'queued') {
+        this.failedReads.add(turn.id)
+      }
       for (const view of turn.items.values()) {
         if (!view.fetchedOutput && !view.outputRead) continue
         let outputs = this.retainedOutputs.get(turn.id)
@@ -112,6 +116,7 @@ export class Conversation {
     }
     turn.terminalEventObserved ||= source === 'event' && snapshot.status !== 'inProgress'
     const full = snapshot.itemsView === 'full'
+      && (snapshot.status !== 'inProgress' || turn.status === 'inProgress')
     // Pages can supply missing earlier items while later ones are already streaming.
     const ordered = new Map<string, ItemView>()
     for (const item of snapshot.items) {
@@ -139,8 +144,9 @@ export class Conversation {
     } else {
       for (const [id, view] of ordered) turn.items.set(id, view)
     }
-    if (full) {
+    if (full && snapshot.status !== 'inProgress') {
       turn.itemOrderConfirmed = true
+      turn.lastConfirmedFinalResponseId = snapshot.status === 'completed' ? finalResponseId(snapshot.items.at(-1)) : undefined
       turn.itemsRead = undefined
     }
     return turn
@@ -178,7 +184,10 @@ export class Conversation {
       for (const [id, view] of turn.items) if (!ordered.has(id)) ordered.set(id, view)
       turn.items = ordered
     }
-    if (status !== 'inProgress') turn.itemOrderConfirmed = true
+    if (!turn.itemOrderConfirmed && status !== 'inProgress') {
+      turn.itemOrderConfirmed = true
+      turn.lastConfirmedFinalResponseId = status === 'completed' ? finalResponseId(entries.at(-1)?.item) : undefined
+    }
     turn.itemsRead = 'loaded'
     this.retainedOutputs.delete(turn.id)
     this.failedReads.delete(turn.id)
@@ -190,7 +199,10 @@ export class Conversation {
     const olderIds = [...newestFirst].reverse().map(snapshot => {
       const turn = this.updateTurn(snapshot, 'history')
       if (page && snapshot.itemsView === 'summary') {
-        turn.savedHistory = { page, status: snapshot.status }
+        if (turn.savedHistory?.status === 'inProgress' && turn.status !== 'inProgress' && turn.itemsRead === 'loaded') {
+          turn.itemsRead = undefined
+        }
+        turn.savedHistory = { page, status: turn.status }
         if (!turn.itemOrderConfirmed && this.failedReads.has(turn.id)) turn.itemsRead ??= 'error'
       }
       return turn.id
@@ -281,6 +293,10 @@ export class Conversation {
     view.stream = stream
     return view
   }
+}
+
+function finalResponseId(item?: ThreadItem) {
+  if (item?.type === 'agentMessage' && item.phase === 'final_answer') return item.id
 }
 
 export const commandOutputLimit = 64 * 1024

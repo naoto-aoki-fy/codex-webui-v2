@@ -53,7 +53,7 @@ class TurnElement {
   updateHeader(turn: TurnView) {
     setText(this.heading, statuses[turn.status])
     this.error.hidden = !turn.error && !turn.failed
-    this.loading.hidden = turn.itemsRead !== 'loading' && turn.itemsRead !== 'error'
+    this.loading.hidden = turn.itemsRead !== 'loading' && turn.itemsRead !== 'queued' && turn.itemsRead !== 'error'
     setText(this.loading, turn.itemsRead === 'error' ? 'Could not load saved items.' : 'Loading saved items…')
     this.retry.hidden = turn.itemsRead !== 'error'
   }
