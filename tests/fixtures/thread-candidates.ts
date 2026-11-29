@@ -23,6 +23,7 @@ export function replySqlite(socket: WebSocketRoute, frame: { id: string | number
 export function replyToThreadCandidates(
   socket: WebSocketRoute, frame: { id: string | number; processId: string }, request: CandidateRequest, rows: Row[],
   readStates: Record<string, { firstUnread: { type: 'threadStart' | 'turn'; turnId?: string } | null; revision: string }> | null = {},
+  metadata = { projects: true, sections: true },
 ) {
   const key = (row: Row) => {
     switch (request.sortKey) {
@@ -45,8 +46,9 @@ export function replyToThreadCandidates(
   replySqlite(socket, frame, {
     cursor: remaining.length > 40 && last ? [key(last), last.id] : null,
     rows: page.map(row => [row.id, row.name || row.title || null, row.cwd, (row.updatedAt ?? row.createdAt) * 1000,
-      row.createdAt * 1000, row.projectId ?? null, row.section?.id ?? null]),
-    projects: true, sections: true,
+      row.createdAt * 1000, metadata.projects ? row.projectId ?? null : null,
+      metadata.sections ? row.section?.id ?? null : null]),
+    ...metadata,
     receipts: readStates && Object.fromEntries(page.map(({ id }) => {
       const receipt = readStates[id]
       const position = receipt?.firstUnread
