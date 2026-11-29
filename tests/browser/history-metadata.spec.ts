@@ -44,6 +44,7 @@ test('shows native item times while recovery runs and keeps historical attributi
           const send = () => {
             if (reject) return fail()
             const value = { version: 1, threadId: id, status: 'ok', indexUsed: false, source: 'a'.repeat(64),
+              incompleteLineage: true,
               turns: args.turns.map((turn: { id: string; items: Record<string, string> }) => ({
                 id: turn.id, ownerId: sourceId, inherited: true,
                 items: Object.keys(turn.items).filter(id => id !== 'user').map(id => ({
@@ -85,6 +86,7 @@ test('shows native item times while recovery runs and keeps historical attributi
   await expect(replies.nth(1)).toContainText('Effort: none')
   await expect(replies.nth(1)).toContainText('Recorded model: <historical-model>')
   await expect(replies.nth(1)).toContainText('Inherited')
+  await expect(page.getByText('Some inherited history could not be read.')).toBeVisible()
   await expect(draft).toBeFocused()
   await expect(draft).toHaveValue('Draft while recovering')
   await page.getByRole('button', { name: 'Execution settings', exact: true }).click()

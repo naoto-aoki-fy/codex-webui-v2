@@ -100,7 +100,7 @@ export class HistoryLoading {
       if (!controller.signal.aborted) {
         this.snapshot = result
         this.cachedTargets = targets
-        this.status = ''
+        this.status = result.incompleteLineage ? 'Some inherited history could not be read.' : ''
       }
     } catch (error) {
       if (!controller.signal.aborted) {
