@@ -31,6 +31,12 @@ function base64(bytes: Uint8Array) {
 
 type Running = { receive(delta: Output): void; abort(reason: Error): void }
 
+export class CommandExecutionLimitError extends Error {
+  constructor() {
+    super('Wait for another workspace operation to finish.')
+  }
+}
+
 export class CommandExecution {
   private serial = 0
   private retired?: Error
@@ -55,7 +61,7 @@ export class CommandExecution {
   async run(command: string[], options: Options) {
     if (this.retired) throw this.retired
     options.signal?.throwIfAborted()
-    if (this.running.size >= 4) throw new Error('Wait for another workspace operation to finish.')
+    if (this.running.size >= 16) throw new CommandExecutionLimitError()
     const processId = `webui-command-${++this.serial}`
     const controller = new AbortController()
     const { signal } = controller

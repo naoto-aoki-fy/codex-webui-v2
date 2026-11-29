@@ -1,4 +1,5 @@
 import type { CodexClient } from './client.ts'
+import { CommandExecutionLimitError } from './command-exec.ts'
 import { isThreadId, isProject } from './wire.ts'
 import type { Project } from '../protocol/generated/v2/Project.ts'
 import type { ProjectSortKey } from '../protocol/generated/v2/ProjectSortKey.ts'
@@ -61,6 +62,7 @@ export class SqliteSidebar {
         output: (stream, bytes) => { if (stream === 'stdout') stdout += decoder.decode(bytes, { stream: true }) },
       })
     } catch (error) {
+      if (error instanceof CommandExecutionLimitError) throw error
       if (error instanceof RpcRemoteError && error.commandStartFailed) {
         throw new Error('Python 3 could not start on App Server.')
       }
