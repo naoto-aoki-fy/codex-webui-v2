@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vitest'
 import { crc32 } from 'node:zlib'
 import { CodexClient } from '../../src/codex/client.ts'
 import { SqliteSidebar } from '../../src/codex/sqlite-thread-list.ts'
+import { RpcTimeout } from '../../src/rpc/client.ts'
 import { WorkspaceFilesystem, transferLimit } from '../../src/workspace/filesystem.ts'
 import { MockTransport } from './mock-transport.ts'
 
@@ -70,6 +71,42 @@ test('shares 16 command slots with SQLite lists and reuses a slot after completi
     transport.receive({ id, result: { exitCode: 0, stdout: '', stderr: '' } })
   }
   await expect(pending).resolves.toEqual(Array(15).fill(0))
+})
+
+test('accepts a SQLite sidebar response just before 60 seconds while other RPCs time out at 30 seconds', async () => {
+  const { client, output, done, last } = await fixture()
+  const sidebar = new SqliteSidebar(client, '/codex', '')
+  vi.useFakeTimers()
+  try {
+    const listed = expect(sidebar.pinned()).resolves.toBe(true)
+    const other = expect(client.listLoadedThreads(null)).rejects.toBeInstanceOf(RpcTimeout)
+    expect(last('command/exec').params).toMatchObject({ timeoutMs: 60_000 })
+    expect(last('command/exec').params).not.toHaveProperty('responseTimeoutMs')
+
+    await vi.advanceTimersByTimeAsync(30_000)
+    await other
+    await vi.advanceTimersByTimeAsync(29_999)
+    output('stdout', JSON.stringify({ available: true }))
+    done()
+    await listed
+  } finally { vi.useRealTimers() }
+})
+
+test('times out SQLite sidebar retrieval at 60 seconds without a final response', async () => {
+  const { client, output, last, id, transport } = await fixture()
+  const sidebar = new SqliteSidebar(client, '/codex', '')
+  vi.useFakeTimers()
+  try {
+    const listed = expect(sidebar.pinned()).rejects.toThrow('The SQLite list command could not finish.')
+    await vi.advanceTimersByTimeAsync(59_999)
+    output('stdout', JSON.stringify({ available: true }))
+    expect(last('command/exec/terminate')).toBeUndefined()
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(last('command/exec/terminate')?.params).toEqual({ processId: id() })
+    await listed
+    transport.reply('command/exec/terminate', {})
+  } finally { vi.useRealTimers() }
 })
 
 test('waits for readiness, sends acknowledged binary chunks, and closes stdin', async () => {

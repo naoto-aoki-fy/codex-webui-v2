@@ -6,13 +6,14 @@ export type ClientParams = { [Request in ClientRequest as Request['method']]: Re
 
 type Method = 'command/exec' | 'command/exec/write' | 'command/exec/terminate'
 type Call = <M extends Method>(
-  method: M, params: ClientParams[M], signal?: AbortSignal,
+  method: M, params: ClientParams[M], signal?: AbortSignal, responseTimeoutMs?: number,
 ) => Promise<Results[M]>
 
 type Options = {
   cwd?: string
   sandboxPolicy?: ClientParams['command/exec']['sandboxPolicy']
   timeoutMs: number
+  responseTimeoutMs?: number
   stdoutLimit: number
   stderrLimit: number
   signal?: AbortSignal
@@ -103,7 +104,7 @@ export class CommandExecution {
         streamStdin: !!options.input, timeoutMs: options.timeoutMs,
         // 0.171.0 sets capReached even when the stream exactly fills the cap.
         outputBytesCap: Math.max(options.stdoutLimit, options.stderrLimit) + 1,
-      }, signal).then(result => {
+      }, signal, options.responseTimeoutMs).then(result => {
         finished = true
         return result.exitCode
       })

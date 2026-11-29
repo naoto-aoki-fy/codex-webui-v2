@@ -57,7 +57,8 @@ const history = { limit: 25, itemsView: 'full', sortDirection: 'desc' } as const
 
 export class CodexClient {
   private readonly rpc: RpcClient
-  readonly commands = new CommandExecution((method, params, signal) => this.call(method, params, signal))
+  readonly commands = new CommandExecution((method, params, signal, responseTimeoutMs) =>
+    this.call(method, params, signal, responseTimeoutMs))
 
   constructor(transport: Transport, events: Events) {
     this.rpc = new RpcClient(transport, {
@@ -315,8 +316,9 @@ export class CodexClient {
     method: M,
     params: ClientParams[M],
     signal?: AbortSignal,
+    responseTimeoutMs?: number,
   ): Promise<Results[M]> {
-    const result = await this.rpc.call(method, params, signal)
+    const result = await this.rpc.call(method, params, signal, responseTimeoutMs)
     if (!validResult(method, result)) {
       throw new RpcProtocolError(`Invalid ${method} response. Check the Codex version.`)
     }
