@@ -2,6 +2,8 @@ import type { CodexClient } from './client.ts'
 import { isThreadId } from './wire.ts'
 import type { Results } from '../protocol/generated/mvp.ts'
 import type { SortDirection } from '../protocol/generated/v2/SortDirection.ts'
+import type { Thread } from '../protocol/generated/v2/Thread.ts'
+import type { ThreadReadState } from '../protocol/generated/v2/ThreadReadState.ts'
 import { isRecord, RpcRemoteError } from '../rpc/client.ts'
 import storage from '../history/scripts/storage.py?raw'
 import list from '../history/scripts/thread-list.py?raw'
@@ -13,6 +15,7 @@ const invalid = 'App Server returned an invalid SQLite thread page.'
 type Sort = { sortKey: 'updated_at' | 'created_at'; sortDirection: SortDirection }
 type Candidate = [id: string, title: string | null, cwd: string, updatedAt: number, createdAt: number]
 type Cursor = [timestamp: number, id: string]
+type NativeMatch = { thread: Thread; receipt: ThreadReadState | undefined }
 export type ThreadListDetails = { name: string | null; cwd: string; updatedAt: number; createdAt: number }
 
 function isCandidate(row: unknown): row is Candidate {
@@ -50,6 +53,21 @@ async function readCandidates(client: CodexClient, args: object) {
   return { rows: value.rows as Candidate[], more: value.more }
 }
 
+async function readNativeMatches(
+  client: CodexClient, archived: boolean, current: () => boolean, candidates?: ReadonlyMap<string, Cursor>,
+) {
+  const matches = new Map<string, NativeMatch>()
+  for await (const { data, readStates } of client.listThreadPages(archived, candidates && [...candidates.keys()])) {
+    if (!current()) return
+    for (const thread of data) {
+      if (candidates && !candidates.has(thread.id)) return null
+      const receipt = readStates && Object.hasOwn(readStates, thread.id) ? readStates[thread.id] : undefined
+      matches.set(thread.id, { thread, receipt })
+    }
+  }
+  return matches
+}
+
 export async function listSqliteThreads(
   client: CodexClient, codexHome: string, sqliteHome: string, archived: boolean,
   sort: Sort, savedCursor: string | null, current: () => boolean,
@@ -58,11 +76,14 @@ export async function listSqliteThreads(
   const data: Results['thread/list']['data'] = []
   const readStates: NonNullable<Results['thread/list']['readStates']> = Object.create(null)
   const details = new Map<string, ThreadListDetails>()
+  let nativeIndex: Map<string, NativeMatch> | undefined
   let cursor = savedCursor === null ? null : JSON.parse(savedCursor) as Cursor
   let more = true
   while (more && data.length < pageSize) {
     const page = await readCandidates(client, { codexHome, sqliteHome, archived, ...sort, cursor })
     if (!current()) return
+    more = page.more
+    if (!page.rows.length) break
     const candidates = new Map<string, Cursor>()
     let previous = cursor
     for (const row of page.rows) {
@@ -75,23 +96,20 @@ export async function listSqliteThreads(
       previous = [timestamp, id]
       candidates.set(id, previous)
     }
-    const matched = new Map<string, Results['thread/list']['data'][number]>()
-    if (candidates.size) {
-      for await (const result of client.matchThreadCandidates([...candidates.keys()], archived)) {
-        if (!current()) return
-        for (const thread of result.data) {
-          if (!candidates.has(thread.id)) throw new Error('App Server returned an unexpected thread match.')
-          matched.set(thread.id, thread)
-          if (Object.hasOwn(result.readStates ?? {}, thread.id)) readStates[thread.id] = result.readStates![thread.id]
-        }
-      }
+    let matched = nativeIndex ?? await readNativeMatches(client, archived, current, candidates)
+    if (!current() || matched === undefined) return
+    if (matched === null) {
+      // The server returned IDs outside the filter. Start over with the same archive scope.
+      matched = await readNativeMatches(client, archived, current)
+      if (!current() || !matched) return
+      nativeIndex = matched
     }
-    more = page.more
     for (const [index, [id, name, cwd, updatedAt, createdAt]] of page.rows.entries()) {
       cursor = candidates.get(id)!
-      const thread = matched.get(id)
-      if (thread && !details.has(id)) {
-        data.push(thread)
+      const match = matched.get(id)
+      if (match && !details.has(id)) {
+        data.push(match.thread)
+        if (match.receipt) readStates[id] = match.receipt
         details.set(id, { name, cwd, updatedAt, createdAt })
       }
       if (data.length === pageSize) {
