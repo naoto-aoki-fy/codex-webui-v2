@@ -116,6 +116,10 @@ export class CodexClient {
     return this.call('thread/list', { limit: 40, ...filters, cursor })
   }
 
+  listThreadPages(filters: ThreadListParams) {
+    return this.pages(cursor => this.listThreads(cursor, filters))
+  }
+
   listThreadByArchive(threadId: string, archived: boolean) {
     return this.listThreads(null, {
       archived, includedThreadIds: [threadId], modelProviders: [], sourceKinds: allSources,
@@ -124,9 +128,9 @@ export class CodexClient {
 
   async hasActiveDescendants(threadId: string) {
     const activeIn = async (archived: boolean) => {
-      for await (const page of this.pages(cursor => this.listThreads(cursor, {
+      for await (const page of this.listThreadPages({
         archived, ancestorThreadId: threadId, modelProviders: [], sourceKinds: allSources,
-      }))) {
+      })) {
         if (page.data.some(thread => thread.status.type === 'active')) return true
       }
       return false

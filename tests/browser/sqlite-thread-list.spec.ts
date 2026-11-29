@@ -33,6 +33,7 @@ async function installFixture(page: Page, initialMissing: string[] = []) {
       const reply = (result: unknown) => socket.send(JSON.stringify({ id, result }))
       const native = (threadId: string, active = false) => ({
         id: threadId, name: 'Native ' + threadId, cwd: '/native', projectId: project.id,
+        section: threadId === pinned.id ? pin : null,
         status: active ? { type: 'active', activeFlags: [] } : { type: 'idle' },
       })
       switch (method) {
@@ -58,8 +59,10 @@ async function installFixture(page: Page, initialMissing: string[] = []) {
           const selected = feature === 'pinnedMembers' ? [pinned]
             : request.archived ? [archived] : request.searchTerm ? [rows[44]]
             : feature === 'projectMembers' ? rows : [...rows, pinned]
+          const oldSchema = feature === 'ordinary' && missing.has('membership')
           const send = () => replyToThreadCandidates(socket, frame, request, selected,
-            missing.has('receipts') && feature === 'ordinary' ? null : readStates)
+            feature === 'ordinary' && (oldSchema || missing.has('receipts')) ? null : readStates,
+            oldSchema ? { projects: false, sections: false } : undefined)
           if (feature === delayedFeature) {
             delayedFeature = undefined
             release = feature === 'ordinary'
@@ -82,8 +85,15 @@ async function installFixture(page: Page, initialMissing: string[] = []) {
           } })
         case 'thread/list':
           if (params.includedThreadIds) {
-            return reply({ data: params.includedThreadIds.map((threadId: string) => native(threadId)),
-              nextCursor: null, readStates })
+            if (missing.has('membership') && params.cursor === null) {
+              return reply({ data: [native('outside-candidate')], nextCursor: 'candidate-page',
+                readStates: { 'row-42': readStates['row-44'] } })
+            }
+            const data = (params.includedThreadIds as string[]).toReversed().map(threadId =>
+              missing.has('receipts') && threadId === 'row-44'
+                ? { ...native(threadId), section: pin, projectId: empty.id }
+                : native(threadId))
+            return reply({ data, nextCursor: missing.has('membership') ? 'unused-page' : null, readStates })
           }
           return reply({ data: [native('legacy-member')], nextCursor: null })
         case 'project/list': return reply({ data: [project, empty], nextCursor: null })
@@ -196,6 +206,36 @@ test('uses native section discovery and receipt enrichment while keeping SQLite 
   ])
   expect(fixture.fallback().filter(({ method }) => method === 'thread/list')
     .map(({ params }) => (params.includedThreadIds as string[]).length)).toEqual([40, 6])
+  expect(fixture.requests.filter(request => request.feature === 'ordinary').map(request => request.cursor))
+    .toEqual([null, [2000, 'row-05']])
+})
+
+test('collects only SQLite candidates across native pages and stops after the last match', async ({ page }) => {
+  const fixture = await installFixture(page, ['membership'])
+  fixture.delay('pinnedMembers')
+  await page.goto('/')
+  await expect.poll(fixture.hasDelayed).toBe(true)
+  await expect(members(page)).toHaveCount(40)
+  await expect(members(page).first()).toHaveAccessibleName('Same title /sqlite/main Unread')
+  await expect(members(page).first()).toHaveAttribute('data-thread-id', 'row-44')
+  await expect(members(page).last()).toHaveAttribute('data-thread-id', 'row-05')
+  await expect(workspace(page).locator('[data-thread-id=row-42]')).not.toContainText('Unread')
+  await page.getByRole('button', { name: 'More threads', exact: true }).click()
+  await expect(members(page)).toHaveCount(45)
+  await expect(members(page).last()).toHaveAttribute('data-thread-id', 'row-00')
+  await expect(page.locator('#threads [data-thread-id=pin], #threads [data-thread-id=outside-candidate]')).toHaveCount(0)
+  fixture.release()
+  await expect(page.locator('#threads [data-thread-id=pin]')).toContainText('Pinned fixture')
+
+  const filters = { limit: 40, archived: false, modelProviders: [], sortKey: 'updated_at', sortDirection: 'desc' }
+  const firstIds = rows.slice(5).reverse().map(row => row.id)
+  const lastIds = [...rows.slice(0, 5).reverse(), pinned].map(row => row.id)
+  expect(fixture.fallback().map(({ method, params }) => [method, params])).toEqual([
+    ['thread/list', { ...filters, includedThreadIds: firstIds, cursor: null }],
+    ['thread/list', { ...filters, includedThreadIds: firstIds, cursor: 'candidate-page' }],
+    ['thread/list', { ...filters, includedThreadIds: lastIds, cursor: null }],
+    ['thread/list', { ...filters, includedThreadIds: lastIds, cursor: 'candidate-page' }],
+  ])
   expect(fixture.requests.filter(request => request.feature === 'ordinary').map(request => request.cursor))
     .toEqual([null, [2000, 'row-05']])
 })

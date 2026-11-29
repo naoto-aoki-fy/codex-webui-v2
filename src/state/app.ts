@@ -856,18 +856,27 @@ export class AppState {
       return sql
     }
 
-    // Older schemas can still provide the rows and cursor. Read only the missing
-    // display fields for this page from the server.
-    const fallback = await client.listThreads(null, { archived: filters.archived, modelProviders: [],
-      sectionId: filters.sectionId, includedThreadIds: data.map(row => row.id) })
-    const nativeRows = new Map(fallback.data.map(thread => [thread.id, thread]))
-    for (const row of data) {
-      const thread = nativeRows.get(row.id)
-      if (row.projectId === undefined) row.projectId = thread?.projectId
-      if (row.sectionId === undefined && thread) row.sectionId = thread.section?.id ?? null
+    // SQL supplies the page and its cursor. The native list supplies missing fields.
+    const remaining = new Map(data.map(row => [row.id, row]))
+    const receipts = new Map(readStates)
+    const sortKey = filters.sortKey === 'title' ? 'updated_at' : filters.sortKey
+    for await (const page of client.listThreadPages({
+      ...filters, sortKey, modelProviders: [], includedThreadIds: [...remaining.keys()],
+    })) {
+      if (!current()) return
+      for (const thread of page.data) {
+        const row = remaining.get(thread.id)
+        if (!row) continue
+        remaining.delete(thread.id)
+        if (row.projectId === undefined) row.projectId = thread.projectId
+        if (row.sectionId === undefined) row.sectionId = thread.section?.id ?? null
+        if (!readStates && page.readStates && Object.hasOwn(page.readStates, thread.id)) {
+          const receipt = page.readStates[thread.id]
+          if (receipt) receipts.set(thread.id, receipt)
+        }
+      }
+      if (!remaining.size) break
     }
-    const receipts = readStates ?? new Map(data.flatMap(({ id }) => Object.hasOwn(fallback.readStates ?? {}, id)
-      ? [[id, fallback.readStates![id]] as const] : []))
     return { ...sql, readStates: receipts }
   }
 
