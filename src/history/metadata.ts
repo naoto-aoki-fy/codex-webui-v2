@@ -20,7 +20,7 @@ export type TurnMetadata = {
   singleResponse?: { model: Field; effort: Field }
 }
 export type Target = { id: string; items: Record<string, MessageKind> }
-export type Snapshot = { source: string; turns: Map<string, TurnMetadata> }
+export type Snapshot = { source: string; incompleteLineage?: boolean; turns: Map<string, TurnMetadata> }
 
 const unavailable = {
   source: 'Codex history source could not be verified.',
@@ -53,6 +53,7 @@ export function parseMetadata(value: unknown, threadId: string, targets: Target[
     throw new Error(unavailable[value.status as keyof typeof unavailable])
   }
   if (value.status !== 'ok' || typeof value.indexUsed !== 'boolean' || typeof value.source !== 'string' || !/^[a-f0-9]{64}$/.test(value.source)
+    || (value.incompleteLineage !== undefined && typeof value.incompleteLineage !== 'boolean')
     || !Array.isArray(value.turns) || value.turns.length > targets.length) throw new Error(invalid)
   const requested = new Map(targets.map(target => [target.id, target.items]))
   const turns = new Map<string, TurnMetadata>()
@@ -85,7 +86,7 @@ export function parseMetadata(value: unknown, threadId: string, targets: Target[
     }
     turns.set(turn.id, { ownerId: turn.ownerId, inherited: turn.inherited, items, singleResponse })
   }
-  return { source: value.source, turns }
+  return { source: value.source, incompleteLineage: value.incompleteLineage, turns }
 }
 
 function historySource(thread: Thread) {
@@ -105,6 +106,7 @@ export async function recoverMetadata(
   const source = historySource((await client.readThread(threadId, signal)).thread)
   const turns = new Map<string, TurnMetadata>()
   let revision: string | undefined
+  let incompleteLineage = false
   for (const targets of batches) {
     const args = JSON.stringify({ ...source, codexHome, sqliteHome, turns: targets })
     if (new TextEncoder().encode(args).length > 60 * 1024) throw new Error(unavailable.limit)
@@ -128,10 +130,11 @@ export async function recoverMetadata(
     const snapshot = parseMetadata(JSON.parse(stdout + decoder.decode()), threadId, targets, source.mode === 'legacy')
     if (revision !== undefined && revision !== snapshot.source) throw new Error(unavailable.changed)
     revision = snapshot.source
+    incompleteLineage ||= !!snapshot.incompleteLineage
     for (const [turnId, entry] of snapshot.turns) turns.set(turnId, entry)
   }
   if (JSON.stringify(historySource((await client.readThread(threadId, signal)).thread)) !== JSON.stringify(source)) {
     throw new Error(unavailable.changed)
   }
-  return { source: revision ?? '', turns }
+  return { source: revision ?? '', incompleteLineage, turns }
 }

@@ -188,6 +188,8 @@ def ancestor_path(home, rollout_id, indexed_path):
     # files whose canonical name matches the physical lineage reference.
     scan(home + ("archived_sessions",))
     scan(home + ("sessions",), 3)
+    if not matches:
+        raise FileNotFoundError
     if len(matches) != 1:
         raise Unavailable("lineage")
     for candidate in representations(matches.pop()):
@@ -196,7 +198,7 @@ def ancestor_path(home, rollout_id, indexed_path):
             return candidate
         except FileNotFoundError:
             continue
-    raise Unavailable("lineage")
+    raise FileNotFoundError
 
 
 def representations(parts):

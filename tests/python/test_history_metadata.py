@@ -187,8 +187,20 @@ class HistoricalMetadata(unittest.TestCase):
         write(child, [], owner=CHILD, fork=OWNER, base=dict(bookmark, thread_id=CHILD), first=6)
         self.assertEqual(self.recover(**args)["status"], "lineage")
         archive.unlink()
-        write(child, [], owner=CHILD, fork=OWNER, base=bookmark, first=6)
-        self.assertEqual(self.recover(**args)["status"], "lineage")
+        own_records = lifecycle_records()
+        for _, payload in own_records:
+            payload["turn_id"] = "child-turn"
+            if "thread_id" in payload:
+                payload["thread_id"] = CHILD
+        write(child, own_records, owner=CHILD, fork=OWNER, base=bookmark, first=6)
+        result = self.recover(**args, turns=[
+            *self.request["turns"], {"id": "child-turn", "items": {"a": "agentMessage"}}
+        ])
+        self.assertEqual(result["status"], "ok")
+        self.assertTrue(result["incompleteLineage"])
+        self.assertEqual([turn["id"] for turn in result["turns"]], ["child-turn"])
+        self.assertEqual(result["turns"][0]["ownerId"], CHILD)
+        self.assertEqual(result["turns"][0]["items"][0]["model"]["value"], "model1")
 
     @unittest.skipUnless(shutil.which("zstd"), "zstd is unavailable")
     def test_compression_preserves_logical_offsets_and_rejects_corruption(self):
@@ -221,6 +233,11 @@ class HistoricalMetadata(unittest.TestCase):
         write(leaf, [], owner=leaf_id, fork=CHILD, base=end, first=7)
         result = self.recover(threadId=leaf_id, forkedFromId=CHILD, rolloutPath=str(leaf))
         self.assertEqual(result["turns"][0]["ownerId"], OWNER)
+        request = dict(self.request, threadId=leaf_id, forkedFromId=CHILD, rolloutPath=str(leaf))
+        with patch.dict(MODULE, {"ZSTD": None}):
+            partial = MODULE["Reader"](request).read()
+        self.assertTrue(partial["incompleteLineage"])
+        self.assertEqual(partial["turns"], [])
 
     def test_read_budget(self):
         write(self.path, lifecycle_records())

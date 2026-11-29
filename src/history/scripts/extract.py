@@ -54,6 +54,7 @@ class Reader:
         self.results = {}
         self.blocked = set()
         self.used_index = False
+        self.incomplete_lineage = False
 
     def line(self, stream, decode=True):
         limit = min(self.remaining, MAX_LINE)
@@ -82,8 +83,9 @@ class Reader:
         for parts, snapshot in self.snapshots:
             if source_stat(parts) != snapshot:
                 raise Unavailable("changed")
-        digest = hashlib.sha256(repr((self.snapshots, self.projections)).encode()).hexdigest()
-        return {"source": digest, "indexUsed": self.used_index, "turns": list(self.results.values())}
+        digest = hashlib.sha256(repr((self.snapshots, self.projections, self.incomplete_lineage)).encode()).hexdigest()
+        return {"source": digest, "indexUsed": self.used_index, "incompleteLineage": self.incomplete_lineage,
+                "turns": list(self.results.values())}
 
     def segment(self, parts, cutoff, floor=0):
         name_owner, physical = rollout_ids(self.home, parts, self.mode)
@@ -92,7 +94,6 @@ class Reader:
             raise Unavailable("lineage")
         self.seen.add(physical)
         snapshot = source_stat(parts)
-        self.snapshots.append((parts, snapshot))
         with rollout_stream(parts, snapshot) as stream:
             offset, head = self.line(stream)
             if not head or head["type"] != "session_meta":
@@ -159,6 +160,7 @@ class Reader:
                 if indexed:
                     stream.seek(offset)
                 rows = self.scan(stream, offset, expected + 1, cutoff, hide_before, index, parts[-1].endswith(".zst"), owner)
+        self.snapshots.append((parts, snapshot))
         for turn, evidence in rows.items():
             result = evidence.finish(turn, self.requested[turn], owner, self.thread, self.mode, meta.get("forked_from_id"))
             if turn in self.results or turn in self.blocked:
@@ -170,7 +172,16 @@ class Reader:
                 self.blocked.add(turn)
         if base and base[1] > hide_before:
             indexed_path = optional_db(state_path, self.sqlite_home, base[0])
-            self.segment(ancestor_path(self.home, base[0], indexed_path), base, hide_before)
+            try:
+                self.segment(ancestor_path(self.home, base[0], indexed_path), base, hide_before)
+            except (FileNotFoundError, PermissionError):
+                # Native paginated history gives completed newer segments
+                # precedence over older ones. Preserve their exact evidence.
+                self.incomplete_lineage = True
+            except Unavailable as error:
+                if error.args != ("zstd",):
+                    raise
+                self.incomplete_lineage = True
 
     def index_ranges(self, stream, index, header_end, first, size, owner):
         projection, positions, previous = index
