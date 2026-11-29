@@ -8,7 +8,7 @@ import type { ProjectUpdateParams } from '../protocol/generated/v2/ProjectUpdate
 import type { ProjectCreateParams } from '../protocol/generated/v2/ProjectCreateParams.ts'
 import type { ProjectSortKey } from '../protocol/generated/v2/ProjectSortKey.ts'
 import type { ThreadForkParams } from '../protocol/generated/v2/ThreadForkParams.ts'
-import { isRecord, RpcClient, RpcProtocolError } from '../rpc/client.ts'
+import { isRecord, RpcClient, RpcProtocolError, RpcRemoteError } from '../rpc/client.ts'
 import type { Transport } from '../transport/websocket.ts'
 import { isThreadId, validServerRequest, validNotification, validResult } from './wire.ts'
 
@@ -53,10 +53,11 @@ const allSources = [
   'subAgentCompact', 'subAgentThreadSpawn', 'subAgentOther', 'unknown',
 ] satisfies NonNullable<ThreadListParams['sourceKinds']>
 
-const history = { limit: 25, itemsView: 'full', sortDirection: 'desc' } as const
+const history = { limit: 25, sortDirection: 'desc' } as const
 
 export class CodexClient {
   private readonly rpc: RpcClient
+  private itemsUnsupported = false
   readonly commands = new CommandExecution((method, params, signal, responseTimeoutMs) =>
     this.call(method, params, signal, responseTimeoutMs))
 
@@ -240,11 +241,54 @@ export class CodexClient {
   // Resuming subscribes this connection to a thread. The application retains opened
   // subscriptions for the session so running turns and approvals survive navigation.
   resumeThread(threadId: string) {
-    return this.call('thread/resume', { threadId, excludeTurns: true, initialTurnsPage: history })
+    return this.call('thread/resume', { threadId, excludeTurns: true, initialTurnsPage: { ...history, itemsView: this.historyView() } })
+  }
+
+  private historyView() {
+    return this.itemsUnsupported ? 'full' : 'summary'
   }
 
   listTurns(threadId: string, cursor: string | null) {
-    return this.call('thread/turns/list', { threadId, cursor, ...history })
+    return this.call('thread/turns/list', { threadId, cursor, ...history, itemsView: this.historyView() })
+  }
+
+  async listTurnItems(threadId: string, turnId: string, signal?: AbortSignal) {
+    const entries: Results['thread/items/list']['data'] = []
+    const ids = new Set<string>()
+    for await (const page of this.pages(cursor => this.itemHistory(() => this.call('thread/items/list', {
+      threadId, turnId, cursor, sortDirection: 'asc',
+      deferOutput: { commandExecution: true, mcpToolCall: true },
+    }, signal)))) {
+      for (const entry of page.data) {
+        if (entry.turnId !== turnId || ids.has(entry.item.id)) {
+          throw new RpcProtocolError('Unexpected item in thread/items/list response.')
+        }
+        ids.add(entry.item.id)
+        entries.push(entry)
+      }
+    }
+    return entries
+  }
+
+  async readTurnItem(threadId: string, turnId: string, itemId: string, signal?: AbortSignal) {
+    const { data } = await this.itemHistory(() => this.call('thread/items/read', {
+      threadId, turnId, itemIds: [itemId],
+    }, signal))
+    const [entry] = data
+    if (data.length !== 1 || entry.turnId !== turnId || entry.item.id !== itemId || entry.outputDeferred) {
+      throw new RpcProtocolError('Unexpected item in thread/items/read response.')
+    }
+    return entry.item
+  }
+
+  private async itemHistory<T>(read: () => Promise<T>) {
+    if (this.itemsUnsupported) throw new RpcRemoteError(-32601, 'thread/items')
+    try {
+      return await read()
+    } catch (error) {
+      if (error instanceof RpcRemoteError && error.methodNotFound) this.itemsUnsupported = true
+      throw error
+    }
   }
 
   async listModels(modelProvider?: string) {

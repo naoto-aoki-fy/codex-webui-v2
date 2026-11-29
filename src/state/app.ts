@@ -17,7 +17,7 @@ import {
   cwdOrders, pinnedSectionId, sidebarViews, threadListSort, threadOrders, ThreadLists, ThreadPage,
   type CwdOrder, type ListKind, type SearchScope, type SidebarView, type ThreadOrder,
 } from './thread-lists.ts'
-import { Conversation, finalForkResponse } from './conversation.ts'
+import { Conversation, finalForkResponse, type HistoryPage, type TurnView } from './conversation.ts'
 import { absoluteCommandPath, WorkspaceFilesystem } from '../workspace/filesystem.ts'
 import { uploadedPathReference } from '../codex/workspace-path.ts'
 import { Attachments } from './attachments.ts'
@@ -28,6 +28,7 @@ type Status = 'disconnected' | 'connecting' | 'connected'
 type Change =
   | { type: 'controls' | 'threads' | 'selection' | 'requests' | 'composer' | 'metadata' }
   | { type: 'history'; threadId: string; pageTurnIds?: string[] }
+  | { type: 'historyItems'; threadId: string; turnId: string; itemId?: string }
   | { type: 'turn'; threadId: string; turnId: string }
   | { type: 'plan'; threadId: string; turnId: string }
   | { type: 'item'; threadId: string; turnId: string; itemId: string; streaming?: boolean }
@@ -36,6 +37,7 @@ export type ThreadAction = 'rename' | 'archive' | 'restore' | 'pin' | 'unpin' | 
 
 type Catalog = { status: 'loading' | 'ready' | 'error'; models: Model[] }
 type ForkCutoff = { turnId: string; itemId: string }
+type ForkHistoryCheck = { subscribed: boolean; cutoff?: ForkCutoff; newestId?: string }
 const uncertainForkMessage = 'App Server may have created the fork. Review the thread list before explicitly forking again.'
 
 function awaitsRequest({ status }: Thread) {
@@ -83,8 +85,12 @@ export class AppState {
   private readonly settledRequests = new Map<RequestId, string | null>()
   private readonly listeners = new Set<(change: Change) => void>()
   private client?: CodexClient
+  private readonly savedItemReads = new Map<TurnView, Promise<void>>()
+  private fullHistoryReads = new WeakMap<HistoryPage, Promise<void>>()
+  private visibleHistoryTurns: string[] = []
   private selectionRevision = 0
-  private readonly forkHistoryChecks = new Map<string, { subscribed: boolean; cutoff?: ForkCutoff }>()
+  private readonly forkHistoryChecks = new Map<string, ForkHistoryCheck>()
+  private historyEndpoint?: string
   private endpoint: string
 
   constructor(
@@ -467,6 +473,9 @@ export class AppState {
       return
     }
     const previous = this.client
+    const sameEndpoint = this.historyEndpoint === endpoint
+    const previousHistory = sameEndpoint ? this.active : undefined
+    this.historyEndpoint = endpoint
     this.client = undefined
     this.filesystem = undefined
     this.historyMetadata?.clear()
@@ -481,7 +490,11 @@ export class AppState {
     this.creating = false
     this.forking = undefined
     this.forkFeedback = undefined
-    this.forkHistoryChecks.clear()
+    if (!sameEndpoint) this.forkHistoryChecks.clear()
+    else for (const check of this.forkHistoryChecks.values()) {
+      check.subscribed = false
+      check.newestId = undefined
+    }
     this.threadLists = new ThreadLists()
     this.regularThreadSort = threadListSort(this.threadOrder) ?? threadOrders['updated-desc']
     this.projects = new Projects(this.savedProjectSort())
@@ -494,6 +507,10 @@ export class AppState {
     this.acknowledgedSectionMoves.clear()
     this.blockedThreadActions.clear()
     this.conversations.clear()
+    if (this.activeId && previousHistory) this.conversation(this.activeId).retainHistoryReads(previousHistory)
+    this.savedItemReads.clear()
+    this.fullHistoryReads = new WeakMap()
+    this.visibleHistoryTurns = []
     this.requests.clear()
     this.settledRequests.clear()
     this.submitting.clear()
@@ -970,6 +987,7 @@ export class AppState {
     this.selectionRevision++
     this.historyMetadata?.clear()
     this.activeId = id
+    this.visibleHistoryTurns = []
     if (!id || this.threadLists.has(id)) this.preferences.set(this.preferenceKey('selected'), id ?? '')
     this.error = ''
     this.emit({ type: 'selection' })
@@ -1284,6 +1302,10 @@ export class AppState {
     }
   }
 
+  get verifyingForkHistory() {
+    return !!this.activeId && this.forkHistoryChecks.has(this.activeId)
+  }
+
   private async resume(id: string) {
     const client = this.client
     const conversation = this.conversation(id)
@@ -1296,6 +1318,12 @@ export class AppState {
     // A started notification can expose the fork before its cutoff is known here.
     if (!fork && this.forking && this.threads.get(id)?.forkedFromId === this.forking) return
     const subscribed = fork?.subscribed
+    const firstTurn = fork?.newestId ? conversation.turns.get(fork.newestId) : undefined
+    if (subscribed && firstTurn?.itemsRead === 'error') {
+      await this.retryForkBoundary(client, id, conversation, firstTurn, fork)
+      return
+    }
+    const retryingBoundary = conversation.historyLoaded
     conversation.loading = true
     if (this.activeId === id) this.error = ''
     this.emit({ type: 'controls' })
@@ -1326,14 +1354,6 @@ export class AppState {
       const page = result?.initialTurnsPage ?? await client.listTurns(id, null)
       if (this.client !== client || this.conversations.get(id) !== conversation || this.threadLists.isDeleted(id)) return
       if (fork && !page.data.length) throw new Error('App Server has not returned the stored turns yet.')
-      if (fork?.cutoff) {
-        const newest = page.data[0]
-        const boundary = new Conversation()
-        if (!newest || newest.id !== fork.cutoff.turnId
-          || finalForkResponse(boundary.updateTurn(newest, 'history')) !== fork.cutoff.itemId) {
-          throw new Error('The stored history differs from the selected response boundary.')
-        }
-      }
       if (result && !this.threadLists.archiveState(id)) {
         if (conversation.executionRevision === executionRevision) {
           this.setExecution(id, {
@@ -1351,6 +1371,22 @@ export class AppState {
       }
       // The fresh page and its cursor must stay together when resuming after a read-only view.
       conversation.refreshHistory(page.data, page.nextCursor)
+      let showedSummary = false
+      if (fork) {
+        const newest = page.data[0]!
+        const boundary = conversation.turns.get(newest.id)!
+        fork.newestId = newest.id
+        fork.subscribed ||= !!result
+        if (boundary.savedHistory && !boundary.itemOrderConfirmed) {
+          showedSummary = true
+          this.emit({ type: 'history', threadId: id })
+          if (boundary.itemsRead !== 'error' || retryingBoundary) {
+            await this.verifyForkTurn(client, id, conversation, boundary)
+          }
+          if (this.client !== client || this.conversations.get(id) !== conversation) return
+        }
+        this.confirmForkBoundary(boundary, fork.cutoff)
+      }
       conversation.ready = !!(result || subscribed) && !this.threadLists.archiveState(id)
       if (conversation.ready) this.forkHistoryChecks.delete(id)
       if (conversation.ready) conversation.steerUnconfirmed = false
@@ -1358,7 +1394,7 @@ export class AppState {
       if ((result || subscribed) && this.activeId === id && this.threadLists.readState(id) === undefined) {
         void this.refreshThread(client, id).catch(() => {})
       }
-      this.emit({ type: 'history', threadId: id })
+      if (!showedSummary) this.emit({ type: 'history', threadId: id })
       this.emit({ type: 'threads' })
     } catch (error) {
       if (this.client === client && this.conversations.get(id) === conversation && this.activeId === id) {
@@ -1384,9 +1420,10 @@ export class AppState {
     conversation.loading = true
     this.emit({ type: 'controls' })
     try {
-      const page = await client.listTurns(id, conversation.cursor)
+      const cursor = conversation.cursor
+      const page = await client.listTurns(id, cursor)
       if (this.client !== client || this.conversations.get(id) !== conversation) return
-      conversation.mergePage(page.data)
+      conversation.mergePage(page.data, false, { cursor })
       conversation.cursor = page.nextCursor
       this.emit({ type: 'history', threadId: id, pageTurnIds: page.data.map(turn => turn.id) })
     } catch (error) {
@@ -1396,6 +1433,177 @@ export class AppState {
         conversation.loading = false
         this.emit({ type: 'controls' })
       }
+    }
+  }
+
+  setVisibleHistoryTurns(ids: string[]) {
+    this.visibleHistoryTurns = ids
+    this.loadVisibleHistoryItems()
+  }
+
+  private loadVisibleHistoryItems() {
+    const id = this.activeId
+    const conversation = this.active
+    const client = this.client
+    if (!id || !conversation || !client) return
+    for (const turnId of this.visibleHistoryTurns) {
+      if (this.savedItemReads.size >= 2) break
+      const turn = conversation.turns.get(turnId)
+      if (!turn?.savedHistory || turn.itemOrderConfirmed || turn.itemsRead) continue
+      void this.loadSavedItems(client, id, conversation, turn)
+    }
+  }
+
+  retryHistoryItems(turnId: string) {
+    const id = this.activeId
+    const conversation = this.active
+    const turn = conversation?.turns.get(turnId)
+    const client = this.client
+    if (!client || !id || !conversation || turn?.itemsRead !== 'error') return
+    const fork = this.forkHistoryChecks.get(id)
+    if (fork?.subscribed && fork.newestId === turnId) {
+      void this.retryForkBoundary(client, id, conversation, turn, fork)
+      return
+    }
+    turn.itemsRead = undefined
+    this.visibleHistoryTurns = [turnId, ...this.visibleHistoryTurns.filter(id => id !== turnId)]
+    this.emit({ type: 'historyItems', threadId: id, turnId })
+    this.loadVisibleHistoryItems()
+  }
+
+  private confirmForkBoundary(turn: TurnView, cutoff?: ForkCutoff) {
+    if (!turn.itemOrderConfirmed) throw new Error('The latest stored turn could not be confirmed.')
+    if (cutoff && (turn.id !== cutoff.turnId || finalForkResponse(turn) !== cutoff.itemId)) {
+      throw new Error('The stored history differs from the selected response boundary.')
+    }
+  }
+
+  private async retryForkBoundary(
+    client: CodexClient, id: string, conversation: Conversation, turn: TurnView, fork: ForkHistoryCheck,
+  ) {
+    if (conversation.loading) return
+    const current = () => this.client === client && this.conversations.get(id) === conversation
+    conversation.loading = true
+    this.emit({ type: 'controls' })
+    try {
+      await this.verifyForkTurn(client, id, conversation, turn)
+      if (!current() || this.forkHistoryChecks.get(id) !== fork || this.threadLists.archiveState(id)) return
+      this.confirmForkBoundary(turn, fork.cutoff)
+      conversation.ready = true
+      conversation.steerUnconfirmed = false
+      this.forkHistoryChecks.delete(id)
+      if (id === this.activeId) {
+        this.error = ''
+        if (this.threads.has(id)) this.preferences.set(this.preferenceKey('selected'), id)
+        if (this.threadLists.readState(id) === undefined) void this.refreshThread(client, id).catch(() => {})
+      }
+    } catch (error) {
+      if (current() && id === this.activeId) this.report(error)
+    } finally {
+      if (current()) {
+        conversation.loading = false
+        this.emit({ type: 'controls' })
+      }
+    }
+  }
+
+  private async verifyForkTurn(client: CodexClient, id: string, conversation: Conversation, turn: TurnView) {
+    while (this.savedItemReads.size >= 2 && !this.savedItemReads.has(turn)) {
+      await Promise.race(this.savedItemReads.values())
+      if (this.client !== client || this.conversations.get(id) !== conversation) return
+    }
+    await (this.savedItemReads.get(turn) ?? this.loadSavedItems(client, id, conversation, turn))
+  }
+
+  private loadSavedItems(client: CodexClient, id: string, conversation: Conversation, turn: TurnView) {
+    const history = turn.savedHistory!
+    const current = () => this.client === client && this.conversations.get(id) === conversation
+    turn.itemsRead = 'loading'
+    const request = (async () => {
+      try {
+        let entries
+        try {
+          entries = await client.listTurnItems(id, turn.id)
+        } catch (error) {
+          if (!(error instanceof RpcRemoteError) || !error.methodNotFound) throw error
+          if (current()) await this.loadFullHistoryPage(client, id, conversation, history.page)
+        }
+        if (entries && current()) {
+          const restoredMessages = entries.some(({ item }) =>
+            (item.type === 'agentMessage' || item.type === 'userMessage') && !turn.items.has(item.id))
+          conversation.mergeSavedItems(turn, entries, history.status)
+          if (id === this.activeId && restoredMessages) this.refreshHistoricalMetadata(false, [turn.id])
+          if (history.status === 'inProgress' && turn.savedHistory?.status !== 'inProgress' && !turn.itemOrderConfirmed) {
+            turn.itemsRead = undefined
+          }
+        }
+        if (current() && turn.itemsRead === 'loading') throw new Error('The requested turn was missing from saved history.')
+      } catch {
+        if (this.conversations.get(id) === conversation && !turn.itemOrderConfirmed) turn.itemsRead = 'error'
+      } finally {
+        this.savedItemReads.delete(turn)
+        if (this.conversations.get(id) === conversation) this.emit({ type: 'historyItems', threadId: id, turnId: turn.id })
+        // Let a fork waiting on a slot take it before starting another visible turn.
+        setTimeout(() => this.loadVisibleHistoryItems(), 0)
+      }
+    })()
+    this.savedItemReads.set(turn, request)
+    this.emit({ type: 'historyItems', threadId: id, turnId: turn.id })
+    return request
+  }
+
+  private loadFullHistoryPage(client: CodexClient, id: string, conversation: Conversation, history: HistoryPage) {
+    const pending = this.fullHistoryReads.get(history)
+    if (pending) return pending
+    const reading = client.listTurns(id, history.cursor).then(page => {
+      if (this.client !== client || this.conversations.get(id) !== conversation) return
+      for (const snapshot of page.data) {
+        const turn = conversation.turns.get(snapshot.id)
+        if (turn?.savedHistory?.page !== history || snapshot.itemsView !== 'full') continue
+        try {
+          conversation.mergeSavedItems(turn, snapshot.items.map(item => ({
+            turnId: turn.id, item, startedAtMs: null, completedAtMs: null,
+          })), snapshot.status)
+        } catch {
+          turn.itemsRead = 'error'
+        }
+        this.emit({ type: 'historyItems', threadId: id, turnId: turn.id })
+      }
+    }).finally(() => this.fullHistoryReads.delete(history))
+    this.fullHistoryReads.set(history, reading)
+    return reading
+  }
+
+  async readHistoryOutput(turnId: string, itemId: string) {
+    const id = this.activeId
+    const conversation = this.active
+    const turn = conversation?.turns.get(turnId)
+    const view = turn?.items.get(itemId)
+    const client = this.client
+    if (!client || !id || !conversation || !turn || !view?.outputDeferred || view.outputRead === 'loading') return
+    const current = () => this.conversations.get(id) === conversation
+    view.outputRead = 'loading'
+    this.emit({ type: 'historyItems', threadId: id, turnId, itemId })
+    try {
+      let item
+      try {
+        item = await client.readTurnItem(id, turnId, itemId)
+      } catch (error) {
+        if (!(error instanceof RpcRemoteError) || !error.methodNotFound || !turn.savedHistory || this.client !== client || !current()) throw error
+        await this.loadFullHistoryPage(client, id, conversation, turn.savedHistory.page)
+        if (view.outputDeferred) throw error
+      }
+      if (!current() || this.client !== client || !view.outputDeferred) return
+      if (!item || item.type !== view.item?.type) throw new Error('Unexpected saved item type.')
+      view.item = { ...item, startedAtMs: item.startedAtMs ?? view.item.startedAtMs,
+        completedAtMs: item.completedAtMs ?? view.item.completedAtMs }
+      view.outputDeferred = undefined
+      view.outputRead = undefined
+      view.fetchedOutput = true
+    } catch {
+      if (current() && view.outputDeferred) view.outputRead = 'error'
+    } finally {
+      if (current()) this.emit({ type: 'historyItems', threadId: id, turnId, itemId })
     }
   }
 
@@ -1849,6 +2057,11 @@ export class AppState {
         const { threadId, turn } = event.params
         const conversation = this.conversation(threadId)
         const updated = conversation.updateTurn(turn, 'event')
+        if (event.method === 'turn/completed' && updated.savedHistory && !updated.itemOrderConfirmed) {
+          updated.savedHistory = { ...updated.savedHistory, status: updated.status }
+          if (updated.itemsRead === 'loaded') updated.itemsRead = undefined
+          this.loadVisibleHistoryItems()
+        }
         conversation.serverActive = updated.status === 'inProgress' || !!conversation.running
         if (event.method === 'turn/completed' && this.interrupting.get(threadId) === turn.id) {
           this.interrupting.delete(threadId)

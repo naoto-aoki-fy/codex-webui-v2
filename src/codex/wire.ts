@@ -67,9 +67,18 @@ function item(value: unknown) {
     case 'commandExecution': return typeof value.command === 'string' && optionalText(value.aggregatedOutput)
       && optionalText(value.cwd) && optionalText(value.status) && optionalNumber(value.exitCode)
       && optionalNumber(value.durationMs)
+    case 'mcpToolCall': return typeof value.server === 'string' && typeof value.tool === 'string'
+      && optionalText(value.status) && (value.result == null || (isRecord(value.result) && Array.isArray(value.result.content)))
+      && (value.error == null || (isRecord(value.error) && typeof value.error.message === 'string'))
     case 'fileChange': return optionalText(value.status) && changes(value.changes)
     default: return true
   }
+}
+
+function itemEntry(value: unknown) {
+  return isRecord(value) && id(value.turnId) && item(value.item)
+    && (value.outputDeferred === undefined || typeof value.outputDeferred === 'boolean')
+    && optionalNumber(value.startedAtMs) && optionalNumber(value.completedAtMs)
 }
 
 function turn(value: unknown) {
@@ -143,6 +152,8 @@ export function validResult(method: string, value: unknown) {
     case 'thread/readState/update': return readState(value.readState)
     case 'thread/loaded/list': return page(value, isThreadId)
     case 'thread/turns/list': return page(value, turn)
+    case 'thread/items/list': return page(value, itemEntry)
+    case 'thread/items/read': return Array.isArray(value.data) && value.data.every(itemEntry)
     case 'thread/read':
       return thread(value.thread) && (value.readState == null || readState(value.readState))
     case 'thread/start': return thread(value.thread) && executionSettings(value)

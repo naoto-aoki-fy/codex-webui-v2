@@ -19,6 +19,8 @@ class TurnElement {
   private lastPlan?: TurnView['plan']
   private readonly content = element('div', 'turn-items')
   private readonly items = new Map<string, ItemElement>()
+  private readonly loading = element('p', 'execution-metadata')
+  private readonly retry = element('button')
   private readonly fork = element('button', 'fork-response')
   private forkItem?: string
   private metadata?: TurnMetadata
@@ -27,11 +29,17 @@ class TurnElement {
 
   constructor(
     onFork: (trigger: HTMLButtonElement, itemId: string) => void,
+    onRetry: () => void,
+    private readonly loadOutput: (id: string) => void,
     private readonly inspectFile?: (path: string, trigger: HTMLButtonElement) => void,
   ) {
     this.plan.hidden = true
     this.error.textContent = 'App Server reported an execution error.'
-    this.node.append(this.heading, this.error, this.plan, this.content)
+    this.loading.setAttribute('role', 'status')
+    this.retry.type = 'button'
+    this.retry.textContent = 'Retry saved items'
+    this.retry.onclick = onRetry
+    this.node.append(this.heading, this.error, this.plan, this.content, this.loading, this.retry)
     this.fork.type = 'button'
     this.fork.textContent = 'Fork from Here'
     this.fork.setAttribute('aria-haspopup', 'dialog')
@@ -45,6 +53,9 @@ class TurnElement {
   updateHeader(turn: TurnView) {
     setText(this.heading, statuses[turn.status])
     this.error.hidden = !turn.error && !turn.failed
+    this.loading.hidden = turn.itemsRead !== 'loading' && turn.itemsRead !== 'error'
+    setText(this.loading, turn.itemsRead === 'error' ? 'Could not load saved items.' : 'Loading saved items…')
+    this.retry.hidden = turn.itemsRead !== 'error'
   }
 
   updatePlan(turn: TurnView) {
@@ -59,7 +70,7 @@ class TurnElement {
     if (!item) return
     let view = this.items.get(id)
     if (!view) {
-      view = new ItemElement(this.inspectFile)
+      view = new ItemElement(this.inspectFile, this.loadOutput)
       this.items.set(id, view)
       this.content.append(view.node)
     }
@@ -82,7 +93,7 @@ class TurnElement {
   updateMetadata(turn: TurnView, metadata: TurnMetadata | undefined, conflict: boolean) {
     this.metadata = metadata
     this.conflict = conflict
-    this.singleResponse = !!metadata?.singleResponse && turn.itemsView === 'full'
+    this.singleResponse = !!metadata?.singleResponse && !!turn.itemOrderConfirmed
       && [...turn.items.values()].filter(item => item.item?.type === 'agentMessage').length === 1
     for (const [id, view] of this.items) {
       const item = turn.items.get(id)
@@ -104,6 +115,9 @@ class TurnElement {
 export class Timeline {
   private readonly turns = new Map<string, TurnElement>()
 
+  private readonly visible = new Set<Element>()
+  private readonly observer: IntersectionObserver
+
   private forksAvailable = false
   private snapshot?: Snapshot
 
@@ -111,9 +125,22 @@ export class Timeline {
     private readonly root: HTMLElement,
     private readonly scroll: HTMLElement,
     private readonly onFork: (trigger: HTMLButtonElement, turnId: string, itemId: string) => void,
-    private readonly inspectFile?: (path: string, trigger: HTMLButtonElement) => void,
-    private readonly modelConflict?: (ownerId: string | undefined, turnId: string) => boolean,
-  ) {}
+    private readonly inspectFile: (path: string, trigger: HTMLButtonElement) => void,
+    private readonly modelConflict: (ownerId: string | undefined, turnId: string) => boolean,
+    onVisible: (ids: string[]) => void,
+    private readonly retryItems: (turnId: string) => void,
+    private readonly loadOutput: (turnId: string, itemId: string) => void,
+  ) {
+    this.observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!this.root.contains(entry.target)) continue
+        if (entry.isIntersecting && entry.intersectionRect.height > 0) this.visible.add(entry.target)
+        else this.visible.delete(entry.target)
+      }
+      onVisible([...this.root.children].reverse()
+        .filter(node => this.visible.has(node)).map(node => (node as HTMLElement).dataset.turnId!))
+    }, { root: scroll, threshold: [0, 0.00001] })
+  }
 
   metadata(conversation: Conversation | undefined, snapshot?: Snapshot) {
     this.snapshot = snapshot
@@ -131,6 +158,8 @@ export class Timeline {
 
   reset() {
     for (const turn of this.turns.values()) turn.dispose()
+    this.observer.disconnect()
+    this.visible.clear()
     this.root.replaceChildren()
     this.turns.clear()
     this.snapshot = undefined
@@ -142,6 +171,8 @@ export class Timeline {
     for (const [id, view] of this.turns) {
       if (!conversation?.turns.has(id)) {
         view.dispose()
+        this.observer.unobserve(view.node)
+        this.visible.delete(view.node)
         view.node.remove()
         this.turns.delete(id)
       }
@@ -157,6 +188,26 @@ export class Timeline {
     this.scroll.scrollTop = keepPosition
       ? previousTop + this.scroll.scrollHeight - previousHeight
       : this.scroll.scrollHeight
+  }
+
+  updateSavedItems(turn: TurnView, itemId?: string) {
+    const { top, bottom } = this.scroll.getBoundingClientRect()
+    const reading = this.root.querySelectorAll(
+      '.markdown > *, .user-content > *, .turn-items > article:not([data-type="agentMessage"], [data-type="userMessage"])',
+    )
+    const anchor = Array.from(reading).find(node => {
+      const rect = node.getBoundingClientRect()
+      return rect.bottom > top && rect.top < bottom && rect.height > 0
+    })
+    const offset = anchor?.getBoundingClientRect().top
+    const view = this.turn(turn)
+    if (itemId === undefined) {
+      view.update(turn)
+      const metadata = this.snapshot?.turns.get(turn.id)
+      view.updateMetadata(turn, metadata, !!this.modelConflict(metadata?.ownerId, turn.id))
+    } else view.updateItem(turn, itemId)
+    view.updateFork(turn, this.forksAvailable)
+    if (anchor?.isConnected && offset !== undefined) this.scroll.scrollTop += anchor.getBoundingClientRect().top - offset
   }
 
   update(turn: TurnView, itemId?: string, follow = true) {
@@ -193,12 +244,15 @@ export class Timeline {
     let view = this.turns.get(turn.id)
     if (!view) {
       const id = turn.id
-      view = new TurnElement((trigger, itemId) => this.onFork(trigger, id, itemId), this.inspectFile)
+      view = new TurnElement((trigger, itemId) => this.onFork(trigger, id, itemId),
+        () => this.retryItems(id), itemId => this.loadOutput(id, itemId), this.inspectFile)
+      view.node.dataset.turnId = id
       view.updateHeader(turn)
       const metadata = this.snapshot?.turns.get(id)
       view.updateMetadata(turn, metadata, !!this.modelConflict?.(metadata?.ownerId, id))
       this.turns.set(turn.id, view)
       this.root.append(view.node)
+      this.observer.observe(view.node)
     }
     return view
   }

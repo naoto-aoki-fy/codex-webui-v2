@@ -1,5 +1,6 @@
 import type { EffectiveSettings } from './composer.ts'
 import type { FileUpdateChange } from '../protocol/generated/v2/FileUpdateChange.ts'
+import type { ThreadItemEntry } from '../protocol/generated/v2/ThreadItemEntry.ts'
 import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
 import type { ThreadStatus } from '../protocol/generated/v2/ThreadStatus.ts'
 import type { Turn } from '../protocol/generated/v2/Turn.ts'
@@ -12,11 +13,18 @@ export type ItemView = {
   stream?: 'agentMessage' | 'commandExecution' | 'plan' | 'reasoning' | 'fileChange'
   delta: string
   outputOmitted?: boolean
+  outputDeferred?: boolean
+  outputRead?: ReadStatus
+  fetchedOutput?: boolean
   summaryDeltas?: Map<number, string>
   changes?: FileUpdateChange[]
   live: boolean
   completed: boolean
 }
+
+type ReadStatus = 'loading' | 'error'
+
+export type HistoryPage = { cursor: string | null }
 
 export type TurnView = {
   id: string
@@ -27,14 +35,16 @@ export type TurnView = {
   terminalEventObserved?: boolean
   failed?: boolean
   items: Map<string, ItemView>
-  itemsView?: Turn['itemsView']
+  itemOrderConfirmed?: boolean
+  savedHistory?: { page: HistoryPage; status: Turn['status'] }
+  itemsRead?: ReadStatus | 'loaded'
   plan?: TurnPlanUpdatedNotification
 }
 
 // The native cutoff retains the entire turn. Offer it only when its last
-// item is a final assistant response and the server supplied the full turn.
+// item is a final assistant response and the server confirmed the item order.
 export function finalForkResponse(turn: TurnView) {
-  if (turn.status !== 'completed' || turn.itemsView !== 'full') return
+  if (turn.status !== 'completed' || !turn.itemOrderConfirmed) return
   let last: ItemView | undefined
   for (const view of turn.items.values()) last = view
   if (last?.completed && last.item?.type === 'agentMessage' && last.item.phase === 'final_answer') {
@@ -44,6 +54,8 @@ export function finalForkResponse(turn: TurnView) {
 
 export class Conversation {
   readonly turns = new Map<string, TurnView>()
+  private readonly failedReads = new Set<string>()
+  private readonly retainedOutputs = new Map<string, Map<string, ThreadItem | null>>()
   cursor: string | null = null
   ready = false
   historyLoaded = false
@@ -56,6 +68,20 @@ export class Conversation {
   fastModeEnabled?: boolean
   steerUnconfirmed = false
   status?: ThreadStatus
+
+  retainHistoryReads(previous: Conversation) {
+    for (const id of previous.failedReads) this.failedReads.add(id)
+    for (const [id, outputs] of previous.retainedOutputs) this.retainedOutputs.set(id, new Map(outputs))
+    for (const turn of previous.turns.values()) {
+      if (turn.itemsRead === 'error' || turn.itemsRead === 'loading') this.failedReads.add(turn.id)
+      for (const view of turn.items.values()) {
+        if (!view.fetchedOutput && !view.outputRead) continue
+        let outputs = this.retainedOutputs.get(turn.id)
+        if (!outputs) this.retainedOutputs.set(turn.id, outputs = new Map())
+        outputs.set(view.id, view.fetchedOutput ? view.item! : null)
+      }
+    }
+  }
 
   get running(): TurnView | undefined {
     let running: TurnView | undefined
@@ -76,7 +102,6 @@ export class Conversation {
 
   updateTurn(snapshot: Turn, source: 'ack' | 'event' | 'history' = 'ack') {
     const turn = this.getOrCreateTurn(snapshot.id)
-    if (snapshot.itemsView === 'full') turn.itemsView = 'full'
     turn.started ||= source !== 'ack'
     turn.observed ||= source !== 'history'
     // A delayed turn/start reply may still say inProgress after turn/completed.
@@ -86,31 +111,90 @@ export class Conversation {
       turn.error = snapshot.error ?? turn.error
     }
     turn.terminalEventObserved ||= source === 'event' && snapshot.status !== 'inProgress'
+    const full = snapshot.itemsView === 'full'
     // Pages can supply missing earlier items while later ones are already streaming.
     const ordered = new Map<string, ItemView>()
     for (const item of snapshot.items) {
-      const existing = turn.items.get(item.id)
-      const view = existing ?? newItem(item.id)
-      if (!view.completed || (source === 'event' && snapshot.status !== 'inProgress' && !view.live)) {
+      const view = turn.items.get(item.id) ?? newItem(item.id)
+      const preserveLive = source === 'history' && !full && view.live
+      if (!preserveLive && (!view.completed || (full && view.outputDeferred)
+        || (source === 'event' && snapshot.status !== 'inProgress' && !view.live))) {
         const finished = item.completedAtMs != null || (snapshot.status !== 'inProgress'
-          && (source === 'event' || snapshot.itemsView === 'full' || !view.live))
-        if (finished || !view.live || !view.item) {
+          && (source === 'event' || full || !view.live))
+        if (finished || !view.live || !view.item || (view.stream && view.stream !== item.type)) {
           if (finished || (view.stream && view.stream !== item.type)) clearStream(view)
           view.item = item
+          if (full) {
+            view.outputDeferred = undefined
+            view.outputRead = undefined
+          }
         }
         if (finished) view.completed = true
       }
       ordered.set(item.id, view)
     }
-    for (const [id, item] of turn.items) if (!ordered.has(id)) ordered.set(id, item)
-    turn.items = ordered
+    if (full || (!turn.itemOrderConfirmed && !turn.savedHistory)) {
+      for (const [id, item] of turn.items) if (!ordered.has(id)) ordered.set(id, item)
+      turn.items = ordered
+    } else {
+      for (const [id, view] of ordered) turn.items.set(id, view)
+    }
+    if (full) {
+      turn.itemOrderConfirmed = true
+      turn.itemsRead = undefined
+    }
     return turn
   }
 
-  mergePage(newestFirst: Turn[], initial = false) {
+  mergeSavedItems(turn: TurnView, entries: ThreadItemEntry[], status: Turn['status']) {
+    if (!turn.itemOrderConfirmed) {
+      const ids = new Set(entries.map(entry => entry.item.id))
+      for (const view of turn.items.values()) {
+        if (!view.live && !ids.has(view.id)) throw new Error('The saved item order changed. Retry loading these items.')
+      }
+    }
+    const ordered = new Map<string, ItemView>()
+    for (const { item, outputDeferred, startedAtMs, completedAtMs } of entries) {
+      const view = turn.items.get(item.id) ?? newItem(item.id)
+      if (!view.live && (!turn.itemOrderConfirmed || !view.item || (view.outputDeferred && !outputDeferred))) {
+        const retained = view.fetchedOutput ? view.item : this.retainedOutputs.get(turn.id)?.get(item.id)
+        view.item = {
+          ...item, startedAtMs: startedAtMs ?? item.startedAtMs, completedAtMs: completedAtMs ?? item.completedAtMs,
+        }
+        view.completed ||= completedAtMs != null || item.completedAtMs != null || status !== 'inProgress'
+        view.outputDeferred = outputDeferred || undefined
+        if (outputDeferred && retained?.type === item.type) {
+          view.item = retained
+          view.fetchedOutput = true
+          view.outputDeferred = undefined
+        }
+        if (!view.outputDeferred) view.outputRead = undefined
+        else if (retained === null) view.outputRead = 'error'
+      }
+      ordered.set(item.id, view)
+      if (turn.itemOrderConfirmed) turn.items.set(item.id, view)
+    }
+    if (!turn.itemOrderConfirmed) {
+      for (const [id, view] of turn.items) if (!ordered.has(id)) ordered.set(id, view)
+      turn.items = ordered
+    }
+    if (status !== 'inProgress') turn.itemOrderConfirmed = true
+    turn.itemsRead = 'loaded'
+    this.retainedOutputs.delete(turn.id)
+    this.failedReads.delete(turn.id)
+  }
+
+  mergePage(newestFirst: Turn[], initial = false, page?: HistoryPage) {
     const currentIds = [...this.turns.keys()]
     const current = new Set(currentIds)
-    const olderIds = [...newestFirst].reverse().map(turn => this.updateTurn(turn, 'history').id)
+    const olderIds = [...newestFirst].reverse().map(snapshot => {
+      const turn = this.updateTurn(snapshot, 'history')
+      if (page && snapshot.itemsView === 'summary') {
+        turn.savedHistory = { page, status: snapshot.status }
+        if (!turn.itemOrderConfirmed && this.failedReads.has(turn.id)) turn.itemsRead ??= 'error'
+      }
+      return turn.id
+    })
     const newOlderIds = initial ? olderIds : olderIds.filter(id => !current.has(id))
     const order = new Set([...newOlderIds, ...currentIds])
     const sorted = [...order].map(id => [id, this.turns.get(id)!] as const)
@@ -123,7 +207,7 @@ export class Conversation {
     for (const [id, turn] of this.turns) {
       if (!turn.observed && !pageIds.has(id)) this.turns.delete(id)
     }
-    this.mergePage(page, true)
+    this.mergePage(page, true, { cursor: null })
     this.cursor = cursor
     this.historyLoaded = true
   }
@@ -146,6 +230,9 @@ export class Conversation {
       if (completed || (view.stream && view.stream !== item.type)) clearStream(view)
       view.item = item
       view.live = true
+      view.outputDeferred = undefined
+      view.outputRead = undefined
+      view.fetchedOutput = undefined
       view.completed = completed
     }
   }

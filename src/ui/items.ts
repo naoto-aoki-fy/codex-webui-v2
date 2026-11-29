@@ -185,8 +185,31 @@ export function executionPlan(node: HTMLElement, { explanation, plan }: TurnPlan
   node.replaceChildren(heading, description, steps)
 }
 
-function commandExecution(node: HTMLElement, signal: AbortSignal): Renderer {
-  const { details, summary } = disclosure(node, 'Command')
+function savedOutput(details: HTMLDetailsElement, load?: (id: string) => void) {
+  const status = element('p', 'execution-metadata')
+  status.setAttribute('role', 'status')
+  const retry = element('button')
+  retry.type = 'button'
+  retry.textContent = 'Retry details'
+  details.append(status, retry)
+  let current: ItemView | undefined
+  retry.onclick = () => { if (current) load?.(current.id) }
+  details.ontoggle = () => {
+    if (details.open && current?.outputDeferred && !current.outputRead) load?.(current.id)
+  }
+  return (view: ItemView) => {
+    current = view
+    status.hidden = !view.outputDeferred || view.outputRead === undefined
+    setText(status, view.outputRead === 'error' ? 'Could not load saved details.' : 'Loading saved details…')
+    retry.hidden = !view.outputDeferred || view.outputRead !== 'error'
+  }
+}
+
+function commandExecution(node: HTMLElement, signal: AbortSignal, load?: (id: string) => void): Renderer {
+  const { details, summary } = disclosure(node, '')
+  const label = element('span')
+  label.textContent = 'Command'
+  summary.append(label)
   const preview = element('code', 'command-preview')
   const status = element('span', 'execution-status')
   summary.append(status, preview)
@@ -199,9 +222,14 @@ function commandExecution(node: HTMLElement, signal: AbortSignal): Renderer {
   output.append(rendered)
   let fullOutput = ''
   const block = copyableBlock('command output', output, () => fullOutput, signal)
-  details.append(command, metadata, omission, block)
+  details.append(command, omission, block)
+  node.append(metadata)
+  const updateOutput = savedOutput(details, load)
 
-  return ({ item, delta, outputOmitted }) => {
+  return view => {
+    const { item, delta, outputOmitted } = view
+    if (view.outputDeferred) setText(label, 'Show details')
+    updateOutput(view)
     const execution = item?.type === 'commandExecution' ? item : undefined
     setText(preview, execution?.command ?? '')
     setText(status, executionStatus(execution?.status))
@@ -221,6 +249,40 @@ function commandExecution(node: HTMLElement, signal: AbortSignal): Renderer {
     if (tail === rendered.data) return
     if (tail.startsWith(rendered.data)) rendered.appendData(tail.slice(rendered.length))
     else rendered.data = tail
+  }
+}
+
+function mcpToolCall(node: HTMLElement, signal: AbortSignal, load?: (id: string) => void): Renderer {
+  titled(node, 'MCP tool')
+  const metadata = element('p', 'execution-metadata')
+  node.append(metadata)
+  const { details } = disclosure(node, 'Show details')
+  const updateOutput = savedOutput(details, load)
+  const output = scrollableText('MCP result')
+  let text = ''
+  const block = copyableBlock('MCP result', output, () => text, signal)
+  details.append(block)
+  let previous: ItemView['item']
+  return view => {
+    const { item } = view
+    if (item?.type !== 'mcpToolCall') return
+    updateOutput(view)
+    details.hidden = !view.outputDeferred && !item.result && !item.error
+    if (item === previous) return
+    previous = item
+    setText(metadata, [item.server, item.tool, executionStatus(item.status)].filter(Boolean).join(' · '))
+    const result = item.result
+    const content = result?.content.map(part => {
+      if (part && typeof part === 'object' && !Array.isArray(part)
+        && part.type === 'text' && typeof part.text === 'string') return part.text
+      return JSON.stringify(part, null, 2)
+    }) ?? []
+    if (result?.structuredContent != null) content.push(JSON.stringify(result.structuredContent, null, 2))
+    if (result?._meta != null) content.push(JSON.stringify(result._meta, null, 2))
+    if (item.error) content.unshift(item.error.message)
+    text = content.join('\n\n')
+    setText(output, text)
+    block.hidden = !text
   }
 }
 
@@ -284,7 +346,10 @@ export class ItemElement {
   private events?: AbortController
   private metadata?: ResponseMetadata
 
-  constructor(private readonly inspectFile?: (path: string, trigger: HTMLButtonElement) => void) {}
+  constructor(
+    private readonly inspectFile?: (path: string, trigger: HTMLButtonElement) => void,
+    private readonly loadOutput?: (id: string) => void,
+  ) {}
 
   dispose() { this.events?.abort() }
 
@@ -309,7 +374,8 @@ export class ItemElement {
         case 'agentMessage': this.renderer = agentMessage(this.node, signal); break
         case 'plan': this.renderer = proposedPlan(this.node); break
         case 'reasoning': this.renderer = reasoning(this.node); break
-        case 'commandExecution': this.renderer = commandExecution(this.node, signal); break
+        case 'commandExecution': this.renderer = commandExecution(this.node, signal, this.loadOutput); break
+        case 'mcpToolCall': this.renderer = mcpToolCall(this.node, signal, this.loadOutput); break
         case 'fileChange': this.renderer = fileChanges(this.node, signal); break
         default:
           titled(this.node, type === 'unknown' ? 'Item' : type)

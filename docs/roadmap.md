@@ -49,6 +49,7 @@ Implementation and verification are tracked separately. Implemented indicates a 
 | 8B | PORTABLE-01 | P2 | CAP-002 Portable Fork and Portable Fork and Revert | Planned | Investigate native cross-provider injection, persistence and reopening. |
 | 8A | METADATA-01 | P2 | CAP-003 Historical Response Metadata | Implemented on Linux | Native timestamps and bounded read-only recovery from legacy, paginated SQLite-indexed and compressed rollouts with physical lineage resolution. |
 | 8A | METADATA-02 | P2 | Historical response metadata acceptance | Partially verified | Disposable native 0.171.0, production Chrome over loopback, and mocked Chrome cover the core formats, lifecycle, and attached-thread and subagent history isolation. Managed-policy denial, the nested deny-read control, authenticated-provider, Windows, and remote acceptance remain pending. |
+| 8A | CONV-02 | P1 | Summary-first saved history and deferred tool output | Implemented | Mocked Chrome covers mobile scroll anchoring, archives, retries and history forks. Native 0.171.0 and production Chrome verify output deferral and measure time and transfer under simulated 3G. [Results](protocol.md#saved-history-verification) |
 | 9 | ADVANCED-01 | P3 | Advanced capabilities | Planned | Assess native support and user value before choosing scope. |
 
 **Phase 7A** covers Native Workspace Browsing and Inline Images. **Phase 7B** covers Command-Assisted Workspace and File Transfer.
