@@ -9,6 +9,24 @@ events {
 }
 
 http {
+    # Translate WebSocket subprotocol offers into App Server compression negotiation.
+    map $http_sec_websocket_protocol $codex_compression_offer {
+        default "";
+        "~(^|,)[ 	]*codex-zstd-stream-v1[ 	]*(,|$)" zstd-stream-v1;
+    }
+
+    map $http_sec_websocket_protocol $codex_json_offer {
+        default "";
+        "~(^|,)[ 	]*codex-json[ 	]*(,|$)" codex-json;
+    }
+
+    map "${codex_compression_offer}:${upstream_http_x_codex_app_server_compression}" $codex_ws_protocol {
+        default codex-compression-unsupported;
+        ":" $codex_json_offer;
+        "zstd-stream-v1:" $codex_json_offer;
+        ~^zstd-stream-v1:zstd-stream-v1$ codex-zstd-stream-v1;
+    }
+
     access_log logs/access.log;
 
     client_body_temp_path tmp/client_body;
@@ -48,6 +66,13 @@ http {
 
             proxy_set_header Upgrade $http_upgrade;
             proxy_set_header Connection "upgrade";
+            proxy_set_header Sec-WebSocket-Protocol "";
+            proxy_set_header X-Codex-App-Server-Compression $codex_compression_offer;
+            proxy_hide_header X-Codex-App-Server-Compression;
+            proxy_hide_header Sec-WebSocket-Protocol;
+            # This add_header replaces inherited add_header directives on Nginx 1.20.1.
+            # Include any common headers here as well as in the parent context.
+            add_header Sec-WebSocket-Protocol $codex_ws_protocol always;
             proxy_set_header Origin "";
             proxy_set_header Authorization "";
             proxy_set_header Cookie "";

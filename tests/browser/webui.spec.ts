@@ -1,7 +1,7 @@
 import { replySqlite, replyToThreadCandidates, type CandidateRequest } from '../fixtures/thread-candidates.ts'
 import { readFile } from 'node:fs/promises'
 import { mockWorkspaceCommands } from '../fixtures/workspace-commands.ts'
-import { expect, test, type Page, type WebSocketRoute } from '@playwright/test'
+import { expect, test, type Locator, type Page, type WebSocketRoute } from '@playwright/test'
 
 import { fastModel, model, modes, otherModel } from '../fixtures/composer.ts'
 
@@ -831,19 +831,47 @@ test('scrolls the entire desktop sidebar independently of conversation history',
   await expect(search).toBeInViewport({ ratio: 1 })
   await expect(lastThread).not.toBeInViewport()
 
+  const { sidebarTop, sidebarMaxTop } = await sidebar.evaluate(node => {
+    const maxTop = node.scrollHeight - node.clientHeight
+    node.scrollTop = maxTop / 2
+    return { sidebarTop: node.scrollTop, sidebarMaxTop: maxTop }
+  })
+  expect(sidebarTop).toBeGreaterThan(1)
+  expect(sidebarMaxTop - sidebarTop).toBeGreaterThan(1)
+
+  const wheelAndWaitForScrollEnd = async (scroller: Locator, deltaY: number) => {
+    const pendingScroll = await scroller.evaluateHandle(node => ({
+      ended: new Promise<void>(resolve => {
+        node.addEventListener('scrollend', () => resolve(), { once: true })
+      }),
+    }))
+    try {
+      await page.mouse.wheel(0, deltaY)
+      await pendingScroll.evaluate(({ ended }) => ended)
+    } finally {
+      await pendingScroll.dispose()
+    }
+  }
+
   await history.hover()
-  await page.mouse.wheel(0, 250)
-  await expect.poll(() => history.evaluate(node => node.scrollTop)).toBeGreaterThan(0)
-  expect(await sidebar.evaluate(node => node.scrollTop)).toBe(0)
+  const { scrollTop: initialHistoryTop, scrollHeight, clientHeight } = await history.evaluate(node => ({
+    scrollTop: node.scrollTop, scrollHeight: node.scrollHeight, clientHeight: node.clientHeight,
+  }))
+  expect(Math.abs(scrollHeight - clientHeight - initialHistoryTop)).toBeLessThanOrEqual(1)
+  await wheelAndWaitForScrollEnd(history, -250)
   const historyTop = await history.evaluate(node => node.scrollTop)
+  expect(historyTop).toBeLessThan(initialHistoryTop)
+  const sidebarTopAfterHistoryScroll = await sidebar.evaluate(node => node.scrollTop)
+  expect(Math.abs(sidebarTopAfterHistoryScroll - sidebarTop)).toBeLessThanOrEqual(1)
 
   await sidebar.getByRole('button', { name: /^Thread 9 / }).hover()
-  await page.mouse.wheel(0, 2000)
+  await wheelAndWaitForScrollEnd(sidebar, 2000)
   await expect(lastThread).toBeInViewport({ ratio: 1 })
   await expect(heading).not.toBeInViewport()
   await expect(search).not.toBeInViewport()
-  expect(await sidebar.evaluate(node => node.scrollTop)).toBeGreaterThan(0)
-  expect(await history.evaluate(node => node.scrollTop)).toBe(historyTop)
+  expect(await sidebar.evaluate(node => node.scrollTop)).toBeGreaterThan(sidebarTop)
+  const finalHistoryTop = await history.evaluate(node => node.scrollTop)
+  expect(Math.abs(finalHistoryTop - historyTop)).toBeLessThanOrEqual(1)
 })
 
 test('recovers a failed initial connection from the list and keeps it open on reconnect', async ({ page, baseURL }) => {

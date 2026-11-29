@@ -4,7 +4,9 @@ Codex WebUI is a static vanilla TypeScript application. The browser speaks direc
 
 | Module | Responsibility |
 | --- | --- |
-| `src/transport/websocket.ts` | Endpoint parsing, raw text frames, socket opening deadline and handler cleanup. |
+| `src/transport/websocket.ts` | Endpoint parsing, WebSocket subprotocol negotiation, socket opening deadline and handler cleanup. |
+| `src/transport/zstd.ts` | Per-connection WebSocket compression streams, UTF-8 conversion and decompressed message limits. |
+| `src/transport/zstd-binding.ts` | Lazy CDN download, integrity verification and initialization of the patched WASM binding. |
 | `src/rpc/client.ts` | Per-connection request IDs, response correlation, timeouts, frame validation and retirement. |
 | `src/codex/` | Native operation shapes, handshake, thread subscriptions and capability discovery and server request responses. |
 | `src/state/` | Connection and selection, pending requests, composer settings, thread metadata and list cursors, and native Thread → Turn → Item reconciliation. |

@@ -1,3 +1,8 @@
+import { createZstdStreams } from './zstd.ts'
+
+const zstdProtocol = 'codex-zstd-stream-v1'
+const jsonProtocol = 'codex-json'
+
 export interface TransportEvents {
   message(raw: string): void
   disconnected(error: Error): void
@@ -38,49 +43,120 @@ export function parseWebSocketEndpoint(input: string): string {
 export class WebSocketTransport implements Transport {
   private socket?: WebSocket
   private retire?: (error: Error) => void
+  private streams?: Awaited<ReturnType<typeof createZstdStreams>>
 
-  constructor(private readonly endpoint: string, private readonly timeoutMs = 10_000) {}
+  constructor(
+    private readonly endpoint: string,
+    private readonly timeoutMs = 10_000,
+    private readonly useCompression = true,
+  ) {}
 
   connect(events: TransportEvents): Promise<void> {
-    if (this.socket) return Promise.reject(new TransportError('WebSocket already in use.'))
+    if (this.retire) return Promise.reject(new TransportError('WebSocket already in use.'))
     return new Promise((resolve, reject) => {
-      let socket: WebSocket
-      try {
-        socket = new WebSocket(this.endpoint)
-      } catch {
-        reject(new TransportError('The browser could not open this WebSocket URL. Check the address and HTTPS settings.'))
-        return
-      }
-      this.socket = socket
-
-      const retire = (error: Error) => {
-        if (this.socket !== socket) return
+      const detach = () => {
+        const socket = this.socket
         this.socket = undefined
-        this.retire = undefined
+        if (socket) {
+          socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null
+          socket.close()
+        }
+      }
+      const retire = (error: Error) => {
         clearTimeout(timeout)
-        socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null
-        socket.close()
+        this.retire = undefined
+        detach()
+        this.streams?.close()
+        this.streams = undefined
         reject(error)
         events.disconnected(error)
       }
-      this.retire = retire
       const timeout = setTimeout(() => retire(new TransportError('WebSocket connection timed out.')), this.timeoutMs)
-      socket.onopen = () => {
-        if (this.socket !== socket) return
-        clearTimeout(timeout)
-        resolve()
+      this.retire = retire
+
+      const attempt = (offerProtocols: boolean) => {
+        let socket: WebSocket
+        try {
+          socket = offerProtocols
+            ? new WebSocket(this.endpoint, [jsonProtocol, zstdProtocol])
+            : new WebSocket(this.endpoint)
+        } catch {
+          retire(new TransportError('The browser could not open this WebSocket URL. Check the address and HTTPS settings.'))
+          return
+        }
+
+        this.socket = socket
+        socket.binaryType = 'arraybuffer'
+        let opened = false
+        const failed = (error: Error, allowFallback = !opened) => {
+          if (this.socket !== socket) return
+          if (allowFallback && offerProtocols) {
+            detach()
+            attempt(false)
+          } else {
+            retire(error)
+          }
+        }
+
+        socket.onopen = () => {
+          if (this.socket !== socket) return
+          opened = true
+          if (socket.protocol === zstdProtocol) {
+            void createZstdStreams().then(streams => {
+              if (this.socket !== socket) {
+                streams.close()
+                return
+              }
+              this.streams = streams
+              clearTimeout(timeout)
+              resolve()
+            }, () => failed(new TransportError('Could not initialize WebSocket compression.'), true))
+          } else {
+            clearTimeout(timeout)
+            resolve()
+          }
+        }
+        socket.onmessage = ({ data }) => {
+          if (this.socket !== socket) return
+          // RPC initialization has yet to start while the codec is loading.
+          if (socket.protocol === zstdProtocol && !this.streams) {
+            retire(new TransportError('App Server sent a WebSocket message before compression was ready.'))
+            return
+          }
+          let raw: string
+          try {
+            if (this.streams) {
+              if (!(data instanceof ArrayBuffer)) throw new TransportError('Expected a binary WebSocket message.')
+              raw = this.streams.decode(data)
+            } else {
+              if (typeof data !== 'string') throw new TransportError('Expected a text WebSocket message.')
+              raw = data
+            }
+          } catch {
+            retire(new TransportError('App Server sent an invalid WebSocket message.'))
+            return
+          }
+          events.message(raw)
+        }
+        socket.onerror = () => failed(new TransportError('WebSocket failed. Check network access, the proxy and App Server.'))
+        socket.onclose = ({ code }) => failed(new TransportError(`WebSocket closed (${code}).`))
       }
-      socket.onmessage = ({ data }) => {
-        if (this.socket === socket) events.message(typeof data === 'string' ? data : '')
-      }
-      socket.onerror = () => retire(new TransportError('WebSocket failed. Check network access, the proxy and App Server.'))
-      socket.onclose = ({ code }) => retire(new TransportError(`WebSocket closed (${code}).`))
+      attempt(this.useCompression)
     })
   }
 
   send(raw: string): void {
-    if (this.socket?.readyState !== WebSocket.OPEN) throw new TransportError('WebSocket is disconnected.')
-    try { this.socket.send(raw) } catch { throw new TransportError('WebSocket could not send the message.') }
+    if (this.socket?.readyState !== WebSocket.OPEN ||
+        (this.socket.protocol === zstdProtocol && !this.streams)) {
+      throw new TransportError('WebSocket is disconnected.')
+    }
+    try {
+      this.socket.send(this.streams ? this.streams.encode(raw) : raw)
+    } catch {
+      const error = new TransportError('WebSocket could not send the message.')
+      if (this.streams) this.retire?.(error)
+      throw error
+    }
   }
 
   close(): void {
