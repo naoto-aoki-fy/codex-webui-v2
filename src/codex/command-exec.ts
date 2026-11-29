@@ -6,21 +6,19 @@ export type ClientParams = { [Request in ClientRequest as Request['method']]: Re
 
 type Method = 'command/exec' | 'command/exec/write' | 'command/exec/terminate'
 type Call = <M extends Method>(
-  method: M, params: ClientParams[M], signal?: AbortSignal, responseTimeoutMs?: number,
+  method: M, params: ClientParams[M], signal?: AbortSignal, responseTimeoutMs?: number | null,
 ) => Promise<Results[M]>
 
 type Options = {
   cwd?: string
   sandboxPolicy?: ClientParams['command/exec']['sandboxPolicy']
-  timeoutMs: number
-  responseTimeoutMs?: number
   stdoutLimit: number
   stderrLimit: number
   signal?: AbortSignal
   output?: (stream: Output['stream'], bytes: Uint8Array<ArrayBuffer>) => void
   // Interactive helpers announce readiness on stdout before any stdin writes.
   input?: (write: (bytes: Uint8Array) => Promise<void>, signal: AbortSignal) => Promise<void>
-}
+} & ({ timeoutMs: number; disableTimeout?: never } | { disableTimeout: true; timeoutMs?: never })
 
 export const stdinChunkLimit = 64 * 1024
 
@@ -31,12 +29,6 @@ function base64(bytes: Uint8Array) {
 }
 
 type Running = { receive(delta: Output): void; abort(reason: Error): void }
-
-export class CommandExecutionLimitError extends Error {
-  constructor() {
-    super('Wait for another workspace operation to finish.')
-  }
-}
 
 export class CommandExecution {
   private serial = 0
@@ -62,14 +54,14 @@ export class CommandExecution {
   async run(command: string[], options: Options) {
     if (this.retired) throw this.retired
     options.signal?.throwIfAborted()
-    if (this.running.size >= 16) throw new CommandExecutionLimitError()
     const processId = `webui-command-${++this.serial}`
     const controller = new AbortController()
     const { signal } = controller
     const abort = () => controller.abort(options.signal?.reason)
     const limits = { stdout: options.stdoutLimit, stderr: options.stderrLimit }
     const counts = { stdout: 0, stderr: 0 }
-    const timer = setTimeout(() => controller.abort(new Error('Workspace command timed out.')), options.timeoutMs + 1000)
+    const timer = options.timeoutMs === undefined ? undefined
+      : setTimeout(() => controller.abort(new Error('Workspace command timed out.')), options.timeoutMs + 1000)
     let ready!: () => void
     const started = new Promise<void>(resolve => { ready = resolve })
     let finished = false
@@ -101,10 +93,10 @@ export class CommandExecution {
     try {
       const completion = this.call('command/exec', {
         command, processId, cwd: options.cwd, sandboxPolicy: options.sandboxPolicy, streamStdoutStderr: true,
-        streamStdin: !!options.input, timeoutMs: options.timeoutMs,
+        streamStdin: !!options.input, timeoutMs: options.timeoutMs, disableTimeout: options.disableTimeout,
         // 0.171.0 sets capReached even when the stream exactly fills the cap.
         outputBytesCap: Math.max(options.stdoutLimit, options.stderrLimit) + 1,
-      }, signal, options.responseTimeoutMs).then(result => {
+      }, signal, options.disableTimeout ? null : undefined).then(result => {
         finished = true
         return result.exitCode
       })

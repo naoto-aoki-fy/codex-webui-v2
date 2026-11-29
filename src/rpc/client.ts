@@ -14,7 +14,7 @@ type Events = {
 
 type Pending = {
   method: string
-  timer: ReturnType<typeof setTimeout>
+  timer?: ReturnType<typeof setTimeout>
   detach?: () => void
   resolve(result: unknown): void
   reject(error: unknown): void
@@ -122,12 +122,12 @@ export class RpcClient {
     return request
   }
 
-  call(method: string, params: unknown, signal?: AbortSignal, timeoutMs = this.timeoutMs): Promise<unknown> {
+  call(method: string, params: unknown, signal?: AbortSignal, timeoutMs: number | null = this.timeoutMs): Promise<unknown> {
     if (signal?.aborted) return Promise.reject(signal.reason)
     const id = ++this.nextId
     return new Promise((resolve, reject) => {
       const abort = () => this.finish(id, pending).reject(signal?.reason)
-      const timer = setTimeout(() => {
+      const timer = timeoutMs === null ? undefined : setTimeout(() => {
         this.finish(id, pending).reject(new RpcTimeout(`${method} timed out. Check the server state before repeating an action.`))
       }, timeoutMs)
       const pending: Pending = { method, timer, resolve, reject }

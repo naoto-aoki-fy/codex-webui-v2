@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "src/history/scripts"
@@ -62,6 +63,25 @@ class ThreadListTest(unittest.TestCase):
 
     def ids(self, **request):
         return [row[0] for row in self.fetch(**request)["rows"]]
+
+    def test_list_queries_run_past_the_default_sqlite_deadline(self):
+        for i in range(100):
+            self.insert(f"thread-{i:03}")
+        self.writer.commit()
+        helper = {"__name__": "sidebar_fixture"}
+        exec(SOURCE, helper)
+        clock = iter(range(100))
+        helper["time"] = SimpleNamespace(monotonic=lambda: next(clock))
+        request = dict(codexHome=str(self.home), sqliteHome=str(self.index), feature="ordinary",
+                       archived=False, cursor=None, sortKey="updated_at", sortDirection="desc")
+
+        page = helper["sidebar_list"](request)
+        self.assertEqual(len(page["rows"]), 40)
+        self.assertEqual(page["rows"][0][0], "thread-099")
+        parts = helper["path_parts"](str(self.index))
+        with helper["database"](parts, "state_5.sqlite", {}) as conn:
+            with self.assertRaisesRegex(sqlite3.OperationalError, "interrupted"):
+                helper["thread_page"](conn, request)
 
     def test_interactive_attached_and_empty_rules(self):
         for id, source in [("cli", "cli"), ("vscode", "vscode"), ("atlas", '{"custom":"atlas"}'),
