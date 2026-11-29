@@ -114,7 +114,7 @@ export class CodexClient {
     return this.call('thread/list', { limit: 40, ...filters, cursor })
   }
 
-  matchThreadCandidates(includedThreadIds: string[], archived: boolean) {
+  listThreadPages(archived: boolean, includedThreadIds?: string[]) {
     return this.pages(cursor => this.listThreads(cursor, { archived, includedThreadIds, modelProviders: [] }))
   }
 
