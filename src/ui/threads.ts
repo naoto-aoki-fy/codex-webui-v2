@@ -1,5 +1,5 @@
 import type { AppState, ThreadAction } from '../state/app.ts'
-import { threadTitle, type CwdOrder, type ListKind, type SearchScope, type SidebarView, type ThreadOrder } from '../state/thread-lists.ts'
+import type { CwdOrder, ListKind, SearchScope, SidebarView, ThreadOrder } from '../state/thread-lists.ts'
 import { threadHash } from '../state/thread-route.ts'
 import { byId } from './elements.ts'
 import { copyText, element } from './text-block.ts'
@@ -139,7 +139,7 @@ export function mountThreadSidebar(
     const section = store.sectionId(id)
     const unsafe = !isArchived && app.archiveUnsafe(id)
     const available = app.threadActions(id)
-    heading.textContent = threadTitle(thread)
+    heading.textContent = thread.title
     const canConfirm = !!confirmation && available.includes(confirmation) && !(confirmation === 'archive' && unsafe)
     notice.textContent = pending ? `${actions[pending]} in progress…`
       : app.blockedThreadActions.has(id) ? 'Reconnect to check the result of the previous change.'
@@ -233,7 +233,7 @@ export function mountThreadSidebar(
 
   function renderRow(id: string, showProject = true) {
     const thread = app.threadLists.displayThread(id)!
-    const title = threadTitle(thread)
+    const { title } = thread
     const row = element('div', 'thread-row')
     const openThread = button('', () => select(id))
     openThread.className = 'thread'

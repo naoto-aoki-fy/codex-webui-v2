@@ -8,11 +8,12 @@ INTERACTIVE = """source IN ('cli', 'vscode', '{"custom":"atlas"}', '{"custom":"c
 THREAD_COLUMNS = {"id", "name", "title", "preview", "cwd", "updated_at_ms", "created_at_ms",
                   "source", "archived", "attached_thread_parent_id"}
 PROJECT_COLUMNS = {"id", "name", "metadata", "position", "created_at_ms", "updated_at_ms"}
+DISPLAY_NAME = "COALESCE(NULLIF(name, ''), NULLIF(title, ''))"
 SORT_COLUMNS = {
     "updated_at": "updated_at_ms",
     "created_at": "created_at_ms",
     "section_position": "section_position",
-    "title": "COALESCE(NULLIF(name, ''), NULLIF(title, ''), NULLIF(preview, ''), 'New thread')",
+    "title": f"COALESCE({DISPLAY_NAME}, 'New thread')",
 }
 
 
@@ -121,7 +122,7 @@ def thread_page(conn, request):
     project = "project_id" if "project_id" in available else "NULL"
     section_id = "thread_section_id" if "thread_section_id" in available else "NULL"
     rows = conn.execute(f"""
-        SELECT id, COALESCE(NULLIF(name, ''), NULLIF(title, '')), preview, cwd,
+        SELECT id, {DISPLAY_NAME}, cwd,
                updated_at_ms, created_at_ms, {project}, {section_id}, {sort}
         FROM threads WHERE {" AND ".join(where)}
         ORDER BY {sort} {direction}, id {direction} LIMIT ?

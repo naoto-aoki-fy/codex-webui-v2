@@ -21,18 +21,18 @@ export type SqliteThreadFilters = Pick<ThreadListParams,
   }
 type Cursor = [order: number | string | null, id: string]
 export type ThreadListRow = {
-  id: string; name: string | null; preview: string; cwd: string; updatedAt: number; createdAt: number
+  id: string; name: string | null; cwd: string; updatedAt: number; createdAt: number
   projectId?: string | null; sectionId?: string | null
 }
-type Row = [string, string | null, string, string, number, number, string | null, string | null]
+type Row = [string, string | null, string, number, number, string | null, string | null]
 
 const nullableText = (value: unknown): value is string | null => value === null || typeof value === 'string'
 
 function isRow(row: unknown): row is Row {
-  return Array.isArray(row) && row.length === 8 && isThreadId(row[0])
-    && nullableText(row[1]) && typeof row[2] === 'string' && typeof row[3] === 'string'
-    && Number.isSafeInteger(row[4]) && Number.isSafeInteger(row[5])
-    && nullableText(row[6]) && nullableText(row[7])
+  return Array.isArray(row) && row.length === 7 && isThreadId(row[0])
+    && nullableText(row[1]) && typeof row[2] === 'string'
+    && Number.isSafeInteger(row[3]) && Number.isSafeInteger(row[4])
+    && nullableText(row[5]) && nullableText(row[6])
 }
 
 function readPage(value: Record<string, unknown>) {
@@ -129,8 +129,8 @@ export class SqliteSidebar {
         readStates.set(id, { firstUnread, revision })
       }
     }
-    const data: ThreadListRow[] = rows.map(([id, name, preview, cwd, updatedAt, createdAt, projectId, sectionId]) => ({
-      id, name, preview, cwd, updatedAt: updatedAt / 1000, createdAt: createdAt / 1000,
+    const data: ThreadListRow[] = rows.map(([id, name, cwd, updatedAt, createdAt, projectId, sectionId]) => ({
+      id, name, cwd, updatedAt: updatedAt / 1000, createdAt: createdAt / 1000,
       projectId: value.projects ? projectId : undefined,
       sectionId: value.sections ? sectionId : undefined,
     }))
