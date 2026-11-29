@@ -235,10 +235,10 @@ The production builds from baseline `12cd05a` and this change opened the same sa
 
 | Run | First response, baseline | First response, updated | Visible turn, baseline | Visible turn, updated | Received bytes, baseline | Received bytes, updated |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 4,917 ms | 2,161 ms | 4,925 ms | 3,627 ms | 152,450 | 72,002 |
-| 2 | 4,856 ms | 2,188 ms | 4,856 ms | 3,648 ms | 152,558 | 72,002 |
-| 3 | 4,869 ms | 2,164 ms | 4,878 ms | 3,621 ms | 152,558 | 72,002 |
-| Median | 4,869 ms | 2,164 ms | 4,878 ms | 3,627 ms | 152,558 | 72,002 |
+| 1 | 4,897 ms | 2,172 ms | 4,905 ms | 3,635 ms | 152,450 | 72,002 |
+| 2 | 4,866 ms | 2,161 ms | 4,874 ms | 3,623 ms | 152,558 | 72,002 |
+| 3 | 4,872 ms | 2,179 ms | 4,872 ms | 3,638 ms | 152,558 | 72,002 |
+| Median | 4,872 ms | 2,172 ms | 4,874 ms | 3,635 ms | 152,558 | 72,002 |
 
 The median first response was 56% sooner and the median transfer through the visible turn was 53% smaller. These measurements use a local fixture and simulated transport.
 

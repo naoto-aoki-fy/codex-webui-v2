@@ -204,10 +204,20 @@ test('prioritizes the newest visible turn and limits item list reads to two turn
   await expect.poll(reads).toEqual(['fourth', 'third'])
   fixture.releaseItems(source, 'third')
   await expect.poll(reads).toEqual(['fourth', 'third', 'second'])
-  fixture.releaseItems(source, 'fourth')
+  fixture.releaseItems(source, 'fourth', -32602)
   await expect.poll(reads).toEqual(['fourth', 'third', 'second', 'first'])
+  const fourth = page.locator('[data-turn-id=fourth]')
+  await fourth.getByRole('button', { name: 'Retry saved items' }).click()
+  await expect(fourth.getByText('Loading saved items…')).toBeVisible()
+  expect(reads()).toHaveLength(4)
+
+  await page.setViewportSize({ width: 1280, height: 400 })
+  await page.locator('#scroll').evaluate(node => { node.scrollTop = 0 })
+  await expect(fourth).not.toBeInViewport()
   fixture.releaseItems(source, 'second')
+  await expect.poll(reads).toEqual(['fourth', 'third', 'second', 'first', 'fourth'])
   fixture.releaseItems(source, 'first')
+  fixture.releaseItems(source, 'fourth')
 })
 
 test('retries only the affected read after reconnecting or timing out', async ({ page }) => {
