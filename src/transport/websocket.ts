@@ -84,7 +84,6 @@ export class WebSocketTransport implements Transport {
         this.socket = socket
         socket.binaryType = 'arraybuffer'
         let opened = false
-        let compression: ReturnType<typeof createZstdStreams> | undefined
         const failed = (error: Error) => {
           if (this.socket !== socket) return
           if (!opened && offerProtocols) {
@@ -99,8 +98,7 @@ export class WebSocketTransport implements Transport {
           if (this.socket !== socket) return
           opened = true
           if (socket.protocol === zstdProtocol) {
-            compression = createZstdStreams()
-            void compression.then(streams => {
+            void createZstdStreams().then(streams => {
               if (this.socket !== socket) {
                 streams.close()
                 return
@@ -114,8 +112,13 @@ export class WebSocketTransport implements Transport {
             resolve()
           }
         }
-        const receive = (data: unknown) => {
+        socket.onmessage = ({ data }) => {
           if (this.socket !== socket) return
+          // RPC initialization has yet to start while the codec is loading.
+          if (socket.protocol === zstdProtocol && !this.streams) {
+            retire(new TransportError('App Server sent a WebSocket message before compression was ready.'))
+            return
+          }
           let raw: string
           try {
             if (this.streams) {
@@ -130,14 +133,6 @@ export class WebSocketTransport implements Transport {
             return
           }
           events.message(raw)
-        }
-        socket.onmessage = ({ data }) => {
-          if (compression && !this.streams) {
-            // Preserve arrival order if the server sends before WASM is ready.
-            void compression.then(() => receive(data), () => {})
-          } else {
-            receive(data)
-          }
         }
         socket.onerror = () => failed(new TransportError('WebSocket failed. Check network access, the proxy and App Server.'))
         socket.onclose = ({ code }) => failed(new TransportError(`WebSocket closed (${code}).`))
