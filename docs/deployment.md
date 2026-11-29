@@ -13,6 +13,8 @@ Use an absolute workspace path on the App Server host in the New thread dialog. 
 
 ## WebSocket compression
 
+**Use zstd compression when available** is enabled by default in **Connection Settings**. To use text from the first connection attempt, clear the checkbox below **WebSocket URL** and select **Save and Connect**. The browser opens the WebSocket without a subprotocol offer and skips loading the compression codec. The preference is saved separately for each URL, including the default same-origin connection, and applies on reload and **Reconnect**. Select **Cancel** to keep the current connection and discard edits. To restore automatic negotiation and text fallback, select the checkbox and choose **Save and Connect** again.
+
 1. Start or restart App Server 0.171.0 with compression enabled.
 
    ```sh
