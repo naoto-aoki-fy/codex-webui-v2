@@ -154,8 +154,9 @@ test('scans past native-only rows once per SQLite page across the regular, cwd a
   expect(fixture.requests.map(request => request.cursor)).toEqual([null, [300, 'excluded-00'], [150, 'excluded-mid']])
   expect(fixture.matches).toEqual([descendingIds('excluded-', 40)])
   const nativeScans = () => fixture.nativeRequests.filter(request => !Object.hasOwn(request, 'includedThreadIds'))
-    .map(({ archived, cursor }) => [archived, cursor])
-  expect(nativeScans()).toEqual([[false, null], [false, '0'], [false, '40']])
+    .map(({ archived, cursor, useStateDbOnly }) => ({ archived, cursor, useStateDbOnly }))
+  const regularScan = [null, '0', '40'].map(cursor => ({ archived: false, cursor, useStateDbOnly: true }))
+  expect(nativeScans()).toEqual(regularScan)
 
   fixture.setUnreadId('older-03')
   await page.getByRole('button', { name: 'More threads', exact: true }).click()
@@ -165,7 +166,7 @@ test('scans past native-only rows once per SQLite page across the regular, cwd a
   await expect(openers.nth(41)).not.toContainText('Unread')
   expect(fixture.requests.at(-1)?.cursor).toEqual([100, 'older-04'])
   expect(fixture.matches.at(-1)).toEqual(older.slice(1))
-  expect(nativeScans().slice(3)).toEqual([[false, null], [false, '0'], [false, '40']])
+  expect(nativeScans().slice(3)).toEqual(regularScan)
   await expect(page.getByRole('button', { name: 'More threads', exact: true })).toBeHidden()
 
   await page.getByRole('radio', { name: 'Working directories' }).check()
@@ -181,7 +182,10 @@ test('scans past native-only rows once per SQLite page across the regular, cwd a
   await expect(openers.first()).toContainText('Unread')
   expect(fixture.requests.at(-1)?.archived).toBe(true)
   expect(fixture.nativeRequests.at(-3)).toMatchObject({ archived: true, includedThreadIds: ['archived'], cursor: null })
-  expect(nativeScans().slice(6)).toEqual([[true, null], [true, '0']])
+  expect(nativeScans().slice(6)).toEqual([
+    { archived: true, cursor: null, useStateDbOnly: true },
+    { archived: true, cursor: '0', useStateDbOnly: true },
+  ])
 })
 
 test('retries native scan failures and repeated cursors from the beginning', async ({ page }) => {

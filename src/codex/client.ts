@@ -115,7 +115,10 @@ export class CodexClient {
   }
 
   listThreadPages(archived: boolean, includedThreadIds?: string[]) {
-    return this.pages(cursor => this.listThreads(cursor, { archived, includedThreadIds, modelProviders: [] }))
+    return this.pages(cursor => this.listThreads(cursor, {
+      archived, includedThreadIds, modelProviders: [],
+      useStateDbOnly: includedThreadIds === undefined ? true : undefined,
+    }))
   }
 
   listThreadByArchive(threadId: string, archived: boolean) {
