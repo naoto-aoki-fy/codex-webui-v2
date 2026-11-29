@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest'
 import { crc32 } from 'node:zlib'
 import { CodexClient } from '../../src/codex/client.ts'
+import { SqliteSidebar } from '../../src/codex/sqlite-thread-list.ts'
 import { WorkspaceFilesystem, transferLimit } from '../../src/workspace/filesystem.ts'
 import { MockTransport } from './mock-transport.ts'
 
@@ -40,6 +41,35 @@ test('routes early binary streams in order and finishes only on the command resp
   await expect(command).resolves.toBe(0)
   expect(chunks).toEqual([['stdout', [0, 255]], ['stderr', [128]], ['stdout', [1, 2]]])
   expect(notification).not.toHaveBeenCalled()
+})
+
+test('shares 16 command slots with SQLite lists and reuses a slot after completion', async () => {
+  const { client, transport, output, done } = await fixture()
+  const sidebar = new SqliteSidebar(client, '/codex', '')
+  const limits = { timeoutMs: 5000, stdoutLimit: 8, stderrLimit: 8 }
+  const run = () => client.commands.run(['helper'], limits)
+  const pending = Promise.all(Array.from({ length: 15 }, run))
+  const sqlite = sidebar.pinned()
+  const frames = () => transport.sent.filter(frame => frame.method === 'command/exec')
+
+  expect(frames()).toHaveLength(16)
+  const sent = transport.sent.length
+  await expect(run()).rejects.toThrow('Wait for another workspace operation to finish.')
+  await expect(sidebar.pinned()).rejects.toThrow('Wait for another workspace operation to finish.')
+  expect(transport.sent).toHaveLength(sent)
+
+  output('stdout', JSON.stringify({ available: true }))
+  done()
+  await expect(sqlite).resolves.toBe(true)
+  const next = run()
+  expect(frames()).toHaveLength(17)
+  done()
+  await expect(next).resolves.toBe(0)
+
+  for (const { id } of frames().slice(0, 15)) {
+    transport.receive({ id, result: { exitCode: 0, stdout: '', stderr: '' } })
+  }
+  await expect(pending).resolves.toEqual(Array(15).fill(0))
 })
 
 test('waits for readiness, sends acknowledged binary chunks, and closes stdin', async () => {
