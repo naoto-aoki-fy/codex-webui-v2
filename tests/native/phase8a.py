@@ -209,6 +209,25 @@ trust_level = "trusted"
             server.result("thread/unarchive", threadId=paged)
             server.result("thread/resume", threadId=paged, excludeTurns=True)
 
+            attach_parent = server.result("thread/start", cwd=str(work), historyMode="paginated")["thread"]["id"]
+            parent_turn = send_turn(server, attach_parent, "gpt-5.4", "low")
+            destination = server.result("thread/fork", threadId=attach_parent, attachToSource=True,
+                                        excludeTurns=True)["thread"]
+            assert destination["attachedToThreadId"] == attach_parent
+            attached = destination["id"]
+            child_turn = send_turn(server, attached, "gpt-5.2", "high")
+            native, history = recover(server, commands, checked, home, db, attached)
+            assert [turn["id"] for turn in history] == [child_turn]
+            assert_turn(native, child_turn, attached, "gpt-5.2", "high")
+            args, _ = request_for(server, home, db, attached)
+            parent_args, _ = request_for(server, home, db, attach_parent)
+            assert parent_args["turns"][0]["id"] == parent_turn
+            args["turns"].extend(parent_args["turns"])
+            _, stdout, stderr, caps = commands.finish(commands.start(checked, json.dumps(args), overrides=POLICY))
+            assert not stderr and not caps
+            native = json.loads(stdout)
+            assert native["status"] == "ok" and [turn["id"] for turn in native["turns"]] == [child_turn]
+
             steered = server.result("thread/start", cwd=str(work), historyMode="paginated")["thread"]["id"]
             steer_id = steer_turn(server, steered)
             native, history = recover(server, commands, checked, home, db, steered)
