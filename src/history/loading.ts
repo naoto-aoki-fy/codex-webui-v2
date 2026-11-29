@@ -4,12 +4,13 @@ import type { Conversation } from '../state/conversation.ts'
 
 const encoder = new TextEncoder()
 
-export function metadataBatches(conversation: Conversation) {
+export function metadataBatches(conversation: Conversation, priority: readonly string[] = []) {
   const batches: Target[][] = []
   let batch: Target[] = []
   let count = 0
-  for (const turn of [...conversation.turns.values()].reverse()) {
-    if (turn.status === 'inProgress') continue
+  for (const id of new Set([...priority, ...[...conversation.turns.keys()].reverse()])) {
+    const turn = conversation.turns.get(id)
+    if (!turn || turn.status === 'inProgress') continue
     const items: Target['items'] = Object.create(null)
     let size = 0
     for (const [id, item] of turn.items) {
@@ -37,7 +38,7 @@ export class HistoryLoading {
   snapshot?: Snapshot
   status = ''
   private cachedTargets = new Map<string, string>()
-  private pending?: { threadId: string; batches: Target[][]; sqliteHome: string }
+  private pending?: { threadId: string; batches: Target[][]; sqliteHome: string; priority: string[] }
   private running?: AbortController
   private timer?: ReturnType<typeof setTimeout>
 
@@ -53,10 +54,12 @@ export class HistoryLoading {
     this.status = ''
   }
 
-  request(threadId: string, conversation: Conversation, sqliteHome: string) {
-    const batches = metadataBatches(conversation)
+  request(threadId: string, conversation: Conversation, sqliteHome: string, priority?: readonly string[]) {
+    const queued = this.pending?.threadId === threadId ? this.pending.priority : []
+    const order = [...new Set([...(priority ?? []), ...queued])].slice(0, 100)
+    const batches = metadataBatches(conversation, order)
     if (!batches.length) return
-    this.pending = { threadId, batches, sqliteHome }
+    this.pending = { threadId, batches, sqliteHome, priority: order }
     if (this.running || this.timer !== undefined) return
     this.timer = setTimeout(() => {
       this.timer = undefined
