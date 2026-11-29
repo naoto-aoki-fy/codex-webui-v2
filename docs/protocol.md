@@ -181,3 +181,12 @@ git diff --check
 The native fixture uses disposable Linux App Server 0.171.0 processes, explicitly scoped workspace-write and read-only policies, a temporary attachment directory, and a loopback Responses fixture. Choose `--fixture-parent` if the default parent has unsuitable ownership or permissions. The development sandbox used a private mode-`0700` tmpfs for the nested bubblewrap runtime, without changing the testing host's runtime or installed tools. The fixture checks binary stdin and stdout, exact-limit and truncated streams, timeout, termination, connection-scoped IDs, disconnect, read-only and OS permission errors, bounded ranges, symlink rejection, 10 MiB round-trip integrity, and absence of model requests during standalone file operations. It also checks the path in actual model input, a Codex tool reading that path, and native retention across restart and fork. The browser option exercises the production build against the same native RPCs over a loopback test relay.
 
 Authenticated-provider, remote deployment, and native Windows acceptance remain pending. General file steering is unavailable until its execution access and retention are verified.
+
+## Phase 8A historical response metadata
+
+- `initialize` supplies the Codex home and platform. Metadata-only `thread/read` supplies the current rollout path, history mode and owner. `thread/turns/list` remains authoritative for the visible turn and item identities.
+- Item lifecycle times `startedAtMs` and `completedAtMs` are Unix milliseconds. The turn's `startedAt` and `completedAt` use seconds and describe a turn-wide interval. Migrated legacy completion times can be derived from rollout record timestamps and lack an exact item start.
+- The dedicated metadata command uses streaming `command/exec` with `sandboxPolicy: { type: "dangerFullAccess" }`. The pinned server checks managed policy and rejects requests combining a sandbox policy with a permission profile. Workspace calls continue to omit both arguments.
+- `model/rerouted` suppresses conflicting model attribution for that turn during the connection. `thread/reverted` retires stale visible history and metadata and uses native reads to resynchronize. The client issues no revert mutation.
+
+See [storage, evidence rules and native verification](historical-response-metadata.md).

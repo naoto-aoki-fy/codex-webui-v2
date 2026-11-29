@@ -1,0 +1,229 @@
+"""Exercise the same concatenated Python source run by the browser."""
+import copy
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "src/history/scripts"
+SOURCE = "\n".join((SCRIPTS / name).read_text() for name in ("storage.py", "extract.py"))
+MODULE = {"__name__": "history_metadata"}
+exec(compile(SOURCE, "history_metadata.py", "exec"), MODULE)
+OWNER = "00000000-0000-4000-a000-000000000001"
+CHILD = "00000000-0000-4000-a000-000000000002"
+TURN = "turn-1"
+MS = 1795916535492
+
+
+def event(kind, **data):
+    return ("event_msg", {"type": kind, **data})
+
+
+def lifecycle_records(model="model1", effort="none"):
+    return [
+        event("task_started", turn_id=TURN),
+        ("turn_context", {"turn_id": TURN, "model": model, "effort": effort}),
+        event("item_completed", thread_id=OWNER, turn_id=TURN, item={"type": "UserMessage", "id": "u"},
+              started_at_ms=MS, completed_at_ms=MS),
+        event("item_completed", thread_id=OWNER, turn_id=TURN, item={"type": "AgentMessage", "id": "a"},
+              started_at_ms=MS + 1, completed_at_ms=MS + 2),
+        event("task_complete", turn_id=TURN),
+    ]
+
+
+def rollout(home, owner=OWNER, archive=False):
+    directory = home / ("archived_sessions" if archive else "sessions/2026/11/29")
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory / f"rollout-2026-11-29T00-00-00-{owner}.jsonl"
+
+
+def write(path, records, mode="paginated", owner=OWNER, fork=None, base=None, first=0):
+    header = {"id": owner, "history_mode": mode, "cli_version": "0.171.0"}
+    if fork:
+        header["forked_from_id"] = fork
+    if base:
+        header["history_base"] = base
+    encoded = []
+    for ordinal, (kind, payload) in enumerate([("session_meta", header), *records], first):
+        value = {"type": kind, "payload": payload}
+        if mode == "paginated":
+            value["ordinal"] = ordinal
+        encoded.append(json.dumps(value).encode() + b"\n")
+    path.write_bytes(b"".join(encoded))
+    return [len(line) for line in encoded]
+
+
+class HistoricalMetadata(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.home = Path(self.temp.name)
+        self.db = self.home / "alternate"
+        self.db.mkdir()
+        self.path = rollout(self.home)
+        self.request = {
+            "threadId": OWNER, "rolloutPath": str(self.path), "codexHome": str(self.home),
+            "mode": "paginated", "sqliteHome": str(self.db), "forkedFromId": None,
+            "turns": [{"id": TURN, "items": {"a": "agentMessage", "u": "userMessage", "other": "agentMessage"}}],
+        }
+
+    def recover(self, **overrides):
+        result = subprocess.run(["python3", "-I", "-c", SOURCE, json.dumps(dict(self.request, **overrides))],
+                                capture_output=True, check=True, timeout=12)
+        self.assertEqual(result.stderr, b"")
+        return json.loads(result.stdout)
+
+    def test_persisted_item_times_and_independent_fields(self):
+        records = lifecycle_records()
+        records.insert(3, ("turn_context", {"turn_id": TURN, "model": "other", "effort": "none"}))
+        write(self.path, records)
+        result = self.recover()
+        items = {item["id"]: item for item in result["turns"][0]["items"]}
+        self.assertEqual(items["u"]["timestamp"], MS)
+        self.assertEqual(items["a"]["timestamp"], MS + 2)
+        self.assertEqual(items["a"]["model"], {"status": "conflict"})
+        self.assertEqual(items["a"]["effort"], {"status": "recorded", "value": "none"})
+        self.assertNotIn("other", items)
+
+    def test_missing_null_and_migrated_storage_time(self):
+        for effort, status in ((None, "unspecified"), ("invalid", "unavailable")):
+            records = lifecycle_records(effort=effort)
+            records[3][1]["started_at_ms"] = None
+            write(self.path, records)
+            result = self.recover()
+            message = next(item for item in result["turns"][0]["items"] if item["id"] == "a")
+            self.assertIsNone(message["timestamp"])
+            self.assertEqual(message["effort"], {"status": status})
+
+    def test_legacy_turn_evidence_does_not_assert_synthetic_item_identity(self):
+        records = [*lifecycle_records()[:2], event("agent_message"), event("task_complete", turn_id=TURN)]
+        write(self.path, records, mode="legacy")
+        row = self.recover(mode="legacy")["turns"][0]
+        self.assertEqual(row["items"], [])
+        self.assertEqual(row["singleResponse"]["effort"]["value"], "none")
+        records.insert(-1, event("agent_message"))
+        write(self.path, records, mode="legacy")
+        self.assertNotIn("singleResponse", self.recover(mode="legacy")["turns"][0])
+
+    def test_invalid_and_incomplete_records_fail_closed(self):
+        for tail in (b"{", b"\xff\n", b"[]\n", b"x" * (MODULE["MAX_LINE"] + 1)):
+            write(self.path, lifecycle_records())
+            with self.path.open("ab") as stream:
+                stream.write(tail)
+            self.assertIn(self.recover()["status"], ("invalid", "limit"))
+
+    def test_unsafe_files_and_wrong_owners(self):
+        archive = rollout(self.home, archive=True)
+        write(archive, lifecycle_records())
+        self.path.symlink_to(archive)
+        self.assertNotEqual(self.recover()["status"], "ok")
+        self.assertNotEqual(self.recover(rolloutPath=str(self.db / self.path.name))["status"], "ok")
+        self.path.unlink()
+        write(self.path, lifecycle_records(), owner=CHILD)
+        self.assertEqual(self.recover()["status"], "source")
+        records = lifecycle_records()
+        records[3][1]["thread_id"] = CHILD
+        write(self.path, records)
+        self.assertEqual(self.recover()["turns"], [])
+
+    def test_readonly_sqlite_wal_and_stale_projection(self):
+        parts = MODULE["path_parts"](str(self.db))
+        lengths = write(self.path, lifecycle_records())
+        path = self.db / "thread_history_1.sqlite"
+        with sqlite3.connect(path) as conn:
+            self.addCleanup(conn.close)
+            conn.executescript("""
+                PRAGMA journal_mode=WAL;
+                PRAGMA wal_autocheckpoint=0;
+                CREATE TABLE thread_turns(thread_id, turn_id, status, rollout_ordinal,
+                    rollout_byte_offset, rollout_end_ordinal, rollout_end_byte_offset);
+                CREATE TABLE thread_history_projection_state(thread_id, next_rollout_byte_offset, next_rollout_ordinal);
+            """)
+            total = sum(lengths)
+            conn.execute("INSERT INTO thread_turns VALUES (?, ?, 'completed', 1, ?, 5, ?)", (OWNER, TURN, lengths[0], total))
+            conn.execute("INSERT INTO thread_history_projection_state VALUES (?, ?, 6)", (OWNER, total))
+            conn.commit()
+            baseline = {p.name: p.read_bytes() for p in self.db.iterdir() if not p.name.endswith("-shm")}
+            self.assertTrue(self.recover()["indexUsed"])
+            self.assertEqual(self.recover(turns=[{"id": "' OR 1=1", "items": {"a": "agentMessage"}}])["turns"], [])
+            self.assertEqual({p.name: p.read_bytes() for p in self.db.iterdir() if not p.name.endswith("-shm")}, baseline)
+            with MODULE["database"](parts, path.name, MODULE["HISTORY_SCHEMA"]) as reader:
+                with self.assertRaises(sqlite3.OperationalError):
+                    reader.execute("DELETE FROM thread_turns")
+            conn.execute("UPDATE thread_history_projection_state SET next_rollout_byte_offset = 1")
+            conn.commit()
+            result = self.recover()
+            self.assertFalse(result["indexUsed"])
+            self.assertTrue(result["turns"])
+            conn.execute("DROP TABLE thread_turns")
+            conn.commit()
+            self.assertIsNone(MODULE["optional_db"](MODULE["history_index"], parts, OWNER, [TURN]))
+
+    def test_locked_sqlite_falls_back_to_durable_rollout(self):
+        write(self.path, lifecycle_records())
+        with sqlite3.connect(self.db / "thread_history_1.sqlite") as conn:
+            self.addCleanup(conn.close)
+            conn.execute("BEGIN EXCLUSIVE")
+            self.assertFalse(self.recover()["indexUsed"])
+            self.assertTrue(self.recover()["turns"])
+            conn.rollback()
+
+    def test_archived_lineage_exact_cutoffs_and_cycles(self):
+        archive = rollout(self.home, archive=True)
+        lengths = write(archive, lifecycle_records())
+        child = rollout(self.home, CHILD)
+        bookmark = {"thread_id": OWNER, "end_ordinal_exclusive": 6, "end_byte_offset": sum(lengths)}
+        args = {"threadId": CHILD, "forkedFromId": OWNER, "rolloutPath": str(child)}
+        write(child, [], owner=CHILD, fork=OWNER, base=bookmark, first=6)
+        item = self.recover(**args)["turns"][0]
+        self.assertTrue(item["inherited"])
+        self.assertEqual(item["ownerId"], OWNER)
+        write(child, [], owner=CHILD, fork=OWNER, base=dict(bookmark, end_byte_offset=sum(lengths) - 1), first=6)
+        self.assertEqual(self.recover(**args)["status"], "lineage")
+        write(child, [], owner=CHILD, fork=OWNER, base=dict(bookmark, thread_id=CHILD), first=6)
+        self.assertEqual(self.recover(**args)["status"], "lineage")
+        archive.unlink()
+        write(child, [], owner=CHILD, fork=OWNER, base=bookmark, first=6)
+        self.assertEqual(self.recover(**args)["status"], "lineage")
+
+    @unittest.skipUnless(shutil.which("zstd"), "zstd is unavailable")
+    def test_compression_preserves_logical_offsets_and_rejects_corruption(self):
+        write(self.path, lifecycle_records())
+        compressed = self.path.with_suffix(".jsonl.zst")
+        compressed.write_bytes(subprocess.check_output(["zstd", "-qc", str(self.path)]))
+        self.path.unlink()
+        good = compressed.read_bytes()
+        self.assertEqual(next(item for item in self.recover()["turns"][0]["items"] if item["id"] == "a")["effort"]["value"], "none")
+        request = copy.deepcopy(self.request)
+        with patch.dict(MODULE, {"ZSTD": None}):
+            with self.assertRaisesRegex(MODULE["Unavailable"], "zstd"):
+                MODULE["Reader"](request).read()
+        compressed.write_bytes(good[:-1])
+        self.assertNotEqual(self.recover()["status"], "ok")
+        compressed.write_bytes(good)
+        self.assertEqual(compressed.read_bytes(), good)
+
+    @unittest.skipUnless(shutil.which("zstd"), "zstd is unavailable")
+    def test_compressed_ancestor_cutoff_can_end_after_its_header(self):
+        root = write(self.path, lifecycle_records())
+        middle = rollout(self.home, CHILD)
+        end = {"thread_id": OWNER, "end_ordinal_exclusive": 6, "end_byte_offset": sum(root)}
+        middle_span = write(middle, [], owner=CHILD, fork=OWNER, base=end, first=6)
+        middle.with_suffix(".jsonl.zst").write_bytes(subprocess.check_output(["zstd", "-qc", str(middle)]))
+        middle.unlink()
+        leaf_id = "00000000-0000-4000-a000-000000000003"
+        leaf = rollout(self.home, leaf_id)
+        end = {"thread_id": CHILD, "end_ordinal_exclusive": 7, "end_byte_offset": sum(middle_span)}
+        write(leaf, [], owner=leaf_id, fork=CHILD, base=end, first=7)
+        result = self.recover(threadId=leaf_id, forkedFromId=CHILD, rolloutPath=str(leaf))
+        self.assertEqual(result["turns"][0]["ownerId"], OWNER)
+
+    def test_read_budget(self):
+        write(self.path, lifecycle_records())
+        with patch.dict(MODULE, {"MAX_BYTES": 128}):
+            with self.assertRaisesRegex(MODULE["Unavailable"], "limit"):
+                MODULE["Reader"](self.request).read()

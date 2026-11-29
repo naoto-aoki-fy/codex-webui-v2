@@ -11,6 +11,7 @@ type Call = <M extends Method>(
 
 type Options = {
   cwd?: string
+  sandboxPolicy?: ClientParams['command/exec']['sandboxPolicy']
   timeoutMs: number
   stdoutLimit: number
   stderrLimit: number
@@ -92,7 +93,7 @@ export class CommandExecution {
     signal.addEventListener('abort', terminate, { once: true })
     try {
       const completion = this.call('command/exec', {
-        command, processId, cwd: options.cwd, streamStdoutStderr: true,
+        command, processId, cwd: options.cwd, sandboxPolicy: options.sandboxPolicy, streamStdoutStderr: true,
         streamStdin: !!options.input, timeoutMs: options.timeoutMs,
         // 0.171.0 sets capReached even when the stream exactly fills the cap.
         outputBytesCap: Math.max(options.stdoutLimit, options.stderrLimit) + 1,

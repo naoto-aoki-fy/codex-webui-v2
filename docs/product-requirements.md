@@ -1,6 +1,6 @@
 # Protected product requirements
 
-These requirements carry forward the [original Codex WebUI guarantees](https://github.com/naoto-aoki-fy/codex-webui/blob/7f43ec1b7a5382da24b92f94db00742fd8b0b994/docs/product-requirements.md). All three are future work in v2. Maintenance, architecture changes and upstream API migrations must preserve their user-visible behavior and persistence guarantees. Reducing a protected capability requires an explicit product decision.
+These requirements carry forward the [original Codex WebUI guarantees](https://github.com/naoto-aoki-fy/codex-webui/blob/7f43ec1b7a5382da24b92f94db00742fd8b0b994/docs/product-requirements.md). CAP-001 is deferred, CAP-002 is planned for Phase 8B, and CAP-003 has a Phase 8A implementation with partial acceptance. Maintenance, architecture changes and upstream API migrations must preserve their user-visible behavior and persistence guarantees. Reducing a protected capability requires an explicit product decision.
 
 ## CAP-001 · Fork and Revert
 
@@ -24,4 +24,4 @@ Show actual historical response timestamps and reliably attributed model and rea
 
 Use actual events, distinguishing user submission from assistant completion when available. Streaming and intermediate messages must not inherit the final response timestamp. Native fork histories can lack the original execution evidence. Distinguish imported transcript attribution from actual destination execution and leave missing evidence unavailable.
 
-Investigate whether native history preserves per-response timestamp, model, and effort evidence across reconnect and fork. Regression checks must cover attribution, missing evidence, and settings changes.
+Phase 8A recovers historical metadata from supported native storage. Regression checks cover attribution, missing evidence, and settings changes. See the [evidence rules and verification status](historical-response-metadata.md).

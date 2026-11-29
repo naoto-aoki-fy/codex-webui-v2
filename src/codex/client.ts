@@ -172,8 +172,8 @@ export class CodexClient {
     return this.call('thread/loaded/list', { cursor, limit: 40 })
   }
 
-  readThread(threadId: string) {
-    return this.call('thread/read', { threadId })
+  readThread(threadId: string, signal?: AbortSignal) {
+    return this.call('thread/read', { threadId, includeTurns: false }, signal)
   }
 
   async listProjects(sortKey: ProjectSortKey, current: () => boolean) {

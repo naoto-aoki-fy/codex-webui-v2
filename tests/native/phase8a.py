@@ -1,0 +1,301 @@
+"""Credential-free native Phase 8A acceptance using disposable 0.171.0 histories."""
+import argparse
+from hashlib import sha256
+from http.server import ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import time
+
+from phase7 import Model, Server
+from phase7b import Commands
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "src/history/scripts"
+POLICY = {"sandboxPolicy": {"type": "dangerFullAccess"}}
+
+
+class HistoryModel(Model):
+    def events_for(self, body):
+        contents = {part.get("text") for record in body["input"] for part in record.get("content", [])
+                    if isinstance(part, dict)}
+        events = super().events_for(body)
+        item = events[0][1]["item"]
+        if "Steering history fixture" in contents:
+            item.update(id="fixture-steered", phase="final_answer")
+        elif "Two replies history fixture" in contents:
+            item.update(id="fixture-intermediate", phase="commentary")
+            final = dict(item, id="fixture-final", phase="final_answer")
+            events.append(("response.output_item.done", {"item": final}))
+        return events
+
+
+def steer_turn(server, thread):
+    def prompt(text):
+        return [{"type": "text", "text": text, "text_elements": []}]
+
+    Model.respond.clear()
+    turn = server.result("turn/start", threadId=thread, model="gpt-5.4", effort="low",
+                         input=prompt("Initial history fixture"))["turn"]["id"]
+    Model.requests.get(timeout=5)
+    queued = server.result("turn/steer", threadId=thread, expectedTurnId=turn,
+                           input=prompt("Steering history fixture"))
+    assert queued["turnId"] == turn
+    Model.respond.set()
+    follow_up = Model.requests.get(timeout=5)
+    assert "Steering history fixture" in str(follow_up["input"])
+    final = server.until(lambda frame: frame.get("method") == "turn/completed"
+                         and frame["params"]["turn"]["id"] == turn)
+    assert final["params"]["turn"]["status"] == "completed"
+    return turn
+
+
+def read(server, thread):
+    return server.result("thread/read", threadId=thread, includeTurns=False)["thread"]
+
+
+def send_turn(server, thread, model, effort, text="Fixture"):
+    response = server.result("turn/start", threadId=thread, model=model, effort=effort,
+                             input=[{"type": "text", "text": text, "text_elements": []}])
+    turn = response["turn"]["id"]
+    final = server.until(lambda frame: frame.get("method") == "turn/completed"
+                         and frame["params"]["turn"]["id"] == turn)
+    assert final["params"]["turn"]["status"] == "completed"
+    request = Model.requests.get(timeout=5)
+    assert request["model"] == model and request["reasoning"]["effort"] == effort
+    return turn
+
+
+def fork(server, thread, cutoff=None):
+    params = {"threadId": thread, "excludeTurns": True}
+    if cutoff is not None:
+        params["lastTurnId"] = cutoff
+    return server.result("thread/fork", **params)["thread"]["id"]
+
+
+def request_for(server, home, db, thread):
+    native = read(server, thread)
+    assert native["id"] == thread and native["turns"] == []
+    history = server.result("thread/turns/list", threadId=thread, itemsView="full",
+                            limit=25, sortDirection="asc")["data"]
+    targets = [{"id": turn["id"], "items": {item["id"]: item["type"] for item in turn["items"]
+                                          if item["type"] in ("userMessage", "agentMessage")}}
+               for turn in history]
+    return dict(threadId=thread, forkedFromId=native["forkedFromId"], rolloutPath=native["path"],
+                mode=native["historyMode"], codexHome=str(home), sqliteHome=str(db), turns=targets), history
+
+
+def source_files(home, db):
+    return {
+        str(path): sha256(path.read_bytes()).digest()
+        for path in [*home.rglob("rollout-*.jsonl*"), *db.glob("*.sqlite*")]
+        if path.is_file() and not path.name.endswith("-shm")
+    }
+
+
+def recover(server, commands, script, home, db, thread):
+    args, history = request_for(server, home, db, thread)
+    before = source_files(home, db)
+    result, stdout, stderr, caps = commands.finish(commands.start(
+        script, json.dumps(args), overrides=POLICY, timeout=10_000, cap=131073))
+    assert not caps and not stderr and result["exitCode"] == 0, (result, stderr)
+    evidence = json.loads(stdout)
+    assert evidence["status"] == "ok", (evidence, args["mode"])
+    assert source_files(home, db) == before, "The metadata reader changed a rollout or database."
+    assert Model.requests.empty(), "Historical metadata must not call the model."
+    return evidence, history
+
+
+def assert_turn(evidence, turn_id, owner, model, effort):
+    turn = next(row for row in evidence["turns"] if row["id"] == turn_id)
+    assert turn["ownerId"] == owner and turn["inherited"] == (owner != evidence["threadId"]), turn
+    response = turn.get("singleResponse")
+    if response is None:
+        response = next(item for item in turn["items"] if "model" in item)
+    assert response["model"] == {"status": "recorded", "value": model}, turn
+    assert response["effort"] == {"status": "recorded", "value": effort}, turn
+
+
+def main(cli):
+    assert subprocess.check_output([cli, "--version"], text=True).strip() == "codex-cli 0.171.0"
+    script = "\n".join((SCRIPTS / name).read_text() for name in ("storage.py", "extract.py"))
+    with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), HistoryModel) as model:
+        root = Path(temp)
+        home, db, work = [root / part for part in ("home", "sqlite", "workspace")]
+        for path in (home, db, work):
+            path.mkdir(mode=0o700)
+        config = f"""
+model = "gpt-5.4"
+model_provider = "fixture"
+approval_policy = "never"
+sqlite_home = {json.dumps(str(db))}
+default_permissions = "fixture"
+check_for_update_on_startup = false
+[permissions.fixture.filesystem]
+":root" = "read"
+{json.dumps(str(db))} = "deny"
+[model_providers.fixture]
+name = "Fixture"
+base_url = "http://127.0.0.1:{model.server_port}/v1"
+wire_api = "responses"
+[projects.{json.dumps(str(work))}]
+trust_level = "trusted"
+"""
+        (home / "config.toml").write_text(config)
+        marker = db / "fixture"
+        marker.write_text("disposable read boundary")
+        Model.respond.set()
+        threading.Thread(target=model.serve_forever, daemon=True).start()
+        with Server(cli, work, home) as server:
+            commands = Commands(server, work)
+            code = "import pathlib,sys; print(pathlib.Path(sys.argv[1]).read_text())"
+            ordinary, out, error, _ = commands.finish(commands.start(code, marker))
+            assert ordinary["exitCode"] != 0 and not out, (ordinary, out)
+            if b"bubblewrap command" in error:
+                print("Default-policy deny-read check blocked by nested bubblewrap setup.")
+            else:
+                assert b"Permission" in error or b"No such file" in error, error
+            outside, out, _, _ = commands.finish(commands.start(code, marker, overrides=POLICY))
+            assert outside["exitCode"] == 0 and out == b"disposable read boundary\n"
+            if os.geteuid() != 0:
+                marker.chmod(0)
+                denied_by_os, out, err, _ = commands.finish(commands.start(code, marker, overrides=POLICY))
+                assert denied_by_os["exitCode"] != 0 and not out and b"PermissionError" in err
+                marker.chmod(0o600)
+            denied = server.call("command/exec", {"command": ["python3", "-I", "-c", script],
+                                                 "permissionProfile": "fixture", **POLICY})
+            assert "error" in denied
+
+        if b"bubblewrap command" in error:
+            # The outer runner's nested sandbox cannot initialize. Keep this
+            # isolated fallback limited to generating disposable native history.
+            (home / "config.toml").write_text(config.replace(
+                'default_permissions = "fixture"', 'sandbox_mode = "danger-full-access"').replace(
+                f'[permissions.fixture.filesystem]\n":root" = "read"\n{json.dumps(str(db))} = "deny"\n', ''))
+        with Server(cli, work, home) as server:
+            commands = Commands(server, work)
+            # The namespace assertion runs inside the same native command as
+            # the bundled reader. It is fixture code, separate from production.
+            namespace = os.readlink(f"/proc/{server.native.pid}/ns/mnt")
+            checked = f"import os; assert os.readlink('/proc/self/ns/mnt') == {namespace!r}\n" + script
+            paged = server.result("thread/start", cwd=str(work), historyMode="paginated")["thread"]["id"]
+            first = send_turn(server, paged, "gpt-5.4", "low")
+            second = send_turn(server, paged, "gpt-5.2", "high")
+            native, history = recover(server, commands, checked, home, db, paged)
+            assert native["indexUsed"], native
+            for turn, expected in zip(history, (first, second)):
+                assert turn["id"] == expected
+                assert all(item.get("startedAtMs", 0) > 0 and item.get("completedAtMs", 0) > 0
+                           for item in turn["items"] if item["type"] in ("agentMessage", "userMessage"))
+            assert_turn(native, first, paged, "gpt-5.4", "low")
+            assert_turn(native, second, paged, "gpt-5.2", "high")
+
+            historic = fork(server, paged, first)
+            full = fork(server, paged)
+            newer = send_turn(server, historic, "gpt-5.2", "medium")
+            nested = fork(server, historic)
+            for thread, expected in ((full, {first, second}), (nested, {first, newer})):
+                native, _ = recover(server, commands, checked, home, db, thread)
+                assert {turn["id"] for turn in native["turns"]} == expected, native
+                assert_turn(native, first, paged, "gpt-5.4", "low")
+                if thread == nested:
+                    assert_turn(native, newer, historic, "gpt-5.2", "medium")
+
+            server.result("thread/archive", threadId=paged)
+            native, _ = recover(server, commands, checked, home, db, full)
+            assert_turn(native, first, paged, "gpt-5.4", "low")
+            server.result("thread/unarchive", threadId=paged)
+            server.result("thread/resume", threadId=paged, excludeTurns=True)
+
+            steered = server.result("thread/start", cwd=str(work), historyMode="paginated")["thread"]["id"]
+            steer_id = steer_turn(server, steered)
+            native, history = recover(server, commands, checked, home, db, steered)
+            assert_turn(native, steer_id, steered, "gpt-5.4", "low")
+            items = history[0]["items"]
+            users = [item for item in items if item["type"] == "userMessage"]
+            replies = [item for item in items if item["type"] == "agentMessage"]
+            assert len(users) == 2 and replies, [item["type"] for item in items]
+            assert users[0]["startedAtMs"] < users[1]["startedAtMs"]
+            expected = {item["id"]: item["startedAtMs"] for item in users}
+            expected.update({item["id"]: item["completedAtMs"] for item in replies})
+            assert {item["id"]: item["timestamp"] for item in native["turns"][0]["items"]} == expected
+
+            multiple = server.result("thread/start", cwd=str(work), historyMode="paginated")["thread"]["id"]
+            multiple_turn = send_turn(server, multiple, "gpt-5.4", "low", "Two replies history fixture")
+            native, history = recover(server, commands, checked, home, db, multiple)
+            assert_turn(native, multiple_turn, multiple, "gpt-5.4", "low")
+            replies = {item["id"]: item["completedAtMs"] for item in history[0]["items"]
+                       if item["type"] == "agentMessage"}
+            assert replies.keys() == {"fixture-intermediate", "fixture-final"}, replies
+            assert {item["id"]: item["timestamp"] for item in native["turns"][0]["items"] if "model" in item} == replies
+
+            legacy = server.result("thread/start", cwd=str(work), historyMode="legacy")["thread"]["id"]
+            legacy_turn = send_turn(server, legacy, "gpt-5.4", "low")
+            copied = fork(server, legacy)
+            native, history = recover(server, commands, checked, home, db, copied)
+            assert_turn(native, legacy_turn, legacy, "gpt-5.4", "low")
+            assert not next(item for item in history[0]["items"] if item["type"] == "agentMessage").get("startedAtMs")
+            reverted = server.result("thread/revert", threadId=paged, beforeTurnId=second)["thread"]
+            assert reverted["id"] == paged and "_" in Path(reverted["path"]).name
+            native, _ = recover(server, commands, checked, home, db, paged)
+            assert {turn["id"] for turn in native["turns"]} == {first}
+            assert_turn(native, first, paged, "gpt-5.4", "low")
+            server.result("thread/archive", threadId=paged)
+            native, _ = recover(server, commands, checked, home, db, nested)
+            assert_turn(native, first, paged, "gpt-5.4", "low")
+
+        env = {"PATH": os.environ["PATH"], "CODEX_HOME": str(home), "HOME": str(home)}
+        migration = subprocess.run([cli, "migrate-rollouts", "--apply", "--thread", legacy],
+                                   cwd=work, env=env, capture_output=True, text=True, timeout=30)
+        assert migration.returncode == 0, migration.stdout + migration.stderr
+
+        # Age the disposable rollouts, then let the native maintenance worker
+        # publish its actual compressed files and leave the SQLite index intact.
+        aged = time.time() - 8 * 24 * 60 * 60
+        for path in home.rglob("rollout-*.jsonl"):
+            os.utime(path, (aged, aged))
+        with Server(cli, work, home) as server:
+            assert server.result("rollout/compress") == {}
+            end = time.monotonic() + 15
+            expected_compressed = (legacy, paged, historic)
+            while time.monotonic() < end:
+                if all(list(home.rglob(f"*{thread}.jsonl.zst")) for thread in expected_compressed):
+                    break
+                time.sleep(0.1)
+            assert all(list(home.rglob(f"*{thread}.jsonl.zst")) for thread in expected_compressed), (
+                "Native compression did not publish the migrated rollout and its separate lineage fixtures."
+            )
+            commands = Commands(server, work)
+            native, history = recover(server, commands, script, home, db, legacy)
+            assert read(server, legacy)["historyMode"] == "paginated"
+            assert_turn(native, legacy_turn, legacy, "gpt-5.4", "low")
+            migrated_agent = next(item for item in history[0]["items"] if item["type"] == "agentMessage")
+            assert migrated_agent["startedAtMs"] is None and migrated_agent["completedAtMs"] is not None
+            assert next(item for item in native["turns"][0]["items"] if "model" in item)["timestamp"] is None
+            native, _ = recover(server, commands, script, home, db, nested)
+            assert_turn(native, first, paged, "gpt-5.4", "low")
+            assert_turn(native, newer, historic, "gpt-5.2", "medium")
+        # Reopen actual generated history under the restricted default
+        # profile. The metadata command must still run in the executor mount
+        # namespace and read the alternate SQLite storage through its override.
+        (home / "config.toml").write_text(config)
+        with Server(cli, work, home) as server:
+            commands = Commands(server, work)
+            namespace = os.readlink(f"/proc/{server.native.pid}/ns/mnt")
+            checked = f"import os; assert os.readlink('/proc/self/ns/mnt') == {namespace!r}\n" + script
+            native, _ = recover(server, commands, checked, home, db, nested)
+            assert_turn(native, first, paged, "gpt-5.4", "low")
+            stuck = commands.start("import time; print('R', flush=True); time.sleep(20)\n" + script,
+                                   overrides=POLICY)
+            commands.ready(stuck)
+            assert server.result("command/exec/terminate", processId=stuck[1]) == {}
+            assert commands.finish(stuck)[0]["exitCode"] != 0
+        print("Phase 8A native history, migration, compression, and execution checks passed.")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("codex")
+    main(parser.parse_args().codex)

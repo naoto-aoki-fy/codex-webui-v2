@@ -89,6 +89,10 @@
         <p id="error" class="error" role="alert" hidden></p>
         <div class="fork-feedback" hidden><p role="status"></p><a hidden>Open fork</a></div>
         <div id="scroll" class="scroll" aria-label="Conversation history" tabindex="0">
+          <div id="history-metadata-controls" hidden>
+            <button id="refresh-metadata" type="button">Refresh historical metadata</button>
+            <p id="history-metadata-status" role="status"></p>
+          </div>
           <button id="older" type="button" hidden>Load older turns</button>
           <p id="empty" class="empty">Select or create a thread.</p>
           <div id="timeline"></div>
@@ -291,6 +295,10 @@
         <input id="attachment-directory" autocomplete="off" autocapitalize="off" spellcheck="false"
           maxlength="4096" aria-describedby="attachment-directory-help">
         <p id="attachment-directory-help">Optional. Use an existing private Linux directory with mode 0700.</p>
+        <label for="history-directory">SQLite history directory on App Server</label>
+        <input id="history-directory" autocomplete="off" autocapitalize="off" spellcheck="false"
+          maxlength="4096" aria-describedby="history-directory-help">
+        <p id="history-directory-help">Optional. Set this if Codex stores its SQLite history outside Codex home.</p>
         <p id="endpoint-error" class="error" role="alert"></p>
         <div class="dialog-actions">
           <button id="cancel-connection" type="button">Cancel</button>

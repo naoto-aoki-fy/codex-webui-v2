@@ -49,13 +49,17 @@ Draft attachment state in `src/state/attachments.ts` keeps inline images and pen
 
 ## Composer and pending requests
 
-Execution preferences live in the existing browser storage, keyed by endpoint and native thread ID. New threads inherit their server configuration. The app keeps reported execution settings in memory from start, fork, resume and settings notifications. Preferences describe what to request on a future send. Historical response attribution remains tracked under CAP-003.
+Execution preferences live in the existing browser storage, keyed by endpoint and native thread ID. New threads inherit their server configuration. The app keeps reported execution settings in memory from start, fork, resume and settings notifications. Preferences describe what to request on a future send. Historical response attribution is stored independently under CAP-003.
 
 The Codex client retrieves catalog pages and collaboration presets. State caches them for the current connection and uses a provider-scoped catalog for a resumed thread when its provider is known. It also checks the thread’s Fast feature flag. `src/state/composer.ts` validates saved choices and builds native turn settings. Discovery runs on connection or when a provider or thread first needs it, with an explicit retry for a failed catalog. Connection retirement discards capability data and pending request objects. Threads, drafts and stored preferences keep their existing endpoint boundaries.
 
 Send and Steer use distinct controls and native operations. Each captures the submitted draft and its revision. An acknowledgment can clear only that submitted revision. The composer stays editable, and the existing interruption action remains available during steering. Unconfirmed delivery requires explicit history review before the next send.
 
 Structured questions and command and file approvals share the same pending request lifecycle. A single request can contain multiple questions. The question dialog retains unsubmitted answers in memory while the request is pending, masks fields marked secret, and drops those fields when the server resolves the request or the connection retires. Answers are sent using the original RPC request ID. Closing the dialog leaves the server request pending.
+
+## Historical response metadata
+
+`src/history` owns the selected conversation's bounded metadata worker and in-memory snapshot. It requests metadata-only native thread reads and runs fixed Linux Python source on the existing command transport with an explicit `dangerFullAccess` policy. It validates the reply by native turn and item identity before the timeline updates existing metadata elements. The native timeline provides immediate item timestamps. Read-only indices and rollout extraction fill missing execution evidence asynchronously. Filesystem commands continue to inherit the configured execution policy. [Historical response metadata](historical-response-metadata.md)
 
 ## Conversation rendering
 
