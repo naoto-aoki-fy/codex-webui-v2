@@ -112,6 +112,17 @@ test.each(['corruption', 'truncation', 'overflow', 'invalid UTF-8', 'text frame'
   },
 )
 
+test('retires a compressed socket that sends before RPC initialization can start', async () => {
+  const { events, ready, socket } = connect()
+  socket.open('codex-zstd-stream-v1')
+  socket.onmessage?.({ data: new ArrayBuffer(1) })
+  await expect(ready).rejects.toThrow('before compression was ready')
+  expect(events.message).not.toHaveBeenCalled()
+  expect(events.disconnected).toHaveBeenCalledTimes(1)
+  expect(socket.close).toHaveBeenCalledTimes(1)
+  expect(Socket.instances).toEqual([socket])
+})
+
 test('a failed upgrade allows one protocol-free attempt within the original timeout', async () => {
   vi.useFakeTimers()
   const { events, ready, socket } = connect(100)
