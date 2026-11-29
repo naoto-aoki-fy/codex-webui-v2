@@ -11,6 +11,18 @@ codex app-server --listen ws://127.0.0.1:4500
 
 Use an absolute workspace path on the App Server host in the New thread dialog. The UI checks the directory using the server's filesystem API.
 
+## WebSocket compression
+
+1. Start or restart App Server 0.171.0 with compression enabled.
+
+   ```sh
+   codex app-server -c features.app_server_websocket_compression=true --listen ws://127.0.0.1:4500
+   ```
+
+2. Build and publish the updated WebUI. For production, rootless, or Pages Nginx, merge the three compression maps into the active `http` block and the WebSocket negotiation directives into the exact `location = /codex/ws` block. Use the matching template below and keep your existing hostname, access controls, paths, and listeners. Validate the active configuration with `nginx -t` and reload it using the commands for your deployment. For a system Nginx service, run `sudo nginx -t && sudo systemctl reload nginx`. For rootless or Pages, use the runtime prefix and config file from the corresponding startup command and pass `-s reload` after validation.
+3. In Chrome DevTools, open **Network → WS**, reload the WebUI, and select `/codex/ws`. In **Headers**, confirm HTTP 101 and response header `Sec-WebSocket-Protocol: codex-zstd-stream-v1`. In **Messages**, confirm binary frames in both directions beginning with initialization, and check that the WebUI connects and loads its thread list.
+4. With compression disabled in App Server, the updated proxy selects `codex-json` and the Messages tab shows text. With an older proxy or a direct App Server URL, the browser may show a failed upgrade followed by a 101 with no selected subprotocol. The successful connection uses text.
+
 ## Production Nginx
 
 Build with `npm run build` and copy `dist/` to Nginx's document root. Start with the [example configuration](../deploy/nginx.conf.example) and substitute the hostname, certificates, document root and authentication configuration. Configure the MIME types include in your Nginx `http` block. Validate the config with `nginx -t` before reloading.
@@ -93,7 +105,7 @@ If the connection fails, check that the device belongs to the correct tailnet an
 
 The [standalone template](../deploy/nginx.rootless.conf.example) runs a dedicated Nginx process as your normal user. It serves the repository's `dist/` directly and uses `.nginx/` for configuration, the PID and lock paths, logs, and temporary files. It requires no system Nginx service or changes to `/etc/nginx/`.
 
-Use this option only in explicitly trusted development or private environments. The template has no authentication or Origin allowlist. It strips the browser's `Origin`, `Authorization`, and `Cookie` headers from the upstream handshake, so the same deployment works across addresses and hostnames. The browser connects to its own origin at `/codex/ws`, and Nginx upgrades the connection to `ws://127.0.0.1:4500/` and forwards the JSON-RPC frames unchanged. Keep the independently running [App Server](#app-server) bound to loopback.
+Use this option only in explicitly trusted development or private environments. The template has no authentication or Origin allowlist. It strips the browser's `Origin`, `Authorization`, and `Cookie` headers from the upstream handshake, so the same deployment works across addresses and hostnames. The browser connects to its own origin at `/codex/ws`, and Nginx upgrades the connection to `ws://127.0.0.1:4500/` and forwards the WebSocket frames unchanged. Keep the independently running [App Server](#app-server) bound to loopback.
 
 Without Origin validation, a page on another site can attempt to use a reachable browser's connection to open the WebSocket. A successful cross-site WebSocket hijack can expose conversation history and let the page invoke workspace actions with the App Server user's permissions. Tailscale access controls restrict which devices and users can connect, but they do not establish which websites those users' browsers can trust. This risk also applies to browsers on the loopback host. For deployments that require browser-origin validation and authentication, use the [production configuration](#production-nginx).
 
@@ -241,7 +253,7 @@ If the connection stays open, curl times out after printing the 101 response. Ch
 
 ## Automated checks
 
-For automated checks, use `npm run typecheck`, `npm test`, `npm run test:browser` and `npm run build`. Playwright uses an existing stable Google Chrome installation via its `chrome` channel and intercepts browser WebSockets. It starts Vite automatically. No Codex account or Nginx configuration is needed for those tests.
+For automated checks, use `npm run typecheck`, `npm test`, `npm run test:browser` and `npm run build`. Playwright uses an existing stable Google Chrome installation via its `chrome` channel and starts Vite automatically. Most tests intercept browser WebSockets. The compression test uses a loopback WebSocket fixture with the independent Zstandard implementation available in Node 22.15 and later. These tests need neither a Codex account nor Nginx.
 
 ## Verification
 
