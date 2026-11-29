@@ -135,7 +135,7 @@ def assert_turn(evidence, turn_id, owner, model, effort):
     assert response["effort"] == {"status": "recorded", "value": effort}, turn
 
 
-def main(cli):
+def main(cli, browser):
     assert subprocess.check_output([cli, "--version"], text=True).strip() == "codex-cli 0.171.0"
     script = "\n".join((SCRIPTS / name).read_text() for name in ("storage.py", "extract.py"))
     with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), HistoryModel) as model:
@@ -364,6 +364,10 @@ trust_level = "trusted"
             evidence, _ = recover(server, commands, checked, home, db, multiple, use_directory_override=False)
             assert evidence["indexUsed"], evidence
             assert_turn(evidence, multiple_turn, multiple, "gpt-5.4", "low")
+            if browser:
+                subprocess.run(["node", str(Path(__file__).with_name("phase8a-browser.mjs")), server.url, nested],
+                               check=True, timeout=55)
+                assert Model.requests.empty(), "Native browser history recovery must not call the model."
             stuck = commands.start("import time; print('R', flush=True); time.sleep(20)\n" + script,
                                    overrides=POLICY)
             commands.ready(stuck)
@@ -375,4 +379,6 @@ trust_level = "trusted"
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("codex")
-    main(parser.parse_args().codex)
+    parser.add_argument("--browser", action="store_true", help="Also test the production build in Chrome")
+    args = parser.parse_args()
+    main(args.codex, args.browser)
