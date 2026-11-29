@@ -21,7 +21,29 @@ Use an absolute workspace path on the App Server host in the New thread dialog. 
 
 2. Build and publish the updated WebUI. For production, rootless, or Pages Nginx, merge the three compression maps into the active `http` block and the WebSocket negotiation directives into the exact `location = /codex/ws` block. Use the matching template below and keep your existing hostname, access controls, paths, and listeners. Validate the active configuration with `nginx -t` and reload it using the commands for your deployment. For a system Nginx service, run `sudo nginx -t && sudo systemctl reload nginx`. For rootless or Pages, use the runtime prefix and config file from the corresponding startup command and pass `-s reload` after validation.
 3. In Chrome DevTools, open **Network → WS**, reload the WebUI, and select `/codex/ws`. In **Headers**, confirm HTTP 101 and response header `Sec-WebSocket-Protocol: codex-zstd-stream-v1`. In **Messages**, confirm binary frames in both directions beginning with initialization, and check that the WebUI connects and loads its thread list.
-4. With compression disabled in App Server, the updated proxy selects `codex-json` and the Messages tab shows text. With an older proxy or a direct App Server URL, the browser may show a failed upgrade followed by a 101 with no selected subprotocol. The successful connection uses text.
+4. With compression disabled in App Server, the updated proxy selects `codex-json` and the Messages tab shows text. With an older proxy or a direct App Server URL, the browser may show a failed upgrade followed by a 101 with no selected subprotocol. The successful connection uses text. A CSP that blocks the codec’s JavaScript code generation produces two successful upgrades. The first selects compression and carries no RPC traffic. The second selects no subprotocol and carries text.
+
+### Keep common Nginx response headers
+
+On Nginx 1.20.1, a location with its own `add_header` directives replaces the inherited set. Move your existing common directives into a snippet, preserving each environment’s values and any `always` modifiers. For example, a local configuration with these two common headers can place them in `snippets/common-headers.conf` under the active Nginx config directory.
+
+```nginx
+add_header Content-Security-Policy "script-src 'self' 'wasm-unsafe-eval'" always;
+add_header X-Content-Type-Options nosniff always;
+```
+
+Include that snippet in the parent context where the headers were previously defined and inside `/codex/ws` alongside its subprotocol header. Keep the rest of your server and WebSocket location configuration in place. Validate and reload using the commands for your deployment.
+
+```nginx
+server {
+    include snippets/common-headers.conf;
+
+    location = /codex/ws {
+        include snippets/common-headers.conf;
+        add_header Sec-WebSocket-Protocol $codex_ws_protocol always;
+    }
+}
+```
 
 ## Production Nginx
 
