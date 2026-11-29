@@ -48,14 +48,17 @@ class ThreadListTest(unittest.TestCase):
         self.writer.execute(f"INSERT INTO threads ({','.join(row)}) VALUES ({','.join('?' for _ in row)})",
                             tuple(row.values()))
 
-    def fetch(self, **options):
+    def fetch_json(self, **options):
         request = dict(codexHome=str(self.home), sqliteHome=str(self.index), feature="ordinary",
                        archived=False, cursor=None, sortKey="updated_at", sortDirection="desc")
         request.update(options)
         env = dict(os.environ, CODEX_SQLITE_HOME=str(self.index))
         result = subprocess.run([sys.executable, "-I", "-c", SOURCE, json.dumps(request)],
                                 env=env, check=True, capture_output=True, text=True)
-        return json.loads(result.stdout)
+        return result.stdout
+
+    def fetch(self, **options):
+        return json.loads(self.fetch_json(**options))
 
     def ids(self, **request):
         return [row[0] for row in self.fetch(**request)["rows"]]
@@ -145,6 +148,37 @@ class ThreadListTest(unittest.TestCase):
         self.assertEqual(self.fetch()["receipts"],
                          {"name": ["", "r1"], "title": ["turn-a", "r2"], "preview": [None, "r3"],
                           "other": [None, "initial:other"]})
+
+    def test_body_search_keeps_long_japanese_previews_out_of_rows_and_cursors(self):
+        body = "検索対象の本文"
+        for i in range(45):
+            self.insert(f"thread-{i:02}", name="", title="", preview=body * 1000)
+        self.insert("first", name="Alpha", title="Ignored title", preview=body * 1000)
+        self.insert("last", title="Zeta", preview=body * 1000)
+        self.insert("unmatched", title="Unmatched")
+        self.writer.commit()
+
+        for direction, start, end in [("asc", "first", "last"), ("desc", "last", "first")]:
+            request = dict(feature="search", searchTerm=body, sortKey="title", sortDirection=direction)
+            first_json = self.fetch_json(**request)
+            first = json.loads(first_json)
+            self.assertEqual(len(first["rows"]), 40)
+            self.assertEqual(first["cursor"], ["New thread", first["rows"][-1][0]])
+            self.assertEqual(first["rows"][0][:2], [start, "Alpha" if direction == "asc" else "Zeta"])
+            second_json = self.fetch_json(**request, cursor=first["cursor"])
+            second = json.loads(second_json)
+            self.assertIsNone(second["cursor"])
+            rows = first["rows"] + second["rows"]
+            middle = sorted((f"thread-{i:02}" for i in range(45)), reverse=direction == "desc")
+            self.assertEqual([row[0] for row in rows], [start, *middle, end])
+            self.assertTrue(all(row[1] is None for row in rows[1:-1]))
+            for response in [first_json, second_json]:
+                self.assertNotIn(body, response)
+                self.assertNotIn(json.dumps(body)[1:-1], response)
+            self.writer.execute("UPDATE threads SET preview = preview || preview WHERE id <> 'unmatched'")
+            self.writer.commit()
+            self.assertEqual(self.fetch_json(**request), first_json)
+            self.assertEqual(self.fetch_json(**request, cursor=first["cursor"]), second_json)
 
     def test_partial_schema_and_read_errors(self):
         self.insert("ordinary")

@@ -10,7 +10,7 @@ export type CandidateRequest = {
 }
 
 type Row = { id: string; name: string | null; cwd: string; createdAt: number; updatedAt?: number;
-  preview?: string; projectId?: string | null; section?: { id: string } | null; position?: number }
+  title?: string; projectId?: string | null; section?: { id: string } | null; position?: number }
 
 export function replySqlite(socket: WebSocketRoute, frame: { id: string | number; processId: string }, value: unknown) {
   socket.send(JSON.stringify({ method: 'command/exec/outputDelta', params: {
@@ -28,7 +28,7 @@ export function replyToThreadCandidates(
     switch (request.sortKey) {
       case 'updated_at': return (row.updatedAt ?? row.createdAt) * 1000
       case 'created_at': return row.createdAt * 1000
-      case 'title': return row.name || row.preview || 'New thread'
+      case 'title': return row.name || row.title || 'New thread'
       case 'section_position': return row.position ?? 0
     }
   }
@@ -44,7 +44,7 @@ export function replyToThreadCandidates(
   const last = page.at(-1)
   replySqlite(socket, frame, {
     cursor: remaining.length > 40 && last ? [key(last), last.id] : null,
-    rows: page.map(row => [row.id, row.name, row.preview ?? '', row.cwd, (row.updatedAt ?? row.createdAt) * 1000,
+    rows: page.map(row => [row.id, row.name || row.title || null, row.cwd, (row.updatedAt ?? row.createdAt) * 1000,
       row.createdAt * 1000, row.projectId ?? null, row.section?.id ?? null]),
     projects: true, sections: true,
     receipts: readStates && Object.fromEntries(page.map(({ id }) => {

@@ -1,7 +1,6 @@
 import type { Approval, ApprovalDecision } from '../codex/client.ts'
 import type { RequestId } from '../protocol/generated/mvp.ts'
 import type { AppState } from '../state/app.ts'
-import { threadTitle } from '../state/thread-lists.ts'
 import { byId } from './elements.ts'
 import { element } from './items.ts'
 
@@ -62,7 +61,7 @@ export function mountApprovals(
 
   function target(approval: Approval) {
     const { threadId } = approval.params
-    return threadTitle(app.threadLists.displayThread(threadId), threadId)
+    return app.threadLists.displayThread(threadId)?.title ?? threadId
   }
 
   function buttons(approval: Approval) {

@@ -118,12 +118,13 @@ export class ThreadLists {
     const thread = this.metadata.get(id)
     const row = this.listRows.get(id)
     if (!row && !thread) return
-    const name = this.names.get(id)
+    const renamed = this.names.get(id)
+    const name = row ? renamed && renamed.revision > row.revision ? renamed.value : row.value.name : thread!.name
     const status = this.statuses.get(id)
     return {
       id,
-      name: row ? name && name.revision > row.revision ? name.value : row.value.name : thread!.name,
-      preview: row?.value.preview || thread?.preview || '',
+      name,
+      title: row ? name || 'New thread' : threadTitle(thread),
       cwd: row?.value.cwd ?? thread!.cwd,
       updatedAt: row?.value.updatedAt ?? thread!.updatedAt,
       createdAt: row?.value.createdAt ?? thread!.createdAt,
@@ -271,7 +272,7 @@ export class ThreadLists {
     return [...ids].sort((a, b) => {
       const first = this.displayThread(a)!
       const second = this.displayThread(b)!
-      const primary = sortKey === 'title' ? compareTitles(threadTitle(first), threadTitle(second))
+      const primary = sortKey === 'title' ? compareTitles(first.title, second.title)
         : sortKey === 'created_at' ? compare(first.createdAt ?? -Infinity, second.createdAt ?? -Infinity)
         : compare(updatedAt(first), updatedAt(second))
       return direction * primary || tieDirection * compare(a, b)

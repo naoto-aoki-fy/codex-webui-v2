@@ -101,6 +101,19 @@ test('sorts displayed titles and dates as pages are added, resolving ties by nat
   expect(sorted('created-asc')).toEqual(['a', 'z', 'preview', 'unnamed'])
 })
 
+test('uses SQLite display titles and never falls back to native previews for SQLite rows', () => {
+  const lists = new ThreadLists()
+  for (const [id, name] of [['unnamed', null], ['titled', 'Indexed title']] as const) {
+    lists.mergeRow({ id, name, cwd: '/workspace', createdAt: 1, updatedAt: 2 }, lists.begin())
+    lists.merge(thread(id, { name: null, preview: '会話本文' }), lists.begin())
+  }
+  expect(lists.displayThread('unnamed')?.title).toBe('New thread')
+  expect(lists.displayThread('titled')?.title).toBe('Indexed title')
+  expect(lists.sortOrdinary(['unnamed', 'titled'], 'title-asc', false, true)).toEqual(['titled', 'unnamed'])
+  lists.setName('unnamed', 'Renamed')
+  expect(lists.displayThread('unnamed')?.title).toBe('Renamed')
+})
+
 test('groups exact cwd paths and orders groups independently of their row order', () => {
   const lists = new ThreadLists()
   for (const row of [
