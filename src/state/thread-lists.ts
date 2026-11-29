@@ -39,6 +39,17 @@ function compare<T extends string | number>(a: T, b: T) {
   return a < b ? -1 : a > b ? 1 : 0
 }
 
+// UTF-8 BINARY collation follows Unicode code-point order.
+function compareSqliteTitles(a: string, b: string) {
+  for (let index = 0; index < Math.min(a.length, b.length);) {
+    const first = a.codePointAt(index)!
+    const second = b.codePointAt(index)!
+    if (first !== second) return first - second
+    index += first > 0xffff ? 2 : 1
+  }
+  return a.length - b.length
+}
+
 function updatedAt(thread: Pick<Thread, 'updatedAt' | 'createdAt'>) {
   return thread.updatedAt ?? thread.createdAt ?? -Infinity
 }
@@ -252,16 +263,18 @@ export class ThreadLists {
     return new Set([...this.pages.ordinary.ids].filter(id => this.unlistedStarts.has(id)))
   }
 
-  sortOrdinary(ids: string[], order: ThreadOrder, withinCwd = true) {
+  sortOrdinary(ids: string[], order: ThreadOrder, withinCwd = true, sqlite = false) {
     const { sortKey, sortDirection } = threadOrders[order]
     const direction = sortDirection === 'asc' ? 1 : -1
+    const compareTitles = sqlite ? compareSqliteTitles : (a: string, b: string) => a.localeCompare(b)
+    const tieDirection = !sqlite && (withinCwd || sortKey === 'title') ? 1 : direction
     return [...ids].sort((a, b) => {
       const first = this.displayThread(a)!
       const second = this.displayThread(b)!
-      const primary = sortKey === 'title' ? threadTitle(first).localeCompare(threadTitle(second))
+      const primary = sortKey === 'title' ? compareTitles(threadTitle(first), threadTitle(second))
         : sortKey === 'created_at' ? compare(first.createdAt ?? -Infinity, second.createdAt ?? -Infinity)
         : compare(updatedAt(first), updatedAt(second))
-      return direction * primary || (withinCwd || sortKey === 'title' ? 1 : direction) * compare(a, b)
+      return direction * primary || tieDirection * compare(a, b)
     })
   }
 
