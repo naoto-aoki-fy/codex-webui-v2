@@ -20,6 +20,8 @@ export function codexZstdBinding() {
       const wasm = Buffer.from(source.match(embeddedWasm)?.[0] ?? '', 'base64')
       const digest = createHash('sha256').update(wasm).digest('hex')
       const commonJs = source.indexOf("if (typeof exports === 'object' && typeof module === 'object')")
+      const instantiateHandler = '.then(receiver,function(reason){err("failed to asynchronously prepare wasm: "+reason);abort(reason)})'
+      if (!source.includes(instantiateHandler)) throw new Error('Unexpected zstd-codec initialization handler.')
       if (digest !== 'ce4a3f31ddc32fd9c67574e3777a358d25ca4ec721b35e7be556b296af80c51d' || commonJs < 0) {
         throw new Error('Unexpected zstd-codec binding. Revalidate the streaming flush patch.')
       }
@@ -35,6 +37,10 @@ export function codexZstdBinding() {
       // installs process handlers even when the embedded WASM needs no I/O.
       const glue = source.slice(0, commonJs)
         .replace(/ENVIRONMENT_HAS_NODE=typeof process=[^;]+/, 'ENVIRONMENT_HAS_NODE=false')
+        // Runtime startup can throw inside receiver (for example, embind
+        // uses new Function under CSP). Forward both startup and compilation
+        // failures to the caller's rejection handler.
+        .replace(instantiateHandler, '.then(receiver).catch(Module["onAbort"])')
         .replace(embeddedWasm, wasm.toString('base64'))
       return 'const require = () => { throw new Error("Node APIs are unavailable in the zstd binding.") }\n' +
         glue + '\nexport default Module\n'
