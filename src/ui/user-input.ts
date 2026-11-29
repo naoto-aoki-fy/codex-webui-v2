@@ -108,7 +108,7 @@ export function mountUserInput(app: AppState) {
     for (const request of pending) {
       const { submit, title } = forms.get(request) ?? createForm(request)
       const { threadId, isBlocking } = request.params
-      const thread = threadTitle(app.threads.get(threadId), threadId)
+      const thread = threadTitle(app.threadLists.displayThread(threadId), threadId)
       title.textContent = isBlocking ? `${thread} · Waiting for answers` : thread
       submit.disabled = app.connection !== 'connected'
     }

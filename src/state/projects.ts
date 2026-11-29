@@ -1,4 +1,3 @@
-import type { CodexClient } from '../codex/client.ts'
 import type { Project } from '../protocol/generated/v2/Project.ts'
 import type { ProjectSortKey } from '../protocol/generated/v2/ProjectSortKey.ts'
 import { RpcRemoteError } from '../rpc/client.ts'
@@ -33,9 +32,10 @@ export class Projects {
 
   invalidate() { this.revision++ }
 
-  load(client: CodexClient, current: () => boolean, changed: (deleted: string[]) => void) {
+  load(list: (sortKey: ProjectSortKey, current: () => boolean) => Promise<Map<string, Project> | undefined>,
+    current: () => boolean, changed: (deleted: string[]) => void) {
     if (this.refresh) return this.refresh
-    const refresh: Promise<void> = this.read(client, this.order, () => current() && this.refresh === refresh, changed)
+    const refresh: Promise<void> = this.read(list, this.order, () => current() && this.refresh === refresh, changed)
       .finally(() => { if (this.refresh === refresh) this.refresh = undefined })
     this.refresh = refresh
     changed([])
@@ -43,14 +43,15 @@ export class Projects {
   }
 
   private async read(
-    client: CodexClient, sortKey: ProjectSortKey, current: () => boolean, changed: (deleted: string[]) => void,
+    list: (sortKey: ProjectSortKey, current: () => boolean) => Promise<Map<string, Project> | undefined>,
+    sortKey: ProjectSortKey, current: () => boolean, changed: (deleted: string[]) => void,
   ) {
     this.status = 'loading'
     this.error = ''
     do {
       const revision = this.revision
       try {
-        const records = await client.listProjects(sortKey, current)
+        const records = await list(sortKey, current)
         if (!records || !current()) return
         if (revision !== this.revision) continue
         const deleted = [...this.records.keys()].filter(id => !records.has(id))

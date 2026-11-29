@@ -1,4 +1,4 @@
-import { replyToThreadCandidates, type CandidateRequest } from '../fixtures/thread-candidates.ts'
+import { replySqlite, replyToThreadCandidates, type CandidateRequest } from '../fixtures/thread-candidates.ts'
 import { readFile } from 'node:fs/promises'
 import { mockWorkspaceCommands } from '../fixtures/workspace-commands.ts'
 import { expect, test, type Page, type WebSocketRoute } from '@playwright/test'
@@ -143,10 +143,12 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
           break
         case 'command/exec': {
           const command = params.command as string[]
-          if (command[0] === 'python3' && command[3]?.includes('def thread_candidates(')) {
+          if (command[0] === 'python3' && command[3]?.includes('def sidebar_list(')) {
             const request = JSON.parse(command[4]) as CandidateRequest
-            replyToThreadCandidates(socket, { id: frame.id!, processId: String(params.processId) },
-              request, regularRows(request.archived))
+            const commandFrame = { id: frame.id!, processId: String(params.processId) }
+            if (request.feature === 'ordinary' || request.feature === 'archived') {
+              replyToThreadCandidates(socket, commandFrame, request, regularRows(request.archived), readStates)
+            } else replySqlite(socket, commandFrame, { status: 'unsupported' })
           } else commands.handle(socket, frame)
           break
         }
@@ -1946,7 +1948,7 @@ test('switches regular sidebar views and opens threads from projects, the flat l
 
   await view.getByRole('radio', { name: 'Threads' }).check()
   await expect(sort).toHaveValue('updated-desc')
-  await sort.selectOption({ label: 'Title A–Z (retrieved threads)' })
+  await sort.selectOption({ label: 'Title A–Z' })
   await expect(rows).toHaveText(['Pinned conversation', 'Aardvark', 'Alpha', 'Member', 'Middle'])
   await threads.locator('[data-thread-id=project-member]').click()
   await expect(title).toHaveText('Member')

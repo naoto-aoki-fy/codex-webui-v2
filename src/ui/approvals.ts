@@ -62,7 +62,7 @@ export function mountApprovals(
 
   function target(approval: Approval) {
     const { threadId } = approval.params
-    return threadTitle(app.threads.get(threadId), threadId)
+    return threadTitle(app.threadLists.displayThread(threadId), threadId)
   }
 
   function buttons(approval: Approval) {

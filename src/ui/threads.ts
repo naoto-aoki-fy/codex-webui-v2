@@ -98,12 +98,12 @@ export function mountThreadSidebar(
     confirmation = action
     message = ''
     if (action === 'project') {
-      const projectId = app.threads.get(dialogId!)?.projectId ?? ''
+      const projectId = app.threadLists.projectId(dialogId!) ?? ''
       moveProjectSignature = updateOptions(moveProject, 'Unassigned', projectId, moveProjectSignature)
     }
     renderDialog()
     if (action === 'rename') {
-      name.value = app.threads.get(dialogId!)?.name ?? ''
+      name.value = app.threadLists.displayThread(dialogId!)?.name ?? ''
       name.focus()
       name.select()
     } else if (action === 'project') moveProject.focus()
@@ -127,7 +127,7 @@ export function mountThreadSidebar(
   function renderDialog() {
     if (!dialogId) return
     const id = dialogId
-    const thread = app.threads.get(id)
+    const thread = app.threadLists.displayThread(id)
     if (!thread) {
       dialog.close()
       return
@@ -231,8 +231,8 @@ export function mountThreadSidebar(
     dialogId = undefined
   }
 
-  function renderRow(id: string, showProject = true, sqlite = false) {
-    const thread = sqlite ? app.threadLists.displayThread(id) : app.threads.get(id)!
+  function renderRow(id: string, showProject = true) {
+    const thread = app.threadLists.displayThread(id)!
     const title = threadTitle(thread)
     const row = element('div', 'thread-row')
     const openThread = button('', () => select(id))
@@ -297,7 +297,7 @@ export function mountThreadSidebar(
     const { projects } = app
     const grouped = new Map<string, string[]>()
     for (const id of ids) {
-      const projectId = app.threads.get(id)?.projectId
+      const projectId = app.threadLists.projectId(id)
       if (!projectId || !projects.records.has(projectId)) continue
       const group = grouped.get(projectId) ?? []
       group.push(id)
@@ -382,8 +382,9 @@ export function mountThreadSidebar(
           actions.append(up, down)
         }
         actions.append(remove)
-        const members = grouped.get(project.id) ?? []
         const page = projects.pages.get(project.id)
+        const visible = grouped.get(project.id) ?? []
+        const members = page?.sqlite ? app.threadLists.sortOrdinary(visible, 'created-desc', false) : visible
         const load = control(page?.error ? 'Retry project threads' : page?.loading ? 'Loading project threads…'
           : page?.loaded ? 'More project threads' : 'Load project threads', 'load',
         () => { void app.listProjectThreads(project.id, !!page?.error) })
@@ -393,7 +394,7 @@ export function mountThreadSidebar(
         if (!listStatus.textContent && !members.length && page?.loaded && page.cursor === null) {
           listStatus.textContent = 'No conversations in this project.'
         }
-        group.append(actions, ...members.map(id => renderRow(id, false, !page?.ids.has(id))))
+        group.append(actions, ...members.map(id => renderRow(id, false)))
         if (listStatus.textContent) group.append(listStatus)
         if (!page?.loaded || page.cursor !== null || page.error || page.loading) group.append(load)
       }
@@ -429,6 +430,9 @@ export function mountThreadSidebar(
     cwdOrder.value = app.cwdOrder
     const page = store.pages[kind]
     const nodes: HTMLElement[] = []
+    if (kind === 'ordinary' && app.pinnedError) {
+      nodes.push(button('Retry loading Pinned', () => { void app.retryPinned() }))
+    }
     if (kind === 'ordinary' && app.pinnedAvailable) {
       const pinned = store.ids('pinned', false)
       const pinnedPage = store.pages.pinned
@@ -452,7 +456,7 @@ export function mountThreadSidebar(
       const unassigned = []
       const unknown = []
       for (const id of ids) {
-        const projectId = app.threads.get(id)?.projectId
+        const projectId = app.threadLists.projectId(id)
         if (!projectId) unassigned.push(id)
         else if (!app.projects.records.has(projectId)) unknown.push(id)
       }
@@ -461,25 +465,25 @@ export function mountThreadSidebar(
         title.textContent = 'Unassigned'
         nodes.push(title)
       }
-      nodes.push(...unassigned.map(id => renderRow(id, true, true)))
+      nodes.push(...unassigned.map(id => renderRow(id)))
       if (unknown.length) {
         const title = element('h3')
         title.textContent = 'Other conversations'
-        nodes.push(title, ...unknown.map(id => renderRow(id, true, true)))
+        nodes.push(title, ...unknown.map(id => renderRow(id)))
       }
     } else if (kind === 'ordinary') {
-      const sorted = store.sortOrdinary(ids, app.threadOrder, view === 'cwd')
+      const sorted = page.sqlite ? ids : store.sortOrdinary(ids, app.threadOrder, view === 'cwd')
       if (view === 'cwd') {
         for (const { cwd, ids } of store.groupByCwd(sorted, app.cwdOrder)) {
           const group = element('section', 'cwd-group')
           const title = element('h3')
           title.textContent = cwd || 'Working directory unavailable'
           group.setAttribute('aria-label', title.textContent)
-          group.append(title, ...ids.map(id => renderRow(id, true, true)))
+          group.append(title, ...ids.map(id => renderRow(id)))
           nodes.push(group)
         }
-      } else nodes.push(...sorted.map(id => renderRow(id, true, true)))
-    } else nodes.push(...ids.map(id => renderRow(id, true, kind === 'archived')))
+      } else nodes.push(...sorted.map(id => renderRow(id)))
+    } else nodes.push(...ids.map(id => renderRow(id)))
     const status = pageStatus(kind, ids.length)
     if (status) nodes.push(status)
     threads.replaceChildren(...nodes)
@@ -504,7 +508,7 @@ export function mountThreadSidebar(
     feedback.hidden = !feedback.textContent
     threads.setAttribute('aria-busy', String(page.loading))
     sidebar.scrollTop = scrollTop
-    activeActions.hidden = !app.activeId || !app.threads.has(app.activeId)
+    activeActions.hidden = !app.activeId || !store.has(app.activeId)
     if (dialog.open) renderDialog()
   }
   return renderThreads

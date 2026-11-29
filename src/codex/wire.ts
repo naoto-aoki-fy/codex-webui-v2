@@ -1,3 +1,4 @@
+import type { Project } from '../protocol/generated/v2/Project.ts'
 import { isRecord, isRpcId } from '../rpc/client.ts'
 
 const optionalText = (value: unknown) => value == null || typeof value === 'string'
@@ -23,7 +24,7 @@ function section(value: unknown) {
 
 function projectId(value: unknown) { return value === null || id(value) }
 
-function project(value: unknown) {
+export function isProject(value: unknown): value is Project {
   return isRecord(value) && id(value.id) && id(value.name) && Array.isArray(value.roots)
     && value.roots.every(root => isRecord(root) && id(root.path))
     && isRecord(value.metadata) && Object.values(value.metadata).every(entry => typeof entry === 'string')
@@ -123,10 +124,10 @@ export function validResult(method: string, value: unknown) {
       && (file.match_type === 'file' || file.match_type === 'directory')
       && (file.indices === null || (Array.isArray(file.indices) && file.indices.every(index))))
     case 'environment/info': return value.cwd === null || id(value.cwd)
-    case 'project/list': return page(value, project)
+    case 'project/list': return page(value, isProject)
     case 'project/read':
     case 'project/create':
-    case 'project/update': return project(value.project)
+    case 'project/update': return isProject(value.project)
     case 'thread/list': return page(value, thread) && (value.readStates == null
       || (isRecord(value.readStates) && Object.values(value.readStates).every(readState)))
     case 'threadSection/list': return page(value, section)

@@ -1,4 +1,4 @@
-"""Exercise the thread-list helper with the same concatenated source sent to App Server."""
+"""Exercise the read-only sidebar helper with the same source sent to App Server."""
 import json
 import os
 from pathlib import Path
@@ -10,6 +10,7 @@ import unittest
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "src/history/scripts"
 SOURCE = "\n".join((SCRIPTS / name).read_text() for name in ("storage.py", "thread-list.py"))
+PIN = "01984de2-8f74-7c91-a3b2-5c5e937cf318"
 
 
 class ThreadListTest(unittest.TestCase):
@@ -20,66 +21,169 @@ class ThreadListTest(unittest.TestCase):
         self.index = self.home / "index"
         self.index.mkdir()
         self.path = self.index / "state_5.sqlite"
-        conn = sqlite3.connect(self.path)
-        self.writer = conn
-        self.addCleanup(conn.close)
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute("""
-            CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT, cwd TEXT NOT NULL,
-              updated_at INTEGER NOT NULL, created_at INTEGER NOT NULL, archived INTEGER NOT NULL)
+        self.writer = sqlite3.connect(self.path)
+        self.addCleanup(self.writer.close)
+        self.writer.executescript(f"""
+            PRAGMA journal_mode = WAL;
+            CREATE TABLE threads (id TEXT PRIMARY KEY, name TEXT, title TEXT NOT NULL,
+                preview TEXT NOT NULL, cwd TEXT NOT NULL, source TEXT NOT NULL,
+                updated_at_ms INTEGER NOT NULL, created_at_ms INTEGER NOT NULL,
+                recency_at_ms INTEGER NOT NULL, archived INTEGER NOT NULL,
+                attached_thread_parent_id TEXT, project_id TEXT, thread_section_id TEXT,
+                section_position INTEGER);
+            CREATE TABLE projects (id TEXT PRIMARY KEY, position INTEGER, name TEXT,
+                metadata TEXT, created_at_ms INTEGER, updated_at_ms INTEGER);
+            CREATE TABLE project_roots (project_id TEXT, position INTEGER, path TEXT);
+            CREATE TABLE thread_sections (id TEXT PRIMARY KEY, name TEXT);
+            CREATE TABLE thread_read_receipts (thread_id TEXT, first_unread_turn TEXT, revision TEXT);
+            INSERT INTO thread_sections VALUES ('{PIN}', 'Renamed'), ('custom', 'Pinned');
         """)
-        conn.executemany("INSERT INTO threads VALUES (?, ?, ?, ?, ?, ?)", [
-            (f"thread-{i:02}", "Same title", f"/workspace/{i % 2}", 100, i // 2, int(i >= 83))
-            for i in range(85)
-        ])
-        conn.commit()
 
-    def fetch(self, *, archived=False, cursor=None, sort="updated_at", direction="desc", configured=True, inherited=None):
-        request = {"codexHome": str(self.home), "sqliteHome": str(self.index) if configured else "",
-                   "archived": archived, "cursor": cursor, "sortKey": sort, "sortDirection": direction}
-        env = dict(os.environ)
-        env.pop("CODEX_SQLITE_HOME", None)
-        if inherited is not None:
-            env["CODEX_SQLITE_HOME"] = str(inherited)
+    def insert(self, id, **fields):
+        row = dict(id=id, name=None, title="Same title", preview="Prompt", cwd="/workspace",
+                   source="cli", updated_at_ms=1245, created_at_ms=1234, recency_at_ms=5000,
+                   archived=0, attached_thread_parent_id=None, project_id=None,
+                   thread_section_id=None, section_position=None)
+        row.update(fields)
+        self.writer.execute(f"INSERT INTO threads ({','.join(row)}) VALUES ({','.join('?' for _ in row)})",
+                            tuple(row.values()))
+
+    def fetch(self, **options):
+        request = dict(codexHome=str(self.home), sqliteHome=str(self.index), feature="ordinary",
+                       archived=False, cursor=None, sortKey="updated_at", sortDirection="desc")
+        request.update(options)
+        env = dict(os.environ, CODEX_SQLITE_HOME=str(self.index))
         result = subprocess.run([sys.executable, "-I", "-c", SOURCE, json.dumps(request)],
                                 env=env, check=True, capture_output=True, text=True)
         return json.loads(result.stdout)
 
-    def test_equal_update_times_and_duplicate_titles_across_pages(self):
-        before = {p.name: p.read_bytes() for p in self.index.glob("*.sqlite*") if p.suffix != ".sqlite-shm"}
-        cursor = None
-        ids = []
-        for size, more in [(40, True), (40, True), (3, False)]:
-            page = self.fetch(cursor=cursor)
-            self.assertEqual(page["more"], more)
-            self.assertEqual(len(page["rows"]), size)
-            self.assertEqual({row[1] for row in page["rows"]}, {"Same title"})
-            ids.extend(row[0] for row in page["rows"])
-            last = page["rows"][-1]
-            cursor = [last[3], last[0]]
-        self.assertEqual(ids, [f"thread-{i:02}" for i in range(82, -1, -1)])
-        archive = self.fetch(archived=True, configured=False, inherited=self.index)
-        self.assertEqual(archive, {"more": False, "rows": [
-            ["thread-84", "Same title", "/workspace/0", 100, 42],
-            ["thread-83", "Same title", "/workspace/1", 100, 41],
-        ]})
-        self.assertEqual({name: (self.index / name).read_bytes() for name in before}, before)
+    def ids(self, **request):
+        return [row[0] for row in self.fetch(**request)["rows"]]
 
-    def test_created_ascending_cursor_and_missing_database(self):
-        first = self.fetch(sort="created_at", direction="asc")
-        last = first["rows"][-1]
-        second = self.fetch(sort="created_at", direction="asc", cursor=[last[4], last[0]])
-        self.assertEqual([row[0] for row in first["rows"] + second["rows"]],
-                         [f"thread-{i:02}" for i in range(80)])
-        self.assertEqual(self.fetch(configured=False), {"status": "unavailable"})
+    def test_interactive_attached_and_empty_rules(self):
+        for id, source in [("cli", "cli"), ("vscode", "vscode"), ("atlas", '{"custom":"atlas"}'),
+                           ("chatgpt", '{"custom":"chatgpt"}'), ("exec", "exec"), ("mcp", "mcp"),
+                           ("subagent", '{"subagent":"review"}'), ("unknown", "unknown")]:
+            self.insert(id, source=source)
+        self.insert("attached", attached_thread_parent_id="cli", thread_section_id=PIN)
+        self.insert("empty", preview="", thread_section_id=PIN)
+        self.insert("archive", preview="", archived=1)
+        self.insert("archived-child", archived=1, attached_thread_parent_id="cli")
+        self.insert("archive-exec", archived=1, source="exec")
+        self.writer.commit()
+        self.assertEqual(self.ids(), ["vscode", "cli", "chatgpt", "atlas"])
+        self.assertEqual(self.ids(archived=True), ["archive"])
+        self.assertEqual(self.ids(sectionId=PIN, sortKey="section_position", sortDirection="asc"), ["empty"])
+        self.assertEqual(self.ids(searchTerm="Same"), ["vscode", "cli", "chatgpt", "atlas"])
+
+    def test_page_boundaries_by_id_for_equal_timestamps_and_titles(self):
+        for i in range(85):
+            self.insert(f"thread-{i:02}", cwd=f"/workspace/{i % 2}")
+        self.writer.commit()
+        before = {p: p.read_bytes() for p in [self.path, self.path.with_name("state_5.sqlite-wal")]}
+        for sort, direction in [("updated_at", "desc"), ("created_at", "asc"), ("title", "desc")]:
+            cursor, ids = None, []
+            for size in [40, 40, 5]:
+                page = self.fetch(cursor=cursor, sortKey=sort, sortDirection=direction)
+                self.assertEqual(len(page["rows"]), size)
+                cursor = page["cursor"]
+                ids.extend(row[0] for row in page["rows"])
+                if size == 40:
+                    self.assertEqual(cursor, [{"updated_at": 1245, "created_at": 1234,
+                                                "title": "Same title"}[sort], ids[-1]])
+            self.assertIsNone(cursor)
+            self.assertEqual(ids, sorted((f"thread-{i:02}" for i in range(85)), reverse=direction == "desc"))
+        page = self.fetch(cwd="/workspace/0")
+        self.assertEqual(len(page["rows"]), 40)
+        self.assertEqual(self.ids(cwd="/workspace/0", cursor=page["cursor"]), ["thread-04", "thread-02", "thread-00"])
+        self.assertEqual({p: p.read_bytes() for p in before}, before)
+
+    def test_project_roots_membership_recency_and_manual_order(self):
+        for id, position in [("first", 0), ("recent", 2), ("empty", 1)]:
+            self.writer.execute("INSERT INTO projects VALUES (?, ?, 'Same', '{}', 2000, 3000)", (id, position))
+        self.writer.executemany("INSERT INTO project_roots VALUES ('recent', ?, ?)", [(2, "/other"), (1, "/root")])
+        self.insert("member", project_id="first", cwd="/root/shared", recency_at_ms=5200)
+        self.insert("assigned", project_id="recent", cwd="/different", recency_at_ms=5800)
+        self.insert("unassigned", cwd="/root")
+        self.insert("archived", project_id="empty", archived=1, recency_at_ms=9000)
+        self.writer.commit()
+        recent = self.fetch(feature="projects", sortKey="recencyAt")["rows"]
+        self.assertEqual([p["id"] for p in recent], ["recent", "first", "empty"])
+        self.assertEqual([p["recencyAt"] for p in recent], [5, 5, None])
+        self.assertEqual(recent[0]["roots"], [{"path": "/root"}, {"path": "/other"}])
+        manual = self.fetch(feature="projects", sortKey="position")["rows"]
+        self.assertEqual([p["id"] for p in manual], ["first", "empty", "recent"])
+        self.assertEqual(self.ids(projectId="recent"), ["assigned"])
+        self.assertEqual(self.ids(projectId=None), ["unassigned"])
+
+    def test_project_cursor_with_more_than_one_page_of_empty_projects(self):
+        self.writer.executemany("INSERT INTO projects VALUES (?, ?, 'Same', '{}', 2000, 3000)",
+                                [(f"project-{i:02}", i) for i in range(45)])
+        self.writer.commit()
+        for key in ["position", "recencyAt"]:
+            first = self.fetch(feature="projects", sortKey=key)
+            second = self.fetch(feature="projects", sortKey=key, cursor=first["cursor"])
+            self.assertEqual(len(first["rows"]), 40)
+            self.assertIsNone(second["cursor"])
+            ids = [p["id"] for p in first["rows"] + second["rows"]]
+            self.assertEqual(ids, sorted(ids, reverse=key == "recencyAt"))
+            self.assertEqual(len(set(ids)), 45)
+
+    def test_pins_and_title_search_and_receipts(self):
+        self.insert("name", name="needle", thread_section_id=PIN, section_position=5)
+        self.insert("title", title="needle", thread_section_id=PIN, section_position=2)
+        self.insert("preview", preview="needle", thread_section_id="custom", section_position=0)
+        self.insert("other", title="Needle", project_id="recent")
+        self.writer.executemany("INSERT INTO thread_read_receipts VALUES (?, ?, ?)",
+                                [("name", "", "r1"), ("title", "turn-a", "r2"), ("preview", None, "r3")])
+        self.writer.commit()
+        self.assertEqual(self.fetch(feature="pinned"), {"available": True})
+        self.assertEqual(self.ids(sectionId=PIN, sortKey="section_position", sortDirection="asc"), ["title", "name"])
+        self.assertEqual(self.ids(searchTerm="needle"), ["title", "preview", "name"])
+        self.assertEqual(self.ids(searchTerm="Needle", projectId="recent"), ["other"])
+        self.assertEqual(self.ids(searchTerm="%"), [])
+        self.assertEqual(self.fetch()["receipts"],
+                         {"name": ["", "r1"], "title": ["turn-a", "r2"], "preview": [None, "r3"],
+                          "other": [None, "initial:other"]})
+
+    def test_partial_schema_and_read_errors(self):
+        self.insert("ordinary")
+        self.writer.executescript("""
+            DROP TABLE project_roots;
+            DROP TABLE thread_read_receipts;
+            ALTER TABLE threads RENAME TO old_threads;
+            CREATE TABLE threads AS SELECT id, name, title, preview, cwd, source, updated_at_ms,
+                created_at_ms, recency_at_ms, archived, attached_thread_parent_id, thread_section_id
+                FROM old_threads;
+            DROP TABLE old_threads;
+        """)
+        self.assertEqual(self.ids(), ["ordinary"])
+        partial = self.fetch()
+        self.assertIsNone(partial["receipts"])
+        self.assertFalse(partial["projects"])
+        self.assertEqual(self.fetch(feature="pinned"), {"available": True})
+        for request in [dict(feature="projects", sortKey="position"), dict(projectId="a"),
+                        dict(sectionId=PIN, sortKey="section_position")]:
+            self.assertEqual(self.fetch(**request), {"status": "unsupported"})
+        self.assertEqual(self.fetch(sqliteHome=str(self.home)), {"status": "unavailable"})
         self.assertFalse((self.home / "state_5.sqlite").exists())
+        self.path.chmod(0o666)
+        self.assertEqual(self.fetch(), {"status": "unavailable"})
+        self.path.chmod(0o600)
+        self.assertEqual(self.ids(), ["ordinary"])
 
-    def test_first_read_after_the_writer_closes_a_wal_database(self):
+    def test_empty_database_and_first_read_after_wal_writer_closes(self):
+        self.insert("ordinary")
+        self.writer.commit()
         self.writer.close()
         self.assertFalse(self.path.with_name("state_5.sqlite-wal").exists())
         before = self.path.read_bytes()
-        self.assertEqual(self.fetch()["rows"][0][0], "thread-82")
+        self.assertEqual(self.ids(sqliteHome=""), ["ordinary"])
         self.assertEqual(self.path.read_bytes(), before)
+        with sqlite3.connect(self.home / "state_5.sqlite"):
+            pass
+        self.assertEqual(self.ids(sqliteHome=str(self.home)), [])
+        self.assertEqual(self.fetch(sqliteHome=str(self.home), feature="pinned"), {"available": False})
 
 
 if __name__ == "__main__":
