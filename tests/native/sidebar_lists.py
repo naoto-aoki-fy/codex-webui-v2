@@ -72,6 +72,7 @@ def compare(cli):
         workspace.mkdir()
         (workspace / "second").mkdir()
         home.mkdir(mode=0o700)
+        (home / "config.toml").write_text("features.plugins = false\n")
         with Server(cli, workspace, home) as server:
             project = server.result("project/create", name="Members", roots=[{"path": str(workspace)}],
                                     idempotencyKey="members")["project"]["id"]
