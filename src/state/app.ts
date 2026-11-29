@@ -601,11 +601,9 @@ export class AppState {
       return
     }
     void this.loadProjects()
+    void this.listThreads()
     const selected = this.activeId
-    const synchronization = Promise.all([
-      this.listThreads(),
-      selected ? this.resume(selected) : undefined,
-    ])
+    const synchronization = selected ? this.resume(selected) : undefined
     const requests = this.restoreRequests(client)
     void this.refreshModels()
     void this.refreshModes(client)

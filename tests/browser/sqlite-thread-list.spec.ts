@@ -21,7 +21,7 @@ async function installFixture(page: Page, initialMissing: string[] = []) {
   const resumed: string[] = []
   let missing = new Set(initialMissing)
   let failure = false
-  let delay = false
+  let delayedFeature: string | undefined
   let release: (() => void) | undefined
 
   await page.routeWebSocket('**/codex/ws', socket => {
@@ -60,9 +60,13 @@ async function installFixture(page: Page, initialMissing: string[] = []) {
             : feature === 'projectMembers' ? rows : [...rows, pinned]
           const send = () => replyToThreadCandidates(socket, frame, request, selected,
             missing.has('receipts') && feature === 'ordinary' ? null : readStates)
-          if (delay && feature === 'projectMembers') {
-            delay = false
-            release = send
+          if (feature === delayedFeature) {
+            delayedFeature = undefined
+            release = feature === 'ordinary'
+              ? () => replyToThreadCandidates(socket, frame, request, [
+                { ...rows[0], id: 'stale-list-row', name: 'Old connection row' },
+              ])
+              : send
           } else send()
           return
         }
@@ -70,7 +74,12 @@ async function installFixture(page: Page, initialMissing: string[] = []) {
         case 'thread/read': return reply({ thread: native(params.threadId, true) })
         case 'thread/resume':
           resumed.push(params.threadId)
-          return reply({ thread: native(params.threadId), initialTurnsPage: { data: [], nextCursor: null } })
+          return reply({ thread: native(params.threadId), initialTurnsPage: {
+            data: params.threadId === 'selected-thread' ? [{ id: 'restored-turn', status: 'completed', error: null, items: [
+              { id: 'restored-message', type: 'agentMessage', text: 'Restored conversation' },
+            ] }] : [],
+            nextCursor: null,
+          } })
         case 'thread/list':
           if (params.includedThreadIds) {
             return reply({ data: params.includedThreadIds.map((threadId: string) => native(threadId)),
@@ -86,7 +95,8 @@ async function installFixture(page: Page, initialMissing: string[] = []) {
   return { requests, calls, sockets, resumed, fallback: () => calls.filter(call => listApis.includes(call.method)),
     fail: (value: boolean) => { failure = value },
     upgrade: () => { missing = new Set() },
-    delay: () => { delay = true }, hasDelayed: () => !!release, release: () => release!() }
+    delay: (feature = 'projectMembers') => { delayedFeature = feature },
+    hasDelayed: () => !!release, release: () => release!() }
 }
 
 const workspace = (page: Page) => page.getByRole('region', { name: 'Workspace', exact: true })
@@ -97,6 +107,26 @@ async function expand(page: Page) {
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await toggle.click()
 }
+
+test('restores the selected conversation while the initial list is pending and retires that list on reconnect', async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.delay('ordinary')
+  await page.goto('/#/thread/selected-thread')
+  await expect.poll(fixture.hasDelayed).toBe(true)
+  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(page.getByText('Restored conversation')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Loading threads…' })).toBeDisabled()
+
+  await page.getByRole('button', { name: 'Connection Settings' }).click()
+  await page.getByRole('button', { name: 'Save and Connect' }).click()
+  await expect.poll(() => fixture.sockets.length).toBe(2)
+  await expect(members(page).first()).toHaveAttribute('data-thread-id', 'row-44')
+  await expect(page.getByText('Restored conversation')).toBeVisible()
+  fixture.release()
+  await expect(page.locator('#threads [data-thread-id=stale-list-row]')).toHaveCount(0)
+  await expect(members(page).first()).toHaveAttribute('data-thread-id', 'row-44')
+  expect(fixture.resumed).toEqual(['selected-thread', 'selected-thread'])
+})
 
 test('loads the default Projects view, expansion, keyset pages, pins, cwd and title search without list RPCs', async ({ page }) => {
   const fixture = await installFixture(page)
