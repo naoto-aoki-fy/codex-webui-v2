@@ -45,7 +45,11 @@ export class WebSocketTransport implements Transport {
   private retire?: (error: Error) => void
   private streams?: Awaited<ReturnType<typeof createZstdStreams>>
 
-  constructor(private readonly endpoint: string, private readonly timeoutMs = 10_000) {}
+  constructor(
+    private readonly endpoint: string,
+    private readonly timeoutMs = 10_000,
+    private readonly useCompression = true,
+  ) {}
 
   connect(events: TransportEvents): Promise<void> {
     if (this.retire) return Promise.reject(new TransportError('WebSocket already in use.'))
@@ -137,7 +141,7 @@ export class WebSocketTransport implements Transport {
         socket.onerror = () => failed(new TransportError('WebSocket failed. Check network access, the proxy and App Server.'))
         socket.onclose = ({ code }) => failed(new TransportError(`WebSocket closed (${code}).`))
       }
-      attempt(true)
+      attempt(this.useCompression)
     })
   }
 

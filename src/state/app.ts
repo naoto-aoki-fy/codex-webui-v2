@@ -86,7 +86,7 @@ export class AppState {
   private endpoint: string
 
   constructor(
-    private readonly transport: (endpoint: string) => Transport,
+    private readonly transport: (endpoint: string, useCompression: boolean) => Transport,
     private readonly preferences = new Preferences(),
     private readonly defaultEndpoint = '/codex/ws',
   ) {
@@ -115,7 +115,17 @@ export class AppState {
     } catch { return '' }
   }
 
-  saveEndpoint(input: string, directory?: string, historyDirectory?: string) {
+  useCompressionFor(input: string) {
+    try {
+      return this.useCompression(parseWebSocketEndpoint(input) || this.defaultEndpoint)
+    } catch { return true }
+  }
+
+  private useCompression(endpoint: string) {
+    return this.preferences.get(this.preferenceKey('websocket-compression', endpoint)) !== 'disabled'
+  }
+
+  saveEndpoint(input: string, directory?: string, historyDirectory?: string, useCompression?: boolean) {
     const endpoint = parseWebSocketEndpoint(input)
     if (directory && !absoluteCommandPath(directory)) throw new Error('Use a normalized absolute Linux path for the attachment directory.')
     if (historyDirectory && !absoluteCommandPath(historyDirectory)) throw new Error('Use a normalized absolute Linux path for the SQLite history directory.')
@@ -128,6 +138,9 @@ export class AppState {
     }
     if (directory !== undefined) this.preferences.set(this.preferenceKey('attachment-directory'), directory)
     if (historyDirectory !== undefined) this.preferences.set(this.preferenceKey('history-directory'), historyDirectory)
+    if (useCompression !== undefined) {
+      this.preferences.set(this.preferenceKey('websocket-compression'), useCompression ? '' : 'disabled')
+    }
     return this.connect()
   }
 
@@ -500,7 +513,7 @@ export class AppState {
     this.modesStatus = 'unavailable'
     this.interrupting.clear()
     let initializing = false
-    const client = new CodexClient(this.transport(endpoint), {
+    const client = new CodexClient(this.transport(endpoint, this.useCompression(endpoint)), {
       notification: event => { if (this.client === client) this.notify(event) },
       request: request => {
         if (this.client !== client) return

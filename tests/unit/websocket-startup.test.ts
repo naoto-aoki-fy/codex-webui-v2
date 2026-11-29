@@ -4,7 +4,7 @@ import { createZstdStreams } from '../../src/transport/zstd.ts'
 
 vi.mock('../../src/transport/zstd.ts', () => ({ createZstdStreams: vi.fn() }))
 
-function setup() {
+function installMockSocket() {
   const sockets: MockSocket[] = []
   class MockSocket {
     static OPEN = 1
@@ -19,6 +19,11 @@ function setup() {
     }
   }
   vi.stubGlobal('WebSocket', MockSocket)
+  return sockets
+}
+
+function setup() {
+  const sockets = installMockSocket()
   const transport = new WebSocketTransport('ws://fixture.example/codex/ws', 100)
   const events = { message: vi.fn(), disconnected: vi.fn() }
   const codec = Promise.withResolvers<Awaited<ReturnType<typeof createZstdStreams>>>()
@@ -31,8 +36,24 @@ function setup() {
 }
 
 afterEach(() => {
+  vi.clearAllMocks()
   vi.unstubAllGlobals()
   vi.useRealTimers()
+})
+
+test('disabled compression starts a text socket without loading the codec', async () => {
+  const sockets = installMockSocket()
+  const transport = new WebSocketTransport('ws://fixture.example/codex/ws', 100, false)
+  const ready = transport.connect({ message: vi.fn(), disconnected: vi.fn() })
+  const [socket] = sockets
+  expect(socket.protocols).toBeUndefined()
+  socket.onopen?.()
+  await ready
+  transport.send('initialize')
+  expect(socket.send).toHaveBeenCalledExactlyOnceWith('initialize')
+  expect(createZstdStreams).not.toHaveBeenCalled()
+  expect(sockets).toHaveLength(1)
+  transport.close()
 })
 
 test('a codec startup failure retries once at the same URL before any RPC', async () => {
