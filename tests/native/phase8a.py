@@ -135,9 +135,35 @@ def assert_turn(evidence, turn_id, owner, model, effort):
     assert response["effort"] == {"status": "recorded", "value": effort}, turn
 
 
-def main(cli, browser):
+def verify_managed_policy(cli, script):
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        work, home = root / "workspace", root / "home"
+        work.mkdir()
+        home.mkdir()
+        with Server(cli, work, home) as server:
+            result = server.result("configRequirements/read")
+            modes = (result.get("requirements") or {}).get("allowedSandboxModes")
+            assert modes and "danger-full-access" not in modes, (
+                "Managed acceptance requires a system allowed_sandbox_modes policy excluding danger-full-access."
+            )
+            response = server.call("command/exec", {
+                "command": ["python3", "-I", "-c", script], **POLICY,
+                "timeoutMs": 1000, "outputBytesCap": 1024,
+            })
+            error = response.get("error", {})
+            assert "invalid sandbox policy" in error.get("message", ""), (
+                "Expected App Server to reject the metadata command's explicit sandbox policy."
+            )
+        print("Native administrator policy rejected the outside-sandbox metadata command.")
+
+
+def main(cli, browser, require_sandbox_control, managed_policy):
     assert subprocess.check_output([cli, "--version"], text=True).strip() == "codex-cli 0.171.0"
     script = "\n".join((SCRIPTS / name).read_text() for name in ("storage.py", "extract.py"))
+    if managed_policy:
+        verify_managed_policy(cli, script)
+        return
     with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), HistoryModel) as model:
         root = Path(temp)
         home, db, work = [root / part for part in ("home", "sqlite", "workspace")]
@@ -173,6 +199,7 @@ trust_level = "trusted"
             ordinary, out, error, _ = commands.finish(commands.start(code, marker))
             assert ordinary["exitCode"] != 0 and not out, (ordinary, out)
             if b"bubblewrap command" in error:
+                assert not require_sandbox_control, "The default-policy control stopped at bubblewrap setup."
                 print("Default-policy deny-read check blocked by nested bubblewrap setup.")
             else:
                 assert b"Permission" in error or b"No such file" in error, error
@@ -379,6 +406,11 @@ trust_level = "trusted"
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("codex")
-    parser.add_argument("--browser", action="store_true", help="Also test the production build in Chrome")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--browser", action="store_true", help="Also test the production build in Chrome")
+    modes.add_argument("--managed-policy", action="store_true", help="Only test an existing system sandbox requirement")
+    parser.add_argument("--require-sandbox-control", action="store_true", help="Fail if the default-policy control cannot run")
     args = parser.parse_args()
-    main(args.codex, args.browser)
+    if args.managed_policy and args.require_sandbox_control:
+        parser.error("--require-sandbox-control applies to the ordinary native fixture")
+    main(args.codex, args.browser, args.require_sandbox_control, args.managed_policy)
