@@ -472,7 +472,7 @@ export function mountThreadSidebar(
         nodes.push(title, ...unknown.map(id => renderRow(id)))
       }
     } else if (kind === 'ordinary') {
-      const sorted = page.sqlite ? ids : store.sortOrdinary(ids, app.threadOrder, view === 'cwd')
+      const sorted = store.sortOrdinary(ids, app.threadOrder, view === 'cwd', page.sqlite)
       if (view === 'cwd') {
         for (const { cwd, ids } of store.groupByCwd(sorted, app.cwdOrder)) {
           const group = element('section', 'cwd-group')

@@ -194,3 +194,23 @@ test('retries read failures and preserves notifications that arrive during an ol
   await expect(workspace(page).locator('[data-thread-id=row-42]')).toHaveCount(0)
   expect(fixture.fallback()).toEqual([])
 })
+
+test('keeps newly started rows in the selected date order', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/')
+  await page.getByRole('radio', { name: 'Threads', exact: true }).check()
+  await page.getByLabel('Thread sort order').selectOption('updated-asc')
+  const rows = page.locator('#threads [data-thread-id^="row-"]')
+  await expect(rows.first()).toHaveAttribute('data-thread-id', 'row-00')
+  fixture.sockets.at(-1)!.send(JSON.stringify({ method: 'thread/started', params: { thread: {
+    id: 'row-live', name: 'New thread', cwd: '/sqlite/main', createdAt: 3, updatedAt: 3,
+    status: { type: 'idle' },
+  } } }))
+  await expect(rows.last()).toHaveAttribute('data-thread-id', 'row-live')
+
+  await page.getByLabel('Thread sort order').selectOption('title-desc')
+  await expect(rows.first()).toHaveAttribute('data-thread-id', 'row-44')
+  await page.getByRole('button', { name: 'More threads', exact: true }).click()
+  await expect(rows.nth(-2)).toHaveAttribute('data-thread-id', 'row-00')
+  expect(fixture.fallback()).toEqual([])
+})
