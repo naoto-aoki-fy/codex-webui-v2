@@ -1,3 +1,4 @@
+import { replyToThreadCandidates } from '../fixtures/thread-candidates.ts'
 import { expect, test } from '@playwright/test'
 import { fastModel, modes, otherModel } from '../fixtures/composer.ts'
 
@@ -40,6 +41,10 @@ test('shows native item times while recovery runs and keeps historical attributi
         case 'command/exec': {
           expect(frame.params.sandboxPolicy).toEqual({ type: 'dangerFullAccess' })
           const args = JSON.parse(frame.params.command[4])
+          if (typeof args.archived === 'boolean') {
+            return replyToThreadCandidates(socket, { id: frame.id, processId: frame.params.processId },
+              args, [{ ...thread, createdAt: 1 }])
+          }
           requests.push(args.turns.map((turn: { id: string }) => turn.id))
           const send = () => {
             if (reject) return fail()

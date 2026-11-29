@@ -1,6 +1,7 @@
 import type { Thread } from '../protocol/generated/v2/Thread.ts'
 import type { ThreadReadState } from '../protocol/generated/v2/ThreadReadState.ts'
 import type { SortDirection } from '../protocol/generated/v2/SortDirection.ts'
+import type { ThreadListDetails } from '../codex/sqlite-thread-list.ts'
 
 // The built-in identity is fixed by the pinned Codex state API. Discover support
 // through threadSection/list because custom sections can also be named Pinned.
@@ -72,6 +73,7 @@ export class ThreadLists {
     ordinary: new ThreadPage(), pinned: new ThreadPage(), archived: new ThreadPage(), search: new ThreadPage(),
   }
   private readonly snapshots = new Map<string, number>()
+  private readonly listDetails = new Map<string, Change<ThreadListDetails>>()
   private readonly names = new Map<string, Change<Thread['name']>>()
   private readonly projects = new Map<string, Change<string | null>>()
   private readonly deletedProjects = new Set<string>()
@@ -85,6 +87,20 @@ export class ThreadLists {
   revision = 0
 
   begin() { return ++this.revision }
+
+  setListDetails(id: string, value: ThreadListDetails, revision: number) {
+    if (!this.deleted.has(id) && (this.listDetails.get(id)?.revision ?? 0) <= revision) {
+      this.listDetails.set(id, { value, revision })
+    }
+  }
+
+  displayThread(id: string) {
+    const thread = this.metadata.get(id)!
+    const details = this.listDetails.get(id)
+    if (!details) return thread
+    const name = this.names.get(id)
+    return { ...thread, ...details.value, name: name && name.revision > details.revision ? name.value : details.value.name }
+  }
 
   merge(thread: Thread, revision: number, receipt?: ThreadReadState | null) {
     const { id } = thread
@@ -173,6 +189,7 @@ export class ThreadLists {
     this.deleted.add(id)
     this.unlistedStarts.delete(id)
     this.metadata.delete(id)
+    this.listDetails.delete(id)
     this.receipts.delete(id)
     for (const page of Object.values(this.pages)) page.ids.delete(id)
   }
@@ -202,23 +219,23 @@ export class ThreadLists {
     return new Set([...this.pages.ordinary.ids].filter(id => this.unlistedStarts.has(id)))
   }
 
-  sortOrdinary(ids: string[], order: ThreadOrder) {
+  sortOrdinary(ids: string[], order: ThreadOrder, withinCwd = true) {
     const { sortKey, sortDirection } = threadOrders[order]
     const direction = sortDirection === 'asc' ? 1 : -1
     return [...ids].sort((a, b) => {
-      const first = this.metadata.get(a)!
-      const second = this.metadata.get(b)!
+      const first = this.displayThread(a)
+      const second = this.displayThread(b)
       const primary = sortKey === 'title' ? threadTitle(first).localeCompare(threadTitle(second))
         : sortKey === 'created_at' ? compare(first.createdAt ?? -Infinity, second.createdAt ?? -Infinity)
         : compare(updatedAt(first), updatedAt(second))
-      return direction * primary || compare(a, b)
+      return direction * primary || (withinCwd || sortKey === 'title' ? 1 : direction) * compare(a, b)
     })
   }
 
   groupByCwd(sortedIds: string[], order: CwdOrder) {
     const groups = new Map<string, { cwd: string; ids: string[]; latestUpdate: number }>()
     for (const id of sortedIds) {
-      const thread = this.metadata.get(id)!
+      const thread = this.displayThread(id)
       const cwd = thread.cwd ?? ''
       let group = groups.get(cwd)
       if (!group) groups.set(cwd, group = { cwd, ids: [], latestUpdate: -Infinity })

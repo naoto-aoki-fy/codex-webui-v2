@@ -40,6 +40,15 @@ def path_parts(path):
     return tuple(path.split("/")[1:])
 
 
+def sqlite_home(home, configured):
+    configured = configured or os.environ.get("CODEX_SQLITE_HOME")
+    try:
+        return path_parts(configured) if configured else home
+    except Unavailable:
+        # Relative settings cannot be resolved safely by a standalone command.
+        return home
+
+
 @contextmanager
 def directory(parts):
     fd = os.open("/", DIRECTORY)

@@ -1,3 +1,4 @@
+import { replyToThreadCandidates, type CandidateRequest } from '../fixtures/thread-candidates.ts'
 import { readFile } from 'node:fs/promises'
 import { mockWorkspaceCommands } from '../fixtures/workspace-commands.ts'
 import { expect, test, type Page, type WebSocketRoute } from '@playwright/test'
@@ -58,13 +59,17 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
     { id: 'project-a', name: 'Project A', roots: [{ path: '/workspace' }], metadata: {}, recencyAt: 3 },
   ]
   let projectListFailure = false
-  let regularPageSize = 1
   let deferredDirectory: (() => void) | undefined
   const archivedIds = new Set(['gamma'])
   const pinnedIds: string[] = []
   const readStates: Record<string, { firstUnread: { type: 'threadStart' } | null; revision: string }> = {
     alpha: { firstUnread: { type: 'threadStart' }, revision: 'alpha-r1' },
     beta: { firstUnread: null, revision: 'beta-r1' },
+  }
+
+  function regularRows(archived: boolean) {
+    return manage ? [...managed.values()].filter(row => archivedIds.has(row.id) === archived)
+      : archived ? [] : longThreads ?? [firstThread, beta, ...(remote ? [awaitingApproval] : [])]
   }
 
   function send(socket: WebSocketRoute, data: object) { socket.send(JSON.stringify(data)) }
@@ -83,7 +88,7 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
       const projectIndex = projects.findIndex(project => project.id === params.projectId)
       const projectEvent = (projectId: string, changeType: string) => notify('project/changed', { projectId, changeType })
       switch (frame.method) {
-        case 'initialize': reply({ userAgent: 'fixture/0.171.0' }); break
+        case 'initialize': reply({ userAgent: 'fixture/0.171.0', platformOs: 'linux', codexHome: '/codex-home' }); break
         case 'project/list': {
           const ordered = params.sortKey === 'recencyAt'
             ? [...projects].sort((a, b) => (b.recencyAt ?? -Infinity) - (a.recencyAt ?? -Infinity))
@@ -136,7 +141,15 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
           if (projectsEnabled) reply({ cwd: 'file:///workspace' })
           else rejected(-32601)
           break
-        case 'command/exec':
+        case 'command/exec': {
+          const command = params.command as string[]
+          if (command[0] === 'python3' && command[3]?.includes('def thread_candidates(')) {
+            const request = JSON.parse(command[4]) as CandidateRequest
+            replyToThreadCandidates(socket, { id: frame.id!, processId: String(params.processId) },
+              request, regularRows(request.archived))
+          } else commands.handle(socket, frame)
+          break
+        }
         case 'command/exec/write':
         case 'command/exec/terminate':
           commands.handle(socket, frame)
@@ -179,6 +192,11 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
         case 'experimentalFeature/list': reply(pageOf([{ name: 'fast_mode', enabled: !remote }])); break
         case 'threadSection/list': reply(pageOf(manage ? [pin] : [])); break
         case 'thread/list':
+          if (Array.isArray(params.includedThreadIds)) {
+            const ids = params.includedThreadIds
+            reply({ ...pageOf(regularRows(!!params.archived).filter(row => ids.includes(row.id))), readStates })
+            break
+          }
           if (manage) {
             const params = frame.params ?? {}
             const ids = params.ancestorThreadId ? [] : params.sectionId === pinId ? pinnedIds : [...managed.keys()]
@@ -192,7 +210,7 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
               const direction = params.sortDirection === 'asc' ? 1 : -1
               data.sort((a, b) => direction * (a[field] - b[field]))
             }
-            const size = params.sortKey && !params.projectId && !params.sectionId ? regularPageSize : 1
+            const size = 1
             const offset = params.cursor === 'page-two' ? size : Number(params.cursor ?? 0)
             const end = offset + size
             const next = data.length <= end ? null : offset === 0 ? 'page-two' : String(end)
@@ -391,7 +409,6 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
     },
     releaseFork() { pendingFork?.() },
     populateSidebarViews() {
-      regularPageSize = 2
       const first = managed.get('alpha')!
       Object.assign(first, { cwd: '/workspace/a/repo', updatedAt: 30 })
       Object.assign(managed.get('beta')!, { name: 'Aardvark', cwd: '/workspace/b/repo', updatedAt: 25 })
@@ -585,7 +602,6 @@ test('paginates native history and ignores a delayed resume after switching thre
   const fixture = await installFixture(page)
   fixture.deferAlpha()
   await page.goto('/')
-  await page.getByRole('button', { name: 'More threads' }).click()
   await page.getByRole('button', { name: /Alpha/ }).click()
   await expect.poll(() => fixture.frames.some(frame => frame.method === 'thread/resume')).toBe(true)
   await page.getByRole('button', { name: /Beta/ }).click()
@@ -692,7 +708,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }
     const sidebar = page.locator('.sidebar')
     const threadsHeading = sidebar.getByRole('heading', { name: 'Threads', exact: true })
     const search = sidebar.getByRole('searchbox', { name: 'Search threads' })
-    const more = sidebar.getByRole('button', { name: 'More threads', exact: true })
+    const lastThread = sidebar.locator('[data-thread-id=beta]')
     const list = page.getByRole('navigation', { name: 'Threads' })
     const history = page.getByLabel('Conversation history')
     const draft = page.getByRole('textbox', { name: 'Message' })
@@ -719,7 +735,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }
     expect(listTop).toBeGreaterThan(0)
     await expect(threadsHeading).not.toBeInViewport()
     await expect(search).not.toBeInViewport()
-    await expect(more).toBeInViewport({ ratio: 1 })
+    await expect(lastThread).toBeInViewport({ ratio: 1 })
     await expect(alphaButton).toBeInViewport({ ratio: 1 })
 
     await alphaButton.click()
@@ -746,7 +762,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }
     await expect(threadsHeading).toBeFocused()
     expect(await sidebar.evaluate(node => node.scrollTop)).toBe(listTop)
     await expect(threadsHeading).not.toBeInViewport()
-    await expect(more).toBeInViewport({ ratio: 1 })
+    await expect(lastThread).toBeInViewport({ ratio: 1 })
     fixture.notify('thread/name/updated', { threadId: 'thread-0', threadName: 'Updated thread' })
     await expect(list.getByRole('button', { name: /^Updated thread/ })).toBeVisible()
     fixture.notify('item/agentMessage/delta', {
@@ -800,13 +816,13 @@ test('scrolls the entire desktop sidebar independently of conversation history',
   const sidebar = page.getByRole('complementary', { name: 'Threads' })
   const heading = sidebar.getByRole('heading', { name: 'Threads', exact: true })
   const search = sidebar.getByRole('searchbox', { name: 'Search threads' })
-  const more = sidebar.getByRole('button', { name: 'More threads', exact: true })
+  const lastThread = sidebar.locator('[data-thread-id=beta]')
   const history = page.getByLabel('Conversation history')
   await expect(sidebar.locator('[data-thread-id]')).toHaveCount(12)
   await expect(history).toContainText('Recent history')
   await expect(heading).toBeInViewport({ ratio: 1 })
   await expect(search).toBeInViewport({ ratio: 1 })
-  await expect(more).not.toBeInViewport()
+  await expect(lastThread).not.toBeInViewport()
 
   await history.hover()
   await page.mouse.wheel(0, 250)
@@ -816,7 +832,7 @@ test('scrolls the entire desktop sidebar independently of conversation history',
 
   await sidebar.getByRole('button', { name: /^Thread 9 / }).hover()
   await page.mouse.wheel(0, 2000)
-  await expect(more).toBeInViewport({ ratio: 1 })
+  await expect(lastThread).toBeInViewport({ ratio: 1 })
   await expect(heading).not.toBeInViewport()
   await expect(search).not.toBeInViewport()
   expect(await sidebar.evaluate(node => node.scrollTop)).toBeGreaterThan(0)
@@ -1079,7 +1095,6 @@ test('renders native historical and live reasoning, plan, command and file chang
   await expect(liveReasoning.locator('details')).toHaveAttribute('open')
   await expect(execution.locator('details')).toHaveAttribute('open')
 
-  await page.getByRole('button', { name: 'More threads' }).click()
   await page.getByRole('button', { name: /Beta/ }).click()
   fixture.notify('item/plan/delta', { ...base, itemId: 'late', delta: 'Late Alpha content' })
   await expect(page.locator('#title')).toHaveText('Beta')
@@ -1302,7 +1317,6 @@ test('resolves references from later deltas and keeps pending content scoped to 
   await expect(page.getByRole('link', { name: 'streaming reference' })).toHaveCount(0)
   await expect(page.getByText('See [streaming reference][guide].')).toBeVisible()
 
-  await page.getByRole('button', { name: 'More threads' }).click()
   fixture.notify('item/agentMessage/delta', {
     ...base, turnId: 'next', delta: '**Alpha only**',
   })
@@ -1345,7 +1359,6 @@ test('configures native execution, restores per-thread settings, and isolates se
   await draft.fill('Keep this draft')
   expect(local.frames.some(frame => frame.method === 'turn/start')).toBe(false)
 
-  await page.getByRole('button', { name: 'More threads' }).click()
   await page.getByRole('button', { name: /^Beta / }).click()
   await settings.click()
   await expect(modelSelector).toHaveValue('')
@@ -1456,7 +1469,6 @@ test('answers multiple pending native requests across threads while preserving a
   fixture.request('approval', 'item/commandExecution/requestApproval', {
     threadId: 'alpha', turnId: 'turn', itemId: 'cmd', command: 'echo fixture',
   })
-  await page.getByRole('button', { name: 'More threads' }).click()
   await page.getByRole('button', { name: /^Beta / }).click()
   const approval = page.getByRole('region', { name: 'Pending approvals' })
   await expect(approval).toContainText('echo fixture')
@@ -1556,7 +1568,6 @@ test('manages names, native pins, receipts and archived history without losing t
 
   await page.getByRole('button', { name: 'Archived conversations', exact: true }).click()
   await expect(alphaRow).toBeVisible()
-  await page.getByRole('button', { name: 'More archived conversations' }).click()
   await expect(page.locator('[data-thread-id=gamma]')).toBeVisible()
   await page.reload()
   await expect(page.locator('#thread-status')).toContainText('Archived conversation')
@@ -1570,7 +1581,7 @@ test('manages names, native pins, receipts and archived history without losing t
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
 })
 
-test('searches native titles and messages, then returns to the original page and cursor', async ({ page }) => {
+test('searches native titles and messages, then returns to the regular list', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true)
   await page.goto('/')
   const search = page.getByRole('searchbox', { name: 'Search threads' })
@@ -1588,8 +1599,6 @@ test('searches native titles and messages, then returns to the original page and
   await page.locator('[data-thread-id=beta]').click()
   await expect(page.locator('#title')).toHaveText('Beta')
   await search.clear()
-  await expect(page.locator('[data-thread-id=beta]')).toHaveCount(0)
-  await page.getByRole('button', { name: 'More threads' }).click()
   await expect(page.locator('[data-thread-id=beta]')).toBeVisible()
   expect(fixture.frames.some(frame => frame.method === 'thread/search'
     && frame.params?.searchTerm === 'message needle')).toBe(true)
@@ -1655,7 +1664,6 @@ test('retired endpoint history and search never open threads on the replacement 
   const remote = await installFixture(page, remoteEndpoint, false, true)
   await page.goto('/#/thread/alpha')
   await expect(page.locator('#title')).toHaveText('Alpha')
-  await page.getByRole('button', { name: 'More threads' }).click()
   await page.locator('[data-thread-id=beta]').click()
   await expect(page.locator('#title')).toHaveText('Beta')
   const search = page.getByRole('searchbox', { name: 'Search threads' })
@@ -1934,18 +1942,14 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   await page.getByRole('region', { name: 'Project A' }).locator('[data-thread-id=alpha]').click()
   await expect(title).toHaveText('Alpha')
   await page.getByRole('region', { name: 'Project B' }).getByRole('button', { name: 'Load project threads' }).click()
-  await expect(rows).toHaveText(['Pinned conversation', 'Alpha', 'Member'])
+  await expect(rows).toHaveText(['Pinned conversation', 'Alpha', 'Middle', 'Member', 'Aardvark'])
 
   await view.getByRole('radio', { name: 'Threads' }).check()
   await expect(sort).toHaveValue('updated-desc')
   await sort.selectOption({ label: 'Title A–Z (retrieved threads)' })
-  await expect(rows).toHaveText(['Pinned conversation', 'Alpha', 'Member'])
+  await expect(rows).toHaveText(['Pinned conversation', 'Aardvark', 'Alpha', 'Member', 'Middle'])
   await threads.locator('[data-thread-id=project-member]').click()
   await expect(title).toHaveText('Member')
-  await page.getByRole('button', { name: 'More threads', exact: true }).click()
-  await expect(rows).toHaveText(['Pinned conversation', 'Aardvark', 'Alpha', 'Member', 'Middle'])
-  // The same Member also arrives on the regular list's third page.
-  await page.getByRole('button', { name: 'More threads', exact: true }).click()
   await expect(page.getByRole('button', { name: 'More threads', exact: true })).toBeHidden()
   await expect(rows).toHaveText(['Pinned conversation', 'Aardvark', 'Alpha', 'Member', 'Middle'])
 

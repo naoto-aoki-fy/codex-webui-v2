@@ -39,13 +39,7 @@ class Reader:
         if (self.mode not in ("legacy", "paginated") or not UUID_RE.fullmatch(self.thread)
                 or (self.fork is not None and not UUID_RE.fullmatch(self.fork))):
             raise Unavailable("source")
-        configured = request.get("sqliteHome") or os.environ.get("CODEX_SQLITE_HOME")
-        try:
-            self.sqlite_home = path_parts(configured) if configured else self.home
-        except Unavailable:
-            # Relative configuration cannot be resolved safely in the
-            # standalone command's environment.
-            self.sqlite_home = self.home
+        self.sqlite_home = sqlite_home(self.home, request.get("sqliteHome"))
         self.requested = {}
         if not 0 < len(request["turns"]) <= MAX_TURNS:
             raise Unavailable("limit")

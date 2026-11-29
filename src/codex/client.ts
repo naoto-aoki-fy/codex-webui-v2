@@ -114,6 +114,10 @@ export class CodexClient {
     return this.call('thread/list', { limit: 40, ...filters, cursor })
   }
 
+  matchThreadCandidates(includedThreadIds: string[], archived: boolean) {
+    return this.pages(cursor => this.listThreads(cursor, { archived, includedThreadIds, modelProviders: [] }))
+  }
+
   listThreadByArchive(threadId: string, archived: boolean) {
     return this.listThreads(null, {
       archived, includedThreadIds: [threadId], modelProviders: [], sourceKinds: allSources,
@@ -268,7 +272,7 @@ export class CodexClient {
     return false
   }
 
-  private async *pages<T>(load: (cursor: string | null) => Promise<{ data: T[]; nextCursor: string | null }>) {
+  private async *pages<Page extends { nextCursor: string | null }>(load: (cursor: string | null) => Promise<Page>) {
     const seen = new Set<string>()
     let cursor: string | null = null
     do {

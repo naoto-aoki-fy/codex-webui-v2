@@ -3,6 +3,7 @@ import {
 } from '../codex/client.ts'
 import { HistoryLoading } from '../history/loading.ts'
 import { isThreadId } from '../codex/wire.ts'
+import { listSqliteThreads } from '../codex/sqlite-thread-list.ts'
 import type { RequestId, ServerNotification, ServerRequest } from '../protocol/generated/mvp.ts'
 import type { CollaborationModeMask } from '../protocol/generated/v2/CollaborationModeMask.ts'
 import type { Model } from '../protocol/generated/v2/Model.ts'
@@ -46,6 +47,7 @@ export class AppState {
   connection: Status = 'disconnected'
   error = ''
   server = ''
+  private codexHome = ''
   activeId: string | null
   creating = false
   threadStartUnconfirmed = false
@@ -180,8 +182,10 @@ export class AppState {
 
   ordinaryThreadIds() {
     const ids = new Set(this.threadLists.pages.ordinary.ids)
-    for (const page of this.projects.pages.values()) {
-      for (const id of page.ids) ids.add(id)
+    if (this.sidebarView === 'projects') {
+      for (const page of this.projects.pages.values()) {
+        for (const id of page.ids) ids.add(id)
+      }
     }
     return this.threadLists.ordinaryIds(ids, this.pinnedAvailable)
   }
@@ -474,6 +478,7 @@ export class AppState {
     this.connection = 'connecting'
     this.error = ''
     this.server = ''
+    this.codexHome = ''
     this.creating = false
     this.forking = undefined
     this.forkFeedback = undefined
@@ -567,6 +572,7 @@ export class AppState {
       this.server = info.userAgent
       this.platformFamily = info.platformFamily ?? ''
       if (info.platformOs === 'linux' && typeof info.codexHome === 'string' && absoluteCommandPath(info.codexHome)) {
+        this.codexHome = info.codexHome
         this.historyMetadata = new HistoryLoading(client, info.codexHome, () => {
           if (this.client === client) this.emit({ type: 'metadata' })
         })
@@ -821,7 +827,7 @@ export class AppState {
     const store = this.threadLists
     if (!client || !this.server || page.loading || (page.loaded && page.cursor === null)) return
     const archived = kind === 'archived' || (kind === 'search' && this.archivedView)
-    const sort = kind === 'ordinary' && !projectId ? this.regularThreadSort : undefined
+    const sqlite = !projectId && (kind === 'ordinary' || kind === 'archived')
     const { term, scope, projectId: searchProject } = this.search
     if (kind === 'search' && !term) return
     const revision = store.begin()
@@ -832,21 +838,26 @@ export class AppState {
     const current = () => this.client === client
       && (projectId ? this.projects.pages.get(projectId) : store.pages[kind]) === page
     try {
-      const result = kind === 'search' && scope === 'messages'
-        ? await client.searchMessages(term, archived, page.cursor)
-        : await client.listThreads(page.cursor, {
-          archived, modelProviders: [], ...sort,
-          ...(kind === 'pinned' && { sectionId: pinnedSectionId, sortKey: 'section_position', sortDirection: 'asc' }),
-          ...(kind === 'search' && { searchTerm: term, projectId: searchProject }),
-          ...(projectId && { projectId }),
-        })
-      if (!current()) return
+      const result = sqlite
+        ? await listSqliteThreads(client, this.codexHome, this.historyDirectory, archived,
+          archived ? threadOrders['updated-desc'] : this.regularThreadSort, page.cursor, current)
+        : kind === 'search' && scope === 'messages'
+          ? await client.searchMessages(term, archived, page.cursor)
+          : await client.listThreads(page.cursor, {
+            archived, modelProviders: [],
+            ...(kind === 'pinned' && { sectionId: pinnedSectionId, sortKey: 'section_position', sortDirection: 'asc' }),
+            ...(kind === 'search' && { searchTerm: term, projectId: searchProject }),
+            ...(projectId && { projectId }),
+          })
+      if (!result || !current()) return
       const threads = result.data.map(row => 'thread' in row ? row.thread : row)
       for (const thread of threads) {
         const receipt = 'readStates' in result
           ? Object.hasOwn(result.readStates ?? {}, thread.id) ? result.readStates![thread.id] : null
           : undefined
         store.merge(thread, revision, receipt)
+        const details = 'details' in result ? result.details.get(thread.id) : undefined
+        if (details && !store.archiveChangedAfter(thread.id, revision)) store.setListDetails(thread.id, details, revision)
         store.setArchived(thread.id, archived, revision)
         if (kind === 'ordinary') store.markListed(thread.id)
       }
@@ -920,13 +931,17 @@ export class AppState {
     await this.resume(id)
   }
 
-  private async refreshThread(client: CodexClient, id: string) {
+  private async refreshThread(client: CodexClient, id: string, refreshName = false) {
     const revision = this.threadLists.begin()
     const { thread, readState } = await client.readThread(id)
     if (this.client !== client) return
     this.threadLists.merge(thread, revision, readState ?? null)
+    const current = this.threads.get(id)
+    if (refreshName && current && !this.threadLists.nameChangedAfter(id, revision)) {
+      this.threadLists.setName(id, current.name)
+    }
     this.emit({ type: 'threads' })
-    return this.threads.get(id)
+    return current
   }
 
   private async lookupArchive(client: CodexClient, id: string, archived: boolean) {
@@ -1106,8 +1121,8 @@ export class AppState {
           await client.renameThread(id, name)
           acknowledged = true
           if (this.client === client && !store.nameChangedAfter(id, revision)) {
-            await this.refreshThread(client, id)
-            if (this.client === client && !store.nameChangedAfter(id, revision)) this.refreshSearch(true)
+            await this.refreshThread(client, id, true)
+            if (this.client === client) this.refreshSearch(true)
           }
           break
         case 'archive':
@@ -1176,7 +1191,7 @@ export class AppState {
       }
       const section = action === 'pin' || action === 'unpin'
       const wasPinned = section && this.threadLists.isPinned(id)
-      const thread = await this.refreshThread(client, id)
+      const thread = await this.refreshThread(client, id, action === 'rename')
       if (this.client !== client || !thread) return false
       if (section && this.pinnedAvailable) {
         if (wasPinned && !this.threadLists.isPinned(id)) {
