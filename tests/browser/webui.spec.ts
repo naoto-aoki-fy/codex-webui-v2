@@ -808,6 +808,14 @@ test('scrolls the entire desktop sidebar independently of conversation history',
   await expect(search).toBeInViewport({ ratio: 1 })
   await expect(more).not.toBeInViewport()
 
+  const { sidebarTop, sidebarMaxTop } = await sidebar.evaluate(node => {
+    const maxTop = node.scrollHeight - node.clientHeight
+    node.scrollTop = maxTop / 2
+    return { sidebarTop: node.scrollTop, sidebarMaxTop: maxTop }
+  })
+  expect(sidebarTop).toBeGreaterThan(1)
+  expect(sidebarMaxTop - sidebarTop).toBeGreaterThan(1)
+
   const wheelAndWaitForScrollEnd = async (scroller: Locator, deltaY: number) => {
     const pendingScroll = await scroller.evaluateHandle(node => ({
       ended: new Promise<void>(resolve => {
@@ -830,14 +838,15 @@ test('scrolls the entire desktop sidebar independently of conversation history',
   await wheelAndWaitForScrollEnd(history, -250)
   const historyTop = await history.evaluate(node => node.scrollTop)
   expect(historyTop).toBeLessThan(initialHistoryTop)
-  expect(await sidebar.evaluate(node => node.scrollTop)).toBe(0)
+  const sidebarTopAfterHistoryScroll = await sidebar.evaluate(node => node.scrollTop)
+  expect(Math.abs(sidebarTopAfterHistoryScroll - sidebarTop)).toBeLessThanOrEqual(1)
 
   await sidebar.hover()
   await wheelAndWaitForScrollEnd(sidebar, 2000)
   await expect(more).toBeInViewport({ ratio: 1 })
   await expect(heading).not.toBeInViewport()
   await expect(search).not.toBeInViewport()
-  expect(await sidebar.evaluate(node => node.scrollTop)).toBeGreaterThan(0)
+  expect(await sidebar.evaluate(node => node.scrollTop)).toBeGreaterThan(sidebarTop)
   const finalHistoryTop = await history.evaluate(node => node.scrollTop)
   expect(Math.abs(finalHistoryTop - historyTop)).toBeLessThanOrEqual(1)
 })
