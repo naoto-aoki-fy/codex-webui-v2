@@ -3,7 +3,11 @@ import { defaultWebSocketEndpoint, WebSocketTransport } from './transport/websoc
 import { mount } from './ui/app.ts'
 import './style.css'
 
-const app = new AppState(endpoint => new WebSocketTransport(endpoint), undefined, defaultWebSocketEndpoint(location))
+const app = new AppState(
+  (endpoint, useCompression) => new WebSocketTransport(endpoint, undefined, useCompression),
+  undefined,
+  defaultWebSocketEndpoint(location),
+)
 mount(app)
 void app.connect()
 window.addEventListener('pageshow', event => {

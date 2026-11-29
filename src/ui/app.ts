@@ -23,6 +23,7 @@ export function mount(app: AppState) {
   const connectionDialog = byId<HTMLDialogElement>('connection-dialog')
   const connectionForm = byId<HTMLFormElement>('connection-form')
   const endpoint = byId<HTMLInputElement>('endpoint')
+  const useCompression = byId<HTMLInputElement>('websocket-compression')
   const attachmentDirectory = byId<HTMLInputElement>('attachment-directory')
   const endpointError = byId('endpoint-error')
   const historyDirectory = byId<HTMLInputElement>('history-directory')
@@ -406,6 +407,7 @@ export function mount(app: AppState) {
     button.onclick = () => {
       byId('connection-endpoint').textContent = app.connectionEndpoint
       endpoint.value = app.customEndpoint
+      useCompression.checked = app.useCompressionFor(endpoint.value)
       attachmentDirectory.value = app.attachmentDirectory
       historyDirectory.value = app.historyDirectory
       clearEndpointError()
@@ -416,6 +418,7 @@ export function mount(app: AppState) {
   byId('cancel-connection').onclick = () => connectionDialog.close()
   endpoint.oninput = () => {
     clearEndpointError()
+    useCompression.checked = app.useCompressionFor(endpoint.value)
     attachmentDirectory.value = app.attachmentDirectoryFor(endpoint.value)
     historyDirectory.value = app.historyDirectoryFor(endpoint.value)
   }
@@ -423,7 +426,7 @@ export function mount(app: AppState) {
   connectionForm.onsubmit = event => {
     event.preventDefault()
     try {
-      void app.saveEndpoint(endpoint.value, attachmentDirectory.value, historyDirectory.value)
+      void app.saveEndpoint(endpoint.value, attachmentDirectory.value, historyDirectory.value, useCompression.checked)
       connectionDialog.close()
     } catch (error) {
       endpointError.textContent = error instanceof Error ? error.message : String(error)
