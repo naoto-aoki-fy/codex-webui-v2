@@ -231,8 +231,8 @@ export function mountThreadSidebar(
     dialogId = undefined
   }
 
-  function renderRow(id: string, showProject = true) {
-    const thread = app.threads.get(id)!
+  function renderRow(id: string, showProject = true, sqlite = false) {
+    const thread = sqlite ? app.threadLists.displayThread(id) : app.threads.get(id)!
     const title = threadTitle(thread)
     const row = element('div', 'thread-row')
     const openThread = button('', () => select(id))
@@ -393,7 +393,7 @@ export function mountThreadSidebar(
         if (!listStatus.textContent && !members.length && page?.loaded && page.cursor === null) {
           listStatus.textContent = 'No conversations in this project.'
         }
-        group.append(actions, ...members.map(id => renderRow(id, false)))
+        group.append(actions, ...members.map(id => renderRow(id, false, !page?.ids.has(id))))
         if (listStatus.textContent) group.append(listStatus)
         if (!page?.loaded || page.cursor !== null || page.error || page.loading) group.append(load)
       }
@@ -461,25 +461,25 @@ export function mountThreadSidebar(
         title.textContent = 'Unassigned'
         nodes.push(title)
       }
-      nodes.push(...unassigned.map(id => renderRow(id)))
+      nodes.push(...unassigned.map(id => renderRow(id, true, true)))
       if (unknown.length) {
         const title = element('h3')
         title.textContent = 'Other conversations'
-        nodes.push(title, ...unknown.map(id => renderRow(id)))
+        nodes.push(title, ...unknown.map(id => renderRow(id, true, true)))
       }
     } else if (kind === 'ordinary') {
-      const sorted = store.sortOrdinary(ids, app.threadOrder)
+      const sorted = store.sortOrdinary(ids, app.threadOrder, view === 'cwd')
       if (view === 'cwd') {
         for (const { cwd, ids } of store.groupByCwd(sorted, app.cwdOrder)) {
           const group = element('section', 'cwd-group')
           const title = element('h3')
           title.textContent = cwd || 'Working directory unavailable'
           group.setAttribute('aria-label', title.textContent)
-          group.append(title, ...ids.map(id => renderRow(id)))
+          group.append(title, ...ids.map(id => renderRow(id, true, true)))
           nodes.push(group)
         }
-      } else nodes.push(...sorted.map(id => renderRow(id)))
-    } else nodes.push(...ids.map(id => renderRow(id)))
+      } else nodes.push(...sorted.map(id => renderRow(id, true, true)))
+    } else nodes.push(...ids.map(id => renderRow(id, true, kind === 'archived')))
     const status = pageStatus(kind, ids.length)
     if (status) nodes.push(status)
     threads.replaceChildren(...nodes)

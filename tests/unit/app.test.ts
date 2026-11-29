@@ -5,6 +5,13 @@ import type { UserInputRequest } from '../../src/codex/client.ts'
 import { Preferences } from '../../src/storage/preferences.ts'
 import { MockTransport } from './mock-transport.ts'
 
+// These state tests drive page replies directly. Mocked Chrome covers the SQLite command and matching pipeline.
+vi.mock('../../src/codex/sqlite-thread-list.ts', () => ({
+  listSqliteThreads: (client: import('../../src/codex/client.ts').CodexClient, _home: string, _sqlite: string,
+    archived: boolean, sort: object, cursor: string | null) =>
+    client.listThreads(cursor, { archived, modelProviders: [], ...(!archived && sort) }),
+}))
+
 const tick = () => Promise.resolve()
 const thread = (id: string) => ({ id, name: id, status: { type: 'idle' }, canAcceptDirectInput: true })
 const resume = (id: string) => ({
