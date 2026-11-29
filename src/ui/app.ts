@@ -74,7 +74,10 @@ export function mount(app: AppState) {
   const timeline = new Timeline(byId('timeline'), scroll,
     (trigger, turnId, itemId) => openFork(trigger, { turnId, itemId }),
     (path, trigger) => workspaceFiles.open(path, trigger),
-    (owner, turnId) => app.historicalModelConflict(owner ?? app.activeId ?? '', turnId))
+    (owner, turnId) => app.historicalModelConflict(owner ?? app.activeId ?? '', turnId),
+    ids => app.setVisibleHistoryTurns(ids),
+    turnId => app.retryHistoryItems(turnId),
+    (turnId, itemId) => { void app.readHistoryOutput(turnId, itemId) })
   let screen = app.activeId ? 'conversation' : 'threads'
   const historyPositions = new Map<string, number>()
   let renderedThread: string | undefined
@@ -206,7 +209,7 @@ export function mount(app: AppState) {
       : active?.ready ? 'Send a message to start the conversation.'
       : active?.historyLoaded ? 'This conversation has no stored turns.'
       : id ? 'Conversation history is unavailable.' : 'Select or create a thread.'
-    draft.disabled = !id
+    draft.disabled = !id || app.verifyingForkHistory
     const value = app.draft
     const draftChanged = draft.value !== value
     const stopHidden = !active?.running
@@ -222,7 +225,7 @@ export function mount(app: AppState) {
     stop.hidden = stopHidden
     stop.disabled = !app.canStop
     const archived = !!id && app.threadLists.archiveState(id) === true
-    retry.hidden = !connected || !id || archived || !!active?.ready || !!active?.loading
+    retry.hidden = !connected || !id || (archived && !!active?.historyLoaded) || !!active?.ready || !!active?.loading
     confirmHistory.hidden = !app.canConfirmHistoryReview
     threadStatus.textContent = archived ? 'Archived conversation. Restore to send messages.'
       : id && app.steering.has(id) ? 'Steering…'
@@ -310,6 +313,12 @@ export function mount(app: AppState) {
           restoreHistoryPosition()
         }
         break
+      case 'historyItems': {
+        if (change.threadId !== app.activeId) break
+        const turn = app.active?.turns.get(change.turnId)
+        if (turn) timeline.updateSavedItems(turn, change.itemId)
+        break
+      }
       case 'plan': {
         if (change.threadId !== app.activeId) break
         const turn = app.active?.turns.get(change.turnId)

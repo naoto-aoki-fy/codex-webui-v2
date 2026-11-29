@@ -23,6 +23,7 @@ type Pending = {
 export class RpcTimeout extends Error {}
 export class RpcProtocolError extends Error {}
 export class RpcRemoteError extends Error {
+  readonly methodNotFound: boolean
   readonly permissionDenied: boolean
   readonly commandStartFailed: boolean
 
@@ -30,6 +31,8 @@ export class RpcRemoteError extends Error {
     super(code === -32601
       ? `App Server does not support ${method}. Check the Codex version.`
       : `App Server rejected ${method} (RPC code ${code}).`)
+    this.methodNotFound = code === -32601 || (code === -32600
+      && message.startsWith(`Invalid request: unknown variant \`${method}\`,`))
     this.commandStartFailed = method === 'command/exec' && message.startsWith('failed to spawn command:')
     this.permissionDenied = method.startsWith('fs/') && /permission denied|access is denied|operation not permitted/i.test(message)
   }

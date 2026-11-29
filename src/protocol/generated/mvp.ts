@@ -28,6 +28,8 @@ import type { ThreadStartParams } from "./v2/ThreadStartParams"
 import type { ThreadForkParams } from "./v2/ThreadForkParams"
 import type { ThreadResumeParams } from "./v2/ThreadResumeParams"
 import type { ThreadTurnsListParams } from "./v2/ThreadTurnsListParams"
+import type { ThreadItemsListParams } from "./v2/ThreadItemsListParams"
+import type { ThreadItemsReadParams } from "./v2/ThreadItemsReadParams"
 import type { ModelListParams } from "./v2/ModelListParams"
 import type { CollaborationModeListParams } from "./v2/CollaborationModeListParams"
 import type { ExperimentalFeatureListParams } from "./v2/ExperimentalFeatureListParams"
@@ -93,6 +95,8 @@ import type { ThreadStartResponse } from "./v2/ThreadStartResponse"
 import type { ThreadForkResponse } from "./v2/ThreadForkResponse"
 import type { ThreadResumeResponse } from "./v2/ThreadResumeResponse"
 import type { ThreadTurnsListResponse } from "./v2/ThreadTurnsListResponse"
+import type { ThreadItemsListResponse } from "./v2/ThreadItemsListResponse"
+import type { ThreadItemsReadResponse } from "./v2/ThreadItemsReadResponse"
 import type { ModelListResponse } from "./v2/ModelListResponse"
 import type { CollaborationModeListResponse } from "./v2/CollaborationModeListResponse"
 import type { ExperimentalFeatureListResponse } from "./v2/ExperimentalFeatureListResponse"
@@ -135,6 +139,8 @@ export type ClientRequest =
   | { "method": "thread/fork", id: RequestId, params: ThreadForkParams, }
   | { "method": "thread/resume", id: RequestId, params: ThreadResumeParams, }
   | { "method": "thread/turns/list", id: RequestId, params: ThreadTurnsListParams, }
+  | { "method": "thread/items/list", id: RequestId, params: ThreadItemsListParams, }
+  | { "method": "thread/items/read", id: RequestId, params: ThreadItemsReadParams, }
   | { "method": "model/list", id: RequestId, params: ModelListParams, }
   | { "method": "collaborationMode/list", id: RequestId, params: CollaborationModeListParams, }
   | { "method": "experimentalFeature/list", id: RequestId, params: ExperimentalFeatureListParams, }
@@ -203,6 +209,8 @@ export type Results = {
   "thread/fork": ThreadForkResponse
   "thread/resume": ThreadResumeResponse
   "thread/turns/list": ThreadTurnsListResponse
+  "thread/items/list": ThreadItemsListResponse
+  "thread/items/read": ThreadItemsReadResponse
   "model/list": ModelListResponse
   "collaborationMode/list": CollaborationModeListResponse
   "experimentalFeature/list": ExperimentalFeatureListResponse

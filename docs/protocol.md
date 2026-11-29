@@ -13,7 +13,7 @@ The supported baseline is **Codex CLI and App Server 0.171.0**. The browser conn
 | Projects and assignment | `project/list`, `project/read`, `project/create`, `project/update`, `project/move`, `project/delete`, `thread/metadata/update`, `project/changed`, `thread/project/updated` |
 | Workspace selection and file discovery | `fs/readDirectory`, `fs/getMetadata`, `fuzzyFileSearch`, and optional `environment/info` for the local environment’s initial cwd |
 | Command-assisted file operations | `command/exec`, `command/exec/write`, `command/exec/outputDelta`, `command/exec/terminate` |
-| History and execution | `thread/turns/list`, `turn/start`, `turn/steer`, `turn/interrupt`, turn lifecycle, item start and completion, assistant and command deltas, file patch updates and execution errors |
+| History and execution | `thread/turns/list`, `thread/items/list`, `thread/items/read`, `turn/start`, `turn/steer`, `turn/interrupt`, turn lifecycle, item start and completion, assistant and command deltas, file patch updates and execution errors |
 | Composer capabilities | `model/list`, `collaborationMode/list`, `experimentalFeature/list`, `thread/settings/updated` |
 | Plans and reasoning summaries | `turn/plan/updated`, `item/plan/delta`, `item/reasoning/summaryPartAdded`, `item/reasoning/summaryTextDelta` |
 | Server requests | `item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, `item/tool/requestUserInput`, `serverRequest/resolved` |
@@ -34,13 +34,22 @@ A move to Pinned replaces any existing section membership. Project assignment is
 
 The server has no atomic idle-only archive option. The browser checks native activity before sending the mutation and keeps its local prompt controls guarded while archive is pending. Another client can still start work between the check and the archive RPC. The pinned server’s default `created_at` message-search cursor can omit or repeat results at a page boundary. The verified `updated_at` cursor retains subsecond precision. The client follows opaque cursors and stops on repeated cursors.
 
+## Saved history and tool output
+
+- `thread/resume.initialTurnsPage` and `thread/turns/list` request the newest 25 turns in descending order with `itemsView: "summary"`. The same page size applies when browsing archived threads and loading older turns.
+- `thread/items/list` reads the visible turn in ascending order using its native `turnId`. It follows the native item cursors and requests `deferOutput: { commandExecution: true, mcpToolCall: true }`. The list restores the complete stored order, including intermediate messages. The latest visible turn has priority and at most two turn item lists run at once.
+- The pinned App Server can omit nonempty successful command output and nonempty plain-text successful MCP results. Each omitted entry has `outputDeferred: true`. The browser opens a disclosure and sends `thread/items/read` with the native thread and turn IDs and one item ID. It reuses the returned item from memory. Failure output and structured results supplied by the list are expandable immediately.
+- A confirmed method-not-found response changes the connection to full turn pages and upgrades any affected summary page on demand. Other read errors leave the affected turn or item available for explicit retry. A replacement connection probes the item API when it next needs it.
+
+See [saved history verification](#saved-history-verification).
+
 ## Native conversation forking
 
 WebUI uses the source thread ID with `thread/fork` and requests `excludeTurns: true`. The pinned RPC also accepts an unstable rollout path, which takes precedence over the ID when supplied. WebUI uses only IDs. An ordinary fork creates a distinct persisted thread, subscribes the caller, and emits `thread/started`. The returned `forkedFromId` identifies the native source independently of spawned-subagent and attached-thread ancestry. The destination can be listed, read and resumed before its first new prompt. Paginated local forks can share a persisted history prefix through App Server storage. Legacy forks use the server's legacy history mechanism.
 
 **Fork** works on the selected stored, idle conversation. WebUI checks the active list and reads the source before sending. Empty, ephemeral, archived, attached and subagent conversations are outside the UI eligibility scope. The action is unavailable during active turns, pending approvals or structured questions, pending thread operations, or unconfirmed prompt delivery. The pinned server can snapshot an active paginated source, including an interrupted representation of the active turn. WebUI requires idle state and leaves existing turns running.
 
-**Fork from Here** sends `lastTurnId`, which includes the named terminal turn and omits subsequent turns. The server also supports `beforeTurnId` for an exclusive turn boundary. There is no native item cutoff. WebUI offers the action only when the last item of a completed, fully loaded turn is marked `final_answer`. Intermediate replies, phase-unknown replies and final replies with trailing items are ineligible. The client uses the stable turn ID from the visible page and checks the newest destination turn and final item before enabling input. Native history preserves what App Server supplies through that boundary, including applicable context that is absent from the rendered transcript.
+**Fork from Here** sends `lastTurnId`, which includes the named terminal turn and omits subsequent turns. The server also supports `beforeTurnId` for an exclusive turn boundary. There is no native item cutoff. WebUI offers the action only once the stored item order is confirmed and the last item of the completed turn is marked `final_answer`. Intermediate replies, phase-unknown replies and final replies with trailing items are ineligible. The client uses the stable turn ID from the visible page and checks the item order of the newest destination turn and verifies the selected final response before enabling input. Deferred tool output can be opened independently. Native history preserves what App Server supplies through that boundary, including applicable context that is absent from the rendered transcript.
 
 The ordinary fork inherits the source's native project and cwd. The browser uses the returned destination assignment and respects subsequent project notifications. Pinning and read receipts remain independently server-managed. The pinned implementation can use the current server default provider when `modelProvider` is omitted, so WebUI sets it to the source provider from a fresh native read. Model, effort, mode, tier and permissions follow the server's ordinary fork configuration rules. The server restores applicable persisted permission and approval settings and can resolve model and reasoning defaults afresh. WebUI reads the effective destination settings and leaves the source draft and browser preferences under the source ID. The destination opens with its own draft and waits for an explicit prompt. Forking leaves workspace files as they are and provides no filesystem isolation or Git worktree.
 
@@ -215,3 +224,27 @@ Authenticated-provider, remote deployment, and native Windows acceptance remain 
 - `model/rerouted` suppresses conflicting model attribution for that turn during the connection. `thread/reverted` retires stale visible history and metadata and uses native reads to resynchronize. The client issues no revert mutation.
 
 See [storage, evidence rules and native verification](historical-response-metadata.md).
+
+## Saved history verification
+
+Vitest covers native ID reconciliation and the precedence of live lifecycle updates. Mocked Chrome checks body-first loading, paged item order, the two-turn concurrency limit, mobile scroll anchoring, archived reads, method-not-found fallback, explicit retries after a disconnect or timeout, and fork eligibility and destination verification. The tests also verify that reopening a fetched disclosure reuses its result.
+
+A disposable Linux App Server 0.171.0 persisted one turn from local Responses and stdio MCP fixtures. The turn contained intermediate user and assistant messages, long successful command output, successful MCP text, a failed command, a failed MCP call and a structured MCP result. A fresh server returned the same item order as full history. The visible summary and deferred item pages omitted the eligible output. Chrome opened inline results without extra reads and requested each opened deferred item once.
+
+The production builds from baseline `12cd05a` and this change opened the same saved thread in fresh local Chrome sessions. The loopback WebSocket relay applied a 3G-equivalent profile of 400 ms round-trip latency and 50,000 bytes/s in each direction. Time runs from navigation start to the first visible assistant paragraph. The visible turn is complete when its final response has passed the item-order check for **Fork from Here**. Byte counts sum incoming WebSocket JSON payloads through that point, including setup traffic and excluding click-triggered reads.
+
+| Run | First response, baseline | First response, updated | Visible turn, baseline | Visible turn, updated | Received bytes, baseline | Received bytes, updated |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 4,917 ms | 2,161 ms | 4,925 ms | 3,627 ms | 152,450 | 72,002 |
+| 2 | 4,856 ms | 2,188 ms | 4,856 ms | 3,648 ms | 152,558 | 72,002 |
+| 3 | 4,869 ms | 2,164 ms | 4,878 ms | 3,621 ms | 152,558 | 72,002 |
+| Median | 4,869 ms | 2,164 ms | 4,878 ms | 3,627 ms | 152,558 | 72,002 |
+
+The median first response was 56% sooner and the median transfer through the visible turn was 53% smaller. These measurements use a local fixture and simulated transport.
+
+Run the same fixture with the pinned executable and a production build from the baseline revision.
+
+```sh
+npm run build
+python3 -B tests/native/deferred_history.py --codex /path/to/codex --baseline /path/to/baseline/dist
+```

@@ -40,6 +40,8 @@ const operations = {
   'thread/fork': 'ThreadForkResponse',
   'thread/resume': 'ThreadResumeResponse',
   'thread/turns/list': 'ThreadTurnsListResponse',
+  'thread/items/list': 'ThreadItemsListResponse',
+  'thread/items/read': 'ThreadItemsReadResponse',
   'model/list': 'ModelListResponse',
   'collaborationMode/list': 'CollaborationModeListResponse',
   'experimentalFeature/list': 'ExperimentalFeatureListResponse',

@@ -1,8 +1,18 @@
 import { chromium } from '@playwright/test'
 import { preview } from 'vite'
 
-export async function verifyInChrome(nativeUrl, verify) {
-  const site = await preview({ configFile: false, preview: { host: '127.0.0.1', port: 0, strictPort: true } })
+function relayDirection(network, deliver) {
+  let available = performance.now()
+  return frame => {
+    if (!network) return deliver(frame)
+    const now = performance.now()
+    available = Math.max(now, available) + Buffer.byteLength(frame) * 1000 / network.bytesPerSecond
+    setTimeout(() => deliver(frame), available - now + network.oneWayLatencyMs)
+  }
+}
+
+export async function verifyInChrome(nativeUrl, verify, { outDir = 'dist', network, onFrame } = {}) {
+  const site = await preview({ configFile: false, build: { outDir }, preview: { host: '127.0.0.1', port: 0, strictPort: true } })
   try {
     const browser = await chromium.launch({ channel: 'chrome' })
     const sockets = new Set()
@@ -14,14 +24,20 @@ export async function verifyInChrome(nativeUrl, verify) {
         const native = new WebSocket(nativeUrl)
         sockets.add(native)
         const queued = []
-        route.onMessage(frame => {
+        route.onMessage(relayDirection(network, frame => {
+          onFrame?.('sent', frame)
           if (native.readyState === WebSocket.OPEN) native.send(frame)
-          else queued.push(frame)
-        })
+          else if (native.readyState === WebSocket.CONNECTING) queued.push(frame)
+        }))
         native.addEventListener('open', () => {
           for (const frame of queued.splice(0)) native.send(frame)
         })
-        native.addEventListener('message', event => route.send(event.data))
+        const receive = relayDirection(network, frame => {
+          if (!sockets.has(native)) return
+          onFrame?.('received', frame)
+          route.send(frame)
+        })
+        native.addEventListener('message', event => receive(event.data))
         native.addEventListener('close', () => {
           if (sockets.delete(native)) route.close()
         })

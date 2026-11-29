@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import type { ThreadItem } from '../../src/protocol/generated/v2/ThreadItem.ts'
 import type { Turn } from '../../src/protocol/generated/v2/Turn.ts'
-import { Conversation } from '../../src/state/conversation.ts'
+import { Conversation, finalForkResponse } from '../../src/state/conversation.ts'
 
 function message(id: string, text: string): ThreadItem {
   return { id, text, type: 'agentMessage', moderation: null, phase: null, memoryCitation: null, delivery: null, questions: null }
@@ -127,4 +127,49 @@ test('clears provisional stream content when history identifies a different item
   expect(conversation.item('turn', 'item')).toMatchObject({
     item: { type: 'agentMessage', text: 'Native reply' }, stream: undefined, delta: '',
   })
+})
+
+test('restores saved order while preserving later lifecycle events and deferred output state', () => {
+  const conversation = new Conversation()
+  const final = { ...message('final', 'Saved response'), phase: 'final_answer' as const }
+  const saved = { ...turn('turn', 'completed', [final]), itemsView: 'summary' as const }
+  conversation.refreshHistory([saved], null)
+  const view = conversation.turns.get('turn')!
+  expect(finalForkResponse(view)).toBeUndefined()
+
+  const tool = { id: 'cmd', type: 'commandExecution', command: 'echo saved', cwd: '/work', processId: null,
+    source: 'agent', status: 'completed', commandActions: [], aggregatedOutput: null, exitCode: 0, durationMs: 1 } as const
+  const result = { ...tool, commandActions: [] }
+  const entries = [message('intermediate', 'Intermediate response'), result, final].map(item => ({
+    turnId: view.id, item, outputDeferred: item.id === result.id, startedAtMs: null, completedAtMs: null,
+  }))
+  conversation.updateItem(view.id, { ...final, text: 'Authoritative final' }, true)
+  conversation.mergeSavedItems(view, entries, saved.status)
+
+  expect([...view.items.keys()]).toEqual(['intermediate', 'cmd', 'final'])
+  expect(view.items.get('cmd')?.outputDeferred).toBe(true)
+  expect(view.items.get('final')?.item).toMatchObject({ text: 'Authoritative final' })
+  expect(finalForkResponse(view)).toBe('final')
+  conversation.mergePage([saved])
+  expect([...view.items.keys()]).toEqual(['intermediate', 'cmd', 'final'])
+})
+
+test('a saved item list taken while running leaves new streamed items and deltas intact', () => {
+  const conversation = new Conversation()
+  const saved = { ...turn('turn', 'inProgress'), itemsView: 'summary' as const }
+  conversation.refreshHistory([saved], null)
+  conversation.updateItem('turn', message('live', ''), false)
+  conversation.append('turn', 'live', 'agentMessage', 'Partial response')
+  conversation.append('turn', 'new', 'agentMessage', 'New notification')
+  conversation.mergePage([{ ...saved, items: [{ ...message('live', 'Late snapshot'), completedAtMs: 1 }] }])
+  const view = conversation.running!
+  conversation.mergeSavedItems(view, [
+    { turnId: view.id, item: message('earlier', 'Earlier response'), startedAtMs: null, completedAtMs: 1 },
+    { turnId: view.id, item: message('live', 'Stale response'), startedAtMs: null, completedAtMs: null },
+  ], saved.status)
+
+  expect([...view.items.keys()]).toEqual(['earlier', 'live', 'new'])
+  expect(view.items.get('live')).toMatchObject({ delta: 'Partial response', completed: false, item: { text: '' } })
+  expect(view.items.get('new')?.delta).toBe('New notification')
+  expect(view.itemOrderConfirmed).toBeUndefined()
 })
