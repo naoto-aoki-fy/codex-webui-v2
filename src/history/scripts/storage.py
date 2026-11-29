@@ -219,7 +219,7 @@ def representations(parts):
 # SQLite must open the actual filename to see the corresponding live WAL.
 # Pin the parent directory and reject symlinks for the fixed database/sidecars.
 @contextmanager
-def database(parts, name, schema):
+def database(parts, name, schema, *, query_timeout=0.35):
     if sqlite3 is None:
         raise Unavailable("sqlite")
     with directory(parts) as fd:
@@ -235,8 +235,9 @@ def database(parts, name, schema):
             conn.enable_load_extension(False)
             conn.execute("PRAGMA query_only = ON")
             conn.execute("PRAGMA trusted_schema = OFF")
-            deadline = time.monotonic() + 0.35
-            conn.set_progress_handler(lambda: time.monotonic() > deadline, 500)
+            if query_timeout is not None:
+                deadline = time.monotonic() + query_timeout
+                conn.set_progress_handler(lambda: time.monotonic() > deadline, 500)
             conn.execute("BEGIN")
             for table, columns in schema.items():
                 # Table names are fixed constants below.

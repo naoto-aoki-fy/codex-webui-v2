@@ -360,7 +360,7 @@ export class CodexClient {
     method: M,
     params: ClientParams[M],
     signal?: AbortSignal,
-    responseTimeoutMs?: number,
+    responseTimeoutMs?: number | null,
   ): Promise<Results[M]> {
     const result = await this.rpc.call(method, params, signal, responseTimeoutMs)
     if (!validResult(method, result)) {

@@ -152,7 +152,7 @@ def page_cursor(rows):
 def sidebar_list(request):
     parts = sqlite_home(path_parts(request["codexHome"]), request.get("sqliteHome"))
     feature = request["feature"]
-    with database(parts, "state_5.sqlite", {}) as conn:
+    with database(parts, "state_5.sqlite", {}, query_timeout=None) as conn:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").fetchone():
             if feature == "pinned":
                 return {"available": False}

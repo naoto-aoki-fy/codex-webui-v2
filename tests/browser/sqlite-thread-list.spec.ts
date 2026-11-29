@@ -41,6 +41,8 @@ async function installFixture(page: Page, initialMissing: string[] = []) {
           const frame = { id, processId: params.processId }
           expect(params.command.slice(0, 3)).toEqual(['python3', '-I', '-c'])
           expect(params.sandboxPolicy).toEqual({ type: 'dangerFullAccess' })
+          expect(params.disableTimeout).toBe(true)
+          expect(params).not.toHaveProperty('timeoutMs')
           const request = JSON.parse(params.command[4])
           expect(request.codexHome).toBe('/codex-home')
           requests.push(request)

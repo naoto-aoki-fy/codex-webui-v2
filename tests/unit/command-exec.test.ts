@@ -44,68 +44,67 @@ test('routes early binary streams in order and finishes only on the command resp
   expect(notification).not.toHaveBeenCalled()
 })
 
-test('shares 16 command slots with SQLite lists and reuses a slot after completion', async () => {
-  const { client, transport, output, done } = await fixture()
+test('sends more than 16 commands concurrently and routes each response independently', async () => {
+  const { client, transport, output } = await fixture()
   const sidebar = new SqliteSidebar(client, '/codex', '')
   const limits = { timeoutMs: 5000, stdoutLimit: 8, stderrLimit: 8 }
-  const run = () => client.commands.run(['helper'], limits)
-  const pending = Promise.all(Array.from({ length: 15 }, run))
-  const sqlite = sidebar.pinned()
-  const frames = () => transport.sent.filter(frame => frame.method === 'command/exec')
+  const commands = Array.from({ length: 16 }, () => client.commands.run(['helper'], limits))
+  const lists = [sidebar.pinned(), sidebar.pinned()]
+  const pending = Promise.all([...commands, ...lists])
+  const frames = transport.sent.filter(frame => frame.method === 'command/exec')
+  const processIds = frames.map(frame => (frame.params as { processId: string }).processId)
+  expect(frames).toHaveLength(18)
+  expect(new Set(processIds).size).toBe(18)
 
-  expect(frames()).toHaveLength(16)
-  const sent = transport.sent.length
-  await expect(run()).rejects.toThrow('Wait for another workspace operation to finish.')
-  await expect(sidebar.pinned()).rejects.toThrow('Wait for another workspace operation to finish.')
-  expect(transport.sent).toHaveLength(sent)
-
-  output('stdout', JSON.stringify({ available: true }))
-  done()
-  await expect(sqlite).resolves.toBe(true)
-  const next = run()
-  expect(frames()).toHaveLength(17)
-  done()
-  await expect(next).resolves.toBe(0)
-
-  for (const { id } of frames().slice(0, 15)) {
-    transport.receive({ id, result: { exitCode: 0, stdout: '', stderr: '' } })
+  for (let index = frames.length - 1; index >= 0; index--) {
+    if (index >= commands.length) {
+      output('stdout', JSON.stringify({ available: index === commands.length }), { processId: processIds[index] })
+    }
+    transport.receive({ id: frames[index].id, result: { exitCode: index < commands.length ? index : 0, stdout: '', stderr: '' } })
   }
-  await expect(pending).resolves.toEqual(Array(15).fill(0))
+  await expect(pending).resolves.toEqual([...commands.map((_, index) => index), true, false])
 })
 
-test('accepts a SQLite sidebar response just before 60 seconds while other RPCs time out at 30 seconds', async () => {
+test('accepts a SQLite sidebar response after 60 seconds while other RPCs time out at 30 seconds', async () => {
   const { client, output, done, last } = await fixture()
   const sidebar = new SqliteSidebar(client, '/codex', '')
   vi.useFakeTimers()
   try {
     const listed = expect(sidebar.pinned()).resolves.toBe(true)
-    const other = expect(client.listLoadedThreads(null)).rejects.toBeInstanceOf(RpcTimeout)
-    expect(last('command/exec').params).toMatchObject({ timeoutMs: 60_000 })
-    expect(last('command/exec').params).not.toHaveProperty('responseTimeoutMs')
+    expect(last('command/exec').params).toMatchObject({ disableTimeout: true, outputBytesCap: 512 * 1024 + 1 })
+    expect(last('command/exec').params).not.toHaveProperty('timeoutMs')
+    expect(vi.getTimerCount()).toBe(0)
 
-    await vi.advanceTimersByTimeAsync(30_000)
-    await other
+    const rejected = vi.fn()
+    const other = client.listLoadedThreads(null).catch(rejected)
     await vi.advanceTimersByTimeAsync(29_999)
+    expect(rejected).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    await other
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(expect.any(RpcTimeout))
+    await vi.advanceTimersByTimeAsync(31_001)
+    expect(last('command/exec/terminate')).toBeUndefined()
     output('stdout', JSON.stringify({ available: true }))
     done()
     await listed
   } finally { vi.useRealTimers() }
 })
 
-test('times out SQLite sidebar retrieval at 60 seconds without a final response', async () => {
-  const { client, output, last, id, transport } = await fixture()
+test('stops a pending SQLite listing on disconnect and ignores its late response', async () => {
+  const { client, output, done, last, transport } = await fixture()
   const sidebar = new SqliteSidebar(client, '/codex', '')
   vi.useFakeTimers()
   try {
-    const listed = expect(sidebar.pinned()).rejects.toThrow('The SQLite list command could not finish.')
-    await vi.advanceTimersByTimeAsync(59_999)
+    const settled = vi.fn()
+    const listed = expect(sidebar.pinned().finally(settled)).rejects.toThrow('The SQLite list command could not finish.')
+    await vi.advanceTimersByTimeAsync(65_000)
+    expect(settled).not.toHaveBeenCalled()
     output('stdout', JSON.stringify({ available: true }))
-    expect(last('command/exec/terminate')).toBeUndefined()
-
-    await vi.advanceTimersByTimeAsync(1)
-    expect(last('command/exec/terminate')?.params).toEqual({ processId: id() })
+    transport.disconnect()
+    done()
     await listed
-    transport.reply('command/exec/terminate', {})
+    expect(last('command/exec/terminate')).toBeUndefined()
+    expect(vi.getTimerCount()).toBe(0)
   } finally { vi.useRealTimers() }
 })
 
