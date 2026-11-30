@@ -56,6 +56,7 @@ const operations = {
   'model/list': 'ModelListResponse',
   'collaborationMode/list': 'CollaborationModeListResponse',
   'experimentalFeature/list': 'ExperimentalFeatureListResponse',
+  'review/start': 'ReviewStartResponse',
   'turn/steer': 'TurnSteerResponse',
   'turn/start': 'TurnStartResponse',
   'turn/interrupt': 'TurnInterruptResponse',

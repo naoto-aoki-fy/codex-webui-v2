@@ -85,6 +85,7 @@ export class Conversation {
   statusRevision = 0
   readonly goal: GoalState = { read: 'unread', revision: 0 }
   tokenUsage?: ThreadTokenUsage
+  reviewStatus?: 'submitting' | 'unsupported' | 'rejected' | 'unconfirmed'
   compaction?: Compaction
   get compacting() {
     const compact = this.compaction

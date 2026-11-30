@@ -380,6 +380,12 @@ export class CodexClient {
     } while (cursor !== null)
   }
 
+  async startReview(threadId: string, target: ClientParams['review/start']['target']) {
+    const { turn, reviewThreadId } = await this.call('review/start', { threadId, target, delivery: 'inline' })
+    if (reviewThreadId !== threadId) throw new RpcProtocolError('Unexpected thread in review response.')
+    return turn
+  }
+
   startTurn(threadId: string, text: string, settings: TurnSettings, images: readonly string[] = []) {
     return this.call('turn/start', { threadId, input: this.turnInput(text, images), ...settings })
   }

@@ -289,3 +289,7 @@ All four sections are scoped to the current connection. Account and usage values
 ## Thread goals
 
 Opening Thread goal fetches `thread/goal/get` for the selected native thread ID. Updates and clears also arrive through native notifications, which supersede older replies. Goal writes require a synchronized, writable conversation. Every explicit set, pause, resume and confirmed clear includes `origin: "user"`. An omitted budget keeps the existing value. Explicit `null` removes the limit, and a positive integer sets it. An active goal can start native work as soon as App Server applies the change. An unconfirmed write requires an explicit goal refresh before another write.
+
+## Inline code review
+
+`review/start` receives the selected native thread ID, an inline delivery mode and one of four native review targets. Review requires an idle, writable thread. The returned thread ID must match the requested thread. The returned turn and live review items join the ordinary timeline. Stop sends `turn/interrupt` with the native review turn ID. The browser does not generate diffs or query branches. An unconfirmed start is guarded until reconnect and thread synchronization.
