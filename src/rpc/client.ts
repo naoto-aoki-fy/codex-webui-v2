@@ -17,6 +17,7 @@ type Pending = {
   method: string
   sentAt: number
   timeoutMs: number | null
+  validateResult?: (result: unknown) => void
   timer?: ReturnType<typeof setTimeout>
   detach?: () => void
   resolve(result: unknown): void
@@ -113,6 +114,14 @@ export class RpcClient {
     if (!request) return
     const pending = this.finish(id, request)
     const elapsed = performance.now() - pending.sentAt
+    if (!hasError && pending.validateResult) {
+      try {
+        pending.validateResult(result)
+      } catch (error) {
+        pending.reject(error)
+        return
+      }
+    }
     const measured = pending.timeoutMs === null || elapsed < pending.timeoutMs
     if (measured) this.responseTime = elapsed
     if (isRpcError(error)) pending.reject(new RpcRemoteError(error.code, pending.method, error.message, error.data))
@@ -133,7 +142,10 @@ export class RpcClient {
     return request
   }
 
-  call(method: string, params: unknown, signal?: AbortSignal, timeoutMs: number | null = this.timeoutMs): Promise<unknown> {
+  call(
+    method: string, params: unknown, signal?: AbortSignal, timeoutMs: number | null = this.timeoutMs,
+    validateResult?: Pending['validateResult'],
+  ): Promise<unknown> {
     if (signal?.aborted) return Promise.reject(signal.reason)
     const id = ++this.nextId
     return new Promise((resolve, reject) => {
@@ -141,7 +153,7 @@ export class RpcClient {
       const timer = timeoutMs === null ? undefined : setTimeout(() => {
         this.finish(id, pending).reject(new RpcTimeout(`${method} timed out. Check the server state before repeating an action.`))
       }, timeoutMs)
-      const pending: Pending = { method, timer, timeoutMs, sentAt: performance.now(), resolve, reject }
+      const pending: Pending = { method, timer, timeoutMs, validateResult, sentAt: performance.now(), resolve, reject }
       if (signal) {
         pending.detach = () => signal.removeEventListener('abort', abort)
         signal.addEventListener('abort', abort, { once: true })

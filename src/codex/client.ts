@@ -273,12 +273,14 @@ export class CodexClient {
 
   async forkThread(threadId: string, modelProvider: string, lastTurnId?: string) {
     const params: ThreadForkParams = { threadId, modelProvider, lastTurnId, excludeTurns: true }
-    const value = await this.rpc.call('thread/fork', params)
-    const thread = isRecord(value) && isRecord(value.thread) ? value.thread : undefined
-    if (!isThreadId(thread?.id) || thread.id === threadId
-      || (thread.forkedFromId != null && thread.forkedFromId !== threadId)) {
-      throw new RpcProtocolError('App Server did not confirm a distinct fork destination.')
-    }
+    const value = await this.rpc.call('thread/fork', params, undefined, undefined, value => {
+      const thread = isRecord(value) && isRecord(value.thread) ? value.thread : undefined
+      if (!isThreadId(thread?.id) || thread.id === threadId
+        || (thread.forkedFromId != null && thread.forkedFromId !== threadId)) {
+        throw new RpcProtocolError('App Server did not confirm a distinct fork destination.')
+      }
+    })
+    const { thread } = value as { thread: { id: string; forkedFromId?: string | null } }
     const result = thread.forkedFromId === threadId && validResult('thread/fork', value)
       ? value as Results['thread/fork'] : undefined
     return { id: thread.id, result }
@@ -519,19 +521,20 @@ export class CodexClient {
     signal?: AbortSignal,
     responseTimeoutMs?: number | null,
   ): Promise<Results[M]> {
-    const result = await this.rpc.call(method, params, signal, responseTimeoutMs)
-    if (!validResult(method, result)) {
-      throw new RpcProtocolError(`Invalid ${method} response. Check the Codex version.`)
-    }
-    if (params && 'threadId' in params && (method === 'thread/read' || method === 'thread/resume'
-      || method === 'thread/unarchive' || method === 'thread/metadata/update')
-      && (result as Results['thread/read']).thread.id !== params.threadId) {
-      throw new RpcProtocolError(`Unexpected thread in ${method} response.`)
-    }
-    if (params && 'projectId' in params && (method === 'project/read' || method === 'project/update')
-      && (result as Results['project/read']).project.id !== params.projectId) {
-      throw new RpcProtocolError(`Unexpected project in ${method} response.`)
-    }
+    const result = await this.rpc.call(method, params, signal, responseTimeoutMs, result => {
+      if (!validResult(method, result)) {
+        throw new RpcProtocolError(`Invalid ${method} response. Check the Codex version.`)
+      }
+      if (params && 'threadId' in params && (method === 'thread/read' || method === 'thread/resume'
+        || method === 'thread/unarchive' || method === 'thread/metadata/update')
+        && (result as Results['thread/read']).thread.id !== params.threadId) {
+        throw new RpcProtocolError(`Unexpected thread in ${method} response.`)
+      }
+      if (params && 'projectId' in params && (method === 'project/read' || method === 'project/update')
+        && (result as Results['project/read']).project.id !== params.projectId) {
+        throw new RpcProtocolError(`Unexpected project in ${method} response.`)
+      }
+    })
     return result as Results[M]
   }
 }

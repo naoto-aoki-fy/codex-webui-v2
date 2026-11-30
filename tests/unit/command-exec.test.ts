@@ -56,6 +56,16 @@ test.each([
   expect(text).not.toContain('secret')
 })
 
+test('an invalid native result leaves the last valid RPC response time intact', async () => {
+  const { client, transport } = await fixture()
+  const before = client.latestResponseTime
+  expect(before).toBeDefined()
+  const list = expect(client.listLoadedThreads(null)).rejects.toThrow('Invalid thread/loaded/list response')
+  transport.reply('thread/loaded/list', { data: 'invalid' })
+  await list
+  expect(client.latestResponseTime).toBe(before)
+})
+
 test('routes early binary streams in order and finishes only on the command response', async () => {
   const { client, output, done, last, notification } = await fixture()
   const chunks: Array<[string, number[]]> = []
