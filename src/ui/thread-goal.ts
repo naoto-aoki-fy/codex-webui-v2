@@ -8,7 +8,6 @@ const statuses = {
 }
 
 export function mountThreadGoal(app: AppState) {
-  const trigger = byId<HTMLButtonElement>('open-thread-goal')
   const dialog = byId<HTMLDialogElement>('thread-goal-dialog')
   const form = byId<HTMLFormElement>('thread-goal-form')
   const objective = byId<HTMLTextAreaElement>('goal-objective')
@@ -127,5 +126,5 @@ export function mountThreadGoal(app: AppState) {
     byId('thread-goal-heading').focus()
   }
   byId('close-thread-goal').onclick = () => dialog.close()
-  return { trigger, open, render }
+  return { open, render }
 }

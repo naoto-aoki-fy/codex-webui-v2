@@ -731,7 +731,7 @@ select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .user-input-request input { width: 100%; }
 .user-input-request > button { justify-self: end; }
 @media (max-width: 767px) {
-  #composer-plan-mode, #composer-settings, #user-input-summary, #user-input-dialog button { min-height: 44px; }
+  #composer-plan-mode, #composer-thread-goal, #composer-settings, #user-input-summary, #user-input-dialog button { min-height: 44px; }
 }
 
 .thread-search, .thread-row {

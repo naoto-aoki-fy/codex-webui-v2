@@ -11,7 +11,7 @@ const turn = (id: string, status = 'inProgress', rootTurnId: string | null = nul
 const configuration = { sandbox: { type: 'workspaceWrite' }, approvalPolicy: 'on-request',
   activePermissionProfile: { id: ':workspace', extends: null } }
 
-async function fixture(page: Page) {
+async function fixture(page: Page, supportsGoals = true) {
   const frames: Frame[] = []
   const records = [
     { id: 'alpha', name: 'Alpha', canAcceptDirectInput: true },
@@ -20,9 +20,11 @@ async function fixture(page: Page) {
   ].map(thread => ({ ...thread, cwd: '/fixture', status: { type: 'idle' }, modelProvider: 'gateway' }))
   let emit = (_method: string, _params: object) => {}
   let compactComplete = () => {}
+  let disconnect = () => {}
   const goals = new Map<string, Goal>()
 
   await page.routeWebSocket('**/codex/ws', socket => {
+    disconnect = () => { void socket.close({ code: 1011 }) }
     emit = (method, params) => socket.send(JSON.stringify({ method, params }))
     socket.onMessage(raw => {
       const frame = JSON.parse(String(raw)) as Frame
@@ -67,7 +69,7 @@ async function fixture(page: Page) {
         case 'remoteControl/client/list': return reply(params.cursor
           ? { data: [{ clientId: 'phone', displayName: 'Fixture phone' }], nextCursor: null }
           : { data: [{ clientId: 'laptop', displayName: 'Fixture laptop' }], nextCursor: 'next-client' })
-        case 'thread/goal/get': return reply({ goal: goals.get(threadId) ?? null })
+        case 'thread/goal/get': return supportsGoals ? reply({ goal: goals.get(threadId) ?? null }) : error(-32601)
         case 'thread/goal/set': {
           const current = goals.get(threadId)
           const next = { threadId, objective: String(params.objective ?? current?.objective),
@@ -108,7 +110,13 @@ async function fixture(page: Page) {
     })
   })
   return { frames, phaseFrames: () => frames.filter(frame => phase9.test(frame.method)),
-    emit: (method: string, params: object) => emit(method, params), complete: () => compactComplete() }
+    emit: (method: string, params: object) => emit(method, params), complete: () => compactComplete(),
+    seedGoal: (threadId: string, objective: string) => goals.set(threadId, {
+      threadId, objective, tokenBudget: 1000, status: 'active',
+      tokensUsed: 0, timeUsedSeconds: 0, createdAt: 0, updatedAt: 0,
+    }),
+    disconnect: () => disconnect(),
+  }
 }
 
 test('opens Phase 9 connection sections on demand without startup or history RPCs', async ({ page }) => {
@@ -235,6 +243,101 @@ test('shows configuration and usage and operates on goals, Compact and Review on
   expect(server.frames.find(frame => frame.method === 'turn/interrupt')?.params)
     .toEqual({ threadId: 'alpha', turnId: 'active-review' })
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+})
+
+test('opens the selected thread goal from either entry point and saves from the composer', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  const server = await fixture(page)
+  server.seedGoal('alpha', 'Alpha objective')
+  server.seedGoal('readonly', 'Read-only objective')
+  await page.goto('/#/thread/alpha')
+  await expect(page.locator('#title')).toHaveText('Alpha')
+  const tools = page.getByLabel('Attachments', { exact: true })
+  const shortcut = page.getByRole('button', { name: 'Thread goal…', exact: true })
+  const actions = page.locator('#thread-actions-dialog')
+  const goal = page.getByRole('dialog', { name: 'Thread goal' })
+  const objective = goal.getByLabel('Objective')
+  const budget = goal.getByLabel('Token budget (optional)')
+  const close = goal.getByRole('button', { name: 'Close', exact: true })
+  const read = (threadId: string) => ({ method: 'thread/goal/get', params: { threadId } })
+
+  await page.getByRole('button', { name: 'Conversation actions' }).click()
+  const action = actions.getByRole('button', { name: 'Thread goal', exact: true })
+  await action.click()
+  await expect(objective).toHaveValue('Alpha objective')
+  await close.click()
+  await expect(action).toBeFocused()
+  await actions.getByRole('button', { name: 'Close', exact: true }).click()
+  expect(server.phaseFrames()).toMatchObject([read('alpha')])
+
+  await page.goto('/#/thread/readonly')
+  await expect(page.locator('#title')).toHaveText('Read-only')
+  await tools.click()
+  await shortcut.click()
+  await expect(objective).toHaveValue('Read-only objective')
+  await expect(objective).toBeDisabled()
+  await close.click()
+  await expect(tools).toBeFocused()
+  expect(server.phaseFrames()).toMatchObject([read('alpha'), read('readonly')])
+
+  await page.goto('/#/thread/alpha')
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  await draft.fill('Keep this draft')
+  await tools.press('Enter')
+  await expect(shortcut).toBeInViewport()
+  expect((await shortcut.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+  for (let i = 0; i < 5 && !(await shortcut.evaluate(node => node === document.activeElement)); i++) {
+    await page.keyboard.press('Tab')
+  }
+  await expect(shortcut).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(goal.getByRole('heading')).toBeFocused()
+  await expect(objective).toHaveValue('Alpha objective')
+  await expect(budget).toHaveValue('1000')
+  await expect(page.locator('#composer-tools[open]')).toHaveCount(0)
+  expect(await goal.evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(320)
+  await objective.fill('Updated Alpha objective')
+  await budget.fill('2000')
+  await goal.getByRole('button', { name: 'Save goal' }).click()
+  await expect(objective).toBeEnabled()
+  await expect(goal.getByRole('button', { name: 'Save goal' })).toBeDisabled()
+  await expect(goal).toContainText('Active · 0 tokens used')
+  await page.keyboard.press('Escape')
+  await expect(goal).toBeHidden()
+  await expect(tools).toBeFocused()
+  await expect(draft).toHaveValue('Keep this draft')
+  expect(server.phaseFrames()).toMatchObject([read('alpha'), read('readonly'), read('alpha'),
+    { method: 'thread/goal/set', params: { threadId: 'alpha', objective: 'Updated Alpha objective',
+      tokenBudget: 2000, origin: 'user' } }])
+})
+
+test('keeps the composer goal shortcut available on an unsupported server until disconnect', async ({ page }) => {
+  const server = await fixture(page, false)
+  await page.goto('/')
+  await expect(page.locator('#status')).toHaveText('Connected')
+  const tools = page.getByLabel('Attachments', { exact: true })
+  const shortcut = page.getByRole('button', { name: 'Thread goal…', exact: true })
+  await tools.click()
+  await expect(shortcut).toBeDisabled()
+  expect(server.phaseFrames()).toEqual([])
+  await tools.click()
+
+  await page.goto('/#/thread/alpha')
+  await expect(page.locator('#title')).toHaveText('Alpha')
+  await tools.click()
+  await shortcut.click()
+  const goal = page.getByRole('dialog', { name: 'Thread goal' })
+  await expect(goal).toContainText('This App Server does not support thread goals.')
+  await expect(goal.getByRole('button', { name: 'Save goal' })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(tools).toBeFocused()
+  await tools.click()
+  await expect(shortcut).toBeEnabled()
+  server.disconnect()
+  await expect(page.locator('#status')).toHaveText('Disconnected')
+  await expect(shortcut).toBeVisible()
+  await expect(shortcut).toBeDisabled()
+  expect(server.phaseFrames()).toMatchObject([{ method: 'thread/goal/get', params: { threadId: 'alpha' } }])
 })
 
 test('keeps Phase 9 execution controls disabled on archived and read-only threads', async ({ page }) => {
