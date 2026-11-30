@@ -1963,6 +1963,7 @@ export class AppState {
     let sent = false
     const { provider, modelId, effort } = choice
     const expectedProvider = this.newThreadProviderId(provider)
+    const expectedCatalog = this.newThreadCatalog(provider)
     try {
       await client.validateDirectory(cwd)
       if (this.client !== client) return
@@ -1971,6 +1972,9 @@ export class AppState {
         throw new Error('Provider configuration changed. Review the provider choice before creating the thread.')
       }
       const catalog = this.newThreadCatalog(provider)
+      if (modelId && catalog !== expectedCatalog) {
+        throw new Error('The model catalog changed. Review the model choice before creating the thread.')
+      }
       if (catalog?.providerError) throw new Error(providerErrorMessage(catalog.providerError))
       const model = catalog?.models.find(model => model.id === modelId)
       if (modelId && !model) throw new Error('The selected model is unavailable for this provider.')
