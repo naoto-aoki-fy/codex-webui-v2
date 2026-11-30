@@ -1,8 +1,6 @@
 import { isRecord } from '../rpc/client.ts'
 
-const generic = 'App Server reported an execution error.'
-
-export function turnErrorMessage(info: unknown, beforeStart = false) {
+export function structuredTurnErrorMessage(info: unknown) {
   switch (info) {
     case 'unauthorized': return 'Provider authentication failed.'
     case 'usageLimitExceeded': return 'The provider usage limit was reached.'
@@ -23,5 +21,4 @@ export function turnErrorMessage(info: unknown, beforeStart = false) {
       }
     }
   }
-  return beforeStart ? 'App Server reported an execution error before the turn began.' : generic
 }

@@ -3,7 +3,7 @@ import { ThreadMcp } from './thread-mcp.ts'
 import { BackgroundTerminals } from './background-terminals.ts'
 import type { ReviewTarget } from '../protocol/generated/v2/ReviewTarget.ts'
 import { ConnectionDetails } from './connection-details.ts'
-import { turnErrorMessage } from '../codex/turn-errors.ts'
+import { structuredTurnErrorMessage } from '../codex/turn-errors.ts'
 import { runConfiguration } from '../codex/run-configuration.ts'
 import { defaultWriteError, providerError, providerErrorMessage, providerLabel, type ProviderError, type ProviderList } from '../codex/providers.ts'
 import {
@@ -2794,11 +2794,12 @@ export class AppState {
           const turn = this.conversations.get(threadId)?.turns.get(turnId)
           if (turn) {
             turn.failed = true
-            turn.error ??= turnErrorMessage(error.codexErrorInfo)
+            turn.error ??= structuredTurnErrorMessage(error.codexErrorInfo) ?? null
             this.emit({ type: 'turn', threadId, turnId })
           } else if (this.activeId === threadId) {
             // A turn can fail before Codex reports that execution began.
-            this.report(turnErrorMessage(error.codexErrorInfo, true))
+            this.report(structuredTurnErrorMessage(error.codexErrorInfo)
+              ?? 'App Server reported an execution error before the turn began.')
           }
         }
         break

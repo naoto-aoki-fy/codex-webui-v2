@@ -183,10 +183,15 @@ test('creates and continues provider-scoped conversations and changes the defaul
   await page.getByRole('textbox', { name: 'Message' }).fill('Provider beta input')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await expect.poll(() => server.frames.some(frame => frame.method === 'turn/start')).toBe(true)
-  server.emit('turn/completed', { threadId: 'beta', turn: { id: 'live', status: 'failed', items: [],
+  server.emit('error', { threadId: 'beta', turnId: 'live', willRetry: false,
     error: { message: 'private-turn-message', additionalDetails: 'private-response-body',
       codexErrorInfo: { responseStreamConnectionFailed: { httpStatusCode: 403 } } },
+  })
+  await expect(page.getByText('Provider permissions are insufficient.')).toBeVisible()
+  server.emit('turn/completed', { threadId: 'beta', turn: { id: 'live', status: 'failed', items: [],
+    error: { message: 'private-turn-message', additionalDetails: 'private-response-body', codexErrorInfo: null },
   } })
+  await expect(page.getByRole('heading', { name: 'Failed', exact: true })).toBeVisible()
   await expect(page.getByText('Provider permissions are insufficient.')).toBeVisible()
   expect(await page.locator('body').innerText()).not.toMatch(/private-turn-message|private-response-body/)
   await page.getByRole('textbox', { name: 'Message' }).fill('Keep the beta draft')
