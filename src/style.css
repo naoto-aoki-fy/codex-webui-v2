@@ -192,7 +192,7 @@ button:hover:not(:disabled) { background: var(--selected); }
 }
 .thread-row[data-active], .project-group[data-active] .project-header,
 .thread-row:hover { background: var(--selected); }
-.thread span, .thread small, .conversation-title > *, #cwd {
+.thread-title, .thread small, .conversation-title > *, #cwd {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -430,8 +430,8 @@ textarea { width: 100%; min-height: 3.5rem; max-height: 25dvh; resize: vertical;
 .composer-feedback { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
 .composer-feedback p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .round-action { display: grid; place-items: center; flex: none; border-radius: 50%; width: 2.25rem; height: 2.25rem; padding: 0; }
-#send, #steer, #show-composer,
-.layout[data-composer="collapsed"] #stop { margin-inline-start: auto; }
+#send, #steer { margin-inline-start: auto; }
+.layout[data-composer="collapsed"] .composer-actions { justify-content: flex-end; }
 .layout[data-composer="collapsed"] #composer {
   background: transparent;
   border: 0;

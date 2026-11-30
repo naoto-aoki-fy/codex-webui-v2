@@ -996,6 +996,9 @@ test('preserves the draft through composer views and can stop with the editor hi
   await expect(page.getByRole('button', { name: 'Show message input' })).toBeFocused()
   const stop = page.getByRole('button', { name: 'Stop', exact: true })
   await expect(stop).toBeInViewport({ ratio: 1 })
+  const stopBox = (await stop.boundingBox())!
+  const restoreBox = (await page.getByRole('button', { name: 'Show message input' }).boundingBox())!
+  expect(restoreBox.x - (stopBox.x + stopBox.width)).toBeLessThan(10)
   await stop.click()
   await expect.poll(() => fixture.frames.filter(frame => frame.method === 'turn/interrupt').length).toBe(1)
   await page.getByRole('button', { name: 'Show message input' }).click()
@@ -2221,7 +2224,7 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   await page.goto('/')
   await page.locator('#history-options summary').click()
   const view = page.getByRole('radiogroup', { name: 'Sidebar view' })
-  const rows = page.locator('#threads .thread span')
+  const rows = page.locator('#threads .thread-title')
   const threads = page.locator('#threads')
   const title = page.locator('main #title')
   const sort = page.getByLabel('Thread sort order', { exact: true })
@@ -2258,7 +2261,7 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   await cwdOrder.selectOption('path-desc')
   await expect(groups).toHaveText(['/workspace/b/repo', '/workspace/a/repo'])
   await sort.selectOption('title-desc')
-  await expect(threads.getByRole('region', { name: '/workspace/a/repo' }).locator('.thread span'))
+  await expect(threads.getByRole('region', { name: '/workspace/a/repo' }).locator('.thread-title'))
     .toHaveText(['Middle', 'Member', 'Alpha'])
   await page.reload()
   await page.locator('#history-options summary').click()

@@ -322,10 +322,10 @@ export function mountThreadSidebar(
       row.dataset.active = 'true'
       openThread.setAttribute('aria-current', 'true')
     }
-    const label = element('span')
+    const label = element('span', 'thread-title')
     label.textContent = title
     openThread.title = title
-    const details = element('div', 'thread-details')
+    const details = element('span', 'thread-details')
     const path = element('small')
     path.textContent = thread.cwd
     path.title = thread.cwd
