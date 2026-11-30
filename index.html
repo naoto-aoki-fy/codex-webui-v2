@@ -348,8 +348,14 @@
         <p id="approval-index" role="status"></p>
         <button id="next-approval" type="button">Next</button>
       </nav>
+      <p id="approval-expired" role="status" hidden>This approval request has expired.</p>
+      <p id="approval-reason" hidden></p>
       <pre id="approval-details" tabindex="0" aria-label="Approval details"></pre>
-      <div id="approval-decisions" class="approval-actions"></div>
+      <div id="approval-decisions" role="radiogroup" aria-label="Approval choices"></div>
+      <div class="approval-actions approval-confirmation">
+        <button id="cancel-approval-turn" type="button" aria-pressed="false" hidden>Cancel turn</button>
+        <button id="confirm-approval" class="primary" type="button" disabled>Confirm decision</button>
+      </div>
     </dialog>
     <dialog id="new-thread-dialog" aria-labelledby="new-thread-heading">
       <form id="new-thread-form">

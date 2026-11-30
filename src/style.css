@@ -552,7 +552,28 @@ dialog h2 { font-size: 1rem; font-weight: 600; }
   border-radius: .45rem;
   font: .83rem/1.5 ui-monospace, monospace;
 }
-#approval-decisions { justify-content: flex-end; margin: 0; gap: .35rem; }
+#approval-reason {
+  overflow: auto;
+  max-height: 18dvh;
+  white-space: pre-wrap;
+}
+#approval-expired { color: var(--muted); }
+#approval-decisions { display: grid; gap: .35rem; }
+#approval-decisions label {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-height: 44px;
+  padding: .35rem .65rem;
+  border: 1px solid var(--line);
+  border-radius: .6rem;
+  cursor: pointer;
+}
+#approval-decisions input { margin: 0; accent-color: var(--accent); }
+#approval-decisions label:has(input:checked),
+#cancel-approval-turn[aria-pressed="true"] { background: var(--selected); border-color: var(--accent); }
+.approval-confirmation { justify-content: flex-end; margin: 0; }
+#cancel-approval-turn { margin-inline-end: auto; }
 @media (max-width: 767px) {
   .mobile-only { display: block; }
   #cwd, #approvals, #sidebar-resize { display: none; }
@@ -610,10 +631,11 @@ dialog h2 { font-size: 1rem; font-weight: 600; }
   #approval-dialog[open] {
     inset: auto 0 .5rem;
     margin: 0 auto;
+    width: min(32rem, calc(100% - 16px));
+    max-width: none;
     max-height: calc(100dvh - 1rem);
     padding: .75rem;
   }
-  #approval-decisions button { padding-inline: .5rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   .sidebar, #sidebar-backdrop { transition: none; }
