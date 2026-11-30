@@ -1,6 +1,5 @@
 import { mountThreadInspections } from './thread-inspections.ts'
 import { mountCodeReview } from './code-review.ts'
-import { mountThreadGoal } from './thread-goal.ts'
 import { renderUsage } from './usage.ts'
 import type { AppState, ThreadAction } from '../state/app.ts'
 import type { CwdOrder, ListKind, SearchScope, SidebarView, ThreadOrder } from '../state/thread-lists.ts'
@@ -38,7 +37,7 @@ function threadTime(timestamp: number) {
 
 export function mountThreadSidebar(
   app: AppState, select: (id: string) => void, newThread: (projectId: string, source: HTMLElement) => void,
-  mobile: MediaQueryList, fork: (source: HTMLButtonElement) => void,
+  mobile: MediaQueryList, fork: (source: HTMLButtonElement) => void, openGoal: (id: string) => void,
 ) {
   const projectDialog = mountProjectDialog(app)
   const sidebar = document.querySelector<HTMLElement>('.sidebar-scroll')!
@@ -73,7 +72,7 @@ export function mountThreadSidebar(
   const forkMenu = byId<HTMLButtonElement>('fork-thread-menu')
   const notice = byId('thread-action-notice')
   const form = byId<HTMLFormElement>('thread-action-form')
-  const goal = mountThreadGoal(app)
+  const goalTrigger = byId<HTMLButtonElement>('open-thread-goal')
   const renderInspections = mountThreadInspections(app, dialog)
   const review = mountCodeReview(app, () => { if (dialog.open) dialog.close() })
   const compact = byId<HTMLButtonElement>('compact-thread')
@@ -145,7 +144,7 @@ export function mountThreadSidebar(
     fork(activeActions)
   }
   review.trigger.onclick = () => { if (dialogId) review.open(dialogId) }
-  goal.trigger.onclick = () => { if (dialogId) goal.open(dialogId) }
+  goalTrigger.onclick = () => { if (dialogId) openGoal(dialogId) }
   compact.onclick = () => { if (dialogId) void app.compact(dialogId) }
 
   function open(id: string, source: HTMLElement) {
@@ -228,8 +227,8 @@ export function mountThreadSidebar(
     const reviewStatus = id === app.activeId ? app.active?.reviewStatus : undefined
     review.trigger.disabled = !app.canReview(id) && reviewStatus !== 'unsupported' && reviewStatus !== 'unconfirmed'
     renderInspections(!confirmation && id === app.activeId)
-    goal.trigger.hidden = !!confirmation || id !== app.activeId
-    goal.trigger.disabled = app.connection !== 'connected'
+    goalTrigger.hidden = !!confirmation || id !== app.activeId
+    goalTrigger.disabled = app.connection !== 'connected'
     renderUsage(app, id, !!confirmation, compact)
     choices.hidden = !!confirmation
     name.hidden = nameLabel.hidden = confirmation !== 'rename'
@@ -634,7 +633,6 @@ export function mountThreadSidebar(
   return { renderThreads, renderActions: () => {
     if (dialog.open) renderDialog()
     else renderInspections(false)
-    goal.render()
     review.render()
   } }
 }

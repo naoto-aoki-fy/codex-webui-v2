@@ -7,6 +7,7 @@ import { mountUserInput } from './user-input.ts'
 import { threadTitle } from '../state/thread-lists.ts'
 import { byId } from './elements.ts'
 import { mountThreadSidebar } from './threads.ts'
+import { mountThreadGoal } from './thread-goal.ts'
 import { mountThreadNavigation } from './thread-navigation.ts'
 import { Timeline } from './timeline.ts'
 import { projectOptions, workspaceStarts } from './projects.ts'
@@ -104,6 +105,17 @@ export function mount(app: AppState) {
     () => ({ filesystem: conversationFilesystem, cwd: app.workspaceCwd, signal: fileSession.signal }))
   const sidebar = mountSidebarLayout(layout, mobile, !app.activeId)
   const composerTools = byId<HTMLDetailsElement>('composer-tools')
+  const composerToolsTrigger = composerTools.querySelector('summary')!
+  const composerGoal = byId<HTMLButtonElement>('composer-thread-goal')
+  const goal = mountThreadGoal(app)
+  composerGoal.onclick = () => {
+    const id = app.activeId
+    if (!id || composerGoal.disabled || !composerTools.open) return
+    composerTools.open = false
+    // The modal restores focus to the element focused when it opens.
+    composerToolsTrigger.focus({ preventScroll: true })
+    goal.open(id)
+  }
   const hideComposer = byId<HTMLButtonElement>('hide-composer')
   const expandComposer = byId<HTMLButtonElement>('expand-composer')
   const showComposer = byId<HTMLButtonElement>('show-composer')
@@ -121,7 +133,7 @@ export function mount(app: AppState) {
   const renderConnectionDetails = mountConnectionDetails(app, connectionDialog)
   const providers = mountProviderControls(app, dialog, renderControls)
   const renderUserInput = mountUserInput(app)
-  const { renderThreads, renderActions } = mountThreadSidebar(app, selectThread, openNewThread, mobile, openFork)
+  const { renderThreads, renderActions } = mountThreadSidebar(app, selectThread, openNewThread, mobile, openFork, goal.open)
 
   function selectThread(id: string) {
     void app.select(id)
@@ -153,7 +165,7 @@ export function mount(app: AppState) {
     if (event.key !== 'Escape' || event.defaultPrevented) return
     if (composerTools.open) {
       composerTools.open = false
-      composerTools.querySelector('summary')?.focus()
+      composerToolsTrigger.focus()
     } else if (composerView === 'expanded') setComposerView('normal')
   })
 
@@ -214,6 +226,8 @@ export function mount(app: AppState) {
     const id = app.activeId
     const thread = id ? app.threads.get(id) : undefined
     const connected = app.connection === 'connected'
+    composerGoal.disabled = !connected || !id
+    goal.render()
     const connectionLabel = { connected: 'Connected', connecting: 'Connecting…', disconnected: 'Disconnected' }[app.connection]
     for (const status of statuses) {
       if (status.textContent !== connectionLabel) status.textContent = connectionLabel
