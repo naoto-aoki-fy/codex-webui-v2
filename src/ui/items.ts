@@ -8,7 +8,7 @@ import { commandOutputLimit, type ItemView } from '../state/conversation.ts'
 import { diffText } from './diff.ts'
 import { historicalImageUrl } from '../codex/image-input.ts'
 import { markdownRenderer } from './markdown.ts'
-import { copyableBlock, element, scrollableText, setText } from './text-block.ts'
+import { copyAction, copyableBlock, element, scrollableText, setText } from './text-block.ts'
 
 export { element }
 
@@ -49,7 +49,8 @@ function sameUserInput(before: UserInput, after: UserInput) {
   return fields.every(field => old[field] === next[field])
 }
 
-function userMessage(node: HTMLElement, inspectFile?: (path: string, trigger: HTMLButtonElement) => void): Renderer {
+function userMessage(node: HTMLElement, signal: AbortSignal,
+  inspectFile?: (path: string, trigger: HTMLButtonElement) => void): Renderer {
   titled(node, 'You')
   const content = element('div', 'user-content')
   node.append(content)
@@ -61,12 +62,11 @@ function userMessage(node: HTMLElement, inspectFile?: (path: string, trigger: HT
     if (old.length === item.content.length && old.every((input, index) => sameUserInput(input, item.content[index]))) return
     content.replaceChildren(...item.content.map(input => {
       if (input.type === 'text') {
-        const text = element('pre', 'user-text')
-        text.textContent = input.text
+        const text = element('div', 'markdown user-text')
+        markdownRenderer(text, signal)(input.text)
         const paths = inspectFile ? uploadedPaths(input.text) : []
-        if (!paths.length) return text
         const group = element('div')
-        group.append(text)
+        group.append(copyAction('Copy message text', () => input.text, signal), text)
         for (const path of paths) {
           const inspect = element('button')
           inspect.type = 'button'
@@ -137,11 +137,17 @@ function agentMessage(node: HTMLElement, signal: AbortSignal): Renderer {
   return ({ item, delta }) => render((item?.type === 'agentMessage' ? item.text : '') + delta)
 }
 
-function proposedPlan(node: HTMLElement): Renderer {
+function proposedPlan(node: HTMLElement, signal: AbortSignal): Renderer {
   titled(node, 'Proposed plan')
-  const text = element('pre', 'message-text')
-  node.append(text)
-  return ({ item, delta }) => setText(text, (item?.type === 'plan' ? item.text : '') + delta)
+  const body = element('div', 'markdown')
+  let current: ItemView
+  const source = ({ item, delta }: ItemView) => (item?.type === 'plan' ? item.text : '') + delta
+  node.append(copyAction('Copy proposed plan', () => source(current), signal), body)
+  const render = markdownRenderer(body, signal)
+  return view => {
+    current = view
+    render(source(view))
+  }
 }
 
 export function reasoningParts({ item, summaryDeltas }: ItemView) {
@@ -150,39 +156,67 @@ export function reasoningParts({ item, summaryDeltas }: ItemView) {
   return Array.from(parts).sort(([a], [b]) => a - b).map(([, text]) => text).filter(Boolean)
 }
 
-function reasoning(node: HTMLElement): Renderer {
+function reasoning(node: HTMLElement, signal: AbortSignal): Renderer {
   const { details } = disclosure(node, 'Reasoning summary')
-  const text = element('pre', 'message-text')
-  details.append(text)
+  const body = element('div', 'markdown')
+  const render = markdownRenderer(body, signal)
+  details.append(body)
   const unavailable = element('p', 'execution-metadata')
   unavailable.textContent = 'Reasoning summary unavailable.'
   node.append(unavailable)
   return view => {
     const parts = reasoningParts(view)
-    setText(text, parts.join('\n\n'))
+    render(parts.join('\n\n'))
     node.hidden = !parts.length && !view.completed
     details.hidden = !parts.length
     unavailable.hidden = !!parts.length
   }
 }
 
-export function executionPlan(node: HTMLElement, { explanation, plan }: TurnPlanUpdatedNotification) {
-  const heading = element('h4')
-  heading.textContent = 'Execution plan'
-  const description = element('p', 'message-text')
-  description.textContent = explanation ?? ''
-  description.hidden = !explanation
+const planStatuses = { pending: 'Pending', inProgress: 'In progress', completed: 'Completed' }
+
+export function executionPlanMarkdown({ explanation, plan }: TurnPlanUpdatedNotification) {
+  const steps = plan.map(({ step, status }, index) => {
+    const marker = `${index + 1}. `
+    const indent = ' '.repeat(marker.length)
+    const body = step.replace(/(\r?\n)(?=[^\r\n])/g, `$1${indent}`)
+    return `${marker}[${planStatuses[status]}] ${body}`
+  })
+  return [explanation, steps.join('\n')].filter(Boolean).join('\n\n')
+}
+
+export function executionPlan(node: HTMLElement, signal: AbortSignal) {
+  titled(node, 'Execution plan')
+  const description = element('div', 'markdown')
+  const renderDescription = markdownRenderer(description, signal)
   const steps = element('ol', 'plan-steps')
-  steps.hidden = !plan.length
-  for (const step of plan) {
+  const rows: ReturnType<typeof planRow>[] = []
+  let current: TurnPlanUpdatedNotification
+  node.append(copyAction('Copy execution plan', () => executionPlanMarkdown(current), signal), description, steps)
+
+  function planRow() {
     const row = element('li')
+    const body = element('div', 'markdown')
     const status = element('span', 'plan-status')
-    status.dataset.status = step.status
-    status.textContent = { pending: 'Pending', inProgress: 'In progress', completed: 'Completed' }[step.status]
-    row.append(step.step, ' ', status)
+    row.append(body, ' ', status)
     steps.append(row)
+    return { row, render: markdownRenderer(body, signal), status }
   }
-  node.replaceChildren(heading, description, steps)
+
+  return (update: TurnPlanUpdatedNotification) => {
+    current = update
+    const { explanation, plan } = update
+    renderDescription(explanation ?? '')
+    description.hidden = !explanation
+    steps.hidden = !plan.length
+    for (const [index, { step, status }] of plan.entries()) {
+      const view = rows[index] ??= planRow()
+      view.render(step)
+      view.status.dataset.status = status
+      setText(view.status, planStatuses[status])
+    }
+    for (const { row } of rows.splice(plan.length)) row.remove()
+  }
 }
 
 function savedOutput(details: HTMLDetailsElement, load?: (id: string) => void) {
@@ -382,10 +416,10 @@ export class ItemElement {
           titled(this.node, type === 'enteredReviewMode' ? 'Code review' : 'Review ended')
           this.renderer = () => {}
           break
-        case 'userMessage': this.renderer = userMessage(this.node, this.inspectFile); break
+        case 'userMessage': this.renderer = userMessage(this.node, signal, this.inspectFile); break
         case 'agentMessage': this.renderer = agentMessage(this.node, signal); break
-        case 'plan': this.renderer = proposedPlan(this.node); break
-        case 'reasoning': this.renderer = reasoning(this.node); break
+        case 'plan': this.renderer = proposedPlan(this.node, signal); break
+        case 'reasoning': this.renderer = reasoning(this.node, signal); break
         case 'commandExecution': this.renderer = commandExecution(this.node, signal, this.loadOutput); break
         case 'mcpToolCall': this.renderer = mcpToolCall(this.node, signal, this.loadOutput); break
         case 'fileChange': this.renderer = fileChanges(this.node, signal); break

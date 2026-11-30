@@ -1,6 +1,7 @@
 import type { Snapshot, TurnMetadata } from '../history/metadata.ts'
 import type { Conversation, TurnView } from '../state/conversation.ts'
 import { finalForkResponse } from '../state/conversation.ts'
+import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
 import { element, executionPlan, ItemElement } from './items.ts'
 import { setText } from './text-block.ts'
 
@@ -11,14 +12,50 @@ const statuses = {
   interrupted: 'Interrupted',
 }
 
+const operationTypes = new Set<ThreadItem['type'] | 'unknown'>([
+  'commandExecution', 'fileChange', 'webSearch', 'mcpToolCall', 'dynamicToolCall', 'collabAgentToolCall',
+  'functionCallOutput', 'subAgentActivity', 'imageView', 'imageGeneration', 'sleep',
+])
+
+class OperationGroup {
+  readonly node = element('details', 'item operation-group')
+  readonly content = element('div', 'turn-items')
+  private readonly heading = element('summary')
+
+  constructor() {
+    this.node.append(this.heading, this.content)
+  }
+
+  update(nodes: HTMLElement[]) {
+    setText(this.heading, `${nodes.length} operations`)
+    orderChildren(this.content, nodes)
+  }
+}
+
+function orderChildren(parent: HTMLElement, nodes: HTMLElement[]) {
+  let cursor = parent.firstElementChild
+  for (const node of nodes) {
+    if (node !== cursor) parent.insertBefore(node, cursor)
+    cursor = node.nextElementSibling
+  }
+  while (cursor) {
+    const next = cursor.nextElementSibling
+    cursor.remove()
+    cursor = next
+  }
+}
+
 class TurnElement {
   readonly node = element('section', 'turn')
   private readonly heading = element('h3')
   private readonly error = element('p', 'error')
   private readonly plan = element('section', 'item execution-plan')
+  private planEvents?: AbortController
+  private renderPlan?: ReturnType<typeof executionPlan>
   private lastPlan?: TurnView['plan']
   private readonly content = element('div', 'turn-items')
   private readonly items = new Map<string, ItemElement>()
+  private groups = new Map<string, OperationGroup>()
   private readonly loading = element('p', 'execution-metadata')
   private readonly retry = element('button')
   private readonly fork = element('button', 'fork-response')
@@ -46,6 +83,7 @@ class TurnElement {
   }
 
   dispose() {
+    this.planEvents?.abort()
     for (const item of this.items.values()) item.dispose()
   }
 
@@ -65,32 +103,73 @@ class TurnElement {
     if (turn.plan === this.lastPlan) return
     this.lastPlan = turn.plan
     this.plan.hidden = !turn.plan
-    if (turn.plan) executionPlan(this.plan, turn.plan)
+    if (!turn.plan) return
+    this.planEvents ??= new AbortController()
+    this.renderPlan ??= executionPlan(this.plan, this.planEvents.signal)
+    this.renderPlan(turn.plan)
   }
 
-  updateItem(turn: TurnView, id: string) {
-    const item = turn.items.get(id)
-    if (!item) return
-    let view = this.items.get(id)
-    if (!view) {
-      view = new ItemElement(this.inspectFile, this.loadOutput)
-      this.items.set(id, view)
-      this.content.append(view.node)
+  updateItems(turn: TurnView, ids?: Iterable<string>) {
+    let arrange = ids === undefined
+    for (const id of ids ?? turn.items.keys()) {
+      const item = turn.items.get(id)
+      if (!item) continue
+      let view = this.items.get(id)
+      if (!view) {
+        view = new ItemElement(this.inspectFile, this.loadOutput)
+        this.items.set(id, view)
+        arrange = true
+      }
+      const previousType = view.node.dataset.type
+      view.update(item, this.metadata, this.conflict, this.singleResponse)
+      arrange ||= previousType !== view.node.dataset.type
     }
-    view.update(item, this.metadata, this.conflict, this.singleResponse)
-    return view.node
+    if (arrange) this.arrangeItems(turn)
+  }
+
+  private arrangeItems(turn: TurnView) {
+    const focused = document.activeElement
+    const expanded = new Set([...this.groups.values()].filter(group => group.node.open))
+    const next = new Map<string, OperationGroup>()
+    const used = new Set<OperationGroup>()
+    const nodes: HTMLElement[] = []
+    let run: { id: string; node: HTMLElement; group?: OperationGroup }[] = []
+    const flush = () => {
+      if (run.length === 1) nodes.push(run[0].node)
+      if (run.length >= 2) {
+        const group = run.find(entry => entry.group && !used.has(entry.group))?.group ?? new OperationGroup()
+        // Keep expanded runs and visible individual details open when history changes a run.
+        group.node.open = run.some(entry => entry.group
+          ? expanded.has(entry.group)
+          : !!entry.node.querySelector(':scope > details[open]'))
+        used.add(group)
+        for (const { id } of run) next.set(id, group)
+        group.update(run.map(entry => entry.node))
+        nodes.push(group.node)
+      }
+      run = []
+    }
+    for (const [id, item] of turn.items) {
+      const view = this.items.get(id)
+      if (!operationTypes.has(item.item?.type ?? item.stream ?? 'unknown')) {
+        flush()
+        if (view) nodes.push(view.node)
+      } else if (view) {
+        run.push({ id, node: view.node, group: this.groups.get(id) })
+      }
+    }
+    flush()
+    orderChildren(this.content, nodes)
+    this.groups = next
+    if (focused instanceof HTMLElement && document.activeElement !== focused && this.content.contains(focused)) {
+      focused.focus({ preventScroll: true })
+    }
   }
 
   update(turn: TurnView) {
     this.updateHeader(turn)
     this.updatePlan(turn)
-    let cursor = this.content.firstElementChild
-    for (const id of turn.items.keys()) {
-      const node = this.updateItem(turn, id)
-      if (!node) continue
-      if (node !== cursor) this.content.insertBefore(node, cursor)
-      cursor = node.nextElementSibling
-    }
+    this.updateItems(turn)
   }
 
   updateMetadata(turn: TurnView, metadata: TurnMetadata | undefined, conflict: boolean) {
@@ -197,9 +276,11 @@ export class Timeline {
   updateSavedItems(turn: TurnView, itemId?: string) {
     const { top, bottom } = this.scroll.getBoundingClientRect()
     const reading = this.root.querySelectorAll(
-      '.markdown > *, .user-content > *, .turn-items > article:not([data-type="agentMessage"], [data-type="userMessage"])',
+      '.markdown > *, .user-content > *, .operation-group > summary,'
+      + ' .turn-items > article:not([data-type="agentMessage"], [data-type="userMessage"])',
     )
     const anchor = Array.from(reading).find(node => {
+      if (node.closest('.operation-group:not([open]) > .turn-items')) return false
       const rect = node.getBoundingClientRect()
       return rect.bottom > top && rect.top < bottom && rect.height > 0
     })
@@ -209,16 +290,20 @@ export class Timeline {
       view.update(turn)
       const metadata = this.snapshot?.turns.get(turn.id)
       view.updateMetadata(turn, metadata, !!this.modelConflict(metadata?.ownerId, turn.id))
-    } else view.updateItem(turn, itemId)
+    } else view.updateItems(turn, [itemId])
     view.updateFork(turn, this.forksAvailable)
-    if (anchor?.isConnected && offset !== undefined) this.scroll.scrollTop += anchor.getBoundingClientRect().top - offset
+    if (anchor?.isConnected && offset !== undefined) {
+      const collapsed = anchor.closest('.operation-group:not([open])')
+      const visible = collapsed?.querySelector(':scope > summary') ?? anchor
+      this.scroll.scrollTop += visible.getBoundingClientRect().top - offset
+    }
   }
 
   update(turn: TurnView, itemId?: string, follow = true) {
     const stickToBottom = follow && this.nearBottom()
     const view = this.turn(turn)
     if (itemId === undefined) view.update(turn)
-    else view.updateItem(turn, itemId)
+    else view.updateItems(turn, [itemId])
     view.updateFork(turn, this.forksAvailable)
     if (stickToBottom) this.scroll.scrollTop = this.scroll.scrollHeight
   }
@@ -235,7 +320,7 @@ export class Timeline {
       const turn = conversation?.turns.get(turnId)
       if (!turn) continue
       const view = this.turn(turn)
-      for (const id of ids) view.updateItem(turn, id)
+      view.updateItems(turn, ids)
     }
     if (stickToBottom) this.scroll.scrollTop = this.scroll.scrollHeight
   }

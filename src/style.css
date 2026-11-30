@@ -313,7 +313,6 @@ main { display: flex; flex-direction: column; min-height: 0; min-width: 0; backg
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .approval pre { font: .83rem/1.5 ui-monospace, monospace; }
 .item { overflow-wrap: anywhere; }
-.user-text, .message-text { white-space: pre-wrap; line-height: 1.55; }
 .markdown { display: grid; grid-template-columns: minmax(0, 1fr); gap: .7rem; line-height: 1.55; }
 .markdown p { font-size: inherit; }
 .markdown :is(h1, h2, h3, h4, h5, h6) { font-size: 1rem; line-height: 1.35; margin: 0; }
@@ -324,6 +323,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .markdown li + li, .markdown li > :is(ul, ol, p):not(:first-child) { margin-block-start: .25rem; }
 .markdown blockquote { margin: 0; padding-inline: .8rem 0; border-inline-start: .2rem solid var(--line); color: var(--muted); }
 .markdown blockquote > * + * { margin-block-start: .6rem; }
+.quote-block > .text-block-bar { padding-inline: 0; }
 .markdown hr { margin: 0; border: 0; border-block-start: 1px solid var(--divider); }
 .markdown :not(pre) > code { font: .9em ui-monospace, monospace; background: var(--surface); border-radius: .2rem; padding: .1em .25em; }
 .markdown pre > code { font: inherit; }
@@ -331,11 +331,14 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .markdown table { border-collapse: collapse; font-size: .9rem; }
 .markdown :is(th, td) { border: 1px solid var(--line); padding: .3rem .55rem; min-width: 3.5rem; text-align: start; }
 .markdown th { background: var(--surface); }
+.user-text :is(a, blockquote) { color: inherit; }
+.user-text :is(blockquote, th, td) { border-color: color-mix(in srgb, var(--bubble-text) 35%, transparent); }
+.user-text :is(th, :not(pre) > code) { color: var(--text); }
 .item[data-type="fileChange"], .item[data-type="reasoning"], .execution-plan {
   background: var(--surface);
 }
-.item-details > summary { cursor: pointer; padding-block: .3rem; font-size: .875rem; font-weight: 600; }
-.item-details[open] > summary { margin-block-end: .45rem; }
+:is(.item-details, .operation-group) > summary { cursor: pointer; padding-block: .3rem; font-size: .875rem; font-weight: 600; }
+:is(.item-details, .operation-group)[open] > summary { margin-block-end: .45rem; }
 .execution-status { color: var(--muted); }
 .execution-status:not(:empty) { margin-inline-start: .45rem; }
 .command-preview:not(:empty) {
@@ -354,7 +357,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .changed-files > li + li, .plan-steps > li + li { margin-block-start: .45rem; }
 .file-path { font-family: ui-monospace, monospace; margin-block-end: .3rem; }
 .execution-plan { margin-block-end: .45rem; }
-.plan-status { margin-inline-start: .6rem; font-size: .8rem; color: var(--muted); }
+.plan-status { font-size: .8rem; color: var(--muted); }
 .plan-status[data-status="inProgress"] { color: var(--accent); font-weight: 600; }
 .plan-status[data-status="completed"] { color: var(--diff-add); }
 .text-block {
@@ -397,7 +400,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .diff-hunk, .diff-header { color: var(--accent); font-weight: 600; }
 .clipboard-field { position: fixed; inset: 0 auto auto 0; width: 1px; height: 1px; opacity: 0; }
 @media (pointer: coarse) {
-  .item-details > summary, .text-block-bar button { min-height: 2.75rem; }
+  :is(.item-details, .operation-group) > summary, .text-block-bar button { min-height: 2.75rem; }
 }
 #composer {
   position: relative;

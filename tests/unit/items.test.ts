@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { validNotification } from '../../src/codex/wire.ts'
 import { diffParts } from '../../src/ui/diff.ts'
-import { executionStatus, reasoningParts } from '../../src/ui/items.ts'
+import { executionPlanMarkdown, executionStatus, reasoningParts } from '../../src/ui/items.ts'
 import { copyText } from '../../src/ui/text-block.ts'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -18,6 +18,14 @@ test('presents native execution statuses and leaves absent status blank', () => 
   expect(['inProgress', 'completed', 'failed', 'declined', undefined].map(executionStatus))
     .toEqual(['Running', 'Completed', 'Failed', 'Declined', ''])
   expect(executionStatus('constructor')).toBe('constructor')
+})
+
+test('copies the execution plan with ordered statuses and indented Markdown continuations', () => {
+  expect(executionPlanMarkdown({ threadId: 'thread', turnId: 'turn', explanation: '**Why**', plan: [
+    { step: 'Check **output**\n\n```txt\n  exact  \n```', status: 'inProgress' },
+    { step: 'Review\n- Follow-up', status: 'pending' },
+    { step: '[Report](https://example.org)', status: 'completed' },
+  ] })).toBe('**Why**\n\n1. [In progress] Check **output**\n\n   ```txt\n     exact  \n   ```\n2. [Pending] Review\n   - Follow-up\n3. [Completed] [Report](https://example.org)')
 })
 
 test('classifies diff headers, hunk boundaries and changes while preserving source text', () => {
