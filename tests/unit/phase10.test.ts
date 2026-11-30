@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { gatewayAuthMode, providerAuthentication, providerOrigin } from '../../src/codex/providers.ts'
-import { turnErrorMessage } from '../../src/codex/turn-errors.ts'
+import { structuredTurnErrorMessage } from '../../src/codex/turn-errors.ts'
 import { accountStatus } from '../../src/ui/connection-details.ts'
 
 test.each([
@@ -52,9 +52,9 @@ test.each([
   [{ responseTooManyFailedAttempts: { httpStatusCode: 502 } }, 'App Server reported a provider communication error.'],
   [{ responseStreamDisconnected: { httpStatusCode: null } }, 'App Server reported a provider communication error.'],
   [{ httpConnectionFailed: { httpStatusCode: '401' } }, 'App Server reported a provider communication error.'],
-  [{ futureVariant: { httpStatusCode: 401 } }, 'App Server reported an execution error.'],
-  ['token expired: body secret', 'App Server reported an execution error.'],
-  [null, 'App Server reported an execution error.'],
+  [{ futureVariant: { httpStatusCode: 401 } }, undefined],
+  ['token expired: body secret', undefined],
+  [null, undefined],
 ])('classifies structured turn error %j', (info, message) => {
-  expect(turnErrorMessage(info)).toBe(message)
+  expect(structuredTurnErrorMessage(info)).toBe(message)
 })
