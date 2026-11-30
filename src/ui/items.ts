@@ -1,5 +1,5 @@
 import { ResponseMetadata } from './response-metadata.ts'
-import type { TurnMetadata } from '../history/metadata.ts'
+import type { InProgressMetadata, TurnMetadata } from '../history/metadata.ts'
 import { uploadedPaths } from '../codex/workspace-path.ts'
 import type { UserInput } from '../protocol/generated/v2/UserInput.ts'
 import type { TurnPlanUpdatedNotification } from '../protocol/generated/v2/TurnPlanUpdatedNotification.ts'
@@ -452,13 +452,13 @@ export class ItemElement {
 
   dispose() { this.events?.abort() }
 
-  updateMetadata(view: ItemView, turn?: TurnMetadata, conflict?: boolean, singleResponse?: boolean) {
+  updateMetadata(view: ItemView, turn?: TurnMetadata, conflict?: boolean, singleResponse?: boolean, live?: InProgressMetadata | null) {
     const item = turn?.items.get(view.id) ?? (singleResponse && view.item?.type === 'agentMessage' && turn?.singleResponse
       ? { timestamp: null, ...turn.singleResponse } : undefined)
-    this.metadata?.update(view, item, !!item && turn?.inherited, conflict)
+    this.metadata?.update(view, item, !!item && turn?.inherited, conflict, live)
   }
 
-  update(view: ItemView, turn?: TurnMetadata, conflict?: boolean, singleResponse?: boolean) {
+  update(view: ItemView, turn?: TurnMetadata, conflict?: boolean, singleResponse?: boolean, live?: InProgressMetadata | null) {
     const type = view.item?.type ?? view.stream ?? 'unknown'
     if (!this.renderer || type !== this.node.dataset.type) {
       this.dispose()
@@ -510,6 +510,6 @@ export class ItemElement {
       }
     }
     this.renderer(view)
-    this.updateMetadata(view, turn, conflict, singleResponse)
+    this.updateMetadata(view, turn, conflict, singleResponse, live)
   }
 }

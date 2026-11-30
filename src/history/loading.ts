@@ -1,8 +1,18 @@
-import { recoverMetadata, type Snapshot, type Target } from './metadata.ts'
+import {
+  HistoryChanged, recoverInProgressMetadata, recoverMetadata, unavailableInProgressMetadata,
+  type InProgressMetadata, type Snapshot, type Target,
+} from './metadata.ts'
 import type { CodexClient } from '../codex/client.ts'
 import type { Conversation } from '../state/conversation.ts'
 
 const encoder = new TextEncoder()
+const liveRetryDelays = [500, 2000]
+type LiveRead = {
+  threadId: string
+  controller: AbortController
+  timer?: ReturnType<typeof setTimeout>
+  result?: InProgressMetadata
+}
 
 export function metadataBatches(conversation: Conversation, priority: readonly string[] = []) {
   const batches: Target[][] = []
@@ -33,7 +43,7 @@ export function metadataBatches(conversation: Conversation, priority: readonly s
   return batches
 }
 
-/** One asynchronous metadata worker per RPC connection. */
+/** Completed history and selected live turns have independent lifetimes. */
 export class HistoryLoading {
   snapshot?: Snapshot
   status = ''
@@ -41,12 +51,14 @@ export class HistoryLoading {
   private pending?: { threadId: string; batches: Target[][]; sqliteHome: string; priority: string[] }
   private running?: AbortController
   private timer?: ReturnType<typeof setTimeout>
+  private readonly liveReads = new Map<string, LiveRead>()
 
   get loading() { return !!this.running && !this.running.signal.aborted }
 
   constructor(private readonly client: CodexClient, private readonly codexHome: string, private readonly changed: () => void) {}
 
   clear() {
+    for (const [id, read] of this.liveReads) this.retireLive(id, read)
     clearTimeout(this.timer)
     this.timer = undefined
     this.pending = undefined
@@ -54,6 +66,50 @@ export class HistoryLoading {
     this.snapshot = undefined
     this.cachedTargets.clear()
     this.status = ''
+  }
+
+  inProgress(threadId: string, turnId: string) {
+    const read = this.liveReads.get(turnId)
+    return read?.threadId === threadId ? read.result : undefined
+  }
+
+  syncInProgress(threadId: string | null, conversation: Conversation | undefined, sqliteHome: string) {
+    for (const [id, read] of this.liveReads) {
+      const turn = conversation?.turns.get(id)
+      if (read.threadId !== threadId || turn?.status !== 'inProgress' || turn.failed) this.retireLive(id, read)
+    }
+    if (!threadId || !conversation) return
+    for (const turn of conversation.turns.values()) {
+      if (turn.status !== 'inProgress' || turn.failed || this.liveReads.has(turn.id)) continue
+      const read = { threadId, controller: new AbortController() }
+      this.liveReads.set(turn.id, read)
+      void this.readLive(turn.id, read, sqliteHome, 0)
+    }
+  }
+
+  private retireLive(id: string, read: LiveRead) {
+    this.liveReads.delete(id)
+    clearTimeout(read.timer)
+    read.controller.abort()
+  }
+
+  private async readLive(id: string, read: LiveRead, sqliteHome: string, attempt: number) {
+    const { signal } = read.controller
+    let result: InProgressMetadata | undefined
+    let retry = true
+    try {
+      result = await recoverInProgressMetadata(this.client, this.codexHome, sqliteHome, read.threadId, id, signal)
+    } catch (error) {
+      retry = error instanceof HistoryChanged
+    }
+    if (signal.aborted) return
+    const delay = liveRetryDelays[attempt]
+    if (!result && retry && delay !== undefined) {
+      read.timer = setTimeout(() => void this.readLive(id, read, sqliteHome, attempt + 1), delay)
+      return
+    }
+    read.result = result ?? unavailableInProgressMetadata(id)
+    this.changed()
   }
 
   request(threadId: string, conversation: Conversation, sqliteHome: string, priority?: readonly string[]) {

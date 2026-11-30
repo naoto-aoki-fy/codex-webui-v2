@@ -40,11 +40,19 @@ class Reader:
                 or (self.fork is not None and not UUID_RE.fullmatch(self.fork))):
             raise Unavailable("source")
         self.sqlite_home = sqlite_home(self.home, request.get("sqliteHome"))
+        self.live_turn = request.get("inProgressTurnId")
         self.requested = {}
-        if not 0 < len(request["turns"]) <= MAX_TURNS:
+        self.live = None
+        turns = request["turns"]
+        if not isinstance(turns, list):
+            raise Unavailable("invalid")
+        if self.live_turn is not None:
+            if not bounded_id(self.live_turn) or turns:
+                raise Unavailable("invalid")
+        elif not 0 < len(turns) <= MAX_TURNS:
             raise Unavailable("limit")
         count = 0
-        for entry in request["turns"]:
+        for entry in turns:
             turn, items = entry["id"], entry["items"]
             if not bounded_id(turn) or turn in self.requested or not isinstance(items, dict):
                 raise Unavailable("invalid")
@@ -87,13 +95,33 @@ class Reader:
         except FileNotFoundError:
             plain, compressed = representations(self.path)
             self.path = plain if self.path == compressed else compressed
-        self.segment(self.path, None)
+        if self.live_turn is not None:
+            try:
+                snapshot = source_stat(self.path)
+            except FileNotFoundError:
+                raise Unavailable("changed")
+            try:
+                self.segment(self.path, None)
+            finally:
+                # A partial line can be an append in flight. Classify it as
+                # a changed snapshot if the source changed while parsing.
+                try:
+                    unchanged = source_stat(self.path) == snapshot
+                except FileNotFoundError:
+                    unchanged = False
+                if not unchanged:
+                    raise Unavailable("changed")
+        else:
+            self.segment(self.path, None)
         for parts, snapshot in self.snapshots:
             if source_stat(parts) != snapshot:
                 raise Unavailable("changed")
         digest = hashlib.sha256(repr((self.snapshots, self.projections, self.incomplete_lineage)).encode()).hexdigest()
-        return {"source": digest, "indexUsed": self.used_index, "incompleteLineage": self.incomplete_lineage,
-                "turns": list(self.results.values())}
+        result = {"source": digest, "indexUsed": self.used_index, "incompleteLineage": self.incomplete_lineage,
+                  "turns": list(self.results.values())}
+        if self.live_turn is not None:
+            result["inProgress"] = self.live
+        return result
 
     def segment(self, parts, cutoff, floor=0):
         name_owner, physical = rollout_ids(self.home, parts, self.mode)
@@ -150,6 +178,11 @@ class Reader:
             elif base is not None or meta.get("attached_thread") or meta.get("parent_thread_id"):
                 raise Unavailable("lineage")
 
+            if self.live_turn is not None:
+                self.scan_live(stream, expected + 1, hide_before, owner)
+                self.snapshots.append((parts, snapshot))
+                return
+
             rows = {}
             index = None
             if self.mode == "paginated":
@@ -190,6 +223,47 @@ class Reader:
                 if error.args != ("zstd",):
                     raise
                 self.incomplete_lineage = True
+
+    def scan_live(self, stream, ordinal, hide_before, owner):
+        turn = self.live_turn
+        evidence = Evidence()
+        active = False
+        while True:
+            _, record = self.line(stream)
+            if record is None:
+                break
+            if self.mode == "paginated":
+                if type(record.get("ordinal")) is not int or record["ordinal"] != ordinal:
+                    raise Unavailable("lineage")
+                ordinal += 1
+                if ordinal <= hide_before:
+                    continue
+            payload = record["payload"]
+            kind = record["type"]
+            event = payload.get("type") if kind == "event_msg" else None
+            exact = payload.get("turn_id") == turn
+            if event == "thread_rolled_back":
+                raise Unavailable("invalid")
+            if kind == "session_meta":
+                if self.mode != "legacy" or not isinstance(payload.get("id"), str) or not UUID_RE.fullmatch(payload["id"]):
+                    raise Unavailable("source")
+                evidence.copied = True
+                active = False
+            if event == "task_started":
+                if not bounded_id(payload.get("turn_id")):
+                    raise Unavailable("invalid")
+                active = exact
+                if exact:
+                    evidence.observe(record, turn, {}, owner)
+            elif event in ("task_complete", "turn_aborted") and (exact or (active and payload.get("turn_id") is None)):
+                evidence.complete = True
+                active = False
+            elif active and (exact or (event == "model_reroute" and "turn_id" not in payload)):
+                evidence.observe(record, turn, {}, owner)
+        if (active and evidence.context and not evidence.complete and not evidence.ambiguous
+                and evidence.owners in (set(), {owner})
+                and (self.mode != "legacy" or not (self.fork or evidence.copied) or evidence.owners == {owner})):
+            self.live = {"id": turn, "model": evidence.model_field(), "effort": field(evidence.effort, effort=True)}
 
     def index_ranges(self, stream, index, header_end, first, size, owner):
         projection, positions, previous = index
@@ -372,6 +446,9 @@ class Evidence:
                 times.add(value if positive(value) and value <= 8640000000000000 else None)
                 contexts.add(self.context and self.started and not self.complete)
 
+    def model_field(self):
+        return {"status": "conflict"} if self.rerouted else field(self.model)
+
     def finish(self, turn, requested, owner, thread, mode, fork):
         if self.index_mismatch or self.ambiguous or not self.started or not self.complete:
             return None
@@ -388,7 +465,7 @@ class Evidence:
             if len(self.owners) != 1 or not fork:
                 return None
             owner = next(iter(self.owners))
-        model = {"status": "conflict"} if self.rerouted else field(self.model)
+        model = self.model_field()
         effort = field(self.effort, effort=True)
         items = []
         for item_id, kind in requested.items():

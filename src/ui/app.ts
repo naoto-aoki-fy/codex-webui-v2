@@ -99,6 +99,7 @@ export function mount(app: AppState) {
     (trigger, turnId, itemId) => openFork(trigger, { turnId, itemId }),
     (path, trigger) => workspaceFiles.open(path, trigger),
     (owner, turnId) => app.historicalModelConflict(owner ?? app.activeId ?? '', turnId),
+    turnId => app.inProgressMetadata(turnId),
     ids => app.setVisibleHistoryTurns(ids),
     turnId => app.retryHistoryItems(turnId),
     (turnId, itemId) => { void app.readHistoryOutput(turnId, itemId) },

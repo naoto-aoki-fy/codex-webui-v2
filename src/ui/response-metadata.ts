@@ -1,4 +1,4 @@
-import { timestampMs, type Field, type ItemMetadata } from '../history/metadata.ts'
+import { timestampMs, type Field, type InProgressMetadata, type ItemMetadata } from '../history/metadata.ts'
 import type { ItemView } from '../state/conversation.ts'
 import { element, setText } from './text-block.ts'
 
@@ -51,9 +51,10 @@ export class ResponseMetadata {
     this.node.append(this.timeButton, this.model, this.effort, this.inherited)
   }
 
-  update(view: ItemView, recovered?: ItemMetadata, inherited?: boolean, conflict?: boolean) {
+  update(view: ItemView, recovered?: ItemMetadata, inherited?: boolean, conflict?: boolean, live?: InProgressMetadata | null) {
     const timestamp = historicalTimestamp(view, recovered)
-    const assistant = view.item?.type === 'agentMessage' && view.completed
+    const assistant = (view.item?.type ?? view.stream) === 'agentMessage'
+    const showAttribution = assistant && (live === undefined ? view.completed : live !== null)
     if (timestamp !== undefined && timestamp !== this.lastTime) {
       this.lastTime = timestamp
       const full = fullTime.format(timestamp)
@@ -63,12 +64,18 @@ export class ResponseMetadata {
       this.presentTime()
     }
     this.timeButton.hidden = timestamp === undefined
-    this.model.hidden = this.effort.hidden = !assistant
+    this.model.hidden = this.effort.hidden = !showAttribution
     this.inherited.hidden = !inherited
-    this.node.hidden = timestamp === undefined && !assistant && !inherited
-    if (assistant) {
+    this.node.hidden = timestamp === undefined && !showAttribution && !inherited
+    if (assistant && live) {
+      setText(this.model, `Turn model: ${conflict ? 'conflicting evidence' : label(live.model)}`)
+      setText(this.effort, `Turn effort: ${label(live.effort)}`)
+    } else if (showAttribution) {
       setText(this.model, `Recorded model: ${conflict ? 'conflicting evidence' : label(recovered?.model)}`)
       setText(this.effort, `Effort: ${label(recovered?.effort)}`)
+    } else {
+      setText(this.model, '')
+      setText(this.effort, '')
     }
   }
 
