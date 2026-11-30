@@ -96,26 +96,26 @@ export function mountProviderControls(app: AppState, newThread: HTMLDialogElemen
     const selected = models.find(candidate => candidate.id === modelId)
     const invalidModel = !!modelId && catalog?.status === 'ready' && !selected
     options(model, [
-      { value: '', label: defaultModel ? `Automatic · ${defaultModel.displayName}` : 'Automatic' },
+      { value: '', label: 'Automatic' },
       ...models.map(model => ({ value: model.id, label: model.displayName })),
       ...(modelId && !selected ? [{ value: modelId, label: invalidModel ? 'Saved model unavailable' : 'Saved model' }] : []),
     ], modelId)
     model.disabled = app.creating || (!models.length && !modelId)
-    const active = selected ?? (!modelId ? defaultModel : undefined)
     message('new-thread-model-status', catalog?.providerError ? providerErrorMessage(catalog.providerError)
       : catalog?.status === 'error' ? 'Model catalog unavailable. Check provider access on the App Server or retry.'
         : catalog?.status === 'loading' ? 'Loading model catalog…'
           : invalidModel ? 'Choose an available model or use Automatic.'
-            : catalog && !models.length ? 'App Server listed no selectable models.' : active?.description ?? '')
+            : catalog && !models.length ? 'App Server listed no selectable models.'
+              : selected?.description ?? (defaultModel && !modelId ? `Catalog default · ${defaultModel.displayName}` : ''))
     retryModels.hidden = catalog?.status !== 'error'
     retryModels.disabled = app.creating
-    const efforts = active?.supportedReasoningEfforts ?? []
+    const efforts = selected?.supportedReasoningEfforts ?? []
     const supported = efforts.some(option => option.reasoningEffort === reasoning)
     if (catalog?.status === 'ready' && !supported) reasoning = undefined
     byId('new-thread-effort-field').hidden = !efforts.length
     effort.disabled = app.creating
     options(effort, [
-      { value: '', label: active?.defaultReasoningEffort ? `Automatic · ${active.defaultReasoningEffort}` : 'Automatic' },
+      { value: '', label: selected?.defaultReasoningEffort ? `Automatic · ${selected.defaultReasoningEffort}` : 'Automatic' },
       ...efforts.map(option => ({ value: option.reasoningEffort, label: option.reasoningEffort })),
     ], supported ? reasoning : '')
   }

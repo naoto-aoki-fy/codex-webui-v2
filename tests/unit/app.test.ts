@@ -1392,3 +1392,15 @@ test('keeps new-thread preferences separate by endpoint, native default, and exp
   expect(app.preferredProvider).toBeUndefined()
   expect(app.newThreadPreferences('alpha')).toEqual({})
 })
+
+test('requires an explicit start model before applying reasoning from its catalog', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const creating = app.create('/workspace', undefined, { effort: 'medium' })
+  socket.reply('fs/getMetadata', {
+    isDirectory: true, isFile: false, isSymlink: false, createdAtMs: 0, modifiedAtMs: 0,
+  })
+  await creating
+  expect(app.error).toContain('Choose a model')
+  expect(socket.sent.some(frame => frame.method === 'thread/start')).toBe(false)
+})

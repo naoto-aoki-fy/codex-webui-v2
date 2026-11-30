@@ -125,6 +125,7 @@ test('creates and continues provider-scoped conversations and changes the defaul
   await expect(provider.locator('option').first()).toHaveText('Server default · Same gateway (alpha)')
   await provider.selectOption('beta')
   await expect(model.locator('option').last()).toHaveText('Beta model')
+  await expect(effort).toBeHidden()
   server.releaseAlpha()
   await expect(model.locator('option').last()).toHaveText('Beta model')
   await page.getByLabel('Project', { exact: true }).selectOption('team')
