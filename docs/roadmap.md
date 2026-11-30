@@ -74,6 +74,14 @@ Reviewed the [pinned Codex WebUI revision](https://github.com/naoto-aoki-fy/code
 
 Type checking, 192 unit tests, 93 mocked Chrome tests and the production build passed. Mocked Chrome covers keyboard and backdrop dismissal with focus restoration, thread selection from the drawer, desktop width persistence, composer expansion and draft restoration, stopping with the editor hidden, and reading position after the last older page. It also covers long titles, code and attachments in the dark mobile layout, file browsing and creation flows, native Fork request handling and historical response metadata. Revert remains deferred under CAP-001. Verification for this change used mocked App Server responses.
 
+### Conversation and mobile controls
+
+Recaptured the mocked Project Atlas conversation at 1440 × 900 and 390 × 760 in light and dark modes and paired it with the existing captures of `1c5ba045`. The pairs show the history list, conversation, settings and command approval. The mobile settings pair shows the Account category. The reference fixture contains an assistant completion time without a corresponding lifecycle start, so v2 shows the unavailable historical source disclosure and withholds that timestamp. Local comparison images are in `test-results/reference-refinement/`.
+
+Chrome measured the empty composer at 138 px on desktop and 132 px on mobile. The attachment, model, reasoning effort and Send controls fit on one row. The project and conversation headings and both fixture thread titles fit at 390 px. The short shell block used its content width. An extended fixture line scrolled inside its block, with the command summary and long block bounded by the 720 px desktop column and 374 px mobile column in both themes.
+
+Type checking, 192 unit tests, 97 mocked Chrome tests and the production build passed. Mocked Chrome exercised search focus and scope, list sorting, mobile Fork, model and effort persistence, unsaved settings across categories, Save and Connect, and approval selection, dismissal, confirmation and expiration. It also covered draft persistence, history reading position, response-level Fork and recorded response metadata. Verification for this pass used mocked App Server responses.
+
 ## Remaining Phase 9 and 9B work
 
 | Candidate | Required follow-up |
