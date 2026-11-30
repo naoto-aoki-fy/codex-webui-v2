@@ -285,3 +285,7 @@ Thread actions show the sandbox type, approval policy and active permission prof
 Account, Rate limits, Memory and Remote Control are fetched when their sections are opened or refreshed. Account uses `refreshToken: false`. Rate limits show backend-reported usage and reset times for each reported window and merge sparse notifications by limit ID. A notification supersedes a pending read in the same section. Memory reports the pinned readiness result and consolidated-thread count. Registered-client pages require the server-provided environment ID from a connected Remote Control status and a separate user action to open the list or load another page.
 
 All four sections are scoped to the current connection. Account and usage values stay in memory. An unsupported method, a failed read and an empty result have distinct displays. Initial connection, conversation resume and history pagination make no detail reads.
+
+## Thread goals
+
+Opening Thread goal fetches `thread/goal/get` for the selected native thread ID. Updates and clears also arrive through native notifications, which supersede older replies. Goal writes require a synchronized, writable conversation. Every explicit set, pause, resume and confirmed clear includes `origin: "user"`. An omitted budget keeps the existing value. Explicit `null` removes the limit, and a positive integer sets it. An active goal can start native work as soon as App Server applies the change. An unconfirmed write requires an explicit goal refresh before another write.

@@ -1,3 +1,4 @@
+import { mountThreadGoal } from './thread-goal.ts'
 import { renderUsage } from './usage.ts'
 import type { AppState, ThreadAction } from '../state/app.ts'
 import type { CwdOrder, ListKind, SearchScope, SidebarView, ThreadOrder } from '../state/thread-lists.ts'
@@ -49,6 +50,7 @@ export function mountThreadSidebar(
   const heading = byId('thread-actions-heading')
   const notice = byId('thread-action-notice')
   const form = byId<HTMLFormElement>('thread-action-form')
+  const goal = mountThreadGoal(app)
   const compact = byId<HTMLButtonElement>('compact-thread')
   const choices = byId('thread-action-buttons')
   const name = byId<HTMLInputElement>('thread-name')
@@ -87,6 +89,7 @@ export function mountThreadSidebar(
   more.onclick = () => { void app.listThreads(mainList()) }
   activeActions.onclick = () => { if (app.activeId) open(app.activeId, activeActions) }
 
+  goal.trigger.onclick = () => { if (dialogId) goal.open(dialogId) }
   compact.onclick = () => { if (dialogId) void app.compact(dialogId) }
 
   function open(id: string, source: HTMLElement) {
@@ -162,6 +165,8 @@ export function mountThreadSidebar(
     byId('thread-sandbox').textContent = configuration?.sandbox ?? 'Not reported'
     byId('thread-approval-policy').textContent = configuration?.approvalPolicy ?? 'Not reported'
     byId('thread-permission-profile').textContent = configuration?.profile ?? 'Not reported'
+    goal.trigger.hidden = !!confirmation || id !== app.activeId
+    goal.trigger.disabled = app.connection !== 'connected'
     renderUsage(app, id, !!confirmation, compact)
     choices.hidden = !!confirmation
     name.hidden = nameLabel.hidden = confirmation !== 'rename'
@@ -542,5 +547,8 @@ export function mountThreadSidebar(
     activeActions.hidden = !app.activeId || !store.has(app.activeId)
     if (dialog.open) renderDialog()
   }
-  return { renderThreads, renderActions: () => { if (dialog.open) renderDialog() } }
+  return { renderThreads, renderActions: () => {
+    if (dialog.open) renderDialog()
+    goal.render()
+  } }
 }

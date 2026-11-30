@@ -1,3 +1,4 @@
+import type { ThreadGoal } from '../protocol/generated/v2/ThreadGoal.ts'
 import type { ThreadTokenUsage } from '../protocol/generated/v2/ThreadTokenUsage.ts'
 import type { runConfiguration } from '../codex/run-configuration.ts'
 import type { ProviderError } from '../codex/providers.ts'
@@ -63,6 +64,14 @@ export type Compaction = {
   turnId?: string
 }
 
+export type GoalState = {
+  value?: ThreadGoal | null
+  read: 'unread' | 'loading' | 'ready' | 'unsupported' | 'error'
+  revision: number
+  mutation?: 'pending' | 'unconfirmed'
+  feedback?: string
+}
+
 export class Conversation {
   readonly turns = new Map<string, TurnView>()
   private readonly failedReads = new Set<string>()
@@ -74,6 +83,7 @@ export class Conversation {
   serverActive = false
   acceptsInput = true
   statusRevision = 0
+  readonly goal: GoalState = { read: 'unread', revision: 0 }
   tokenUsage?: ThreadTokenUsage
   compaction?: Compaction
   get compacting() {

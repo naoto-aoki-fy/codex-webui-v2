@@ -195,6 +195,7 @@
           <div id="thread-usage-counts" class="usage-counts"></div>
         </details>
         <p id="thread-compact-status" role="status" hidden></p>
+        <button id="open-thread-goal" type="button">Thread goal</button>
         <button id="compact-thread" type="button">Compact context</button>
         <div id="thread-action-buttons"></div>
         <label id="thread-name-label" for="thread-name" hidden>Thread name</label>
@@ -206,6 +207,31 @@
           <button id="close-thread-actions" type="button">Close</button>
           <button id="confirm-thread-action" class="primary" type="submit" hidden>Confirm</button>
         </div>
+      </form>
+    </dialog>
+    <dialog id="thread-goal-dialog" aria-labelledby="thread-goal-heading">
+      <form id="thread-goal-form">
+        <h2 id="thread-goal-heading" tabindex="-1" autofocus>Thread goal</h2>
+        <p id="thread-goal-status" role="status"></p>
+        <p id="thread-goal-feedback" role="status" hidden></p>
+        <button id="refresh-thread-goal" type="button">Refresh goal</button>
+        <label for="goal-objective">Objective</label>
+        <textarea id="goal-objective" rows="4"></textarea>
+        <label for="goal-budget">Token budget (optional)</label>
+        <input id="goal-budget" type="number" min="1" step="1" inputmode="numeric">
+        <div class="thread-operation-buttons">
+          <button id="save-thread-goal" class="primary" type="submit">Save goal</button>
+          <button id="toggle-thread-goal" type="button" hidden>Pause goal</button>
+          <button id="clear-thread-goal" type="button" hidden>Clear goal…</button>
+        </div>
+        <div id="confirm-goal-clear" hidden>
+          <p>Clear this goal and its usage totals?</p>
+          <div class="dialog-actions">
+            <button id="cancel-goal-clear" type="button">Cancel</button>
+            <button id="apply-goal-clear" type="button">Clear goal</button>
+          </div>
+        </div>
+        <div class="dialog-actions"><button id="close-thread-goal" type="button">Close</button></div>
       </form>
     </dialog>
     <dialog id="composer-dialog" aria-labelledby="composer-heading">

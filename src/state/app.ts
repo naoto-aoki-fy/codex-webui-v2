@@ -20,7 +20,7 @@ import {
   cwdOrders, pinnedSectionId, sidebarViews, threadListSort, threadOrders, ThreadLists, ThreadPage,
   type CwdOrder, type ListKind, type SearchScope, type SidebarView, type ThreadOrder,
 } from './thread-lists.ts'
-import { Conversation, finalForkResponse, type Compaction, type HistoryPage, type TurnView } from './conversation.ts'
+import { Conversation, finalForkResponse, type Compaction, type GoalState, type HistoryPage, type TurnView } from './conversation.ts'
 import { absoluteCommandPath, WorkspaceFilesystem } from '../workspace/filesystem.ts'
 import { uploadedPathReference } from '../codex/workspace-path.ts'
 import { Attachments } from './attachments.ts'
@@ -35,6 +35,8 @@ type Change =
   | { type: 'turn'; threadId: string; turnId: string }
   | { type: 'plan'; threadId: string; turnId: string }
   | { type: 'item'; threadId: string; turnId: string; itemId: string; streaming?: boolean }
+
+type GoalChange = { objective?: string; tokenBudget?: number | null; status?: 'active' | 'paused' }
 
 export type ThreadAction = 'rename' | 'archive' | 'restore' | 'pin' | 'unpin' | 'read' | 'unread' | 'project'
 
@@ -511,6 +513,85 @@ export class AppState {
     }
   }
 
+  threadGoal(id: string) {
+    return this.connection === 'connected' ? this.conversations.get(id)?.goal : undefined
+  }
+
+  async readGoal(id: string) {
+    const client = this.client
+    if (!client || this.connection !== 'connected' || id !== this.activeId || this.threadLists.isDeleted(id)) return
+    const state = this.conversation(id).goal
+    if (state.read === 'loading' || state.mutation === 'pending') return
+    const selection = this.selectionRevision
+    const revision = ++state.revision
+    const current = () => this.client === client && this.selectionRevision === selection && state.revision === revision
+    state.read = 'loading'
+    this.emit({ type: 'controls' })
+    try {
+      const goal = await client.readGoal(id)
+      if (current()) this.acceptGoal(state, goal)
+    } catch (error) {
+      if (current()) {
+        state.read = error instanceof RpcRemoteError && error.methodNotFound ? 'unsupported' : 'error'
+      }
+    } finally {
+      if (this.client === client && this.selectionRevision === selection) this.emit({ type: 'controls' })
+    }
+  }
+
+  canEditGoal(id: string) {
+    const active = this.active
+    return this.connection === 'connected' && id === this.activeId && !!active?.ready && !active.loading
+      && active.acceptsInput && !this.inputLocked(id) && !this.submitting.has(id) && !this.steering.has(id)
+      && active.goal.read === 'ready'
+  }
+
+  async changeGoal(id: string, change: GoalChange | 'clear') {
+    const client = this.client
+    const state = this.active?.goal
+    if (!client || !state || !this.canEditGoal(id)) return
+    if (change === 'clear' && !state.value) return
+    if (change !== 'clear') {
+      if (!state.value && !change.objective) return
+      if (change.objective !== undefined && (!change.objective.trim() || [...change.objective.trim()].length > 4000)) return
+      if (typeof change.tokenBudget === 'number'
+        && (!Number.isSafeInteger(change.tokenBudget) || change.tokenBudget <= 0)) return
+      const resultingStatus = change.status ?? state.value?.status ?? 'active'
+      if (resultingStatus === 'active' && (this.uncertainSubmission || this.activeProviderIssue)) return
+    }
+    const revision = ++state.revision
+    state.mutation = 'pending'
+    state.feedback = undefined
+    this.emit({ type: 'controls' })
+    try {
+      let goal = null
+      if (change === 'clear') await client.clearGoal(id)
+      else goal = await client.setGoal(id, change)
+      if (this.client !== client) return
+      if (revision === state.revision) this.acceptGoal(state, goal)
+      state.mutation = undefined
+    } catch (error) {
+      if (this.client !== client) return
+      const rejected = error instanceof RpcRemoteError && (error.methodNotFound || error.code === -32600 || error.code === -32602)
+      state.mutation = rejected ? undefined : 'unconfirmed'
+      if (error instanceof RpcRemoteError && error.methodNotFound) state.read = 'unsupported'
+      state.feedback = rejected ? 'App Server rejected the goal change.'
+        : 'Goal change unconfirmed. Refresh the goal before trying again.'
+    } finally {
+      if (this.client === client) this.emit({ type: 'controls' })
+    }
+  }
+
+  private acceptGoal(state: GoalState, goal: GoalState['value']) {
+    state.revision++
+    state.value = goal
+    state.read = 'ready'
+    if (state.mutation !== 'pending') {
+      state.mutation = undefined
+      state.feedback = undefined
+    }
+  }
+
   private setExecution(id: string, settings: EffectiveSettings) {
     const conversation = this.conversation(id)
     conversation.execution = settings
@@ -759,6 +840,7 @@ export class AppState {
         this.emit({ type: 'metadata' })
         this.connection = 'disconnected'
         const executing = [...this.conversations.values()].some(thread => thread.compacting) || this.submitting.size || this.steering.size || this.active?.serverActive || this.active?.running
+        const goalChange = [...this.conversations.values()].some(thread => thread.goal.mutation)
         const projectChange = this.projects.pending || [...this.pendingThreadActions.values()].includes('project')
         this.error = initializing
           ? 'Connection closed during App Server initialization. Check the proxy and Codex version.'
@@ -766,7 +848,7 @@ export class AppState {
           ? 'Connection lost during execution. Reconnect and review the conversation before repeating any action.'
           : this.forking && this.forkUnconfirmed(this.forking)
           ? `Connection lost while forking. Reconnect to refresh the thread list. ${uncertainForkMessage}`
-          : this.creating || projectChange
+          : this.creating || projectChange || goalChange
           ? 'Connection lost during a thread or project change. Reconnect and check the server state before trying again.'
           : `${error.message} Reconnect to refresh server state.`
         this.requests.clear()
@@ -1231,6 +1313,7 @@ export class AppState {
   }
 
   private setSelection(id: string | null) {
+    if (this.active?.goal.read === 'loading') this.active.goal.read = 'unread'
     this.selectionRevision++
     this.historyMetadata?.clear()
     this.activeId = id
@@ -1290,7 +1373,8 @@ export class AppState {
   }
 
   private inputLocked(id: string) {
-    if (this.threadLists.archiveState(id) || this.forking === id || this.conversations.get(id)?.compacting) return true
+    const live = this.conversations.get(id)
+    if (this.threadLists.archiveState(id) || this.forking === id || live?.compacting || live?.goal.mutation) return true
     for (const ancestor of this.threadAncestry(id)) {
       if (this.pendingThreadActions.get(ancestor) === 'archive'
         || this.blockedThreadActions.get(ancestor) === 'archive') return true
@@ -1310,7 +1394,7 @@ export class AppState {
     }
     for (const candidate of affected) {
       const live = this.conversations.get(candidate)
-      if (live?.running || live?.serverActive || live?.loading || live?.compacting
+      if (live?.running || live?.serverActive || live?.loading || live?.compacting || live?.goal.mutation
         || this.threadLists.displayThread(candidate)?.status.type === 'active'
         || this.submitting.has(candidate) || this.steering.has(candidate) || this.forking === candidate) return true
     }
@@ -2329,6 +2413,13 @@ export class AppState {
       case 'remoteControl/status/changed':
         this.connectionDetails?.updateRemote(event.params)
         break
+      case 'thread/goal/updated':
+      case 'thread/goal/cleared': {
+        const id = event.params.threadId
+        this.acceptGoal(this.conversation(id).goal, event.method === 'thread/goal/updated' ? event.params.goal : null)
+        if (this.activeId === id) this.emit({ type: 'controls' })
+        break
+      }
       case 'thread/tokenUsage/updated':
         this.conversation(event.params.threadId).tokenUsage = event.params.tokenUsage
         this.emit({ type: 'controls' })
