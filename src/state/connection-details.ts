@@ -24,6 +24,7 @@ export class ConnectionDetails {
   readonly memory = new Detail<Results['memory/status']>(() => this.changed())
   readonly remote = new Detail<RemoteStatus>(() => this.changed())
   readonly clients = new Detail<Clients>(() => this.changed())
+  private ratesNeedSnapshot = false
 
   constructor(private readonly client: CodexClient, private readonly changed: () => void) {}
 
@@ -34,6 +35,7 @@ export class ConnectionDetails {
   resetAuthentication() {
     this.account.reset()
     this.rates.reset()
+    this.ratesNeedSnapshot = true
   }
 
   readAccount() {
@@ -62,10 +64,15 @@ export class ConnectionDetails {
         if (bucket) add(key, bucket)
       }
       return buckets
+    }, buckets => {
+      this.ratesNeedSnapshot = false
+      return buckets
     })
   }
 
   updateRates({ limitId, limitName, primary, secondary }: RateLimitSnapshot) {
+    // A rolling update carries no account identity or complete list of buckets.
+    if (this.ratesNeedSnapshot) return
     const buckets = new Map(this.rates.value)
     const key = limitId ?? 'codex'
     const previous = buckets.get(key)

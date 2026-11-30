@@ -310,9 +310,13 @@ test('keeps authentication evidence scoped and refreshes only expanded connectio
   server.setAccount(null, true)
   server.setRate(26)
   updated()
+  server.emit('account/rateLimits/updated', { rateLimits: {
+    limitId: 'obsolete', limitName: 'Previous account', primary: null, secondary: null,
+  } })
   await expect(account.getByText('Unauthenticated', { exact: true })).toBeVisible()
   expect(rateRequests()).toBe(1)
   await expect(rates).not.toContainText('12% used')
+  await expect(rates).not.toContainText('Previous account')
   await rates.locator('summary').click()
   await expect(rates.getByText(/26% used/)).toBeVisible()
   await account.locator('summary').click()
