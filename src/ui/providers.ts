@@ -151,7 +151,12 @@ export function mountProviderControls(app: AppState, newThread: HTMLDialogElemen
             : !data.length ? 'No explicit providers were returned.'
               : !list?.canChangeDefault ? 'The App Server default is controlled by server configuration.' : '',
     ].filter(Boolean).join(' '))
-    const entries = data.map(({ id, type }) => `${app.providerLabel(id)} · ${type}${id === defaultId ? ' · default' : ''}`)
+    const authLabels = { none: 'No authentication', environmentVariable: 'Environment variable authentication',
+      externallyConfigured: 'Externally configured authentication' }
+    const entries = data.map(({ id, type, canEdit, auth }) => [
+      app.providerLabel(id), type, canEdit ? 'Editable' : 'Read-only',
+      auth ? authLabels[auth] : 'Authentication not reported', id === defaultId ? 'default' : '',
+    ].filter(Boolean).join(' · '))
     const signature = JSON.stringify(entries)
     if (serverListSignature !== signature) {
       serverListSignature = signature

@@ -1,3 +1,4 @@
+import type { runConfiguration } from '../codex/run-configuration.ts'
 import type { ProviderError } from '../codex/providers.ts'
 import type { EffectiveSettings } from './composer.ts'
 import type { FileUpdateChange } from '../protocol/generated/v2/FileUpdateChange.ts'
@@ -66,6 +67,7 @@ export class Conversation {
   serverActive = false
   acceptsInput = true
   statusRevision = 0
+  runConfiguration?: ReturnType<typeof runConfiguration>
   executionRevision = 0
   execution: EffectiveSettings = {}
   providerError?: ProviderError

@@ -152,6 +152,11 @@ export function mountThreadSidebar(
       : confirmation === 'project' ? 'Choose a project or remove the assignment. The working directory stays the same.'
       : !isArchived && unsafe ? 'Archiving is unavailable while the conversation has active work or pending requests.'
       : ''
+    const configuration = app.threadRunConfiguration(id)
+    byId('thread-run-configuration').hidden = !!confirmation
+    byId('thread-sandbox').textContent = configuration?.sandbox ?? 'Not reported'
+    byId('thread-approval-policy').textContent = configuration?.approvalPolicy ?? 'Not reported'
+    byId('thread-permission-profile').textContent = configuration?.profile ?? 'Not reported'
     choices.hidden = !!confirmation
     name.hidden = nameLabel.hidden = confirmation !== 'rename'
     name.disabled = name.hidden || !canConfirm || !!pending
@@ -531,5 +536,5 @@ export function mountThreadSidebar(
     activeActions.hidden = !app.activeId || !store.has(app.activeId)
     if (dialog.open) renderDialog()
   }
-  return renderThreads
+  return { renderThreads, renderActions: () => { if (dialog.open) renderDialog() } }
 }

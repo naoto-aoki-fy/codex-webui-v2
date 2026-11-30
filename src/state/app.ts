@@ -1,3 +1,4 @@
+import { runConfiguration } from '../codex/run-configuration.ts'
 import { defaultWriteError, providerError, providerErrorMessage, providerLabel, type ProviderError, type ProviderList } from '../codex/providers.ts'
 import {
   CodexClient, userInputAnswers, type Approval, type ApprovalDecision, type UserInputAnswers, type UserInputRequest,
@@ -467,6 +468,10 @@ export class AppState {
     if (this.client !== client) return
     conversation.fastModeEnabled = enabled
     if (this.activeId === id) this.emit({ type: 'composer' })
+  }
+
+  threadRunConfiguration(id: string) {
+    return this.connection === 'connected' ? this.conversations.get(id)?.runConfiguration : undefined
   }
 
   private setExecution(id: string, settings: EffectiveSettings) {
@@ -1563,6 +1568,7 @@ export class AppState {
       if (fork && !page.data.length) throw new Error('App Server has not returned the stored turns yet.')
       if (result && !this.threadLists.archiveState(id)) {
         if (conversation.executionRevision === executionRevision) {
+          conversation.runConfiguration = runConfiguration(result)
           this.setExecution(id, {
             model: result.model, modelProvider: result.thread.modelProvider || result.modelProvider, effort: result.reasoningEffort,
             mode: result.collaborationMode?.mode, serviceTier: result.serviceTier,
@@ -1995,6 +2001,7 @@ export class AppState {
       this.threadLists.addStarted(thread.id)
       if (!conversation.statusRevision) conversation.serverActive = thread.status.type === 'active'
       if (!conversation.executionRevision) {
+        conversation.runConfiguration = runConfiguration(result)
         this.setExecution(thread.id, {
           model: result.model, modelProvider: result.thread.modelProvider || result.modelProvider, effort: result.reasoningEffort,
           serviceTier: result.serviceTier,
@@ -2278,6 +2285,7 @@ export class AppState {
       case 'thread/settings/updated': {
         const { threadId, threadSettings } = event.params
         this.conversation(threadId).executionRevision++
+        this.conversation(threadId).runConfiguration = runConfiguration(threadSettings)
         this.setExecution(threadId, {
           model: threadSettings.model, modelProvider: threadSettings.modelProvider,
           effort: threadSettings.effort, mode: threadSettings.collaborationMode?.mode,

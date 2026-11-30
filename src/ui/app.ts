@@ -95,7 +95,7 @@ export function mount(app: AppState) {
   const renderComposerSettings = mountComposerSettings(app)
   const providers = mountProviderControls(app, dialog, renderControls)
   const renderUserInput = mountUserInput(app)
-  const renderThreads = mountThreadSidebar(app, selectThread, openNewThread)
+  const { renderThreads, renderActions } = mountThreadSidebar(app, selectThread, openNewThread)
 
   function setScreen(next: 'threads' | 'conversation') {
     if (screen === next) return
@@ -153,6 +153,7 @@ export function mount(app: AppState) {
   }
 
   function renderControls() {
+    renderActions()
     renderMetadataControls()
     const active = app.active
     const id = app.activeId
