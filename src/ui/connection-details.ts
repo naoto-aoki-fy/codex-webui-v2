@@ -29,13 +29,14 @@ export function mountConnectionDetails(app: AppState, dialog: HTMLDialogElement)
     const status = element('p')
     status.setAttribute('role', 'status')
     const output = element('ul')
+    output.hidden = true
     const refresh = element('button')
     refresh.type = 'button'
     refresh.textContent = `Refresh ${name.toLowerCase()}`
     refresh.onclick = () => { if (owner && !refresh.disabled) void load(owner) }
     node.append(title, status, output, refresh)
     node.ontoggle = () => {
-      if (node.open && dialog.open && owner?.[key].state === 'unread' && !refresh.disabled) void load(owner)
+      if (node.open && dialog.open && owner && !refresh.disabled) void load(owner)
     }
     let previous: unknown
     let signature = ''
@@ -118,6 +119,7 @@ export function mountConnectionDetails(app: AppState, dialog: HTMLDialogElement)
       for (const { node } of sections) node.open = false
     }
     for (const entry of sections) entry.render()
+    clients.node.hidden = !owner?.remote.value
     more.hidden = owner?.remote.value?.status !== 'connected' || !owner.clients.value?.nextCursor
     more.disabled = owner?.clients.state === 'loading'
   }

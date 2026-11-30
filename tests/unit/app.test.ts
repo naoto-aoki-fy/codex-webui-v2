@@ -1649,3 +1649,25 @@ test('reconciles a delegated review restored by resume with the outer terminal e
   expect(app.active?.running).toBeUndefined()
   expect(app.interrupting.has('a')).toBe(false)
 })
+
+test('keeps an unconfirmed compact guarded across unrelated turn activity and never replays it', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const opening = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await opening
+  const compact = app.compact('a')
+  socket.reply('thread/compact/start', { invalid: true })
+  await compact
+  expect(app.threadCompaction('a')?.status).toBe('unconfirmed')
+  const otherTurn = { id: 'unrelated', status: 'inProgress', items: [] }
+  socket.receive({ method: 'turn/started', params: { threadId: 'a', turn: otherTurn } })
+  socket.receive({ method: 'turn/completed', params: { threadId: 'a', turn: { ...otherTurn, status: 'completed' } } })
+  await app.compact('a')
+  expect(socket.sent.filter(frame => frame.method === 'thread/compact/start')).toHaveLength(1)
+  expect(app.canCompact('a')).toBe(false)
+  socket.disconnect()
+  const replacement = await initialize()
+  expect(app.canCompact('a')).toBe(true)
+  expect(replacement.sent.filter(frame => frame.method === 'thread/compact/start')).toHaveLength(0)
+})

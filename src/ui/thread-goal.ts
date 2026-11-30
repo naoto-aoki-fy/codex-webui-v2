@@ -49,6 +49,7 @@ export function mountThreadGoal(app: AppState) {
     if (current !== signature) {
       signature = current
       objective.value = goal?.objective ?? ''
+      objective.setCustomValidity('')
       budget.value = goal?.tokenBudget == null ? '' : String(goal.tokenBudget)
       confirmation.hidden = true
     }

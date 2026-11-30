@@ -570,7 +570,11 @@ export class AppState {
     this.emit({ type: 'controls' })
     try {
       const goal = await client.readGoal(id)
-      if (current()) this.acceptGoal(state, goal)
+      if (current()) {
+        this.acceptGoal(state, goal)
+        state.mutation = undefined
+        state.feedback = undefined
+      }
     } catch (error) {
       if (current()) {
         state.read = error instanceof RpcRemoteError && error.methodNotFound ? 'unsupported' : 'error'
@@ -627,10 +631,7 @@ export class AppState {
     state.revision++
     state.value = goal
     state.read = 'ready'
-    if (state.mutation !== 'pending') {
-      state.mutation = undefined
-      state.feedback = undefined
-    }
+    if (!state.mutation) state.feedback = undefined
   }
 
   private setExecution(id: string, settings: EffectiveSettings) {
@@ -881,7 +882,8 @@ export class AppState {
         this.historyMetadata = undefined
         this.emit({ type: 'metadata' })
         this.connection = 'disconnected'
-        const executing = [...this.conversations.values()].some(thread => thread.compacting) || this.submitting.size || this.steering.size || this.active?.serverActive || this.active?.running
+        const executing = this.submitting.size || this.steering.size || this.active?.serverActive || this.active?.running
+          || [...this.conversations.values()].some(thread => thread.compacting || thread.reviewStatus === 'unconfirmed')
         const goalChange = [...this.conversations.values()].some(thread => thread.goal.mutation)
         const projectChange = this.projects.pending || [...this.pendingThreadActions.values()].includes('project')
         this.error = initializing
@@ -2502,11 +2504,9 @@ export class AppState {
         const conversation = this.conversation(threadId)
         const updated = conversation.updateTurn(turn, 'event')
         const compact = conversation.compaction
-        if (compact && conversation.compacting) {
-          if (event.method === 'turn/started') compact.turnId ??= turn.id
-          if (event.method === 'turn/completed' && compact.turnId === turn.id && compact.status !== 'completed') {
-            compact.status = 'ended'
-          }
+        if (event.method === 'turn/completed' && compact?.turnId === turn.id
+          && conversation.compacting && compact.status !== 'completed') {
+          compact.status = 'ended'
         }
         if (event.method === 'turn/completed' && updated.savedHistory && !updated.itemOrderConfirmed) {
           updated.savedHistory = { ...updated.savedHistory, status: updated.status }
@@ -2539,8 +2539,8 @@ export class AppState {
         const { item, threadId, turnId } = event.params
         const conversation = this.conversation(threadId)
         conversation.updateItem(turnId, item, event.method === 'item/completed')
-        if (item.type === 'contextCompaction' && conversation.compacting) {
-          const compact = conversation.compaction!
+        const compact = conversation.compaction
+        if (compact && item.type === 'contextCompaction' && conversation.compacting) {
           compact.turnId ??= turnId
           if (compact.turnId === turnId && event.method === 'item/completed') {
             compact.status = 'completed'
