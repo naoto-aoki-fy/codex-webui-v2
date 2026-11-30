@@ -3463,7 +3463,6 @@ test('coalesces repeated file clicks and cancels at preview, operation group and
   fixture.setRecentItems([
     agent('[image](pixel.png)'),
     { id: 'image-op', type: 'imageView', path: '/artifacts/pixel.png' },
-    { id: 'other-op', type: 'sleep', durationMs: 12 },
   ])
   const reads = () => fixture.frames.filter(frame => frame.method === 'command/exec'
     && (frame.params?.command as string[])[4]?.endsWith('/pixel.png')).length
@@ -3480,11 +3479,16 @@ test('coalesces repeated file clicks and cancels at preview, operation group and
   fixture.commands.release()
   await expect(inline).toHaveAttribute('aria-expanded', 'false')
 
-  const group = page.locator('.operation-group')
-  await group.locator('summary').click()
+  const imageAction = page.getByRole('button', { name: 'Show current image' })
   fixture.commands.holdDownload('pixel.png')
-  await group.getByRole('button', { name: 'Show current image' }).click()
+  await imageAction.click()
   await expect.poll(reads).toBe(2)
+  fixture.notify('item/completed', {
+    threadId: 'alpha', turnId: 'recent', item: { id: 'other-op', type: 'sleep', durationMs: 12 },
+  })
+  const group = page.locator('.operation-group')
+  await expect(group).toHaveJSProperty('open', true)
+  await expect(group.getByRole('button', { name: 'Show current image' })).toHaveAttribute('aria-expanded', 'true')
   await group.locator('summary').click()
   await expect.poll(cancellations).toBe(2)
   fixture.commands.release()

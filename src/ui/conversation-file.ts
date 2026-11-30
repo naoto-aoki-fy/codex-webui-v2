@@ -126,11 +126,11 @@ export function conversationFile(
     }
     lifetime.addEventListener('abort', collapse, { once: true, signal: opened.signal })
     session.addEventListener('abort', collapse, { once: true, signal: opened.signal })
-    for (let ancestor = panel.parentElement?.closest('details'); ancestor;
-      ancestor = ancestor.parentElement?.closest('details')) {
-      const details = ancestor as HTMLDetailsElement
-      details.addEventListener('toggle', () => { if (!details.open) collapse() }, { signal: opened.signal })
-    }
+    // A live operation can move into a group while its preview is open.
+    document.addEventListener('toggle', event => {
+      const details = event.target
+      if (details instanceof HTMLDetailsElement && !details.open && details.contains(panel)) collapse()
+    }, { capture: true, signal: opened.signal })
     panel.hidden = false
     trigger.setAttribute('aria-expanded', 'true')
     actions.append(close)
