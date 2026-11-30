@@ -31,6 +31,7 @@ export class Detail<T> {
       const value = await load()
       if (this.revision !== revision) return
       this.update(reconcile(value))
+      return true
     } catch (error) {
       if (this.revision !== revision) return
       this.state = error instanceof RpcRemoteError && error.methodNotFound ? 'unsupported' : 'error'
@@ -51,11 +52,11 @@ export class PagedDetail<T> extends Detail<Page<T>> {
       if (!more) this.cursors.clear()
       if (page.nextCursor && this.cursors.has(page.nextCursor)) {
         // Keep the existing rows and require a refresh to restart pagination.
-        if (previous) this.value = { ...previous, nextCursor: null }
+        if (this.value) this.value = { ...this.value, nextCursor: null }
         throw new Error('App Server repeated a page cursor.')
       }
       if (page.nextCursor) this.cursors.add(page.nextCursor)
-      const entries = new Map(previous?.data.map(entry => [key(entry), entry]))
+      const entries = new Map((more ? this.value : undefined)?.data.map(entry => [key(entry), entry]))
       for (const entry of page.data) entries.set(key(entry), entry)
       return { data: [...entries.values()], nextCursor: page.nextCursor ?? null }
     })

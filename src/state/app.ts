@@ -1,3 +1,4 @@
+import { ThreadMcp } from './thread-mcp.ts'
 import { BackgroundTerminals } from './background-terminals.ts'
 import type { ReviewTarget } from '../protocol/generated/v2/ReviewTarget.ts'
 import { ConnectionDetails } from './connection-details.ts'
@@ -80,6 +81,8 @@ export class AppState {
   readonly requests = new Map<RequestId, ServerRequest>()
   connectionDetails?: ConnectionDetails
   private terminals?: BackgroundTerminals
+  private mcp?: ThreadMcp
+  mcpReload: 'pending' | 'unconfirmed' | 'done' | 'unsupported' | undefined
   private terminalStops = new Set<string>()
   providers: ProviderDiscovery = { status: 'unavailable' }
   changingDefaultProvider = false
@@ -569,6 +572,46 @@ export class AppState {
     return this.terminals
   }
 
+  get threadMcp() {
+    const { client, activeId } = this
+    if (!client || this.connection !== 'connected' || !activeId) return
+    if (!this.mcp) {
+      const current = () => this.client === client && this.mcp === state && this.activeId === activeId
+      const state: ThreadMcp = new ThreadMcp(activeId, client, current,
+        () => { if (this.client === client) this.emit({ type: 'controls' }) },
+        () => {
+          if (this.mcpReload !== 'unconfirmed') return
+          this.mcpReload = undefined
+          this.emit({ type: 'controls' })
+        })
+      this.mcp = state
+    }
+    return this.mcp
+  }
+
+  get canReloadMcp() {
+    return this.connection === 'connected' && this.mcpReload !== 'pending'
+      && this.mcpReload !== 'unconfirmed' && this.mcpReload !== 'unsupported'
+  }
+
+  async reloadMcp() {
+    const client = this.client
+    if (!client || !this.canReloadMcp) return
+    this.mcpReload = 'pending'
+    this.emit({ type: 'controls' })
+    let state: AppState['mcpReload']
+    try {
+      await client.reloadMcp()
+      state = 'done'
+    } catch (error) {
+      state = error instanceof RpcRemoteError && error.methodNotFound ? 'unsupported' : 'unconfirmed'
+    }
+    if (this.client !== client) return
+    this.mcpReload = state
+    this.mcp?.invalidate()
+    this.emit({ type: 'controls' })
+  }
+
   threadGoal(id: string) {
     return this.connection === 'connected' ? this.conversations.get(id)?.goal : undefined
   }
@@ -822,6 +865,10 @@ export class AppState {
     this.terminals = undefined
     this.terminalStops = new Set()
     const sameEndpoint = this.historyEndpoint === endpoint
+    this.mcp?.reset()
+    this.mcp = undefined
+    this.mcpReload = sameEndpoint && (this.mcpReload === 'pending' || this.mcpReload === 'unconfirmed')
+      ? 'unconfirmed' : undefined
     const previousHistory = sameEndpoint ? this.active : undefined
     this.historyEndpoint = endpoint
     this.client = undefined
@@ -895,6 +942,9 @@ export class AppState {
         if (this.client !== client) return
         this.client = undefined
         this.connectionDetails = undefined
+        this.mcp?.reset()
+        this.mcp = undefined
+        if (this.mcpReload === 'pending') this.mcpReload = 'unconfirmed'
         this.terminals?.list.reset()
         this.terminals = undefined
         this.filesystem = undefined
@@ -1381,6 +1431,8 @@ export class AppState {
   private setSelection(id: string | null) {
     if (this.active?.goal.read === 'loading') this.active.goal.read = 'unread'
     this.selectionRevision++
+    this.mcp?.reset()
+    this.mcp = undefined
     this.terminals?.list.reset()
     this.terminals = undefined
     this.historyMetadata?.clear()
@@ -2476,6 +2528,9 @@ export class AppState {
       case 'thread/readState/changed':
         this.threadLists.setReadState(event.params.threadId, event.params.readState)
         this.emit({ type: 'threads' })
+        break
+      case 'mcpServer/startupStatus/updated':
+        this.mcp?.startup(event.params)
         break
       case 'account/rateLimits/updated':
         this.connectionDetails?.updateRates(event.params.rateLimits)

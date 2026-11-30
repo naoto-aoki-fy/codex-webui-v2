@@ -168,6 +168,23 @@ function threadGoal(value: unknown) {
     && index(value.tokensUsed) && index(value.timeUsedSeconds) && index(value.createdAt)
 }
 
+const mcpStates = ['notStarted', 'starting', 'connected', 'authenticationRequired', 'failed', 'cancelled', 'disabled']
+const mcpAuthStates = ['unknown', 'unsupported', 'notLoggedIn', 'bearerToken', 'oAuth']
+const mcpStartupStates = ['starting', 'ready', 'failed', 'cancelled']
+
+function namedDescription(value: unknown) {
+  return isRecord(value) && id(value.name) && optionalText(value.description)
+}
+
+function mcpStatus(value: unknown) {
+  return isRecord(value) && id(value.name) && optionalText(value.environmentId)
+    && (value.runtimeStatus == null || mcpStates.some(state => state === value.runtimeStatus))
+    && mcpAuthStates.some(state => state === value.authStatus) && optionalText(value.toolsError)
+    && isRecord(value.tools) && Object.values(value.tools).every(namedDescription)
+    && Array.isArray(value.resources) && value.resources.every(namedDescription)
+    && Array.isArray(value.resourceTemplates) && value.resourceTemplates.every(namedDescription)
+}
+
 // Check fields consumed by the application. Generated types define the full wire contract.
 export function validResult(method: string, value: unknown) {
   if (!isRecord(value)) return false
@@ -228,6 +245,8 @@ export function validResult(method: string, value: unknown) {
         && id(value.model) && id(value.modelProvider) && executionSettings(value)
     case 'thread/resume':
       return thread(value.thread) && executionSettings(value) && (value.initialTurnsPage == null || page(value.initialTurnsPage, turn))
+    case 'mcpServerStatus/list': return page(value, mcpStatus)
+    case 'config/mcpServer/reload': return Object.keys(value).length === 0
     case 'account/read': return account(value.account) && typeof value.requiresOpenaiAuth === 'boolean'
     case 'account/rateLimits/read': return rateSnapshot(value.rateLimits)
       && (value.rateLimitsByLimitId == null || (isRecord(value.rateLimitsByLimitId)
@@ -269,6 +288,8 @@ export function validNotification(method: string, value: unknown): boolean | und
   const hasThread = isThreadId(params.threadId)
   const turnId = hasThread && id(params.turnId)
   switch (method) {
+    case 'mcpServer/startupStatus/updated': return (params.threadId == null || hasThread)
+      && id(params.name) && optionalText(params.environmentId) && mcpStartupStates.some(state => state === params.status)
     case 'command/exec/outputDelta': return id(params.processId)
       && (params.stream === 'stdout' || params.stream === 'stderr')
       && typeof params.deltaBase64 === 'string' && typeof params.capReached === 'boolean'

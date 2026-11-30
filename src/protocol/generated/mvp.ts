@@ -36,6 +36,7 @@ import type { ThreadResumeParams } from "./v2/ThreadResumeParams"
 import type { ThreadTurnsListParams } from "./v2/ThreadTurnsListParams"
 import type { ThreadItemsListParams } from "./v2/ThreadItemsListParams"
 import type { ThreadItemsReadParams } from "./v2/ThreadItemsReadParams"
+import type { ListMcpServerStatusParams } from "./v2/ListMcpServerStatusParams"
 import type { GetAccountParams } from "./v2/GetAccountParams"
 import type { GetAccountRateLimitsParams } from "./v2/GetAccountRateLimitsParams"
 import type { MemoryStatusParams } from "./v2/MemoryStatusParams"
@@ -76,6 +77,7 @@ import type { ReasoningSummaryPartAddedNotification } from "./v2/ReasoningSummar
 import type { ReasoningSummaryTextDeltaNotification } from "./v2/ReasoningSummaryTextDeltaNotification"
 import type { ThreadGoalUpdatedNotification } from "./v2/ThreadGoalUpdatedNotification"
 import type { ThreadGoalClearedNotification } from "./v2/ThreadGoalClearedNotification"
+import type { McpServerStatusUpdatedNotification } from "./v2/McpServerStatusUpdatedNotification"
 import type { AccountRateLimitsUpdatedNotification } from "./v2/AccountRateLimitsUpdatedNotification"
 import type { RemoteControlStatusChangedNotification } from "./v2/RemoteControlStatusChangedNotification"
 import type { ServerRequestResolvedNotification } from "./v2/ServerRequestResolvedNotification"
@@ -121,6 +123,8 @@ import type { ThreadResumeResponse } from "./v2/ThreadResumeResponse"
 import type { ThreadTurnsListResponse } from "./v2/ThreadTurnsListResponse"
 import type { ThreadItemsListResponse } from "./v2/ThreadItemsListResponse"
 import type { ThreadItemsReadResponse } from "./v2/ThreadItemsReadResponse"
+import type { ListMcpServerStatusResponse } from "./v2/ListMcpServerStatusResponse"
+import type { McpServerRefreshResponse } from "./v2/McpServerRefreshResponse"
 import type { GetAccountResponse } from "./v2/GetAccountResponse"
 import type { GetAccountRateLimitsResponse } from "./v2/GetAccountRateLimitsResponse"
 import type { MemoryStatusResponse } from "./v2/MemoryStatusResponse"
@@ -179,6 +183,8 @@ export type ClientRequest =
   | { "method": "thread/turns/list", id: RequestId, params: ThreadTurnsListParams, }
   | { "method": "thread/items/list", id: RequestId, params: ThreadItemsListParams, }
   | { "method": "thread/items/read", id: RequestId, params: ThreadItemsReadParams, }
+  | { "method": "mcpServerStatus/list", id: RequestId, params: ListMcpServerStatusParams, }
+  | { "method": "config/mcpServer/reload", id: RequestId, params: undefined, }
   | { "method": "account/read", id: RequestId, params: GetAccountParams, }
   | { "method": "account/rateLimits/read", id: RequestId, params?: GetAccountRateLimitsParams | undefined, }
   | { "method": "memory/status", id: RequestId, params: MemoryStatusParams, }
@@ -221,6 +227,7 @@ export type ServerNotification =
   | { "method": "item/reasoning/summaryTextDelta", "params": ReasoningSummaryTextDeltaNotification }
   | { "method": "thread/goal/updated", "params": ThreadGoalUpdatedNotification }
   | { "method": "thread/goal/cleared", "params": ThreadGoalClearedNotification }
+  | { "method": "mcpServer/startupStatus/updated", "params": McpServerStatusUpdatedNotification }
   | { "method": "account/rateLimits/updated", "params": AccountRateLimitsUpdatedNotification }
   | { "method": "remoteControl/status/changed", "params": RemoteControlStatusChangedNotification }
   | { "method": "serverRequest/resolved", "params": ServerRequestResolvedNotification }
@@ -268,6 +275,8 @@ export type Results = {
   "thread/turns/list": ThreadTurnsListResponse
   "thread/items/list": ThreadItemsListResponse
   "thread/items/read": ThreadItemsReadResponse
+  "mcpServerStatus/list": ListMcpServerStatusResponse
+  "config/mcpServer/reload": McpServerRefreshResponse
   "account/read": GetAccountResponse
   "account/rateLimits/read": GetAccountRateLimitsResponse
   "memory/status": MemoryStatusResponse

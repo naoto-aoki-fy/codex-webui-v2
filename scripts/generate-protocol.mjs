@@ -48,6 +48,8 @@ const operations = {
   'thread/turns/list': 'ThreadTurnsListResponse',
   'thread/items/list': 'ThreadItemsListResponse',
   'thread/items/read': 'ThreadItemsReadResponse',
+  'mcpServerStatus/list': 'ListMcpServerStatusResponse',
+  'config/mcpServer/reload': 'McpServerRefreshResponse',
   'account/read': 'GetAccountResponse',
   'account/rateLimits/read': 'GetAccountRateLimitsResponse',
   'memory/status': 'MemoryStatusResponse',
@@ -74,6 +76,7 @@ const notifications = [
   'item/fileChange/patchUpdated', 'turn/plan/updated', 'item/plan/delta',
   'item/reasoning/summaryPartAdded', 'item/reasoning/summaryTextDelta',
   'thread/goal/updated', 'thread/goal/cleared',
+  'mcpServer/startupStatus/updated',
   'account/rateLimits/updated', 'remoteControl/status/changed',
   'serverRequest/resolved', 'thread/settings/updated', 'thread/tokenUsage/updated',
 ]
