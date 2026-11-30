@@ -32,6 +32,7 @@ type ReadStatus = 'loading' | 'error'
 export type HistoryPage = { cursor: string | null }
 
 export type TurnView = {
+  modelRerouted?: boolean
   id: string
   status: Turn['status']
   rootTurnId?: string

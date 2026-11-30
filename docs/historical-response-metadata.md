@@ -69,8 +69,8 @@ Missing evidence or a changing source triggers a retry after 500 ms and a final 
 
 ### Live verification
 
-Python regressions cover incomplete lifecycles, other-turn and fork isolation, concurrent appends, reroutes, and distinct missing, `null` and `none` values. Unit tests cover turn identity, retry timing and exhaustion, and cancellation on interruption or failure. Mocked Chrome covers delayed evidence, streaming and subsequent responses, reroutes, manual refresh, thread switching, reconnect, and delayed replies arriving after navigation or completion.
+Python regressions cover incomplete lifecycles, other-turn and fork isolation, concurrent appends, reroutes, and distinct missing, `null` and `none` values. Unit tests cover turn identity, retry timing and exhaustion, cancellation on interruption or failure, and exact live reroute attribution after the historical cache reaches capacity. Mocked Chrome covers delayed evidence, streaming and subsequent responses, reroutes, manual refresh, thread switching, reconnect, and delayed replies arriving after navigation or completion.
 
-Type checking, all 228 unit tests, all 40 Python tests, all 118 mocked Chrome tests, and the production build passed.
+Type checking, all 229 unit tests, all 40 Python tests, all 118 mocked Chrome tests, and the production build passed.
 
 Production Chrome on the development machine verified a native App Server 0.172.0 turn through a loopback Responses provider. The provider held completion while Chrome displayed **Turn model** `gpt-5.4` and **Turn effort** `low` on the generating response. The test compared both labels with the matching rollout context before releasing completion and verified the transition to **Recorded model** afterward. Acceptance on the user's target device with the authenticated `gpt-6.2-astra` / `high` turn remains pending. On that device, compare both visible labels to the same-turn rollout before `task_complete`, then confirm the labels retire when the turn finishes.

@@ -1738,3 +1738,24 @@ test('keeps an unconfirmed compact guarded across unrelated turn activity and ne
   expect(app.canCompact('a')).toBe(true)
   expect(replacement.sent.filter(frame => frame.method === 'thread/compact/start')).toHaveLength(0)
 })
+
+test('scopes live reroutes to the exact turn after the historical reroute cache fills', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const opening = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await opening
+  const turn = app.conversation('a').getOrCreateTurn('live')
+  const reroute = (threadId: string, turnId: string) => socket.receive({
+    method: 'model/rerouted', params: { threadId, turnId, fromModel: 'original', toModel: 'replacement' },
+  })
+  for (let index = 0; index <= 1024; index++) reroute('b', String(index))
+  expect(app.historicalModelConflict('a', turn.id)).toBe(true)
+  expect(app.inProgressMetadata(turn.id)?.model.status).toBe('unavailable')
+
+  reroute('a', turn.id)
+  for (let index = 0; index <= 1024; index++) reroute('b', String(index))
+  expect(app.inProgressMetadata(turn.id)).toEqual({
+    id: turn.id, model: { status: 'conflict' }, effort: { status: 'unavailable' },
+  })
+})
