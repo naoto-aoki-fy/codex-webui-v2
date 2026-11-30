@@ -121,7 +121,7 @@ async function installFixture(page: Page, initialMissing: string[] = []) {
 const workspace = (page: Page) => page.getByRole('region', { name: 'Workspace', exact: true })
 const members = (page: Page) => workspace(page).locator('[data-thread-id]')
 async function expand(page: Page) {
-  const toggle = workspace(page).getByRole('button', { name: 'Workspace', exact: true })
+  const toggle = workspace(page).getByRole('button', { name: 'Toggle Workspace', exact: true })
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await toggle.click()

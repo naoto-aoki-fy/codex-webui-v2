@@ -364,7 +364,9 @@
       <form id="new-thread-form">
         <h2 id="new-thread-heading" tabindex="-1" autofocus>New thread</h2>
         <label id="new-thread-project-label" for="new-thread-project" hidden>Project</label>
-        <select id="new-thread-project" hidden></select>
+        <select id="new-thread-project" aria-describedby="new-thread-project-status" hidden></select>
+        <p id="new-thread-project-status" role="status" hidden></p>
+        <button id="new-thread-retry-projects" type="button" hidden>Retry loading projects</button>
         <label for="directory">Working directory on the App Server host</label>
         <input id="directory" name="directory" placeholder="/path/to/workspace" required>
         <div id="thread-workspace"></div>

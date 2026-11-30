@@ -194,7 +194,17 @@ button:hover:not(:disabled) { background: var(--highlight); }
 .execution-status[data-status="failed"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8'/%3E%3Cpath d='M12 8v4m0 4h.01'/%3E%3C/svg%3E"); }
 #threads { display: grid; align-content: start; gap: .125rem; }
 #threads-heading { font-size: .875rem; font-weight: 500; color: var(--muted); }
-.thread { width: 100%; display: grid; gap: 0; min-width: 0; padding-inline: .4rem; text-align: start; }
+.thread {
+  width: 100%;
+  display: grid;
+  gap: 0;
+  min-width: 0;
+  padding-inline: .4rem;
+  color: inherit;
+  font-size: .875rem;
+  text-align: start;
+  text-decoration: none;
+}
 .thread, .thread-row .thread-actions, .project-toggle {
   background: transparent;
   border: 0;
@@ -837,9 +847,10 @@ dialog :is(select, summary):focus-visible {
   min-width: 0;
 }
 .project-group { gap: .125rem; padding-block: .15rem; }
-.project-toggle { width: 100%; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.project-toggle::before { content: '▸ '; }
-.project-toggle[aria-expanded="true"]::before { content: '▾ '; }
+.project-toggle { flex: none; padding-inline: .35rem; }
+.project-toggle::before { content: '▸'; }
+.project-toggle[aria-expanded="true"]::before { content: '▾'; }
+.project-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-actions, #thread-workspace, #project-workspace {
   display: flex;
   flex-wrap: wrap;

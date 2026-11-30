@@ -2,7 +2,7 @@ import { animatedWebp } from '../fixtures/preview-images.ts'
 import { replySqlite, replyToThreadCandidates, type CandidateRequest } from '../fixtures/thread-candidates.ts'
 import { readFile } from 'node:fs/promises'
 import { mockWorkspaceCommands } from '../fixtures/workspace-commands.ts'
-import { expect, test, type Locator, type Page, type WebSocketRoute } from '@playwright/test'
+import { expect, test, type BrowserContext, type Locator, type Page, type WebSocketRoute } from '@playwright/test'
 
 import { fastModel, model, modes, otherModel } from '../fixtures/composer.ts'
 
@@ -61,7 +61,7 @@ async function expectCopyAfter(target: Locator, ...buttons: Locator[]) {
   return positions.map(({ top }) => top)
 }
 
-async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/ws', remote = false, manage = false, projectsEnabled = false) {
+async function installFixture(page: Page | BrowserContext, endpoint: string | RegExp = '**/codex/ws', remote = false, manage = false, projectsEnabled = false) {
   const commands = mockWorkspaceCommands()
   let workspaceFixtures = false
   const sockets: WebSocketRoute[] = []
@@ -451,6 +451,12 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
     enableWorkspaceCommands() { workspaceFixtures = true; commands.enable() },
     releaseDirectory() { deferredDirectory?.() },
     failProjectList() { projectListFailure = true },
+    setSidebarLinkTargets(cwd: string, projectId: string) {
+      managed.get('beta')!.cwd = cwd
+      managed.set('no-directory', { ...managed.get('beta')!, id: 'no-directory', cwd: '' })
+      projects[0].id = projectId
+      projects[0].roots.push({ path: '/second root' })
+    },
     deferAlpha() { deferAlpha = true },
     failNextInitialize() { rejectNextInitialize = true },
     failNextCatalog() { rejectNextCatalog = true },
@@ -567,7 +573,7 @@ test('switches servers, restores endpoint-specific drafts and recovers from a fa
     .toEqual([awaitingApproval.id])
   await expect(page.getByRole('heading', { name: 'Conversation' })).toBeVisible()
   await expect(draft).toBeDisabled()
-  await page.getByRole('button', { name: /^Remote Alpha/ }).click()
+  await page.getByRole('link', { name: /^Remote Alpha/ }).click()
   await expect(draft).toHaveValue('')
   await draft.fill('Remote draft for the same thread ID')
 
@@ -676,13 +682,13 @@ test('paginates native history and ignores a delayed resume after switching thre
   const fixture = await installFixture(page)
   fixture.deferAlpha()
   await page.goto('/')
-  await page.getByRole('button', { name: /Alpha/ }).click()
+  await page.getByRole('link', { name: /Alpha/ }).click()
   await expect.poll(() => fixture.frames.some(frame => frame.method === 'thread/resume')).toBe(true)
-  await page.getByRole('button', { name: /Beta/ }).click()
+  await page.getByRole('link', { name: /Beta/ }).click()
   await expect(page.getByRole('heading', { name: 'Beta' })).toBeVisible()
   fixture.releaseAlpha()
   await expect(page.getByText('Recent history')).toHaveCount(0)
-  await page.getByRole('button', { name: /Alpha/ }).click()
+  await page.getByRole('link', { name: /Alpha/ }).click()
   await expect(page.getByText('Recent history')).toBeVisible()
   await page.getByRole('button', { name: 'Load older turns' }).click()
   await expect(page.locator('[data-type=agentMessage] .markdown')).toHaveText(['Older history', 'Recent history'])
@@ -693,7 +699,7 @@ test('keeps a failed submission draft and reconnects without replay on mobile', 
   const fixture = await installFixture(page)
   fixture.disconnectSubmit()
   await page.goto('/')
-  await page.getByRole('button', { name: /Alpha/ }).click()
+  await page.getByRole('link', { name: /Alpha/ }).click()
   await expect(page.getByText('Recent history')).toBeVisible()
   const draft = page.getByRole('textbox', { name: 'Message' })
   const text = 'Recover this draft\n'.repeat(20)
@@ -819,7 +825,7 @@ test('offers manual reconnect after a failed automatic attempt for a late discon
 test('coalesces streaming DOM updates and preserves the composer selection', async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/')
-  await page.getByRole('button', { name: /Alpha/ }).click()
+  await page.getByRole('link', { name: /Alpha/ }).click()
   await expect(page.getByText('Recent history')).toBeVisible()
   const draft = page.getByRole('textbox', { name: 'Message' })
   await draft.fill('A draft for later')
@@ -852,7 +858,7 @@ test('coalesces streaming DOM updates and preserves the composer selection', asy
 test('requires file change details before accepting an approval', async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/')
-  await page.getByRole('button', { name: /Alpha/ }).click()
+  await page.getByRole('link', { name: /Alpha/ }).click()
   await expect(page.getByText('Recent history')).toBeVisible()
   const params = { threadId: 'alpha', turnId: 'turn', itemId: 'patch' }
   fixture.request('file', 'item/fileChange/requestApproval', params)
@@ -888,7 +894,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }
     const paragraph = history.getByText(readingParagraph, { exact: true })
     const draft = page.getByRole('textbox', { name: 'Message' })
     const showThreads = page.getByRole('button', { name: 'Threads', exact: true })
-    const alphaButton = list.getByRole('button', { name: /^Alpha / })
+    const alphaButton = list.getByRole('link', { name: /^Alpha / })
 
     async function expectNoHorizontalScroll(selectors: string) {
       const sizes = await page.locator(selectors).evaluateAll(nodes => nodes.map(
@@ -941,7 +947,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }
     expect((await threadsHeading.boundingBox())!.y).toBeCloseTo(headingTop - listTop)
     await expect(lastThread).toBeInViewport({ ratio: 1 })
     fixture.notify('thread/name/updated', { threadId: 'thread-0', threadName: 'Updated thread' })
-    await expect(list.getByRole('button', { name: /^Updated thread/ })).toBeVisible()
+    await expect(list.getByRole('link', { name: /^Updated thread/ })).toBeVisible()
     fixture.notify('item/agentMessage/delta', {
       threadId: 'alpha', turnId: 'live-while-list-open', itemId: 'live-response', delta: 'While the list is open',
     })
@@ -953,7 +959,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }
     await expect(title).toBeFocused()
 
     await showThreads.click()
-    await list.getByRole('button', { name: /^Beta / }).click()
+    await list.getByRole('link', { name: /^Beta / }).click()
     await expect(page.getByRole('heading', { name: 'Beta' })).toBeFocused()
     await expect(draft).toHaveValue('')
     await showThreads.click()
@@ -1128,7 +1134,7 @@ test('scrolls the entire desktop sidebar independently of conversation history',
   const sidebarTopAfterHistoryScroll = await sidebar.locator('.sidebar-scroll').evaluate(node => node.scrollTop)
   expect(Math.abs(sidebarTopAfterHistoryScroll - sidebarTop)).toBeLessThanOrEqual(1)
 
-  await sidebar.getByRole('button', { name: /^Thread 9 / }).hover()
+  await sidebar.getByRole('link', { name: /^Thread 9 / }).hover()
   await wheelAndWaitForScrollEnd(sidebar.locator('.sidebar-scroll'), 2000)
   await expect(lastThread).toBeInViewport({ ratio: 1 })
   await expect(heading).not.toBeInViewport()
@@ -1155,7 +1161,7 @@ test('recovers a failed initial connection from the list and keeps it open on re
   await expect(dialog.getByRole('heading')).toBeFocused()
   await dialog.getByLabel('WebSocket URL').fill(remoteEndpoint)
   await dialog.getByRole('button', { name: 'Save and Connect' }).click()
-  const alphaButton = page.getByRole('button', { name: /^Alpha / })
+  const alphaButton = page.getByRole('link', { name: /^Alpha / })
   await alphaButton.click()
   const draft = page.getByRole('textbox', { name: 'Message' })
   await draft.fill('Draft before disconnect')
@@ -1177,7 +1183,7 @@ test('resizes the mobile draft on newline and paste, and sends only from the but
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const fixture = await installFixture(page)
   await page.goto('/')
-  await page.getByRole('button', { name: /^Alpha / }).click()
+  await page.getByRole('link', { name: /^Alpha / }).click()
   await expect(page.getByText('Recent history')).toBeVisible()
   const draft = page.getByRole('textbox', { name: 'Message' })
   const send = page.getByRole('button', { name: 'Send' })
@@ -1254,7 +1260,7 @@ test('keeps mobile approval details and decision destinations aligned through qu
   const fixture = await installFixture(page)
   fixture.populateLongLists()
   await page.goto('/')
-  await page.getByRole('button', { name: /^Alpha / }).click()
+  await page.getByRole('link', { name: /^Alpha / }).click()
   const title = page.getByRole('heading', { name: /^Alpha / })
   const base = { threadId: 'beta', turnId: 'other-turn' }
   const requestCommand = (id: string, availableDecisions: string[]) => {
@@ -1342,7 +1348,7 @@ test('renders native historical and live reasoning, plan, command and file chang
     { id: 'missing', type: 'fileChange', status: 'failed', changes: [{ path: 'unavailable.txt', kind: { type: 'delete' } }] },
   ])
   await page.goto('/')
-  await page.getByRole('button', { name: /Alpha/ }).click()
+  await page.getByRole('link', { name: /Alpha/ }).click()
   await expect(page.getByText('Stored proposed plan')).toBeVisible()
   const storedReasoning = page.locator('[data-type=reasoning]')
   await storedReasoning.locator('summary').click()
@@ -1434,7 +1440,7 @@ test('renders native historical and live reasoning, plan, command and file chang
   await expect(liveReasoning.locator('details')).toHaveAttribute('open')
   await expect(execution.locator('details')).toHaveAttribute('open')
 
-  await page.getByRole('button', { name: /Beta/ }).click()
+  await page.getByRole('link', { name: /Beta/ }).click()
   fixture.notify('item/plan/delta', { ...base, itemId: 'late', delta: 'Late Alpha content' })
   await expect(page.locator('#title')).toHaveText('Beta')
   await expect(page.getByText(/Late Alpha content|Review Completed|Authoritative summary/)).toHaveCount(0)
@@ -1444,7 +1450,7 @@ test('keeps long code, commands and diffs inside a mobile conversation', async (
   await page.setViewportSize({ width: 390, height: 740 })
   const fixture = await installFixture(page)
   await page.goto('/')
-  await page.getByRole('button', { name: /Alpha/ }).click()
+  await page.getByRole('link', { name: /Alpha/ }).click()
   const base = { threadId: 'alpha', turnId: 'overflow' }
   const long = 'long-text-'.repeat(140)
   fixture.notify('item/completed', { ...base, item: agent(`\`\`\`txt\n${long}\n\`\`\``) })
@@ -1474,7 +1480,7 @@ test('keeps the reading position during streaming and follows output near the bo
   const fixture = await installFixture(page)
   fixture.setRecentItems([agent('Earlier history\n' + 'History line\n'.repeat(100))])
   await page.goto('/')
-  await page.getByRole('button', { name: /Alpha/ }).click()
+  await page.getByRole('link', { name: /Alpha/ }).click()
   await expect(page.getByText('Earlier history', { exact: false })).toBeVisible()
   const scroll = page.locator('#scroll')
   await scroll.evaluate(node => { node.scrollTop = 120 })
@@ -1508,7 +1514,7 @@ test('supports the selection clipboard fallback and reports when copying is unav
     })
   })
   await page.goto('/')
-  await page.getByRole('button', { name: /Alpha/ }).click()
+  await page.getByRole('link', { name: /Alpha/ }).click()
   const output = '\t  preserved output\r\nsecond line\n'
   fixture.notify('item/completed', { threadId: 'alpha', turnId: 'copy', item: {
     id: 'command', type: 'commandExecution', command: 'fixture', status: 'completed', aggregatedOutput: output,
@@ -1777,7 +1783,7 @@ test('renders historical Markdown with safe links and without active HTML or emb
     ].join('\n')),
   ])
   await page.goto('/')
-  await page.getByRole('button', { name: /Alpha/ }).click()
+  await page.getByRole('link', { name: /Alpha/ }).click()
   const body = page.locator('[data-type=agentMessage] .markdown')
   await expect(body.getByRole('heading', { name: 'Rendered heading' })).toBeVisible()
   await expect(body.locator('strong em')).toHaveText('italic')
@@ -1815,7 +1821,7 @@ test('streams incomplete Markdown, reuses stable blocks and copies fenced code',
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { copied.push(text) } } })
   })
   await page.goto('/')
-  await page.getByRole('button', { name: /Alpha/ }).click()
+  await page.getByRole('link', { name: /Alpha/ }).click()
   await expect(page.getByText('Recent history')).toBeVisible()
   const base = { threadId: 'alpha', turnId: 'markdown', itemId: 'response' }
   const sendDelta = (delta: string) => fixture.notify('item/agentMessage/delta', { ...base, delta })
@@ -2320,7 +2326,7 @@ test('counts visible reasoning summaries in live and saved operation groups', as
 test('resolves references from later deltas and keeps pending content scoped to its thread', async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/')
-  await page.getByRole('button', { name: /Alpha/ }).click()
+  await page.getByRole('link', { name: /Alpha/ }).click()
   await expect(page.getByText('Recent history')).toBeVisible()
   const base = { threadId: 'alpha', turnId: 'reference', itemId: 'response' }
   const source = 'See [streaming reference][guide].\n\nA separate paragraph.'
@@ -2335,7 +2341,7 @@ test('resolves references from later deltas and keeps pending content scoped to 
   fixture.notify('item/agentMessage/delta', {
     ...base, turnId: 'next', delta: '**Alpha only**',
   })
-  await page.getByRole('button', { name: /Beta/ }).click()
+  await page.getByRole('link', { name: /Beta/ }).click()
   await expect(page.locator('#title')).toHaveText('Beta')
   await expect(page.locator('#timeline')).not.toContainText(/Alpha only|streaming reference/)
 })
@@ -2345,7 +2351,7 @@ test('configures native execution, restores per-thread settings, and isolates se
   const remoteEndpoint = 'wss://composer.example.test/codex/ws'
   await installFixture(page, remoteEndpoint, true)
   await page.goto('/')
-  await page.getByRole('button', { name: /^Alpha / }).click()
+  await page.getByRole('link', { name: /^Alpha / }).click()
 
   const settings = page.getByRole('button', { name: 'Execution settings', exact: true })
   const dialog = page.getByRole('dialog', { name: 'Execution settings' })
@@ -2375,14 +2381,14 @@ test('configures native execution, restores per-thread settings, and isolates se
   await draft.fill('Keep this draft')
   expect(local.frames.some(frame => frame.method === 'turn/start')).toBe(false)
 
-  await page.getByRole('button', { name: /^Beta / }).click()
+  await page.getByRole('link', { name: /^Beta / }).click()
   await page.getByLabel('Attachments', { exact: true }).click()
   await settings.click()
   await expect(modelSelector).toHaveValue('')
   await modelSelector.selectOption(otherModel.id)
   await effort.selectOption({ label: 'high' })
   await done.click()
-  await page.getByRole('button', { name: /^Alpha / }).click()
+  await page.getByRole('link', { name: /^Alpha / }).click()
   await expect(draft).toHaveValue('Keep this draft')
   await page.reload()
   await expect(draft).toHaveValue('Keep this draft')
@@ -2409,7 +2415,7 @@ test('configures native execution, restores per-thread settings, and isolates se
   await page.getByRole('button', { name: 'Connection Settings' }).click()
   await page.getByLabel('WebSocket URL').fill(remoteEndpoint)
   await page.getByRole('button', { name: 'Save and Connect' }).click()
-  await page.getByRole('button', { name: /^Remote Alpha / }).click()
+  await page.getByRole('link', { name: /^Remote Alpha / }).click()
   await page.getByLabel('Attachments', { exact: true }).click()
   await settings.click()
   await expect(modelSelector.locator('option')).toHaveText([
@@ -2426,7 +2432,7 @@ test('toggles Plan mode from the composer menu and sends the selected per-conver
   fixture.deferAlpha()
   fixture.inheritPlan('beta')
   await page.goto('/')
-  await page.getByRole('button', { name: /^Alpha / }).click()
+  await page.getByRole('link', { name: /^Alpha / }).click()
 
   const tools = page.getByLabel('Attachments', { exact: true })
   const plan = page.getByRole('button', { name: 'Plan mode', exact: true })
@@ -2467,7 +2473,7 @@ test('toggles Plan mode from the composer menu and sends the selected per-conver
   await expect(plan.getByText('✓')).toBeHidden()
   await plan.click()
 
-  await page.getByRole('button', { name: /^Beta / }).click()
+  await page.getByRole('link', { name: /^Beta / }).click()
   await draft.fill('Draft for Beta')
   await tools.click()
   await expect(plan).toBeEnabled()
@@ -2490,7 +2496,7 @@ test('toggles Plan mode from the composer menu and sends the selected per-conver
     { threadId: 'beta', collaborationMode: { mode: 'default' } },
   ])
 
-  await page.getByRole('button', { name: /^Alpha / }).click()
+  await page.getByRole('link', { name: /^Alpha / }).click()
   await expect(draft).toHaveValue('Draft for Alpha')
   await tools.click()
   await expect(plan).toHaveAttribute('aria-pressed', 'true')
@@ -2514,7 +2520,7 @@ for (const inherited of [false, true]) {
     fixture.setModes(inherited ? modes.filter(mode => mode.mode === 'plan')
       : modes.map(mode => mode.mode === 'plan' ? { ...mode, model: 'unavailable-model' } : mode))
     await page.goto('/')
-    await page.getByRole('button', { name: /^Alpha / }).click()
+    await page.getByRole('link', { name: /^Alpha / }).click()
     await page.getByLabel('Attachments', { exact: true }).click()
     await page.getByRole('button', { name: 'Execution settings', exact: true }).click()
     const mode = page.getByRole('dialog').getByLabel('Collaboration mode')
@@ -2532,7 +2538,7 @@ test('retries a failed catalog while ordinary execution remains available', asyn
   const fixture = await installFixture(page)
   fixture.failNextCatalog()
   await page.goto('/')
-  await page.getByRole('button', { name: /^Alpha / }).click()
+  await page.getByRole('link', { name: /^Alpha / }).click()
   const settings = page.getByRole('button', { name: 'Execution settings', exact: true })
   await page.getByLabel('Attachments', { exact: true }).click()
   await settings.click()
@@ -2552,7 +2558,7 @@ test('retries a failed catalog while ordinary execution remains available', asyn
 test('steers the current turn and retains the draft after a late rejection', async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/')
-  await page.getByRole('button', { name: /^Alpha / }).click()
+  await page.getByRole('link', { name: /^Alpha / }).click()
   const draft = page.getByRole('textbox', { name: 'Message' })
   const send = page.getByRole('button', { name: 'Send', exact: true })
   const steer = page.getByRole('button', { name: 'Steer', exact: true })
@@ -2586,7 +2592,7 @@ test('steers the current turn and retains the draft after a late rejection', asy
 test('answers multiple pending native requests across threads while preserving approvals', async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/')
-  await page.getByRole('button', { name: /^Alpha / }).click()
+  await page.getByRole('link', { name: /^Alpha / }).click()
   const sendRequest = (id: string, threadId: string) => fixture.request(id, 'item/tool/requestUserInput', {
     threadId, turnId: 'turn', itemId: 'questions', isBlocking: true, autoResolutionMs: null,
     questions: [
@@ -2600,7 +2606,7 @@ test('answers multiple pending native requests across threads while preserving a
   fixture.request('approval', 'item/commandExecution/requestApproval', {
     threadId: 'alpha', turnId: 'turn', itemId: 'cmd', command: 'echo fixture',
   })
-  await page.getByRole('button', { name: /^Beta / }).click()
+  await page.getByRole('link', { name: /^Beta / }).click()
   const approval = page.getByRole('region', { name: 'Pending approvals' })
   await expect(approval).toContainText('echo fixture')
   await page.getByRole('button', { name: '2 pending question requests' }).click()
@@ -2634,7 +2640,7 @@ test('operates Plan mode and compact execution settings by keyboard at a narrow 
   await page.setViewportSize({ width: 320, height: 568 })
   await installFixture(page)
   await page.goto('/')
-  await page.getByRole('button', { name: /^Alpha / }).click()
+  await page.getByRole('link', { name: /^Alpha / }).click()
   const settings = page.getByRole('button', { name: 'Execution settings', exact: true })
   const tools = page.getByLabel('Attachments', { exact: true })
   const plan = page.getByRole('button', { name: 'Plan mode', exact: true })
@@ -2858,10 +2864,10 @@ test('switches project sort orders, restores the choice on reload and moves proj
   const listOptions = page.locator('#history-options summary')
   await listOptions.click()
   const sort = page.getByLabel('Project sort order')
-  const projects = page.locator('.project-toggle')
+  const projects = page.locator('.project-name')
   const moveUp = page.getByRole('button', { name: 'Move Project A up' })
   const moveDown = page.getByRole('button', { name: 'Move Project A down' })
-  const b = page.getByRole('button', { name: 'Project B', exact: true })
+  const b = page.getByRole('button', { name: 'Toggle Project B', exact: true })
   await expect(sort).toHaveValue('recencyAt')
   await expect(projects).toHaveText(['Project A', 'Project B'])
   await expect(moveDown).toHaveCount(0)
@@ -2937,7 +2943,7 @@ test('creates, edits and reorders native projects with a browsable server worksp
   await changed.getByRole('button', { name: 'Move Renamed project up' }).click()
   await expect.poll(() => page.locator('.project-group').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))))
     .toEqual(['Project B', 'Renamed project', 'Project A'])
-  const toggle = a.getByRole('button', { name: 'Project A', exact: true })
+  const toggle = a.getByRole('button', { name: 'Toggle Project A', exact: true })
   await toggle.focus()
   await page.keyboard.press('Enter')
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
@@ -3031,6 +3037,125 @@ test('creates one project thread on mobile and ignores superseded directory resp
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
 })
 
+test('opens sidebar links in place and in new tabs, preserving history and requiring confirmation', async ({ page, context }) => {
+  const fixture = await installFixture(context, '**/codex/ws', false, true, true)
+  const cwd = '/workspace/日本 #1/'
+  const projectId = 'project 日本 #1'
+  fixture.setSidebarLinkTargets(cwd, projectId)
+  const starts = () => fixture.frames.filter(frame => frame.method === 'thread/start')
+  const dialog = page.getByRole('dialog', { name: 'New thread' })
+  const directory = dialog.getByLabel(/Working directory/)
+  const cancel = dialog.getByRole('button', { name: 'Cancel' })
+  const folderHash = `#/new?cwd=${encodeURIComponent(cwd)}`
+  const projectHash = `#/new?project=${encodeURIComponent(projectId)}`
+
+  await page.goto('/codex-webui-v2/#/thread/alpha')
+  await expect(page).toHaveTitle('Alpha - alpha - Codex WebUI')
+  const beta = page.locator('#threads').getByRole('link', { name: /^Beta \/workspace/ })
+  await expect(beta).toHaveAttribute('href', '#/thread/beta')
+  await beta.click({ button: 'right' })
+  await expect(page).toHaveURL(/#\/thread\/alpha$/)
+  await page.keyboard.press('Escape')
+  const threadPopup = context.waitForEvent('page')
+  await beta.click({ modifiers: ['ControlOrMeta'] })
+  const threadTab = await threadPopup
+  await expect(threadTab).toHaveTitle('Beta - 日本 #1 - Codex WebUI')
+  await expect(page).toHaveTitle('Alpha - alpha - Codex WebUI')
+  await threadTab.close()
+  await beta.click()
+  await expect(page).toHaveURL(/#\/thread\/beta$/)
+  await expect(page).toHaveTitle('Beta - 日本 #1 - Codex WebUI')
+  expect(starts()).toHaveLength(0)
+
+  const project = page.getByRole('link', { name: 'Project B', exact: true })
+  await expect(project).toHaveAttribute('href', projectHash)
+  const projectPopup = context.waitForEvent('page')
+  await project.click({ button: 'middle' })
+  const projectTab = await projectPopup
+  const projectDialog = projectTab.getByRole('dialog', { name: 'New thread' })
+  await expect(projectDialog.getByLabel('Project', { exact: true })).toHaveValue(projectId)
+  await expect(projectDialog.getByLabel(/Working directory/)).toHaveValue('/workspace')
+  await projectDialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(projectTab).toHaveURL(/#\/$/)
+  await expect(projectTab).toHaveTitle('Codex WebUI')
+  await projectTab.close()
+  await expect(page).toHaveURL(/#\/thread\/beta$/)
+  await project.click()
+  await expect(page).toHaveURL(url => url.hash === projectHash)
+  await expect(directory).toHaveValue('/workspace')
+  await expect(dialog.getByLabel('Project', { exact: true })).toHaveValue(projectId)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(page).toHaveURL(/#\/thread\/beta$/)
+  expect(starts()).toHaveLength(0)
+
+  await page.locator('#history-options summary').click()
+  await page.getByRole('radio', { name: 'Working directories' }).check()
+  const unknown = page.getByRole('region', { name: 'Working directory unavailable' })
+  await expect(unknown.getByRole('heading')).toHaveText('Working directory unavailable')
+  await expect(unknown.locator('h3 a')).toHaveCount(0)
+  const folder = page.getByRole('link', { name: cwd, exact: true })
+  await expect(folder).toHaveAttribute('href', folderHash)
+  const folderPopup = context.waitForEvent('page')
+  await folder.click({ modifiers: ['ControlOrMeta'] })
+  const folderTab = await folderPopup
+  const folderDialog = folderTab.getByRole('dialog', { name: 'New thread' })
+  await expect(folderDialog.getByLabel(/Working directory/)).toHaveValue(cwd)
+  await expect(folderDialog.getByLabel('Project', { exact: true })).toHaveValue('')
+  await folderDialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(folderTab).toHaveURL(/#\/$/)
+  await expect(folderTab).toHaveTitle('Codex WebUI')
+  await folderTab.close()
+  await folder.click()
+  await expect(page).toHaveURL(url => url.hash === folderHash)
+  await expect(directory).toHaveValue(cwd)
+  await page.reload()
+  await expect(directory).toHaveValue(cwd)
+  await page.goBack()
+  await expect(dialog).toBeHidden()
+  await expect(page).toHaveURL(/#\/thread\/beta$/)
+  await page.goForward()
+  await expect(page).toHaveURL(url => url.hash === folderHash)
+  await expect(directory).toHaveValue(cwd)
+  await cancel.click()
+  await expect(page).toHaveURL(/#\/thread\/beta$/)
+  await expect(dialog).toBeHidden()
+  expect(starts()).toHaveLength(0)
+
+  await page.locator('#history-options summary').click()
+  await page.getByRole('radio', { name: 'Projects' }).check()
+  await project.click()
+  await expect(directory).toHaveValue('/workspace')
+  expect(starts()).toHaveLength(0)
+  await dialog.getByRole('button', { name: 'Create thread' }).click()
+  await expect(page).toHaveURL(/#\/thread\/new$/)
+  await expect(dialog).toBeHidden()
+  expect(starts().map(frame => frame.params)).toEqual([expect.objectContaining({ cwd: '/workspace', projectId })])
+  await page.goBack()
+  await expect(page).toHaveURL(/#\/thread\/beta$/)
+  await page.goForward()
+  await expect(page).toHaveURL(/#\/thread\/new$/)
+  await expect(dialog).toBeHidden()
+  expect(starts()).toHaveLength(1)
+})
+
+test('reports why a project link is unavailable and allows retry or cancellation', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.failProjectList()
+  await page.goto('/#/new?project=project-missing')
+  const dialog = page.getByRole('dialog', { name: 'New thread' })
+  const status = dialog.locator('#new-thread-project-status')
+  await expect(status).toHaveText('Could not load the linked project. App Server rejected project/list (RPC code -32603).')
+  await expect(dialog.getByRole('button', { name: 'Create thread' })).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Retry loading projects' }).click()
+  await expect(status).toHaveText('The linked project was not found on this App Server.')
+  await expect(dialog.getByRole('button', { name: 'Create thread' })).toBeDisabled()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(page).toHaveURL(/#\/$/)
+  await expect(page).toHaveTitle('Codex WebUI')
+  expect(fixture.frames.filter(frame => frame.method === 'thread/start')).toHaveLength(0)
+})
+
 test('keeps a running thread and pending requests reachable during project navigation and search', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   await page.goto('/')
@@ -3042,7 +3167,7 @@ test('keeps a running thread and pending requests reachable during project navig
   fixture.request('pending', 'item/commandExecution/requestApproval', {
     threadId: 'alpha', turnId: 'live', itemId: 'command', command: 'pending review command',
   })
-  await a.getByRole('button', { name: 'Project A', exact: true }).click()
+  await a.getByRole('button', { name: 'Toggle Project A', exact: true }).click()
   await expect(a.locator('[data-thread-id=alpha]')).toHaveCount(0)
   await page.getByRole('button', { name: 'Search and filters', exact: true }).click()
   const search = page.getByRole('searchbox', { name: 'Search threads' })
@@ -3072,7 +3197,7 @@ test('uses endpoint-scoped project collapse preferences on a connection change',
   const newFixture = await installFixture(page, second, false, true, true)
   await page.goto('/')
   const project = page.getByRole('region', { name: 'Project A' })
-  const toggle = project.getByRole('button', { name: 'Project A', exact: true })
+  const toggle = project.getByRole('button', { name: 'Toggle Project A', exact: true })
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await page.getByRole('button', { name: 'Connection Settings' }).click()
@@ -3468,7 +3593,7 @@ test('isolates pending images across threads and endpoints and preserves uncerta
   await settings.click()
   await url.fill(remoteEndpoint)
   await save.click()
-  await page.getByRole('button', { name: /^Remote Alpha/ }).click()
+  await page.getByRole('link', { name: /^Remote Alpha/ }).click()
   await expect(attachments).toBeHidden()
   await settings.click()
   await url.fill('')
@@ -3667,7 +3792,7 @@ test('keeps transfer operations in their originating draft and reports cancellat
   await page.getByLabel('WebSocket URL').fill(remote)
   await expect(page.getByLabel('Attachment directory on App Server')).toHaveValue('')
   await save.click()
-  await page.getByRole('button', { name: /^Remote Alpha/ }).click()
+  await page.getByRole('link', { name: /^Remote Alpha/ }).click()
   await expect(attachments).toBeHidden()
   expect(remoteFixture.frames.some(frame => frame.method === 'command/exec/write')).toBe(false)
   await settings.click()
@@ -3870,7 +3995,7 @@ test('opens explicit conversation file references and saves original bytes on de
     .map(frame => (frame.params?.command as string[]).slice(4))
   const reads = () => workspaceCommands().filter(args => args.length)
   await page.goto('/')
-  await page.getByRole('button', { name: /Alpha/ }).click()
+  await page.getByRole('link', { name: /Alpha/ }).click()
   const group = page.locator('.operation-group')
   await group.locator('summary').click()
   const user = page.locator('[data-type=userMessage] .markdown')
@@ -3949,7 +4074,7 @@ test('coalesces repeated file clicks and cancels at preview, operation group and
     && (frame.params?.command as string[])[4]?.endsWith('/pixel.png')).length
   const cancellations = () => fixture.frames.filter(frame => frame.method === 'command/exec/terminate').length
   await page.goto('/')
-  await page.getByRole('button', { name: /Alpha/ }).click()
+  await page.getByRole('link', { name: /Alpha/ }).click()
   const inline = page.getByRole('button', { name: 'image', exact: true })
   fixture.commands.holdDownload('pixel.png')
   await inline.dblclick()
@@ -3979,12 +4104,12 @@ test('coalesces repeated file clicks and cancels at preview, operation group and
   fixture.commands.holdDownload('pixel.png')
   await inline.click()
   await expect.poll(reads).toBe(3)
-  await page.getByRole('button', { name: /Beta/ }).click()
+  await page.getByRole('link', { name: /Beta/ }).click()
   await expect.poll(cancellations).toBe(3)
   fixture.commands.release()
   await expect(inline).toHaveCount(0)
 
-  await page.getByRole('button', { name: /Alpha/ }).click()
+  await page.getByRole('link', { name: /Alpha/ }).click()
   await expect(inline).toHaveAttribute('aria-expanded', 'false')
   fixture.commands.holdDownload('pixel.png')
   await inline.click()

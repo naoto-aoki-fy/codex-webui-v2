@@ -310,7 +310,7 @@ test('opens and copies diagnostics without RPCs, and shares one explicit runtime
     expect(history).toEqual(withProbe)
   }
   await closeSettings(page)
-  await page.getByRole('button', { name: /^Fixture thread / }).click()
+  await page.getByRole('link', { name: /^Fixture thread / }).click()
   await page.getByLabel('Attachments', { exact: true }).click()
   await page.getByRole('button', { name: 'Workspace files', exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'Workspace files' })).toContainText('Python 3.12.4 on linux')
