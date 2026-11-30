@@ -84,7 +84,7 @@ export class ThreadCatalogs {
       // Use the scoped response if it agrees with the preview across the requested pages.
       const notice = this.appNotice
       this.appNotice = undefined
-      if (notice && !reconciling) {
+      if (notice) {
         const scoped = [...previous, ...page.data]
         if ((!page.nextCursor && scoped.length !== notice.length)
           || scoped.some((row, index) => JSON.stringify(row) !== JSON.stringify(notice[index]))) {
@@ -95,7 +95,7 @@ export class ThreadCatalogs {
       return page
     }, app => app.id, more)
     this.appNotice = undefined
-    if (invalidated && this.current()) {
+    if (invalidated && !reconciling && this.current()) {
       this.apps.reset()
       if (this.visible?.('apps')) await this.readApps(false, true)
       else this.changed()

@@ -121,14 +121,21 @@ test('Apps coalesces matching native broadcasts and rejects a mismatched pending
   transport.reply('app/list', { data: [app('stale')], nextCursor: null })
   await expect.poll(() => transport.sent.filter(frame => frame.method === 'app/list')).toHaveLength(3)
   expect(catalogs.apps.value).toBeUndefined()
-  catalogs.updateApps({ data: [app('other-thread')] })
-  transport.reply('app/list', { data: [app('fresh')], nextCursor: null })
+  catalogs.updateApps({ data: [app('newer-update')] })
+  transport.reply('app/list', { data: [app('still-stale')], nextCursor: null })
   await append
+  expect(catalogs.apps.state).toBe('error')
+  expect(catalogs.apps.value).toBeUndefined()
+  expect(transport.sent.filter(frame => frame.method === 'app/list')).toHaveLength(3)
+  const refreshed = catalogs.readApps()
+  catalogs.updateApps({ data: [app('fresh')] })
+  transport.reply('app/list', { data: [app('fresh')], nextCursor: null })
+  await refreshed
   expect(catalogs.apps.value?.data.map(row => row.id)).toEqual(['fresh'])
   catalogs.visible = () => false
   catalogs.updateApps({ data: [app('closed')] })
   expect(catalogs.apps.state).toBe('unread')
-  expect(transport.sent.filter(frame => frame.method === 'app/list')).toHaveLength(3)
+  expect(transport.sent.filter(frame => frame.method === 'app/list')).toHaveLength(4)
 })
 
 test('cwd retirement discards plugin detail and partial Skills keep usable rows', async () => {
