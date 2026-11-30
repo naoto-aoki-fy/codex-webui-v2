@@ -86,6 +86,7 @@ export class AppState {
   private toolCatalogs?: ThreadCatalogs
   mcpReload: 'pending' | 'unconfirmed' | 'done' | 'unsupported' | undefined
   private terminalStops = new Set<string>()
+  private readonly unconfirmedTerminalStops = new Set<string>()
   providers: ProviderDiscovery = { status: 'unavailable' }
   changingDefaultProvider = false
   defaultProviderFeedback = ''
@@ -573,9 +574,14 @@ export class AppState {
       const current = () => this.client === client && this.terminals === state && this.activeId === activeId
       const state: BackgroundTerminals = new BackgroundTerminals(activeId, client, this.terminalStops, current,
         () => { if (this.client === client) this.emit({ type: 'controls' }) })
+      if (this.unconfirmedTerminalStops.delete(activeId)) state.feedback = 'Could not confirm previous termination.'
       this.terminals = state
     }
     return this.terminals
+  }
+
+  private rememberPendingTerminalStops() {
+    for (const id of this.terminalStops) this.unconfirmedTerminalStops.add(id)
   }
 
   get threadMcp() {
@@ -882,10 +888,12 @@ export class AppState {
       return
     }
     const previous = this.client
+    const sameEndpoint = this.historyEndpoint === endpoint
+    if (sameEndpoint) this.rememberPendingTerminalStops()
+    else this.unconfirmedTerminalStops.clear()
     this.terminals?.list.reset()
     this.terminals = undefined
     this.terminalStops = new Set()
-    const sameEndpoint = this.historyEndpoint === endpoint
     this.mcp?.reset()
     this.mcp = undefined
     this.toolCatalogs?.reset()
@@ -971,7 +979,9 @@ export class AppState {
         this.mcp = undefined
         this.toolCatalogs?.reset()
         this.toolCatalogs = undefined
-        if (this.mcpReload === 'pending') this.mcpReload = 'unconfirmed'
+        const reloadingMcp = this.mcpReload === 'pending'
+        if (reloadingMcp) this.mcpReload = 'unconfirmed'
+        this.rememberPendingTerminalStops()
         this.terminals?.list.reset()
         this.terminals = undefined
         this.filesystem = undefined
@@ -987,6 +997,8 @@ export class AppState {
           ? 'Connection closed during App Server initialization. Check the proxy and Codex version.'
           : this.terminalStops.size
           ? 'Connection lost. Could not confirm termination. Reconnect and refresh background processes.'
+          : reloadingMcp
+          ? 'Connection lost. Could not confirm MCP reload. Reconnect and refresh MCP servers in a thread.'
           : executing
           ? 'Connection lost during execution. Reconnect and review the conversation before repeating any action.'
           : this.forking && this.forkUnconfirmed(this.forking)

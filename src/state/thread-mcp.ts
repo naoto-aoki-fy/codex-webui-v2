@@ -11,7 +11,7 @@ export const mcpKey = ({ name, environmentId }: Pick<Server, 'name' | 'environme
 export class ThreadMcp {
   readonly list = new PagedDetail<Server>(() => this.changed())
   readonly details = new Map<string, Detail<Inventory>>()
-  private startupStatuses = new Map<string, NonNullable<Server['runtimeStatus']>>()
+  private startupStatuses?: Map<string, NonNullable<Server['runtimeStatus']>>
   visible?: () => boolean
 
   constructor(
@@ -28,7 +28,7 @@ export class ThreadMcp {
   }
 
   reset() {
-    this.startupStatuses.clear()
+    this.startupStatuses = undefined
     this.list.reset()
     this.resetDetails()
   }
@@ -36,13 +36,15 @@ export class ThreadMcp {
   async read(more = false) {
     if (!this.current() || !this.visible?.() || this.list.state === 'loading') return
     this.resetDetails()
-    this.startupStatuses.clear()
+    const startupStatuses = new Map<string, NonNullable<Server['runtimeStatus']>>()
+    this.startupStatuses = startupStatuses
     const loaded = await this.list.load(async cursor => {
       const page = await this.client.listMcpServers(this.threadId, cursor)
       return { ...page, data: page.data.map(row => ({
-        ...row, runtimeStatus: this.startupStatuses.get(mcpKey(row)) ?? row.runtimeStatus,
+        ...row, runtimeStatus: startupStatuses.get(mcpKey(row)) ?? row.runtimeStatus,
       })) }
     }, mcpKey, more)
+    if (this.startupStatuses === startupStatuses) this.startupStatuses = undefined
     if (loaded && !more && this.current()) this.checked()
   }
 
@@ -73,7 +75,7 @@ export class ThreadMcp {
     const key = mcpKey(status)
     const runtimeStatus = status.status === 'ready' ? 'connected' : status.status
     if (this.list.state === 'loading') {
-      this.startupStatuses.set(key, runtimeStatus)
+      this.startupStatuses?.set(key, runtimeStatus)
       if (this.list.value) {
         this.list.value = { ...this.list.value,
           data: this.list.value.data.map(row => mcpKey(row) === key ? { ...row, runtimeStatus } : row) }

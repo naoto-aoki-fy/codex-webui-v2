@@ -7,7 +7,7 @@ export class Detail<T> {
   value?: T
   private revision = 0
 
-  constructor(protected readonly changed: () => void, private readonly current: () => boolean = () => true) {}
+  constructor(private readonly changed: () => void, private readonly current: () => boolean = () => true) {}
 
   update(value: T) {
     this.revision++

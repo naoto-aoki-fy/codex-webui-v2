@@ -25,7 +25,8 @@ async function fixture(page: Page, phase: (frame: Frame, reply: Reply, fail: (co
       switch (frame.method) {
         case 'initialize': return reply({ userAgent: 'fixture/0.171.0' })
         case 'initialized': return
-        case 'modelProvider/list': return reply({ data: [], defaultProviderId: 'fixture', canChangeDefault: false })
+        case 'modelProvider/list': return reply({ defaultProviderId: 'fixture', canChangeDefault: false,
+          data: ['fixture', 'secondary'].map(id => ({ id, name: id, canEdit: false, settings: { type: 'customGateway' } })) })
         case 'project/list':
         case 'thread/loaded/list':
         case 'threadSection/list':
@@ -100,6 +101,7 @@ test('background processes are lazy, paginated and confirmed once, with no repla
   const reopened = await openActions(page)
   await reopened.getByText('Background Processes', { exact: true }).click()
   await expect(reopened).toContainText('No background processes reported.')
+  await expect(reopened).toContainText('Could not confirm previous termination.')
   expect(server.frames().map(({ method, params }) => [method, params])).toEqual([
     [list, { threadId: 'alpha', cursor: null, limit: 25 }],
     [list, { threadId: 'alpha', cursor: 'next', limit: 25 }],
@@ -233,6 +235,7 @@ test('Skills, Plugins and Apps load independently and scope notifications and st
         apps: [], skills: [], mcpServers: [] } })
     }
     if (frame.method === appsList) {
+      if (frame.params?.cursor === 'page-two') return reply({ data: [sampleApp('Next app', true, true)], nextCursor: 'page-three' })
       if (frame.params?.cursor) {
         lateApp = reply
         return
@@ -280,7 +283,11 @@ test('Skills, Plugins and Apps load independently and scope notifications and st
   await expect(dialog.locator('details:has(> summary:text-is("Alpha app · Disabled · Accessible"))').getByText('<img src=x> App description', { exact: true })).toBeVisible()
   await expect(dialog.locator('details:has(> summary:text-is("Alpha app · Disabled · Accessible"))').getByText('Plugins · Sample plugin', { exact: true })).toBeVisible()
   await expect(dialog.getByText('Other app · Enabled · Inaccessible', { exact: true })).toBeVisible()
-  await dialog.getByRole('button', { name: 'More apps' }).click()
+  const moreApps = dialog.getByRole('button', { name: 'More apps' })
+  await moreApps.click()
+  await expect(dialog.getByText('Next app · Enabled · Accessible')).toBeVisible()
+  await expect(dialog.getByText('Alpha app · Disabled · Accessible')).toBeVisible()
+  await moreApps.click()
   await expect.poll(() => !!lateApp).toBe(true)
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await page.getByRole('button', { name: /^beta \/fixture\/beta/ }).click()
@@ -299,6 +306,7 @@ test('Skills, Plugins and Apps load independently and scope notifications and st
   expect(server.frames().filter(frame => frame.method === appsList).map(frame => frame.params)).toEqual([
     { threadId: 'alpha', cursor: null, limit: 25 },
     { threadId: 'alpha', cursor: 'page-two', limit: 25 },
+    { threadId: 'alpha', cursor: 'page-three', limit: 25 },
     { threadId: 'beta', cursor: null, limit: 25 },
   ])
 })
@@ -327,6 +335,8 @@ test('Connection Settings fetches one connection-wide provider capability set on
   await capabilities.click()
   await expect(settings.getByText('Image generation · Supported')).toBeVisible()
   await expect(settings.getByText('Web search · Unavailable')).toBeVisible()
+  await expect(settings.locator('#server-provider-list > li')).toHaveCount(2)
+  await expect(settings.locator('#server-provider-list')).not.toContainText('Image generation')
   await expect(settings).not.toContainText('fixture-private')
   await capabilities.click()
   await capabilities.click()
