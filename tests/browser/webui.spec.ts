@@ -1896,15 +1896,15 @@ test('groups consecutive mixed operations while preserving disclosures and the r
   add('speech', 'agentMessage', { text: 'Between operations' })
   add('search-again', 'webSearch')
   add('wait-again', 'sleep')
-  add('reason', 'reasoning', { summary: ['Reasoning break'], content: [] })
-  add('view', 'imageView', { path: '/work/standalone.png' })
+  add('reason', 'reasoning', { summary: ['Reasoning between tools'], content: [] })
+  add('view', 'imageView', { path: '/work/grouped.png' })
   add('proposal', 'plan', { text: 'Plan break' })
   add('after-plan', 'sleep')
   await expect(mixed.locator(':scope > article, :scope > details > summary')).toHaveText([
-    '12 operations', /Between operations/, '2 operations', /Reasoning summary/, /imageView/,
-    /Plan break/, 'sleep',
+    '12 operations', /Between operations/, '4 operations', /Plan break/, 'sleep',
   ])
-  await expect(mixed.getByText('/work/standalone.png', { exact: true })).toBeHidden()
+  expect(await operationTypes(groups.nth(1))).toEqual(['webSearch', 'sleep', 'reasoning', 'imageView'])
+  await expect(mixed.getByText('/work/grouped.png', { exact: true })).toBeHidden()
   fixture.notify('item/completed', { threadId: 'alpha', turnId: 'next', item: { id: 'new-wait', type: 'sleep' } })
   const next = page.locator('[data-turn-id=next] > .turn-items')
   await expect(next.locator(':scope > article[data-type=sleep]')).toBeVisible()
@@ -1917,6 +1917,95 @@ test('groups consecutive mixed operations while preserving disclosures and the r
   await expect(group).toHaveAttribute('open')
   await expect(command).toHaveAttribute('open')
   await expect(groups.nth(1)).not.toHaveAttribute('open')
+})
+
+test('counts visible reasoning summaries in live and saved operation groups', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/#/thread/alpha')
+  await expect(page.getByText('Recent history')).toBeVisible()
+  const base = { threadId: 'alpha', turnId: 'reasoning-tools' }
+  const add = (item: object) => fixture.notify('item/completed', { ...base, item })
+  const command = { id: 'command', type: 'commandExecution', command: 'echo mixed', status: 'completed' }
+  const search = { id: 'search', type: 'webSearch', query: 'Example query' }
+  const summaryItem = (id: string, summary: string[]) => ({ id, type: 'reasoning', summary, content: [] })
+  const receivePart = (itemId: string) =>
+    fixture.notify('item/reasoning/summaryPartAdded', { ...base, itemId, summaryIndex: 0 })
+  const receiveText = (itemId: string, delta: string) =>
+    fixture.notify('item/reasoning/summaryTextDelta', { ...base, itemId, summaryIndex: 0, delta })
+  const groups = page.locator('[data-turn-id=reasoning-tools] > .turn-items > .operation-group')
+  const group = groups.first()
+  const heading = group.locator(':scope > summary')
+  const summaries = (locator: Locator) => locator.locator('article[data-type=reasoning] > details')
+  const orderedTypes = (locator: Locator) => locator.locator(':scope > .turn-items > article')
+    .evaluateAll(nodes => nodes.map(node => node.dataset.type))
+  const unavailable = (locator: Locator) => locator.getByText('Reasoning summary unavailable.').filter({ visible: true })
+  const mixedTypes = ['commandExecution', 'reasoning', 'webSearch']
+
+  add(command)
+  receivePart('summary')
+  receivePart('empty')
+  add(search)
+  await expect(heading).toHaveText('2 operations')
+  expect(await orderedTypes(group)).toEqual(['commandExecution', 'webSearch'])
+  await heading.click()
+  receiveText('summary', '**Read**')
+  await expect(heading).toHaveText('3 operations')
+  expect(await orderedTypes(group)).toEqual(mixedTypes)
+  await expect(group).toHaveAttribute('open')
+  const summary = summaries(group).first()
+  const disclosure = summary.locator('summary')
+  await expect(disclosure).toHaveText('Reasoning summary')
+  await expect(summary).not.toHaveAttribute('open')
+  await disclosure.click()
+  await expect(summary.locator('strong')).toBeVisible()
+  receiveText('summary', '\n\n> *Verified*')
+  await expect(summary.locator('blockquote em')).toHaveText('Verified')
+  await expect(summary.locator('blockquote em')).toBeVisible()
+
+  await heading.click()
+  add(summaryItem('empty', []))
+  await expect(heading).toHaveText('4 operations')
+  const completedTypes = ['commandExecution', 'reasoning', 'reasoning', 'webSearch']
+  expect(await orderedTypes(group)).toEqual(completedTypes)
+  await expect(group).not.toHaveAttribute('open')
+  await expect(summary).toHaveAttribute('open')
+  await heading.click()
+  await expect(unavailable(group)).toBeVisible()
+  await disclosure.click()
+  await expect(summary.locator('blockquote')).toBeHidden()
+  receiveText('summary', ' again')
+  await expect(summary.locator('blockquote')).toHaveText('Verified again')
+  await expect(summary.locator('blockquote')).toBeHidden()
+
+  const plan = { id: 'plan', type: 'plan', text: 'Plan boundary' }
+  add(plan)
+  receiveText('standalone', '**Still open**')
+  const standalone = page.locator('[data-turn-id=reasoning-tools] > .turn-items > article[data-type=reasoning] > details')
+  await standalone.locator('summary').click()
+  await expect(standalone.locator('strong')).toBeVisible()
+  const followingSearch = { ...search, id: 'following-search' }
+  add(followingSearch)
+  const followingGroup = groups.nth(1)
+  await expect(followingGroup.locator(':scope > summary')).toHaveText('2 operations')
+  await expect(followingGroup).toHaveAttribute('open')
+  await expect(summaries(followingGroup).locator('strong')).toBeVisible()
+  expect(await orderedTypes(followingGroup)).toEqual(['reasoning', 'webSearch'])
+
+  fixture.setRecentItems([
+    command, summaryItem('summary', ['**Read**\n\n> *Verified* again']), summaryItem('empty', []), search,
+    plan, summaryItem('standalone', ['**Still open**']), followingSearch,
+  ])
+  await page.reload()
+  const saved = page.locator('[data-turn-id=recent] > .turn-items > .operation-group')
+  await expect(saved.locator(':scope > summary')).toHaveText(['4 operations', '2 operations'])
+  await expect(saved.and(page.locator('[open]'))).toHaveCount(0)
+  expect(await orderedTypes(saved.first())).toEqual(completedTypes)
+  expect(await orderedTypes(saved.nth(1))).toEqual(['reasoning', 'webSearch'])
+  await saved.first().locator(':scope > summary').click()
+  await expect(unavailable(saved.first())).toBeVisible()
+  await expect(summaries(saved.first()).first().locator('blockquote')).toBeHidden()
+  await summaries(saved.first()).first().locator('summary').click()
+  await expect(saved.first().locator('blockquote em')).toBeVisible()
 })
 
 test('resolves references from later deltas and keeps pending content scoped to its thread', async ({ page }) => {
