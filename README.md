@@ -6,6 +6,8 @@ Use the sidebar thread actions to rename, pin, archive, restore, copy a link, or
 
 Use **New project** to register existing directories on the App Server host. Projects keep their server-defined order and can contain several roots. Start a thread from a project to preselect its first root, or use **New thread** to choose a project and working directory. **Browse directory** lists directories on the server. You can also enter an absolute path. **Move to Project** in thread actions changes the native assignment while preserving the thread’s working directory, history and pin. Deleting a project leaves its conversations and workspace files available. See [Projects and workspace selection](docs/protocol.md#projects-and-workspace-selection).
 
+Use **New thread** to choose a configured model provider, model and reasoning effort. One App Server connection can open conversations from several providers. The sidebar shows and filters by provider. **Connection Settings** shows the App Server default and offers a confirmed server-wide change when allowed. See [Model providers](docs/model-providers.md).
+
 Conversation URLs use `#/thread/<threadId>` and work under a GitHub Pages repository path. A link opens the thread on the currently configured App Server. Open `#/` to return to the thread list. See [thread management and synchronization](docs/protocol.md#thread-management) for details.
 
 The conversation timeline renders agent replies as Markdown with copyable code blocks. It shows reasoning summaries, plans, command details, and file diffs when App Server provides them.
