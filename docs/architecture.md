@@ -49,9 +49,17 @@ Prefer dedicated native App Server APIs whenever they provide the required bound
 
 Draft attachment state in `src/state/attachments.ts` keeps inline images and pending browser-local files in memory. Successful uploads persist path and integrity metadata under the originating endpoint and thread. Upload is a separate user action. A turn sends ordinary text containing a quoted path and retains the existing native image input. Acknowledgments clear only the submitted attachment identities and the submitted text revision. Historical path text stays visible and recognized upload references have an explicit inspect action. [Workspace files and attachments](workspace-and-attachments.md)
 
+## Model providers
+
+The Codex client reads safe identity and type fields from native provider discovery. Provider catalogs share the existing model list code and have separate entries by native provider ID on each live connection. Reconnect or an explicit configuration refresh retires cached capabilities and in-flight reads. The same catalog can serve a new thread picker and an existing thread that uses that provider.
+
+Browser preferences are scoped by endpoint, provider and, for existing conversations, thread ID. The current server default, the local choice for a future conversation, and the recorded provider on an existing conversation each follow their own source. History and execution are synchronized separately. A structured admission error can leave a thread readable with execution disabled. The default write uses a confirmation and a native read-back. There is no automatic retry, fallback route, or provider credential flow in the browser.
+
+Provider filters replace list page owners and cursors while retaining the shared native thread metadata, active conversation and pending requests. SQLite and native listing apply the filter before pagination. Message search uses its own provider-agnostic query.
+
 ## Composer and pending requests
 
-Execution preferences live in the existing browser storage, keyed by endpoint and native thread ID. New threads inherit their server configuration. The app keeps reported execution settings in memory from start, fork, resume and settings notifications. Preferences describe what to request on a future send. Historical response attribution is stored independently under CAP-003.
+Execution preferences live in the existing browser storage, keyed by endpoint and native thread ID. Thread start applies any provider, model and effort chosen in the creation dialog. The app keeps reported execution settings in memory from start, fork, resume and settings notifications. Preferences describe what to request on a future send. Historical response attribution is stored independently under CAP-003.
 
 The Codex client retrieves catalog pages and collaboration presets. State caches them for the current connection and uses a provider-scoped catalog for a resumed thread when its provider is known. It also checks the thread’s Fast feature flag. `src/state/composer.ts` validates saved choices and builds native turn settings. Discovery runs on connection or when a provider or thread first needs it, with an explicit retry for a failed catalog. Connection retirement discards capability data and pending request objects. Threads, drafts and stored preferences keep their existing endpoint boundaries.
 
