@@ -1,3 +1,4 @@
+import { mountThreadInspections } from './thread-inspections.ts'
 import { mountCodeReview } from './code-review.ts'
 import { mountThreadGoal } from './thread-goal.ts'
 import { renderUsage } from './usage.ts'
@@ -52,6 +53,7 @@ export function mountThreadSidebar(
   const notice = byId('thread-action-notice')
   const form = byId<HTMLFormElement>('thread-action-form')
   const goal = mountThreadGoal(app)
+  const renderInspections = mountThreadInspections(app, dialog)
   const review = mountCodeReview(app, () => { if (dialog.open) dialog.close() })
   const compact = byId<HTMLButtonElement>('compact-thread')
   const choices = byId('thread-action-buttons')
@@ -104,6 +106,7 @@ export function mountThreadSidebar(
     menuSignature = ''
     renderDialog()
     dialog.showModal()
+    renderInspections(!confirmation && id === app.activeId)
     heading.focus()
   }
 
@@ -172,6 +175,7 @@ export function mountThreadSidebar(
     review.trigger.hidden = !!confirmation || id !== app.activeId
     const reviewStatus = id === app.activeId ? app.active?.reviewStatus : undefined
     review.trigger.disabled = !app.canReview(id) && reviewStatus !== 'unsupported' && reviewStatus !== 'unconfirmed'
+    renderInspections(!confirmation && id === app.activeId)
     goal.trigger.hidden = !!confirmation || id !== app.activeId
     goal.trigger.disabled = app.connection !== 'connected'
     renderUsage(app, id, !!confirmation, compact)
@@ -555,6 +559,7 @@ export function mountThreadSidebar(
   }
   return { renderThreads, renderActions: () => {
     if (dialog.open) renderDialog()
+    else renderInspections(false)
     goal.render()
     review.render()
   } }

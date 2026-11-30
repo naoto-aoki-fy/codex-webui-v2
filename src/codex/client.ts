@@ -320,6 +320,20 @@ export class CodexClient {
     }
   }
 
+  async listBackgroundTerminals(threadId: string, cursor: string | null) {
+    const { data, nextCursor } = await this.call('thread/backgroundTerminals/list', { threadId, cursor, limit: 25 })
+    return { nextCursor, data: data.map(({ processId, command, cwd, osPid, cpuPercent, rssKb }) => ({
+      processId, command, cwd, osPid, cpuPercent,
+      // The generated bigint is a JSON number on the wire.
+      rssKb: rssKb == null ? null : Number(rssKb),
+    })) }
+  }
+
+  async terminateBackgroundTerminal(threadId: string, processId: string) {
+    const { terminated } = await this.call('thread/backgroundTerminals/terminate', { threadId, processId })
+    return terminated
+  }
+
   readAccount() { return this.call('account/read', { refreshToken: false }) }
   readRateLimits() { return this.call('account/rateLimits/read', { excludeResetCreditDetails: true }) }
   readMemoryStatus() { return this.call('memory/status', {}) }

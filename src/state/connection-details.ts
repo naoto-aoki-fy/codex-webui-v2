@@ -1,9 +1,8 @@
 import type { CodexClient } from '../codex/client.ts'
 import type { Results } from '../protocol/generated/mvp.ts'
 import type { RateLimitSnapshot } from '../protocol/generated/v2/RateLimitSnapshot.ts'
-import { RpcRemoteError } from '../rpc/client.ts'
+import { Detail } from './detail.ts'
 
-type DetailState = 'unread' | 'loading' | 'ready' | 'unsupported' | 'error'
 type RateBucket = Pick<RateLimitSnapshot, 'limitName' | 'primary' | 'secondary'>
 function mergeRateWindow(current: RateBucket['primary'], previous?: RateBucket['primary']) {
   if (!current) return previous ?? null
@@ -17,42 +16,6 @@ function mergeRateWindow(current: RateBucket['primary'], previous?: RateBucket['
 type RemoteStatus = Pick<Results['remoteControl/status/read'], 'status' | 'environmentId'>
 type RemoteClient = Pick<Results['remoteControl/client/list']['data'][number], 'clientId' | 'displayName' | 'deviceType' | 'platform'>
 type Clients = { data: RemoteClient[]; nextCursor: string | null; cursors: Set<string> }
-
-class Detail<T> {
-  state: DetailState = 'unread'
-  value?: T
-  private revision = 0
-
-  constructor(private readonly changed: () => void) {}
-
-  update(value: T) {
-    this.revision++
-    this.value = value
-    this.state = 'ready'
-    this.changed()
-  }
-
-  reset() {
-    this.revision++
-    this.value = undefined
-    this.state = 'unread'
-  }
-
-  async read(load: () => Promise<T>, reconcile: (value: T) => T = value => value) {
-    if (this.state === 'loading') return
-    const revision = ++this.revision
-    this.state = 'loading'
-    this.changed()
-    try {
-      const value = await load()
-      if (this.revision === revision) this.update(reconcile(value))
-    } catch (error) {
-      if (this.revision !== revision) return
-      this.state = error instanceof RpcRemoteError && error.methodNotFound ? 'unsupported' : 'error'
-      this.changed()
-    }
-  }
-}
 
 export class ConnectionDetails {
   readonly account = new Detail<Pick<Results['account/read'], 'account' | 'requiresOpenaiAuth'>>(() => this.changed())

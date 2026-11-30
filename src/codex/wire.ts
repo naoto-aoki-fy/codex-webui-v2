@@ -172,6 +172,11 @@ function threadGoal(value: unknown) {
 export function validResult(method: string, value: unknown) {
   if (!isRecord(value)) return false
   switch (method) {
+    case 'thread/backgroundTerminals/list': return page(value, entry => isRecord(entry)
+      && id(entry.processId) && typeof entry.command === 'string' && typeof entry.cwd === 'string'
+      && (entry.osPid == null || index(entry.osPid)) && optionalNumber(entry.cpuPercent)
+      && (entry.rssKb == null || index(entry.rssKb)))
+    case 'thread/backgroundTerminals/terminate': return typeof value.terminated === 'boolean'
     case 'command/exec': return Number.isSafeInteger(value.exitCode) && value.stdout === '' && value.stderr === ''
     case 'command/exec/write':
     case 'command/exec/terminate': return Object.keys(value).length === 0

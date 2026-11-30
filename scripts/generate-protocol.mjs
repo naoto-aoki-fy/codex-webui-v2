@@ -38,6 +38,8 @@ const operations = {
   'thread/goal/get': 'ThreadGoalGetResponse',
   'thread/goal/set': 'ThreadGoalSetResponse',
   'thread/goal/clear': 'ThreadGoalClearResponse',
+  'thread/backgroundTerminals/list': 'ThreadBackgroundTerminalsListResponse',
+  'thread/backgroundTerminals/terminate': 'ThreadBackgroundTerminalsTerminateResponse',
   'thread/compact/start': 'ThreadCompactStartResponse',
   'thread/read': 'ThreadReadResponse',
   'thread/start': 'ThreadStartResponse',

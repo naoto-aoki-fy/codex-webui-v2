@@ -1,3 +1,4 @@
+import { BackgroundTerminals } from './background-terminals.ts'
 import type { ReviewTarget } from '../protocol/generated/v2/ReviewTarget.ts'
 import { ConnectionDetails } from './connection-details.ts'
 import { runConfiguration } from '../codex/run-configuration.ts'
@@ -78,6 +79,8 @@ export class AppState {
   get threads() { return this.threadLists.metadata }
   readonly requests = new Map<RequestId, ServerRequest>()
   connectionDetails?: ConnectionDetails
+  private terminals?: BackgroundTerminals
+  private terminalStops = new Set<string>()
   providers: ProviderDiscovery = { status: 'unavailable' }
   changingDefaultProvider = false
   defaultProviderFeedback = ''
@@ -554,6 +557,18 @@ export class AppState {
     }
   }
 
+  get backgroundTerminals() {
+    const { client, activeId } = this
+    if (!client || this.connection !== 'connected' || !activeId) return
+    if (!this.terminals) {
+      const current = () => this.client === client && this.terminals === state && this.activeId === activeId
+      const state: BackgroundTerminals = new BackgroundTerminals(activeId, client, this.terminalStops, current,
+        () => { if (this.client === client) this.emit({ type: 'controls' }) })
+      this.terminals = state
+    }
+    return this.terminals
+  }
+
   threadGoal(id: string) {
     return this.connection === 'connected' ? this.conversations.get(id)?.goal : undefined
   }
@@ -803,6 +818,9 @@ export class AppState {
       return
     }
     const previous = this.client
+    this.terminals?.list.reset()
+    this.terminals = undefined
+    this.terminalStops = new Set()
     const sameEndpoint = this.historyEndpoint === endpoint
     const previousHistory = sameEndpoint ? this.active : undefined
     this.historyEndpoint = endpoint
@@ -877,6 +895,8 @@ export class AppState {
         if (this.client !== client) return
         this.client = undefined
         this.connectionDetails = undefined
+        this.terminals?.list.reset()
+        this.terminals = undefined
         this.filesystem = undefined
         this.historyMetadata?.clear()
         this.historyMetadata = undefined
@@ -888,6 +908,8 @@ export class AppState {
         const projectChange = this.projects.pending || [...this.pendingThreadActions.values()].includes('project')
         this.error = initializing
           ? 'Connection closed during App Server initialization. Check the proxy and Codex version.'
+          : this.terminalStops.size
+          ? 'Connection lost. Could not confirm termination. Reconnect and refresh background processes.'
           : executing
           ? 'Connection lost during execution. Reconnect and review the conversation before repeating any action.'
           : this.forking && this.forkUnconfirmed(this.forking)
@@ -1359,6 +1381,8 @@ export class AppState {
   private setSelection(id: string | null) {
     if (this.active?.goal.read === 'loading') this.active.goal.read = 'unread'
     this.selectionRevision++
+    this.terminals?.list.reset()
+    this.terminals = undefined
     this.historyMetadata?.clear()
     this.activeId = id
     this.visibleHistoryTurns = []
