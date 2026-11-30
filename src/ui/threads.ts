@@ -26,7 +26,7 @@ export function mountThreadSidebar(
   app: AppState, select: (id: string) => void, newThread: (projectId: string, source: HTMLElement) => void,
 ) {
   const projectDialog = mountProjectDialog(app)
-  const sidebar = document.querySelector<HTMLElement>('.sidebar')!
+  const sidebar = document.querySelector<HTMLElement>('.sidebar-scroll')!
   const threads = byId('threads')
   const more = byId<HTMLButtonElement>('more-threads')
   const archived = byId<HTMLButtonElement>('archived-view')
@@ -267,7 +267,10 @@ export function mountThreadSidebar(
     const openThread = button('', () => select(id))
     openThread.className = 'thread'
     openThread.dataset.threadId = id
-    if (id === app.activeId) openThread.setAttribute('aria-current', 'true')
+    if (id === app.activeId) {
+      row.dataset.active = 'true'
+      openThread.setAttribute('aria-current', 'true')
+    }
     const label = element('span')
     label.textContent = title
     const path = element('small')
@@ -369,6 +372,9 @@ export function mountThreadSidebar(
     ordered.forEach((project, index) => {
       const group = element('section', 'project-group')
       group.dataset.projectId = project.id
+      if (app.activeId && app.threadLists.displayThread(app.activeId)?.projectId === project.id) {
+        group.dataset.active = 'true'
+      }
       group.setAttribute('aria-label', project.name)
       const collapsed = app.projectCollapsed(project.id)
       const control = (label: string, key: string, click: () => void) => {

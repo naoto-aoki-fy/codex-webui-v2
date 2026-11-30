@@ -11,7 +11,8 @@ export function mountAttachments(app: AppState, composer: HTMLFormElement, draft
   const region = byId('composer-attachments')
   const list = byId('attachment-list')
   const status = byId('attachment-status')
-  const memory = byId('attachment-memory')
+  const tools = byId<HTMLDetailsElement>('composer-tools')
+  const menuTrigger = tools.querySelector('summary')!
   const dismiss = byId<HTMLButtonElement>('dismiss-attachment-error')
   let signature = ''
   let depth = 0
@@ -25,6 +26,8 @@ export function mountAttachments(app: AppState, composer: HTMLFormElement, draft
       field.click()
     }
     field.onchange = () => {
+      if (tools.contains(document.activeElement)) menuTrigger.focus({ preventScroll: true })
+      tools.open = false
       if (field.files && (!picker || (picker.session === app.projects && picker.scope === workspaceScope(app)))) add(field.files)
       picker = undefined
       field.value = ''
@@ -32,7 +35,7 @@ export function mountAttachments(app: AppState, composer: HTMLFormElement, draft
   }
   mountPicker(pick, input, files => { void app.addAttachments(files) })
   mountPicker(pickFiles, fileInput, files => app.addGeneralAttachments(Array.from(files)))
-  dismiss.onclick = () => { app.dismissAttachmentError(); pick.focus() }
+  dismiss.onclick = () => { app.dismissAttachmentError(); menuTrigger.focus() }
   composer.addEventListener('dragenter', event => {
     if (!filesInDrag(event)) return
     event.preventDefault()
@@ -77,7 +80,7 @@ export function mountAttachments(app: AppState, composer: HTMLFormElement, draft
     if (next === signature) return
     signature = next
     region.hidden = !entries.length && !warning
-    list.hidden = memory.hidden = !entries.length
+    list.hidden = !entries.length
     status.textContent = warning
     dismiss.hidden = !warning
     const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.attachment : undefined

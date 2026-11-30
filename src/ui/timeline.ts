@@ -50,6 +50,7 @@ class TurnElement {
   }
 
   updateHeader(turn: TurnView) {
+    this.node.dataset.status = turn.status
     setText(this.heading, statuses[turn.status])
     this.error.hidden = !turn.error && !turn.failed
     if (!this.error.hidden) {
@@ -167,7 +168,7 @@ export class Timeline {
     this.snapshot = undefined
   }
 
-  history(conversation: Conversation | undefined, keepPosition = false) {
+  history(conversation: Conversation | undefined, keepPosition = false, updateControls?: () => void) {
     const previousHeight = this.scroll.scrollHeight
     const previousTop = this.scroll.scrollTop
     for (const [id, view] of this.turns) {
@@ -187,6 +188,7 @@ export class Timeline {
       cursor = view.node.nextElementSibling
       view.updateFork(turn, this.forksAvailable)
     }
+    updateControls?.()
     this.scroll.scrollTop = keepPosition
       ? previousTop + this.scroll.scrollHeight - previousHeight
       : this.scroll.scrollHeight

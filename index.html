@@ -7,97 +7,100 @@
   </head>
   <body>
     <div class="layout">
-      <aside class="sidebar" aria-labelledby="threads-heading">
-        <div class="sidebar-title">
-          <h1>Codex WebUI</h1>
-          <button id="new-thread" type="button">New thread</button>
-          <button id="new-project" type="button" aria-haspopup="dialog" hidden>New project</button>
-        </div>
-        <div class="sidebar-title">
+      <div id="sidebar-backdrop" aria-hidden="true"></div>
+      <aside id="sidebar" class="sidebar" aria-labelledby="threads-heading">
+        <div class="sidebar-scroll">
+          <div class="sidebar-title">
+            <button id="close-sidebar" class="icon-button" type="button" aria-label="Close threads" title="Close threads"><span class="sidebar-icon" aria-hidden="true"></span></button>
+            <button id="new-thread" type="button">New thread</button>
+            <button id="new-project" type="button" aria-haspopup="dialog" hidden>New project</button>
+          </div>
           <h2 id="threads-heading" tabindex="-1">Threads</h2>
-          <div class="connection mobile-only">
-            <button type="button" data-settings aria-label="Connection Settings"><span data-connection-status role="status">Disconnected</span></button>
-            <button type="button" data-reconnect>Reconnect</button>
-          </div>
-        </div>
-        <p id="list-error" class="error mobile-only" role="alert" hidden></p>
-        <div class="thread-search">
-          <input id="thread-search" type="search" aria-label="Search threads" placeholder="Search threads">
-          <select id="thread-search-scope" aria-label="Search scope">
-            <option value="titles">Titles</option>
-            <option value="messages">Messages</option>
-          </select>
-        </div>
-        <select id="thread-search-project" aria-label="Title search project" hidden></select>
-        <select id="provider-filter" aria-label="Filter threads by provider" aria-describedby="provider-filter-help" hidden></select>
-        <p id="provider-filter-help" role="status" hidden></p>
-        <button id="archived-view" type="button">Archived conversations</button>
-        <div class="sidebar-requests mobile-only">
-          <button id="sidebar-approvals" type="button" aria-haspopup="dialog" hidden>Pending approvals</button>
-          <button id="sidebar-questions" type="button" aria-haspopup="dialog" hidden>Pending questions</button>
-        </div>
-        <div id="regular-thread-controls">
-          <div class="sidebar-views" role="radiogroup" aria-label="Sidebar view">
-            <label><input type="radio" name="sidebar-view" value="projects" checked> Projects</label>
-            <label><input type="radio" name="sidebar-view" value="threads"> Threads</label>
-            <label><input type="radio" name="sidebar-view" value="cwd"> Working directories</label>
-          </div>
-          <div id="thread-order-field" class="sidebar-sort" hidden>
-            <label for="thread-order">Thread sort order</label>
-            <select id="thread-order">
-              <option value="updated-desc">Updated date · newest first</option>
-              <option value="updated-asc">Updated date · oldest first</option>
-              <option value="created-desc">Created date · newest first</option>
-              <option value="created-asc">Created date · oldest first</option>
-              <option value="title-asc">Title A–Z</option>
-              <option value="title-desc">Title Z–A</option>
+          <p id="list-error" class="error mobile-only" role="alert" hidden></p>
+          <div class="thread-search">
+            <input id="thread-search" type="search" aria-label="Search threads" placeholder="Search threads">
+            <select id="thread-search-scope" aria-label="Search scope">
+              <option value="titles">Titles</option>
+              <option value="messages">Messages</option>
             </select>
           </div>
-          <div id="cwd-order-field" class="sidebar-sort" hidden>
-            <label for="cwd-order">Working directory sort order</label>
-            <select id="cwd-order">
-              <option value="recent">Latest thread update</option>
-              <option value="path-asc">Full path · ascending</option>
-              <option value="path-desc">Full path · descending</option>
-            </select>
+          <select id="thread-search-project" aria-label="Title search project" hidden></select>
+          <select id="provider-filter" aria-label="Filter threads by provider" aria-describedby="provider-filter-help" hidden></select>
+          <p id="provider-filter-help" role="status" hidden></p>
+          <button id="archived-view" type="button">Archived conversations</button>
+          <div class="sidebar-requests mobile-only">
+            <button id="sidebar-approvals" type="button" aria-haspopup="dialog" hidden>Pending approvals</button>
+            <button id="sidebar-questions" type="button" aria-haspopup="dialog" hidden>Pending questions</button>
           </div>
+          <div id="regular-thread-controls">
+            <div class="sidebar-views" role="radiogroup" aria-label="Sidebar view">
+              <label><input type="radio" name="sidebar-view" value="projects" checked> Projects</label>
+              <label><input type="radio" name="sidebar-view" value="threads"> Threads</label>
+              <label><input type="radio" name="sidebar-view" value="cwd"> Working directories</label>
+            </div>
+            <div id="thread-order-field" class="sidebar-sort" hidden>
+              <label for="thread-order">Thread sort order</label>
+              <select id="thread-order">
+                <option value="updated-desc">Updated date · newest first</option>
+                <option value="updated-asc">Updated date · oldest first</option>
+                <option value="created-desc">Created date · newest first</option>
+                <option value="created-asc">Created date · oldest first</option>
+                <option value="title-asc">Title A–Z</option>
+                <option value="title-desc">Title Z–A</option>
+              </select>
+            </div>
+            <div id="cwd-order-field" class="sidebar-sort" hidden>
+              <label for="cwd-order">Working directory sort order</label>
+              <select id="cwd-order">
+                <option value="recent">Latest thread update</option>
+                <option value="path-asc">Full path · ascending</option>
+                <option value="path-desc">Full path · descending</option>
+              </select>
+            </div>
+          </div>
+          <p id="thread-list-feedback" role="status" hidden></p>
+          <div class="fork-feedback" hidden><p role="status"></p><a hidden>Open fork</a></div>
+          <nav id="threads" aria-labelledby="threads-heading"></nav>
+          <button id="more-threads" type="button" hidden>More threads</button>
         </div>
-        <p id="thread-list-feedback" role="status" hidden></p>
-        <div class="fork-feedback" hidden><p role="status"></p><a hidden>Open fork</a></div>
-        <nav id="threads" aria-labelledby="threads-heading"></nav>
-        <button id="more-threads" type="button" hidden>More threads</button>
+        <footer class="sidebar-footer">
+          <button id="connection-settings" type="button" data-settings><span aria-hidden="true">⚙</span> Connection Settings</button>
+          <span id="status" data-connection-status role="status">Disconnected</span>
+          <button id="reconnect" type="button" data-reconnect>Reconnect</button>
+        </footer>
       </aside>
+      <div id="sidebar-resize" role="separator" tabindex="0" aria-label="Resize sidebar" aria-controls="sidebar"
+        aria-orientation="vertical" aria-valuemin="260" aria-valuemax="620" aria-valuenow="320"></div>
       <main>
         <header class="toolbar">
-          <button id="show-threads" class="mobile-only" type="button">Threads</button>
+          <button id="show-threads" class="icon-button" type="button" aria-label="Threads" title="Open threads" aria-controls="sidebar" aria-expanded="false"><span class="sidebar-icon" aria-hidden="true"></span></button>
           <div class="conversation-heading">
-            <h2 id="title" tabindex="-1">Conversation</h2>
-            <p id="conversation-project" hidden></p>
-            <p id="conversation-provider" hidden></p>
-            <p id="cwd"></p>
-            <a id="fork-source" hidden>Open source conversation</a>
+            <div class="conversation-title">
+              <p id="conversation-project" hidden></p>
+              <h2 id="title" tabindex="-1">Conversation</h2>
+            </div>
+            <div class="conversation-context">
+              <p id="conversation-provider" hidden></p>
+              <p id="cwd"></p>
+              <a id="fork-source" hidden>Open source conversation</a>
+            </div>
           </div>
-          <button id="fork-thread" type="button" aria-haspopup="dialog" hidden>Fork</button>
-          <button id="active-thread-actions" type="button" class="thread-actions" aria-label="Conversation actions" aria-haspopup="dialog" hidden>⋯</button>
-          <div class="connection desktop-only">
-            <span id="status" data-connection-status role="status">Disconnected</span>
-            <button id="connection-settings" type="button" data-settings>Connection Settings</button>
-            <button id="reconnect" type="button" data-reconnect>Reconnect</button>
-          </div>
-          <div class="connection mobile-only">
-            <button type="button" data-settings aria-label="Connection Settings"><span data-connection-status role="status">Disconnected</span></button>
-            <button type="button" data-reconnect>Reconnect</button>
+          <div class="toolbar-actions">
+            <button id="fork-thread" type="button" aria-haspopup="dialog" hidden>Fork</button>
+            <button id="active-thread-actions" type="button" class="thread-actions" aria-label="Conversation actions" aria-haspopup="dialog" hidden>⋯</button>
           </div>
         </header>
         <p id="error" class="error" role="alert" hidden></p>
         <div class="fork-feedback" hidden><p role="status"></p><a hidden>Open fork</a></div>
         <div id="scroll" class="scroll" aria-label="Conversation history" tabindex="0">
-          <div id="history-metadata-controls" hidden>
-            <button id="refresh-metadata" type="button">Refresh historical metadata</button>
-            <p id="history-metadata-status" role="status"></p>
+          <div id="history-controls">
+            <div id="history-metadata-controls" hidden>
+              <button id="refresh-metadata" type="button">Refresh historical metadata</button>
+              <p id="history-metadata-status" role="status"></p>
+            </div>
+            <button id="older" type="button" hidden>Load older turns</button>
+            <p id="empty" class="empty">Select or create a thread.</p>
           </div>
-          <button id="older" type="button" hidden>Load older turns</button>
-          <p id="empty" class="empty">Select or create a thread.</p>
           <div id="timeline"></div>
         </div>
         <section id="approvals" aria-label="Pending approvals" hidden></section>
@@ -107,24 +110,24 @@
         </button>
         <button id="user-input-summary" type="button" aria-haspopup="dialog" hidden></button>
         <form id="composer">
-          <label for="draft">Message</label>
-          <textarea id="draft" rows="3" placeholder="Write a prompt"></textarea>
-          <section id="file-completion" class="file-completion" aria-label="Workspace path completion" hidden>
-            <p id="completion-status" role="status"></p>
-            <div id="completion-files" class="workspace-directories"></div>
-          </section>
-          <section id="composer-attachments" aria-label="Draft attachments" hidden>
-            <ul id="attachment-list" class="attachment-list"></ul>
-            <p id="attachment-memory">Local files and draft images stay in this tab. Uploaded files are referenced by server path.</p>
-            <p id="attachment-status" role="status"></p>
-            <button id="dismiss-attachment-error" type="button" hidden>Dismiss attachment warning</button>
-          </section>
-          <div class="composer-tools">
-            <button id="workspace-files" type="button" aria-haspopup="dialog" disabled>Workspace files</button>
-            <button id="attach-images" type="button" disabled>Attach images</button>
-            <input id="attachment-input" type="file" accept="image/png,image/jpeg" multiple hidden>
-            <button id="attach-files" type="button" disabled>Attach files</button>
-            <input id="general-attachment-input" type="file" multiple hidden>
+          <div id="composer-editor">
+            <div class="composer-scroll">
+              <section id="composer-attachments" aria-label="Draft attachments" hidden>
+                <ul id="attachment-list" class="attachment-list"></ul>
+                <p id="attachment-status" role="status"></p>
+                <button id="dismiss-attachment-error" type="button" hidden>Dismiss attachment warning</button>
+              </section>
+              <label class="visually-hidden" for="draft">Message</label>
+              <textarea id="draft" rows="1" placeholder="Write a prompt"></textarea>
+            </div>
+            <section id="file-completion" class="file-completion" aria-label="Workspace path completion" hidden>
+              <p id="completion-status" role="status"></p>
+              <div id="completion-files" class="workspace-directories"></div>
+            </section>
+            <div class="composer-view-actions">
+              <button id="hide-composer" class="icon-button" type="button" aria-label="Hide message input" title="Hide message input" aria-controls="composer-editor"><span aria-hidden="true">−</span></button>
+              <button id="expand-composer" class="icon-button" type="button" aria-label="Expand message input" title="Expand message input" aria-controls="composer-editor" aria-expanded="false"><span aria-hidden="true">⤢</span></button>
+            </div>
           </div>
           <div class="composer-actions">
             <div class="composer-feedback" hidden>
@@ -133,13 +136,24 @@
               <button id="retry-thread" type="button" hidden>Retry opening thread</button>
               <button id="confirm-history" type="button" hidden>I reviewed the history</button>
             </div>
+            <details id="composer-tools" class="composer-tools">
+              <summary aria-label="Attachments" title="Attachments">+</summary>
+              <div class="attachment-menu">
+                <button id="workspace-files" type="button" aria-haspopup="dialog" disabled>Workspace files</button>
+                <button id="attach-images" type="button" disabled>Attach images</button>
+                <input id="attachment-input" type="file" accept="image/png,image/jpeg" multiple hidden>
+                <button id="attach-files" type="button" disabled>Attach files</button>
+                <input id="general-attachment-input" type="file" multiple hidden>
+                <p id="attachment-memory">Local files and draft images stay in this tab. Uploaded files are referenced by server path.</p>
+              </div>
+            </details>
             <button id="composer-settings" type="button" aria-haspopup="dialog" aria-label="Execution settings" disabled>
-              <span id="composer-settings-caption" class="desktop-only">Execution settings</span>
-              <span class="mobile-only">Settings</span>
+              <span id="composer-settings-caption">Execution settings</span> <span aria-hidden="true">⌄</span>
             </button>
-            <button id="stop" type="button" hidden>Stop</button>
-            <button id="send" type="button" class="primary">Send</button>
+            <button id="stop" type="button" class="primary round-action" aria-label="Stop" title="Stop" hidden><span aria-hidden="true">■</span></button>
+            <button id="send" type="button" class="primary round-action" aria-label="Send" title="Send"><span aria-hidden="true">↑</span></button>
             <button id="steer" type="button" class="primary" hidden>Steer</button>
+            <button id="show-composer" type="button" class="round-action" aria-label="Show message input" title="Show message input" aria-controls="composer-editor" aria-expanded="false" hidden><span aria-hidden="true">▤</span></button>
           </div>
         </form>
       </main>
@@ -176,7 +190,7 @@
         <p id="fork-warning" hidden></p>
         <div class="dialog-actions">
           <button value="cancel" autofocus>Cancel</button>
-          <button id="confirm-fork" value="fork">Create fork</button>
+          <button id="confirm-fork" class="primary" value="fork">Create fork</button>
         </div>
       </form>
     </dialog>

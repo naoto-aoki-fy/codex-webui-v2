@@ -15,12 +15,12 @@ import { mountFileCompletion } from './file-search.ts'
 import { mountAttachments } from './attachments.ts'
 import { threadHash } from '../state/thread-route.ts'
 import { mountBrowserNotifications } from './browser-notifications.ts'
+import { mountSidebarLayout } from './sidebar-layout.ts'
 import { mountConnectionDiagnostics } from './connection-diagnostics.ts'
 
 export function mount(app: AppState) {
   const layout = document.querySelector<HTMLElement>('.layout')!
-  const mobile = matchMedia('(max-width: 40rem)')
-  const threadsHeading = byId('threads-heading')
+  const mobile = matchMedia('(max-width: 767px)')
   const create = byId<HTMLButtonElement>('new-thread')
   const reconnect = document.querySelectorAll<HTMLButtonElement>('[data-reconnect]')
   const settings = document.querySelectorAll<HTMLButtonElement>('[data-settings]')
@@ -86,15 +86,19 @@ export function mount(app: AppState) {
     ids => app.setVisibleHistoryTurns(ids),
     turnId => app.retryHistoryItems(turnId),
     (turnId, itemId) => { void app.readHistoryOutput(turnId, itemId) })
-  let screen = app.activeId ? 'conversation' : 'threads'
+  const sidebar = mountSidebarLayout(layout, mobile, !app.activeId)
+  const composerTools = byId<HTMLDetailsElement>('composer-tools')
+  const hideComposer = byId<HTMLButtonElement>('hide-composer')
+  const expandComposer = byId<HTMLButtonElement>('expand-composer')
+  const showComposer = byId<HTMLButtonElement>('show-composer')
+  let composerView: 'normal' | 'collapsed' | 'expanded' = 'normal'
   const historyPositions = new Map<string, number>()
   let renderedThread: string | undefined
   let restoreTop: number | undefined
   const streamingItems = new Map<string, Set<string>>()
   let streamingFrame: number | undefined
-  layout.dataset.screen = screen
   let routeError = ''
-  const conversationVisible = () => !mobile.matches || screen === 'conversation'
+  const conversationVisible = () => composerView !== 'expanded'
   const renderApprovals = mountApprovals(app, mobile, heading, selectThread)
 
   const renderComposerSettings = mountComposerSettings(app)
@@ -103,20 +107,41 @@ export function mount(app: AppState) {
   const renderUserInput = mountUserInput(app)
   const { renderThreads, renderActions } = mountThreadSidebar(app, selectThread, openNewThread)
 
-  function setScreen(next: 'threads' | 'conversation') {
-    if (screen === next) return
-    screen = next
-    layout.dataset.screen = screen
-    if (mobile.matches) (next === 'threads' ? threadsHeading : heading).focus({ preventScroll: true })
-  }
-
   function selectThread(id: string) {
     void app.select(id)
-    setScreen('conversation')
+    sidebar.showDrawer(false, heading)
   }
 
+  function setComposerView(view: typeof composerView) {
+    preserveBottom(() => {
+      composerView = view
+      layout.dataset.composer = view
+      composerTools.open = false
+      const expanded = view === 'expanded'
+      const label = expanded ? 'Exit expanded input' : 'Expand message input'
+      expandComposer.setAttribute('aria-expanded', String(expanded))
+      expandComposer.setAttribute('aria-label', label)
+      expandComposer.title = label
+      renderControls()
+      resizeComposer()
+    })
+    const target = view === 'collapsed' ? showComposer : draft.disabled ? expandComposer : draft
+    target.focus({ preventScroll: true })
+  }
+
+  hideComposer.onclick = () => setComposerView('collapsed')
+  showComposer.onclick = () => setComposerView('normal')
+  expandComposer.onclick = () => setComposerView(composerView === 'expanded' ? 'normal' : 'expanded')
+  composer.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return
+    if (composerTools.open) {
+      composerTools.open = false
+      composerTools.querySelector('summary')?.focus()
+    } else if (composerView === 'expanded') setComposerView('normal')
+  })
+
   function resizeComposer() {
-    if (!mobile.matches) return
+    if (composerView !== 'normal') return
     const draftTop = draft.scrollTop
     draft.style.setProperty('--draft-height', '0px')
     const border = draft.offsetHeight - draft.clientHeight
@@ -167,15 +192,11 @@ export function mount(app: AppState) {
     const connected = app.connection === 'connected'
     const connectionLabel = { connected: 'Connected', connecting: 'Connecting…', disconnected: 'Disconnected' }[app.connection]
     for (const status of statuses) {
-      if (status.textContent !== connectionLabel) {
-        status.textContent = connectionLabel
-        status.closest('button')?.setAttribute('aria-label', `${connectionLabel} · Connection Settings`)
-      }
+      if (status.textContent !== connectionLabel) status.textContent = connectionLabel
       status.dataset.state = app.connection
     }
     for (const button of reconnect) {
       button.disabled = app.connection === 'connecting'
-      button.hidden = button.id !== 'reconnect' && app.connection !== 'disconnected'
     }
     create.disabled = !connected || app.creating || app.threadStartUnconfirmed
     if (dialog.open && createOwner !== app.projects) dialog.close()
@@ -240,9 +261,11 @@ export function mount(app: AppState) {
     workspaceFiles.render()
     renderCompletion()
     renderAttachments()
-    send.hidden = !!active?.running
+    const collapsed = composerView === 'collapsed'
+    showComposer.hidden = !collapsed
+    send.hidden = collapsed || !!active?.running
     send.disabled = !app.canSend
-    steer.hidden = !active?.running
+    steer.hidden = collapsed || !active?.running
     steer.disabled = !app.canSteer
     stop.hidden = stopHidden
     stop.disabled = !app.canStop
@@ -265,7 +288,7 @@ export function mount(app: AppState) {
       : app.checkingComposerSettings ? 'Checking saved execution settings…'
       : connected && active?.ready && !active.acceptsInput ? 'Direct input is unavailable' : ''
     threadStatus.parentElement!.hidden = retry.hidden && refreshThreadProviders.hidden && confirmHistory.hidden && !threadStatus.textContent
-    if (mobile.matches && (draftChanged || draftWidthChanged)) preserveBottom(resizeComposer)
+    if (draftChanged || draftWidthChanged) preserveBottom(resizeComposer)
   }
 
   function restoreHistoryPosition() {
@@ -337,8 +360,8 @@ export function mount(app: AppState) {
         renderApprovals()
         renderComposerSettings()
         if (change.threadId === app.activeId) {
-          timeline.history(app.active, !older.hidden)
-          renderControls()
+          const keepPosition = change.pageTurnIds !== undefined
+          timeline.history(app.active, keepPosition, renderControls)
           restoreHistoryPosition()
         }
         break
@@ -380,9 +403,13 @@ export function mount(app: AppState) {
     }
   })
 
+  let routedThread: string | null | undefined
   const navigation = mountThreadNavigation(app, (id, message) => {
     routeError = message
-    setScreen(id ? 'conversation' : 'threads')
+    if (id !== routedThread) {
+      routedThread = id
+      sidebar.showDrawer(!id, id ? heading : undefined)
+    }
     renderControls()
   })
   function openFork(trigger: HTMLButtonElement, cutoff?: { turnId: string; itemId: string }) {
@@ -423,7 +450,6 @@ export function mount(app: AppState) {
       target.focus({ preventScroll: true })
     })
   })
-  byId('show-threads').onclick = () => { void app.select(null); setScreen('threads') }
   for (const button of reconnect) button.onclick = () => { void app.connect() }
   function clearEndpointError() {
     endpointError.textContent = ''
@@ -517,7 +543,7 @@ export function mount(app: AppState) {
   byId('cancel-thread').onclick = () => dialog.close()
   dialog.onclose = () => {
     workspace.reset([])
-    if (mobile.matches && screen === 'conversation') return
+    if (mobile.matches && !sidebar.drawerOpen) return
     const key = createTrigger?.dataset.projectControl
     const destination = createTrigger?.isConnected ? createTrigger
       : [...document.querySelectorAll<HTMLButtonElement>('[data-project-control]')]
@@ -538,7 +564,7 @@ export function mount(app: AppState) {
     } else {
       dialog.close()
       if (app.activeId === created.id) {
-        setScreen('conversation')
+        sidebar.showDrawer(false, heading)
         if (mobile.matches) heading.focus({ preventScroll: true })
       }
     }
