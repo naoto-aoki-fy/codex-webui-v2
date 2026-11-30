@@ -353,6 +353,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 }
 .item-details[open] .command-preview { display: none; }
 .execution-metadata { color: var(--muted); white-space: pre-wrap; margin-block: .35rem; }
+.operation-metadata { display: none; }
+.operation-group .operation-metadata { display: block; max-height: 24rem; overflow: auto; }
 .changed-files, .plan-steps { margin: .4rem 0 0; padding-inline-start: 1.25rem; }
 .changed-files > li + li, .plan-steps > li + li { margin-block-start: .45rem; }
 .file-path { font-family: ui-monospace, monospace; margin-block-end: .3rem; }

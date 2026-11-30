@@ -7,7 +7,7 @@ import type { FileUpdateChange } from '../protocol/generated/v2/FileUpdateChange
 import { commandOutputLimit, type ItemView } from '../state/conversation.ts'
 import { diffText } from './diff.ts'
 import { historicalImageUrl } from '../codex/image-input.ts'
-import { markdownRenderer } from './markdown.ts'
+import { markdownRenderer, parseMarkdown } from './markdown.ts'
 import { copyAction, copyableBlock, element, scrollableText, setText } from './text-block.ts'
 
 export { element }
@@ -179,10 +179,49 @@ export function executionPlanMarkdown({ explanation, plan }: TurnPlanUpdatedNoti
   const steps = plan.map(({ step, status }, index) => {
     const marker = `${index + 1}. `
     const indent = ' '.repeat(marker.length)
-    const body = step.replace(/(\r?\n)(?=[^\r\n])/g, `$1${indent}`)
-    return `${marker}[${planStatuses[status]}] ${body}`
+    const body = step.replace(/(\r\n|[\r\n])(?=[^\r\n])/g, `$1${indent}`)
+    const label = `${marker}[${planStatuses[status]}]`
+    let firstType
+    try {
+      firstType = parseMarkdown(step)[0]?.type
+    } catch {
+      // Preserve the source even when the lexer cannot parse deeply nested content.
+    }
+    return firstType === 'paragraph' || !step ? `${label} ${body}` : `${label}\n\n${indent}${body}`
   })
   return [explanation, steps.join('\n')].filter(Boolean).join('\n\n')
+}
+
+function groupedOperationDetails({ item }: ItemView) {
+  if (!item) return ''
+  const fields: unknown[] = []
+  switch (item.type) {
+    case 'webSearch': fields.push(item.query, item.action?.type); break
+    case 'dynamicToolCall':
+      fields.push(item.namespace, item.tool, item.status)
+      if (Array.isArray(item.contentItems)) {
+        for (const output of item.contentItems) if (output?.type === 'inputText') fields.push(output.text)
+      }
+      break
+    case 'collabAgentToolCall': fields.push(item.tool, item.status, item.model); break
+    case 'functionCallOutput':
+      fields.push(item.namespace, item.name)
+      if (typeof item.output === 'string') fields.push(item.output)
+      else if (Array.isArray(item.output)) {
+        for (const output of item.output) if (output?.type === 'input_text') fields.push(output.text)
+      }
+      break
+    case 'subAgentActivity': fields.push(item.kind, item.agentPath, item.model); break
+    case 'imageView': fields.push(item.path); break
+    case 'imageGeneration':
+      fields.push(item.status, item.revisedPrompt, item.savedPath)
+      if ('fileId' in item) fields.push(item.fileId)
+      break
+    case 'sleep':
+      if (Number.isFinite(item.durationMs)) fields.push(`Duration ${item.durationMs} ms`)
+      break
+  }
+  return fields.filter(field => typeof field === 'string' && field).join('\n')
 }
 
 export function executionPlan(node: HTMLElement, signal: AbortSignal) {
@@ -376,6 +415,7 @@ function fileChanges(node: HTMLElement, signal: AbortSignal): Renderer {
 
 export class ItemElement {
   readonly node = element('article', 'item')
+  private groupDetails?: HTMLElement
   private renderer?: Renderer
   private events?: AbortController
   private metadata?: ResponseMetadata
@@ -402,6 +442,7 @@ export class ItemElement {
       this.node.dataset.type = type
       this.node.replaceChildren()
       this.metadata = undefined
+      this.groupDetails = undefined
       const { signal } = this.events
       switch (type) {
         case 'contextCompaction':
@@ -425,7 +466,17 @@ export class ItemElement {
         case 'fileChange': this.renderer = fileChanges(this.node, signal); break
         default:
           titled(this.node, type === 'unknown' ? 'Item' : type)
-          this.renderer = () => {}
+          this.renderer = current => {
+            const text = groupedOperationDetails(current)
+            if (!this.groupDetails && text) {
+              this.groupDetails = element('p', 'execution-metadata operation-metadata')
+              this.node.append(this.groupDetails)
+            }
+            if (this.groupDetails) {
+              setText(this.groupDetails, text)
+              this.groupDetails.hidden = !text
+            }
+          }
       }
       if (type === 'userMessage' || type === 'agentMessage') {
         this.metadata = new ResponseMetadata()

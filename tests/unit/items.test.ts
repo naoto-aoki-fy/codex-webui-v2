@@ -2,6 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { validNotification } from '../../src/codex/wire.ts'
 import { diffParts } from '../../src/ui/diff.ts'
 import { executionPlanMarkdown, executionStatus, reasoningParts } from '../../src/ui/items.ts'
+import { parseMarkdown } from '../../src/ui/markdown.ts'
 import { copyText } from '../../src/ui/text-block.ts'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -26,6 +27,21 @@ test('copies the execution plan with ordered statuses and indented Markdown cont
     { step: 'Review\n- Follow-up', status: 'pending' },
     { step: '[Report](https://example.org)', status: 'completed' },
   ] })).toBe('**Why**\n\n1. [In progress] Check **output**\n\n   ```txt\n     exact  \n   ```\n2. [Pending] Review\n   - Follow-up\n3. [Completed] [Report](https://example.org)')
+})
+
+test('keeps a leading block quote or fence inside its copied plan step', () => {
+  const source = executionPlanMarkdown({ threadId: 'thread', turnId: 'turn', explanation: null, plan: [
+    { step: '> **Review**', status: 'pending' },
+    { step: '```txt\n  exact  \n```', status: 'inProgress' },
+    { step: 'Finish', status: 'completed' },
+  ] })
+  const [list, ...remaining] = parseMarkdown(source)
+  expect(remaining).toEqual([])
+  expect(list).toMatchObject({ type: 'list', items: [
+    { tokens: [{ raw: '[Pending]' }, { type: 'space' }, { type: 'blockquote', text: '**Review**' }] },
+    { tokens: [{ raw: '[In progress]' }, { type: 'space' }, { type: 'code', lang: 'txt', text: '  exact  ' }] },
+    { tokens: [{ raw: '[Completed] Finish' }] },
+  ] })
 })
 
 test('classifies diff headers, hunk boundaries and changes while preserving source text', () => {
