@@ -150,7 +150,8 @@ export function mountConnectionDetails(app: AppState, dialog: HTMLDialogElement)
   })
   const mcp = element('section')
   mcp.append(reload, reloadStatus)
-  host.append(account.node, rates.node, memory.node, remote.node, capabilities.node, mcp)
+  byId('connection-account').append(account.node, rates.node)
+  host.append(memory.node, remote.node, capabilities.node, mcp)
   return () => {
     if (owner !== app.connectionDetails) {
       owner = app.connectionDetails

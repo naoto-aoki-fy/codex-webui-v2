@@ -407,60 +407,80 @@
     </dialog>
     <dialog id="connection-dialog" aria-labelledby="connection-heading">
       <form id="connection-form">
-        <h2 id="connection-heading" tabindex="-1" autofocus>Connection Settings</h2>
-        <p class="connection-endpoint">Current destination <code id="connection-endpoint"></code></p>
-        <label for="endpoint">WebSocket URL</label>
-        <input id="endpoint" name="endpoint" inputmode="url" autocomplete="off"
-          autocapitalize="off" spellcheck="false" placeholder="wss://pc.example.ts.net/codex/ws"
-          aria-describedby="endpoint-help endpoint-error">
-        <label for="websocket-compression"><input id="websocket-compression" type="checkbox" checked> Use zstd compression when available</label>
-        <p id="endpoint-help">Leave blank to use the default same-origin connection.</p>
-        <label for="attachment-directory">Attachment directory on App Server</label>
-        <input id="attachment-directory" autocomplete="off" autocapitalize="off" spellcheck="false"
-          maxlength="4096" aria-describedby="attachment-directory-help">
-        <p id="attachment-directory-help">Optional. Use an existing private Linux directory with mode 0700.</p>
-        <label for="history-directory">SQLite history directory on App Server</label>
-        <input id="history-directory" autocomplete="off" autocapitalize="off" spellcheck="false"
-          maxlength="4096" aria-describedby="history-directory-help">
-        <p id="history-directory-help">Optional. Thread lists and historical metadata use this directory if Codex stores SQLite databases outside Codex home.</p>
-        <fieldset class="provider-settings">
-          <legend>Browser notifications for the current connection</legend>
-          <p>Show turn results and requests for your input while this page is hidden.</p>
-          <button id="toggle-browser-notifications" type="button"></button>
-          <p id="browser-notification-status" role="status"></p>
-        </fieldset>
-        <details id="connection-diagnostics">
-          <summary>Connection diagnostics</summary>
-          <dl>
-            <dt>Connection status</dt><dd id="diagnostic-status"></dd>
-            <dt>WebSocket scheme</dt><dd id="diagnostic-scheme"></dd>
-            <dt>Communication method</dt><dd id="diagnostic-method"></dd>
-            <dt>Latest RPC response time</dt><dd id="diagnostic-response-time" aria-describedby="diagnostic-time-help"></dd>
-            <dt>App Server version</dt><dd id="diagnostic-app-server"></dd>
-            <dt>Python version</dt><dd id="diagnostic-python"></dd>
-            <dt>SQLite version used by Python</dt><dd id="diagnostic-sqlite"></dd>
-            <dt>Server zstd CLI for history</dt><dd id="diagnostic-zstd"></dd>
-          </dl>
-          <p id="diagnostic-time-help">Includes server processing time.</p>
-          <div class="diagnostic-actions">
-            <button id="check-runtime-environment" type="button">Check runtime environment</button>
-            <button id="copy-connection-diagnostics" type="button">Copy diagnostics</button>
-          </div>
-          <p id="diagnostic-runtime-status" role="status" hidden></p>
-          <p id="diagnostic-copy-status" role="status" hidden></p>
-          <textarea id="diagnostic-copy-text" aria-label="Diagnostic text for manual copying" readonly hidden rows="8"></textarea>
-        </details>
-        <fieldset class="provider-settings">
-          <legend>Model providers on the current connection</legend>
-          <p id="server-provider-status" role="status"></p>
-          <ul id="server-provider-list" hidden></ul>
-          <button id="refresh-providers" type="button">Refresh providers</button>
-          <label for="server-provider-choice" hidden>New server default</label>
-          <select id="server-provider-choice" hidden></select>
-          <button id="change-default-provider" type="button" hidden>Review default change</button>
-          <p id="server-provider-feedback" role="status" hidden></p>
-        </fieldset>
-        <div id="connection-details" class="connection-details"></div>
+        <div class="settings-header">
+          <h2 id="connection-heading" tabindex="-1" autofocus>Connection Settings</h2>
+          <button id="close-connection" class="icon-button" type="button" aria-label="Close settings" title="Close settings"><span class="ui-icon icon-close" aria-hidden="true"></span></button>
+        </div>
+        <div class="settings-categories mobile-only" role="group" aria-label="Settings categories">
+          <button type="button" data-settings-tab="connection" aria-controls="settings-connection" aria-pressed="true">Connection</button>
+          <button type="button" data-settings-tab="history" aria-controls="settings-history" aria-pressed="false">History &amp; Attachments</button>
+          <button type="button" data-settings-tab="notifications" aria-controls="settings-notifications" aria-pressed="false">Notifications</button>
+          <button type="button" data-settings-tab="account" aria-controls="settings-account" aria-pressed="false">Account</button>
+        </div>
+        <div id="settings-content">
+          <section id="settings-connection" class="settings-section" data-settings-category="connection" aria-label="Connection">
+            <p class="connection-endpoint">Current destination <code id="connection-endpoint"></code></p>
+            <label for="endpoint">WebSocket URL</label>
+            <input id="endpoint" name="endpoint" inputmode="url" autocomplete="off"
+              autocapitalize="off" spellcheck="false" placeholder="wss://pc.example.ts.net/codex/ws"
+              aria-describedby="endpoint-help endpoint-error">
+            <label for="websocket-compression"><input id="websocket-compression" type="checkbox" checked> Use zstd compression when available</label>
+            <p id="endpoint-help">Leave blank to use the default same-origin connection.</p>
+            <details id="connection-diagnostics">
+              <summary>Connection diagnostics</summary>
+              <dl>
+                <dt>Connection status</dt><dd id="diagnostic-status"></dd>
+                <dt>WebSocket scheme</dt><dd id="diagnostic-scheme"></dd>
+                <dt>Communication method</dt><dd id="diagnostic-method"></dd>
+                <dt>Latest RPC response time</dt><dd id="diagnostic-response-time" aria-describedby="diagnostic-time-help"></dd>
+                <dt>App Server version</dt><dd id="diagnostic-app-server"></dd>
+                <dt>Python version</dt><dd id="diagnostic-python"></dd>
+                <dt>SQLite version used by Python</dt><dd id="diagnostic-sqlite"></dd>
+                <dt>Server zstd CLI for history</dt><dd id="diagnostic-zstd"></dd>
+              </dl>
+              <p id="diagnostic-time-help">Includes server processing time.</p>
+              <div class="diagnostic-actions">
+                <button id="check-runtime-environment" type="button">Check runtime environment</button>
+                <button id="copy-connection-diagnostics" type="button">Copy diagnostics</button>
+              </div>
+              <p id="diagnostic-runtime-status" role="status" hidden></p>
+              <p id="diagnostic-copy-status" role="status" hidden></p>
+              <textarea id="diagnostic-copy-text" aria-label="Diagnostic text for manual copying" readonly hidden rows="8"></textarea>
+            </details>
+            <fieldset class="provider-settings">
+              <legend>Model providers on the current connection</legend>
+              <p id="server-provider-status" role="status"></p>
+              <ul id="server-provider-list" hidden></ul>
+              <button id="refresh-providers" type="button">Refresh providers</button>
+              <label for="server-provider-choice" hidden>New server default</label>
+              <select id="server-provider-choice" hidden></select>
+              <button id="change-default-provider" type="button" hidden>Review default change</button>
+              <p id="server-provider-feedback" role="status" hidden></p>
+            </fieldset>
+            <div id="connection-details" class="connection-details"></div>
+          </section>
+          <section id="settings-history" class="settings-section" data-settings-category="history" aria-label="History &amp; Attachments">
+            <label for="attachment-directory">Attachment directory on App Server</label>
+            <input id="attachment-directory" autocomplete="off" autocapitalize="off" spellcheck="false"
+              maxlength="4096" aria-describedby="attachment-directory-help">
+            <p id="attachment-directory-help">Optional. Use an existing private Linux directory with mode 0700.</p>
+            <label for="history-directory">SQLite history directory on App Server</label>
+            <input id="history-directory" autocomplete="off" autocapitalize="off" spellcheck="false"
+              maxlength="4096" aria-describedby="history-directory-help">
+            <p id="history-directory-help">Optional. Thread lists and historical metadata use this directory if Codex stores SQLite databases outside Codex home.</p>
+          </section>
+          <section id="settings-notifications" class="settings-section" data-settings-category="notifications" aria-label="Notifications">
+            <fieldset class="provider-settings">
+              <legend>Browser notifications for the current connection</legend>
+              <p>Show turn results and requests for your input while this page is hidden.</p>
+              <button id="toggle-browser-notifications" type="button"></button>
+              <p id="browser-notification-status" role="status"></p>
+            </fieldset>
+          </section>
+          <section id="settings-account" class="settings-section" data-settings-category="account" aria-label="Account">
+            <div id="connection-account" class="connection-details"></div>
+          </section>
+        </div>
         <p id="endpoint-error" class="error" role="alert"></p>
         <div class="dialog-actions">
           <button id="cancel-connection" type="button">Cancel</button>
