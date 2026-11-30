@@ -24,8 +24,8 @@ function mountPicker(id: string, label: string, select: HTMLSelectElement, tools
     const choice = menu.querySelector<HTMLButtonElement>('[aria-pressed="true"]') ?? menu.querySelector('button')
     choice?.focus()
   }
-  menu.onkeydown = event => {
-    if (event.key !== 'Escape') return
+  trigger.onkeydown = menu.onkeydown = event => {
+    if (event.key !== 'Escape' || menu.hidden) return
     event.preventDefault()
     close(true)
   }

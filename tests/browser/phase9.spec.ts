@@ -129,7 +129,7 @@ test('opens Phase 9 connection sections on demand without startup or history RPC
   await expect(dialog).not.toContainText('/private/credentials.json')
   expect(server.phaseFrames()).toEqual([])
 
-  await dialog.getByText('Account', { exact: true }).click()
+  await dialog.getByRole('region', { name: 'Account', exact: true }).getByText('Account', { exact: true }).click()
   await expect(dialog.getByText('ChatGPT', { exact: true })).toBeVisible()
   await expect(dialog.getByText('Plan · plus', { exact: true })).toBeVisible()
   await expect(dialog.getByText('Authenticated', { exact: true })).toBeVisible()

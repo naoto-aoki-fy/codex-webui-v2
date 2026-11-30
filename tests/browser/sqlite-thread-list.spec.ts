@@ -151,6 +151,7 @@ test('loads the default Projects view, expansion, keyset pages, pins, cwd and ti
   const fixture = await installFixture(page)
   await page.goto('/')
   await page.getByRole('button', { name: 'Search and filters', exact: true }).click()
+  await page.locator('#history-options summary').click()
   await expect(page.getByRole('radio', { name: 'Projects', exact: true })).toBeChecked()
   await expect(page.getByRole('region', { name: 'Empty' })).toBeVisible()
   const list = page.locator('#threads')
