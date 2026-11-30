@@ -304,7 +304,10 @@ export class CodexClient {
     const { data, defaultProviderId, canChangeDefault } = await this.call('modelProvider/list', {})
     return {
       defaultProviderId, canChangeDefault,
-      data: data.map(({ id, name, canEdit, settings }) => ({ id, name, canEdit, type: settings.type })),
+      data: data.map(({ id, name, canEdit, settings }) => ({
+        id, name, canEdit, type: settings.type,
+        auth: settings.type === 'customGateway' ? settings.auth?.mode : undefined,
+      })),
     }
   }
 

@@ -1265,7 +1265,7 @@ test('reports an unsupported native operation without falling back to another mu
 
 function providerList(defaultProviderId = 'alpha', canChangeDefault = true) {
   return { defaultProviderId, canChangeDefault, data: ['alpha', 'beta'].map(id => ({
-    id, name: 'Same gateway', canEdit: true, settings: { type: 'customGateway', auth: { mode: 'none' } },
+    id, name: 'Same gateway', canEdit: true, settings: { type: 'customGateway', auth: { mode: 'environmentVariable', envKey: 'PRIVATE_FIXTURE_KEY' } },
     baseUrl: 'https://example.test',
   })) }
 }
@@ -1280,7 +1280,9 @@ test('loads independent provider catalogs on demand and keeps overlapping model 
   expect(app.newThreadProviderId()).toBe('implicit')
   expect(app.providerLabel('alpha')).toBe('Same gateway (alpha)')
   expect(app.providerLabel('beta')).toBe('Same gateway (beta)')
-  expect(app.providers.list?.data[0]).not.toHaveProperty('baseUrl')
+  expect(app.providers.list?.data[0]).toEqual({
+    id: 'alpha', name: 'Same gateway', canEdit: true, type: 'customGateway', auth: 'environmentVariable',
+  })
   const alpha = app.loadNewThreadCatalog('alpha')!
   const older = socket.sent.at(-1)!
   const beta = app.loadNewThreadCatalog('beta')!

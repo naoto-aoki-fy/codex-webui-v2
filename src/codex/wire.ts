@@ -106,8 +106,18 @@ function model(value: unknown) {
       isRecord(entry) && id(entry.id) && id(entry.name) && typeof entry.description === 'string')))
 }
 
+function sandbox(value: unknown) {
+  return value == null || (isRecord(value) && ['dangerFullAccess', 'readOnly', 'externalSandbox', 'workspaceWrite']
+    .some(type => value.type === type))
+}
+
 function executionSettings(value: unknown) {
   return isRecord(value) && optionalText(value.model) && optionalText(value.modelProvider)
+    && sandbox(value.sandbox) && sandbox(value.sandboxPolicy)
+    && (value.approvalPolicy == null || ['untrusted', 'on-request', 'never'].includes(value.approvalPolicy as string)
+      || (isRecord(value.approvalPolicy) && isRecord(value.approvalPolicy.granular)))
+    && (value.activePermissionProfile == null || (isRecord(value.activePermissionProfile)
+      && id(value.activePermissionProfile.id)))
     && optionalText(value.reasoningEffort) && optionalText(value.effort) && optionalText(value.serviceTier)
     && (value.collaborationMode == null || (isRecord(value.collaborationMode)
       && id(value.collaborationMode.mode)))
@@ -170,6 +180,9 @@ export function validResult(method: string, value: unknown) {
       return value.data.every(entry => {
         if (!isRecord(entry) || !id(entry.id) || ids.has(entry.id) || typeof entry.name !== 'string'
           || typeof entry.canEdit !== 'boolean' || !isRecord(entry.settings) || !id(entry.settings.type)) return false
+        const auth = entry.settings.auth
+        if (entry.settings.type === 'customGateway' && auth != null
+          && (!isRecord(auth) || !['none', 'environmentVariable', 'externallyConfigured'].includes(auth.mode as string))) return false
         ids.add(entry.id)
         return true
       })
