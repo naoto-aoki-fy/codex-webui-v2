@@ -131,3 +131,136 @@ test('shows native item times while recovery runs and keeps historical attributi
   await expect(page.locator('[data-type=agentMessage]').last()).toContainText('Effort: none')
   await expect(page.locator('[data-type=agentMessage]').last()).toContainText('Recorded model: <historical-model>')
 })
+
+test('shares live turn evidence across streaming responses and retires it on navigation and completion', async ({ page }) => {
+  const ids = ['00000000-0000-4000-a000-000000000001', '00000000-0000-4000-a000-000000000002']
+  const threads = ids.map((id, index) => ({ id, name: index ? 'Other conversation' : 'Live conversation',
+    cwd: '/workspace', path: `/history/${id}.jsonl`, historyMode: 'paginated', status: { type: 'idle' } }))
+  const turnId = 'same-turn-id'
+  const inProgress = { id: turnId, status: 'inProgress', itemsView: 'full', error: null, items: [] }
+  const first = { id: 'first', type: 'agentMessage', text: 'First streaming reply', startedAtMs: 1795916535492 }
+  const second = { ...first, id: 'second', text: 'Second streaming reply' }
+  const turns = new Map<string, object>()
+  const attempts = new Map<string, number>()
+  let hold = true
+  let held: (() => void) | undefined
+  let notify: (method: string, params: object) => void
+  const recorded = (value: string) => ({ status: 'recorded', value })
+  await page.routeWebSocket('**/codex/ws', socket => {
+    notify = (method, params) => socket.send(JSON.stringify({ method, params }))
+    socket.onMessage(raw => {
+      const frame = JSON.parse(String(raw))
+      if (frame.id === undefined) return
+      const reply = (result: unknown) => socket.send(JSON.stringify({ id: frame.id, result }))
+      const thread = threads.find(thread => thread.id === frame.params?.threadId) ?? threads[0]!
+      switch (frame.method) {
+        case 'initialize': return reply({ userAgent: 'fixture', codexHome: '/history', platformFamily: 'unix', platformOs: 'linux' })
+        case 'thread/list': return reply({ data: threads, nextCursor: null })
+        case 'thread/resume': return reply({ thread, model: fastModel.model, reasoningEffort: 'medium',
+          initialTurnsPage: { data: turns.has(thread.id) ? [turns.get(thread.id)] : [], nextCursor: null } })
+        case 'thread/read': return reply({ thread })
+        case 'model/list': return reply({ data: [fastModel], nextCursor: null })
+        case 'collaborationMode/list': return reply({ data: modes })
+        case 'command/exec/terminate': return reply({})
+        case 'command/exec': {
+          const args = JSON.parse(frame.params.command[4])
+          const command = { id: frame.id, processId: frame.params.processId }
+          if (typeof args.archived === 'boolean') return replyToThreadCandidates(socket, command, args,
+            threads.map(thread => ({ ...thread, createdAt: 1 })))
+          if (args.feature) return replySqlite(socket, command, { status: 'unsupported' })
+
+          const value = { version: 1, threadId: args.threadId, status: 'ok', source: 'a'.repeat(64),
+            indexUsed: false, turns: [] as object[], inProgress: undefined as object | null | undefined }
+          if (args.inProgressTurnId) {
+            expect(args.inProgressTurnId).toBe(turnId)
+            expect(args.turns).toEqual([])
+            const attempt = (attempts.get(args.threadId) ?? 0) + 1
+            attempts.set(args.threadId, attempt)
+            value.inProgress = args.threadId === ids[0] && attempt === 1 ? null : { id: turnId,
+              model: recorded(args.threadId === ids[0] ? 'gpt-6.2-astra' : 'other-thread-model'), effort: recorded('high') }
+          } else {
+            value.turns.push({ id: turnId, ownerId: args.threadId, inherited: false,
+              items: [{ id: 'first', timestamp: null, model: recorded('completed-model'), effort: recorded('low') }] })
+          }
+          const send = () => {
+            notify('command/exec/outputDelta', { processId: command.processId, stream: 'stdout', capReached: false,
+              deltaBase64: Buffer.from(JSON.stringify(value)).toString('base64') })
+            reply({ exitCode: 0, stdout: '', stderr: '' })
+          }
+          if (hold && args.threadId === ids[0] && args.inProgressTurnId) held = send
+          else send()
+          return
+        }
+        default: return socket.send(JSON.stringify({ id: frame.id, error: { code: -32601, message: 'fixture' } }))
+      }
+    })
+  })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Live conversation/ }).click()
+  await page.getByRole('textbox', { name: 'Message' }).fill('Local draft')
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
+  turns.set(ids[0]!, { ...inProgress, items: [first, second] })
+  notify!('turn/started', { threadId: ids[0], turn: inProgress })
+  await expect.poll(() => attempts.get(ids[0]!)).toBe(1)
+  const replies = page.locator('[data-type=agentMessage]')
+  await expect(replies).toHaveCount(0)
+  notify!('item/agentMessage/delta', { threadId: ids[0], turnId, itemId: first.id, delta: first.text })
+  await expect(replies.first()).toContainText(first.text)
+  await expect(replies.first()).not.toContainText('Turn model:')
+  hold = false
+  held!()
+  held = undefined
+  await expect(replies.first()).toContainText('Turn model: gpt-6.2-astra')
+  await expect(replies.first()).toContainText('Turn effort: high')
+  notify!('item/agentMessage/delta', { threadId: ids[0], turnId, itemId: second.id, delta: second.text })
+  await expect(replies.nth(1)).toContainText('Turn model: gpt-6.2-astra')
+  await expect(replies.nth(1)).toContainText('Turn effort: high')
+  await expect(replies.nth(1).locator('time')).not.toBeVisible()
+  expect(attempts.get(ids[0]!)).toBe(2)
+
+  const completedFirst = { ...first, completedAtMs: first.startedAtMs + 1 }
+  notify!('item/completed', { threadId: ids[0], turnId, item: completedFirst })
+  await expect(replies.first().locator('time')).toBeVisible()
+  await expect(replies.first()).toContainText('Turn effort: high')
+
+  notify!('model/rerouted', { threadId: ids[0], turnId, fromModel: 'gpt-6.2-astra', toModel: 'reroute' })
+  await expect(replies.nth(1)).toContainText('Turn model: conflicting evidence')
+  await expect(replies.nth(1)).toContainText('Turn effort: high')
+
+  hold = true
+  await page.locator('#history-metadata-summary').click()
+  await page.getByRole('button', { name: 'Refresh historical metadata' }).click()
+  await expect.poll(() => !!held).toBe(true)
+  await expect(replies.first()).not.toContainText('Turn model:')
+  turns.set(ids[1]!, { ...inProgress, items: [{ ...first, text: 'Other conversation reply' }] })
+  await page.getByRole('button', { name: /^Other conversation/ }).click()
+  await expect(replies.first()).toContainText('Turn model: other-thread-model')
+  held!()
+  await expect(replies.first()).not.toContainText('gpt-6.2-astra')
+
+  hold = false
+  await page.getByRole('button', { name: /^Live conversation/ }).click()
+  await expect(replies.nth(1)).toContainText('Turn model: conflicting evidence')
+  await page.reload()
+  await expect(replies.nth(1)).toContainText('Turn model: gpt-6.2-astra')
+  await expect(replies.nth(1)).toContainText('Turn effort: high')
+
+  hold = true
+  held = undefined
+  await page.locator('#history-metadata-summary').click()
+  await page.getByRole('button', { name: 'Refresh historical metadata' }).click()
+  await expect.poll(() => !!held).toBe(true)
+  const finished = { ...inProgress, status: 'completed', items: [completedFirst, second] }
+  turns.set(ids[0]!, finished)
+  notify!('turn/completed', { threadId: ids[0], turn: finished })
+  await expect(replies.first()).toContainText('Recorded model: completed-model')
+  held!()
+  await expect(replies.first()).toContainText('Effort: low')
+  await expect(replies.first().locator('time')).toHaveAttribute('datetime', new Date(first.startedAtMs + 1).toISOString())
+  await expect(replies.nth(1)).toContainText('Recorded model: unavailable')
+  await expect(replies.nth(1).locator('time')).not.toBeVisible()
+  for (const label of ['Turn model:', 'Turn effort:', 'gpt-6.2-astra']) {
+    await expect(replies.filter({ hasText: label })).toHaveCount(0)
+  }
+})

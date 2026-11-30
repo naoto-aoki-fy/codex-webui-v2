@@ -77,6 +77,87 @@ class HistoricalMetadata(unittest.TestCase):
         self.assertEqual(result.stderr, b"")
         return json.loads(result.stdout)
 
+    def recover_live(self, **overrides):
+        result = self.recover(turns=[], inProgressTurnId=TURN, **overrides)
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["turns"], [])
+        return result["inProgress"]
+
+    def test_live_turn_context_precedes_completion(self):
+        for mode in ("paginated", "legacy"):
+            write(self.path, lifecycle_records("gpt-6.2-astra", "high")[:2], mode=mode)
+            self.assertEqual(self.recover_live(mode=mode), {
+                "id": TURN, "model": {"status": "recorded", "value": "gpt-6.2-astra"},
+                "effort": {"status": "recorded", "value": "high"},
+            })
+
+    def test_live_turn_requires_context_after_matching_start_and_no_terminal_record(self):
+        start, context = lifecycle_records()[:2]
+        wrong_context = ("turn_context", {**context[1], "turn_id": "other-turn"})
+        other_start = event("task_started", turn_id="other-turn")
+        for records in (
+            [], [start], [context, start], [start, wrong_context],
+            [other_start, context], [start, other_start, context],
+            [start, context, event("task_complete", turn_id=TURN)],
+            [start, context, event("turn_aborted", turn_id=TURN)],
+            [start, context, event("turn_aborted")],
+        ):
+            write(self.path, records)
+            self.assertIsNone(self.recover_live(), records)
+
+    def test_live_turn_validates_each_field_independently(self):
+        for effort, expected in ((None, {"status": "unspecified"}),
+                                 ("none", {"status": "recorded", "value": "none"}),
+                                 ("invalid", {"status": "unavailable"})):
+            records = lifecycle_records(effort=effort)[:2]
+            records += [event("model_reroute", turn_id=TURN)]
+            write(self.path, records)
+            live = self.recover_live()
+            self.assertEqual(live["model"], {"status": "conflict"})
+            self.assertEqual(live["effort"], expected)
+        start, context = lifecycle_records()[:2]
+        write(self.path, [start, context, ("turn_context", {**context[1], "model": "second"})])
+        self.assertEqual(self.recover_live()["model"], {"status": "conflict"})
+        write(self.path, [start, ("turn_context", {"turn_id": TURN, "model": "valid"}),
+                          event("model_reroute", turn_id="other-turn")])
+        self.assertEqual(self.recover_live(), {
+            "id": TURN, "model": {"status": "recorded", "value": "valid"}, "effort": {"status": "unavailable"},
+        })
+
+    def test_live_turn_never_reads_from_fork_sources(self):
+        records = lifecycle_records()[:2]
+        lengths = write(self.path, records)
+        child = rollout(self.home, CHILD)
+        base = dict(thread_id=OWNER, end_ordinal_exclusive=3, end_byte_offset=sum(lengths))
+        args = dict(threadId=CHILD, forkedFromId=OWNER, rolloutPath=str(child))
+        write(child, [], owner=CHILD, fork=OWNER, base=base, first=3)
+        self.assertIsNone(self.recover_live(**args))
+        self.path.unlink()
+        write(child, records, owner=CHILD, fork=OWNER, base=base, first=3)
+        self.assertEqual(self.recover_live(**args)["model"]["value"], "model1")
+        write(child, records, mode="legacy", owner=CHILD, fork=OWNER)
+        self.assertIsNone(self.recover_live(mode="legacy", **args))
+        for owner in (OWNER, CHILD):
+            owned = [*records, ("token_usage_record", {"turn_id": TURN, "thread_id": owner})]
+            write(child, owned, mode="legacy", owner=CHILD, fork=OWNER)
+            self.assertEqual(self.recover_live(mode="legacy", **args) is not None, owner == CHILD)
+
+    def test_live_reader_reports_a_rollout_append_during_parsing(self):
+        write(self.path, lifecycle_records()[:2])
+        reader = MODULE["Reader"](dict(self.request, turns=[], inProgressTurnId=TURN))
+        read_line = reader.line
+
+        def append_after_context(*args):
+            length, record = read_line(*args)
+            if record and record["type"] == "turn_context":
+                with self.path.open("ab") as stream:
+                    stream.write(b"{")
+            return length, record
+
+        with patch.object(reader, "line", append_after_context):
+            with self.assertRaisesRegex(MODULE["Unavailable"], "^changed$"):
+                reader.read()
+
     def test_persisted_item_times_and_independent_fields(self):
         records = lifecycle_records()
         records.insert(3, ("turn_context", {"turn_id": TURN, "model": "other", "effort": "none"}))

@@ -10,6 +10,7 @@ import {
   CodexClient, userInputAnswers, type Approval, type ApprovalDecision, type UserInputAnswers, type UserInputRequest,
 } from '../codex/client.ts'
 import { HistoryLoading } from '../history/loading.ts'
+import { unavailableInProgressMetadata } from '../history/metadata.ts'
 import { isThreadId } from '../codex/wire.ts'
 import { SqliteSidebar, type SqliteThreadFilters } from '../codex/sqlite-thread-list.ts'
 import type { RequestId, ServerNotification, ServerRequest } from '../protocol/generated/mvp.ts'
@@ -264,6 +265,8 @@ export class AppState {
   }
 
   private emit(change: Change) {
+    if (change.type === 'selection' || ((change.type === 'turn' || change.type === 'history')
+      && change.threadId === this.activeId)) this.syncInProgressMetadata()
     for (const listener of this.listeners) listener(change)
     if (change.type === 'selection' || (change.type === 'history' && change.threadId === this.activeId)) {
       this.refreshHistoricalMetadata(false, change.type === 'history' ? change.pageTurnIds : undefined)
@@ -273,9 +276,21 @@ export class AppState {
   refreshHistoricalMetadata(invalidate = false, pageTurnIds?: string[]) {
     if (invalidate) {
       this.historyMetadata?.clear()
+      this.syncInProgressMetadata()
       this.emit({ type: 'metadata' })
     }
     if (this.activeId && this.active) this.historyMetadata?.request(this.activeId, this.active, this.historyDirectory, pageTurnIds)
+  }
+
+  private syncInProgressMetadata() {
+    this.historyMetadata?.syncInProgress(this.activeId, this.active, this.historyDirectory)
+  }
+
+  inProgressMetadata(turnId: string) {
+    if (!this.activeId || !this.initialized) return
+    return this.historyMetadata
+      ? this.historyMetadata.inProgress(this.activeId, turnId)
+      : unavailableInProgressMetadata(turnId)
   }
 
   historicalModelConflict(ownerId: string, turnId: string) {

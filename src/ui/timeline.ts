@@ -1,4 +1,4 @@
-import type { Snapshot, TurnMetadata } from '../history/metadata.ts'
+import type { InProgressMetadata, Snapshot, TurnMetadata } from '../history/metadata.ts'
 import type { Conversation, TurnView } from '../state/conversation.ts'
 import { finalForkResponse } from '../state/conversation.ts'
 import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
@@ -64,6 +64,7 @@ class TurnElement {
   private metadata?: TurnMetadata
   private conflict = false
   private singleResponse = false
+  private live?: InProgressMetadata | null
 
   constructor(
     onFork: (trigger: HTMLButtonElement, itemId: string) => void,
@@ -131,7 +132,7 @@ class TurnElement {
       }
       const previousType = view.node.dataset.type
       const wasHidden = view.node.hidden
-      view.update(item, this.metadata, this.conflict, this.singleResponse)
+      view.update(item, this.metadata, this.conflict, this.singleResponse, this.live)
       arrange ||= previousType !== view.node.dataset.type || wasHidden !== view.node.hidden
     }
     if (arrange) this.arrangeItems(turn)
@@ -183,14 +184,15 @@ class TurnElement {
     this.updateItems(turn)
   }
 
-  updateMetadata(turn: TurnView, metadata: TurnMetadata | undefined, conflict: boolean) {
+  updateMetadata(turn: TurnView, metadata: TurnMetadata | undefined, conflict: boolean, live?: InProgressMetadata | null) {
     this.metadata = metadata
     this.conflict = conflict
+    this.live = live
     this.singleResponse = !!metadata?.singleResponse && !!turn.itemOrderConfirmed
       && [...turn.items.values()].filter(item => item.item?.type === 'agentMessage').length === 1
     for (const [id, view] of this.items) {
       const item = turn.items.get(id)
-      if (item) view.updateMetadata(item, metadata, conflict, this.singleResponse)
+      if (item) view.updateMetadata(item, metadata, conflict, this.singleResponse, live)
     }
   }
 
@@ -220,6 +222,7 @@ export class Timeline {
     private readonly onFork: (trigger: HTMLButtonElement, turnId: string, itemId: string) => void,
     private readonly inspectFile: (path: string, trigger: HTMLButtonElement) => void,
     private readonly modelConflict: (ownerId: string | undefined, turnId: string) => boolean,
+    private readonly inProgressMetadata: (turnId: string) => InProgressMetadata | undefined,
     onVisible: (ids: string[]) => void,
     private readonly retryItems: (turnId: string) => void,
     private readonly loadOutput: (turnId: string, itemId: string) => void,
@@ -239,9 +242,16 @@ export class Timeline {
   metadata(conversation: Conversation | undefined, snapshot?: Snapshot) {
     this.snapshot = snapshot
     for (const turn of conversation?.turns.values() ?? []) {
-      const metadata = snapshot?.turns.get(turn.id)
-      this.turns.get(turn.id)?.updateMetadata(turn, metadata, !!this.modelConflict?.(metadata?.ownerId, turn.id))
+      const view = this.turns.get(turn.id)
+      if (view) this.updateMetadata(view, turn)
     }
+  }
+
+  private updateMetadata(view: TurnElement, turn: TurnView) {
+    const active = turn.status === 'inProgress' && !turn.failed
+    const live = active ? this.inProgressMetadata(turn.id) ?? null : undefined
+    const metadata = active ? undefined : this.snapshot?.turns.get(turn.id)
+    view.updateMetadata(turn, metadata, this.modelConflict(metadata?.ownerId, turn.id), live)
   }
 
   setForkAvailable(available: boolean) {
@@ -275,6 +285,7 @@ export class Timeline {
     for (const turn of conversation?.turns.values() ?? []) {
       const view = this.turn(turn)
       view.update(turn)
+      this.updateMetadata(view, turn)
       if (view.node !== cursor) this.root.insertBefore(view.node, cursor)
       cursor = view.node.nextElementSibling
       view.updateFork(turn, this.forksAvailable)
@@ -300,8 +311,7 @@ export class Timeline {
     const view = this.turn(turn)
     if (itemId === undefined) {
       view.update(turn)
-      const metadata = this.snapshot?.turns.get(turn.id)
-      view.updateMetadata(turn, metadata, !!this.modelConflict(metadata?.ownerId, turn.id))
+      this.updateMetadata(view, turn)
     } else view.updateItems(turn, [itemId])
     view.updateFork(turn, this.forksAvailable)
     if (anchor?.isConnected && offset !== undefined) {
@@ -314,8 +324,10 @@ export class Timeline {
   update(turn: TurnView, itemId?: string, follow = true) {
     const stickToBottom = follow && this.nearBottom()
     const view = this.turn(turn)
-    if (itemId === undefined) view.update(turn)
-    else view.updateItems(turn, [itemId])
+    if (itemId === undefined) {
+      view.update(turn)
+      this.updateMetadata(view, turn)
+    } else view.updateItems(turn, [itemId])
     view.updateFork(turn, this.forksAvailable)
     if (stickToBottom) this.scroll.scrollTop = this.scroll.scrollHeight
   }
@@ -349,8 +361,7 @@ export class Timeline {
         () => this.retryItems(id), itemId => this.loadOutput(id, itemId), this.inspectFile, this.files)
       view.node.dataset.turnId = id
       view.updateHeader(turn)
-      const metadata = this.snapshot?.turns.get(id)
-      view.updateMetadata(turn, metadata, !!this.modelConflict?.(metadata?.ownerId, id))
+      this.updateMetadata(view, turn)
       this.turns.set(turn.id, view)
       this.root.append(view.node)
       this.observer.observe(view.node)

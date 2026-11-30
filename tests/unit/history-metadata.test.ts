@@ -1,6 +1,6 @@
 import { expect, test, vi } from 'vitest'
 import { CodexClient } from '../../src/codex/client.ts'
-import { parseMetadata, recoverMetadata, type Target } from '../../src/history/metadata.ts'
+import { parseInProgressMetadata, parseMetadata, recoverMetadata, type Target } from '../../src/history/metadata.ts'
 import { historicalTimestamp } from '../../src/ui/response-metadata.ts'
 import { HistoryLoading, metadataBatches } from '../../src/history/loading.ts'
 import { Conversation, type ItemView } from '../../src/state/conversation.ts'
@@ -28,6 +28,17 @@ test('validates exact identifiers and independent field statuses', () => {
     { ...reply, turns: [{ ...reply.turns[0], items: [{ ...reply.turns[0].items[0], id: 'user' }] }] },
     { ...reply, turns: [{ ...reply.turns[0], items: [{ ...reply.turns[0].items[0], id: 'constructor' }] }] },
   ]) expect(() => parseMetadata(invalid, id, targets)).toThrow('invalid historical metadata')
+})
+
+const live = { id: 'turn', model: { status: 'recorded', value: 'gpt-6.2-astra' }, effort: { status: 'unspecified' } }
+const liveReply = { ...reply, turns: [], inProgress: live }
+
+test('keeps in-progress replies scoped to the requested turn and separate from completed evidence', () => {
+  expect(parseInProgressMetadata(liveReply, id, 'turn')).toEqual(live)
+  expect(parseInProgressMetadata({ ...liveReply, inProgress: null }, id, 'turn')).toBeUndefined()
+  expect(() => parseInProgressMetadata(liveReply, id, 'other')).toThrow('invalid historical metadata')
+  expect(() => parseInProgressMetadata(reply, id, 'turn')).toThrow('invalid historical metadata')
+  expect(() => parseMetadata(liveReply, id, targets)).toThrow('invalid historical metadata')
 })
 
 test('keeps native item timestamps independent and suppresses migrated completion estimates', () => {
@@ -128,5 +139,72 @@ test('clears the visible recovery state immediately when switching history', asy
   } finally {
     loading.clear()
     client.close()
+  }
+})
+
+test('retries missing and changed live evidence on schedule and retires it at turn end', async () => {
+  const { client, transport, last } = await prepared()
+  vi.useFakeTimers()
+  const loading = new HistoryLoading(client, '/history', vi.fn())
+  const conversation = new Conversation()
+  const turn = conversation.getOrCreateTurn('turn')
+  const requestCount = () => transport.sent.filter(frame => frame.method === 'command/exec').length
+  const finish = async (value: unknown, verify: boolean) => {
+    transport.reply('thread/read', { thread })
+    await vi.advanceTimersByTimeAsync(0)
+    const { processId } = last('command/exec')!.params as { processId: string }
+    transport.receive({ method: 'command/exec/outputDelta', params: {
+      processId, stream: 'stdout', capReached: false, deltaBase64: btoa(JSON.stringify(value)),
+    } })
+    transport.reply('command/exec', { exitCode: 0, stdout: '', stderr: '' })
+    await vi.advanceTimersByTimeAsync(0)
+    if (verify) transport.reply('thread/read', { thread })
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  try {
+    loading.syncInProgress(id, conversation, '')
+    expect(turn.items.size).toBe(0)
+    await finish({ ...liveReply, inProgress: null }, true)
+    expect(loading.inProgress(id, 'turn')).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(499)
+    expect(transport.sent.filter(frame => frame.method === 'thread/read')).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(1)
+    await finish({ version: 1, threadId: id, status: 'changed' }, false)
+    expect(requestCount()).toBe(2)
+    await vi.advanceTimersByTimeAsync(1999)
+    expect(transport.sent.filter(frame => frame.method === 'thread/read')).toHaveLength(3)
+    await vi.advanceTimersByTimeAsync(1)
+    await finish(liveReply, true)
+    expect(requestCount()).toBe(3)
+    expect(loading.inProgress(id, 'turn')).toEqual(live)
+    expect(loading.inProgress('other-thread', 'turn')).toBeUndefined()
+    expect(loading.snapshot).toBeUndefined()
+    loading.syncInProgress(id, conversation, '')
+    expect(loading.inProgress(id, 'turn')).toEqual(live)
+    turn.status = 'interrupted'
+    loading.syncInProgress(id, conversation, '')
+    expect(loading.inProgress(id, 'turn')).toBeUndefined()
+
+    const restored = new Conversation()
+    const restoredTurn = restored.getOrCreateTurn('turn')
+    loading.syncInProgress(id, restored, '')
+    const missing = { ...liveReply, inProgress: null }
+    await finish(missing, true)
+    await vi.advanceTimersByTimeAsync(500)
+    await finish(missing, true)
+    await vi.advanceTimersByTimeAsync(2000)
+    await finish(missing, true)
+    expect(loading.inProgress(id, 'turn')).toEqual({
+      id: 'turn', model: { status: 'unavailable' }, effort: { status: 'unavailable' },
+    })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(requestCount()).toBe(6)
+    restoredTurn.failed = true
+    loading.syncInProgress(id, restored, '')
+    expect(loading.inProgress(id, 'turn')).toBeUndefined()
+  } finally {
+    loading.clear()
+    client.close()
+    vi.useRealTimers()
   }
 })
