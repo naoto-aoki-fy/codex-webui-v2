@@ -22,8 +22,18 @@ function button(label: string, click: () => void) {
   return node
 }
 
+const relativeTime = new Intl.RelativeTimeFormat('en', { style: 'narrow', numeric: 'auto' })
+const timeUnits = [['year', 31536000], ['month', 2592000], ['day', 86400], ['hour', 3600], ['minute', 60]] as const
+
+function threadTime(timestamp: number) {
+  const seconds = Math.round((timestamp * 1000 - Date.now()) / 1000)
+  const unit = timeUnits.find(([, size]) => Math.abs(seconds) >= size)
+  return unit ? relativeTime.format(Math.trunc(seconds / unit[1]), unit[0]) : 'Now'
+}
+
 export function mountThreadSidebar(
   app: AppState, select: (id: string) => void, newThread: (projectId: string, source: HTMLElement) => void,
+  mobile: MediaQueryList, fork: (source: HTMLButtonElement) => void,
 ) {
   const projectDialog = mountProjectDialog(app)
   const sidebar = document.querySelector<HTMLElement>('.sidebar-scroll')!
@@ -32,6 +42,11 @@ export function mountThreadSidebar(
   const archived = byId<HTMLButtonElement>('archived-view')
   const regularControls = byId('regular-thread-controls')
   const views = regularControls.querySelectorAll<HTMLInputElement>('input[name="sidebar-view"]')
+  const projectOrderField = byId('project-order-field')
+  const projectOrder = byId<HTMLSelectElement>('project-sort')
+  const listOptions = byId<HTMLDetailsElement>('history-options')
+  const searchToggle = byId<HTMLButtonElement>('toggle-thread-search')
+  const searchPanel = byId('history-search')
   const threadOrderField = byId('thread-order-field')
   const threadOrder = byId<HTMLSelectElement>('thread-order')
   const cwdOrderField = byId('cwd-order-field')
@@ -50,6 +65,7 @@ export function mountThreadSidebar(
   const activeActions = byId<HTMLButtonElement>('active-thread-actions')
   const dialog = byId<HTMLDialogElement>('thread-actions-dialog')
   const heading = byId('thread-actions-heading')
+  const forkMenu = byId<HTMLButtonElement>('fork-thread-menu')
   const notice = byId('thread-action-notice')
   const form = byId<HTMLFormElement>('thread-action-form')
   const goal = mountThreadGoal(app)
@@ -81,8 +97,32 @@ export function mountThreadSidebar(
     }, 250)
   }
 
+  function showSearch(open: boolean) {
+    searchPanel.hidden = !open
+    searchToggle.setAttribute('aria-expanded', String(open))
+    if (open) search.focus()
+    else searchToggle.focus()
+  }
+
+  searchToggle.onclick = () => showSearch(searchPanel.hidden)
+  searchPanel.onkeydown = event => {
+    if (event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    showSearch(false)
+  }
+  listOptions.onkeydown = event => {
+    if (event.key !== 'Escape' || !listOptions.open) return
+    event.stopPropagation()
+    listOptions.open = false
+    listOptions.querySelector('summary')?.focus()
+  }
   search.oninput = scheduleSearch
   scope.onchange = searchProject.onchange = scheduleSearch
+  projectOrder.onchange = () => {
+    projectMessage = ''
+    void app.setProjectSort(projectOrder.value === 'position' ? 'position' : 'recencyAt')
+  }
   archived.onclick = () => app.setArchivedView(!app.archivedView)
   for (const view of views) {
     view.onchange = () => { if (view.checked) app.setSidebarView(view.value as SidebarView) }
@@ -93,6 +133,11 @@ export function mountThreadSidebar(
   more.onclick = () => { void app.listThreads(mainList()) }
   activeActions.onclick = () => { if (app.activeId) open(app.activeId, activeActions) }
 
+  forkMenu.onclick = () => {
+    if (forkMenu.hidden || trigger !== activeActions || dialogId !== app.activeId || !app.canFork) return
+    dialog.close()
+    fork(activeActions)
+  }
   review.trigger.onclick = () => { if (dialogId) review.open(dialogId) }
   goal.trigger.onclick = () => { if (dialogId) goal.open(dialogId) }
   compact.onclick = () => { if (dialogId) void app.compact(dialogId) }
@@ -166,6 +211,7 @@ export function mountThreadSidebar(
       : confirmation === 'project' ? 'Choose a project or remove the assignment. The working directory stays the same.'
       : !isArchived && unsafe ? 'Archiving is unavailable while the conversation has active work or pending requests.'
       : ''
+    forkMenu.hidden = !!confirmation || !mobile.matches || trigger !== activeActions || id !== app.activeId || !app.canFork
     const configuration = app.threadRunConfiguration(id)
     byId('thread-run-configuration').hidden = !!confirmation
     const unavailable = configuration ? 'Not reported' : 'Not retrieved'
@@ -273,19 +319,23 @@ export function mountThreadSidebar(
     }
     const label = element('span')
     label.textContent = title
+    openThread.title = title
+    const details = element('div', 'thread-details')
     const path = element('small')
     path.textContent = thread.cwd
-    openThread.append(label, path)
+    path.title = thread.cwd
+    details.append(path)
+    openThread.append(label, details)
     if (thread.modelProvider) {
       const provider = element('small', 'thread-provider')
       provider.textContent = app.providerLabel(thread.modelProvider)
       provider.title = provider.textContent
-      openThread.append(provider)
+      details.append(provider)
     }
     if (showProject && thread.projectId) {
       const project = element('small')
       project.textContent = app.projects.records.get(thread.projectId)?.name ?? 'Project unavailable'
-      openThread.append(project)
+      details.append(project)
     }
     const requests = [...app.requests.values()].filter(request => request.params.threadId === id)
     const flags = thread.status.type === 'active' ? thread.status.activeFlags : []
@@ -297,7 +347,7 @@ export function mountThreadSidebar(
     if (activity || unread) {
       const state = element('small', 'thread-activity')
       state.textContent = [unread ? 'Unread' : '', activity].filter(Boolean).join(' · ')
-      openThread.append(state)
+      details.append(state)
     }
     const menu = button('⋯', () => open(id, menu))
     menu.className = 'thread-actions'
@@ -305,8 +355,18 @@ export function mountThreadSidebar(
     menu.setAttribute('aria-label', 'Thread actions')
     menu.setAttribute('aria-haspopup', 'dialog')
     menu.setAttribute('aria-description', title)
-    menu.title = title
-    row.append(openThread, menu)
+    menu.title = 'Thread actions'
+    const time = element('time', 'thread-time')
+    const timestamp = thread.updatedAt ?? thread.createdAt
+    if (typeof timestamp === 'number') {
+      const date = new Date(timestamp * 1000)
+      if (Number.isFinite(date.getTime())) {
+        time.dateTime = date.toISOString()
+        time.title = date.toLocaleString()
+        time.textContent = threadTime(timestamp)
+      }
+    }
+    row.append(openThread, time, menu)
     return row
   }
 
@@ -342,21 +402,6 @@ export function mountThreadSidebar(
       grouped.set(projectId, group)
     }
     if (app.connection === 'connecting' && !projects.records.size) return nodes
-    const heading = element('div', 'projects-heading')
-    const title = element('h3')
-    title.textContent = 'Projects'
-    const order = element('select')
-    order.id = 'project-sort'
-    order.setAttribute('aria-label', 'Project sort order')
-    order.add(new Option('Recent activity', 'recencyAt'))
-    order.add(new Option('Manual order', 'position'))
-    order.value = projects.sortKey
-    order.onchange = () => {
-      projectMessage = ''
-      void app.setProjectSort(order.value === 'position' ? 'position' : 'recencyAt')
-    }
-    heading.append(title, order)
-    nodes.push(heading)
     const status = element('p', 'project-status')
     status.setAttribute('role', 'status')
     status.textContent = projectMessage || (app.connection !== 'connected' ? ''
@@ -480,7 +525,10 @@ export function mountThreadSidebar(
     filterHelp.textContent = filterHelp.hidden ? '' : 'Message search includes all providers.'
     const view = app.sidebarView
     regularControls.hidden = kind !== 'ordinary'
+    listOptions.hidden = kind !== 'ordinary' && byId('new-project').hidden
     for (const input of views) input.checked = input.value === view
+    projectOrderField.hidden = view !== 'projects'
+    projectOrder.value = app.projects.sortKey
     threadOrderField.hidden = view === 'projects'
     threadOrder.value = app.threadOrder
     cwdOrderField.hidden = view !== 'cwd'
@@ -545,9 +593,7 @@ export function mountThreadSidebar(
     if (status) nodes.push(status)
     threads.replaceChildren(...nodes)
     const { threadId, actionThread, projectControl } = focus.dataset
-    if (focus.id === 'project-sort') {
-      threads.querySelector<HTMLSelectElement>('#project-sort')?.focus({ preventScroll: true })
-    } else if (threadId || actionThread || projectControl) {
+    if (threadId || actionThread || projectControl) {
       const buttons = Array.from(threads.querySelectorAll('button'))
       buttons.find(node => threadId ? node.dataset.threadId === threadId
         : actionThread ? node.dataset.actionThread === actionThread : node.dataset.projectControl === projectControl)

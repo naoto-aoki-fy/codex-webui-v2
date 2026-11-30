@@ -105,7 +105,7 @@ export function mount(app: AppState) {
   const renderConnectionDetails = mountConnectionDetails(app, connectionDialog)
   const providers = mountProviderControls(app, dialog, renderControls)
   const renderUserInput = mountUserInput(app)
-  const { renderThreads, renderActions } = mountThreadSidebar(app, selectThread, openNewThread)
+  const { renderThreads, renderActions } = mountThreadSidebar(app, selectThread, openNewThread, mobile, openFork)
 
   function selectThread(id: string) {
     void app.select(id)
@@ -228,7 +228,7 @@ export function mount(app: AppState) {
     projectLabel.title = projectLabel.textContent
     projectLabel.hidden = !projectLabel.textContent
     const forkAvailable = app.canFork
-    forkButton.hidden = !forkAvailable
+    forkButton.hidden = !forkAvailable || mobile.matches
     timeline.setForkAvailable(forkAvailable)
     const sourceId = thread?.forkedFromId
     forkSource.hidden = !sourceId || sourceId === id
