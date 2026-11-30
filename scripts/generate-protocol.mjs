@@ -43,6 +43,11 @@ const operations = {
   'thread/turns/list': 'ThreadTurnsListResponse',
   'thread/items/list': 'ThreadItemsListResponse',
   'thread/items/read': 'ThreadItemsReadResponse',
+  'account/read': 'GetAccountResponse',
+  'account/rateLimits/read': 'GetAccountRateLimitsResponse',
+  'memory/status': 'MemoryStatusResponse',
+  'remoteControl/status/read': 'RemoteControlStatusReadResponse',
+  'remoteControl/client/list': 'RemoteControlClientsListResponse',
   'modelProvider/list': 'ModelProviderListResponse',
   'modelProvider/default/set': 'ConfigWriteResponse',
   'model/list': 'ModelListResponse',
@@ -62,6 +67,7 @@ const notifications = [
   'item/agentMessage/delta', 'item/commandExecution/outputDelta',
   'item/fileChange/patchUpdated', 'turn/plan/updated', 'item/plan/delta',
   'item/reasoning/summaryPartAdded', 'item/reasoning/summaryTextDelta',
+  'account/rateLimits/updated', 'remoteControl/status/changed',
   'serverRequest/resolved', 'thread/settings/updated', 'thread/tokenUsage/updated',
 ]
 const serverRequests = {
@@ -90,7 +96,8 @@ try {
       .map(match => [match[1], match[0]]))
     return methods.map(method => {
       const variant = variants.get(method)
-      const params = variant?.match(/"?params"?: (\w+)/)?.[1]
+      const params = variant?.match(/"?params"?\??: (\w+)/)?.[1]
+      if (params === 'undefined') return variant
       const path = source.match(new RegExp(`import type \\{ ${params} \\} from "([^"]+)"`))?.[1]
       if (!path) throw new Error(`Missing generated params for ${method}`)
       imports.set(params, path)

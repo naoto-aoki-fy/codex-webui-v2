@@ -1,3 +1,4 @@
+import { mountConnectionDetails } from './connection-details.ts'
 import { mountProviderControls } from './providers.ts'
 import type { AppState } from '../state/app.ts'
 import { mountApprovals } from './approvals.ts'
@@ -93,6 +94,7 @@ export function mount(app: AppState) {
   const renderApprovals = mountApprovals(app, mobile, heading, selectThread)
 
   const renderComposerSettings = mountComposerSettings(app)
+  const renderConnectionDetails = mountConnectionDetails(app, connectionDialog)
   const providers = mountProviderControls(app, dialog, renderControls)
   const renderUserInput = mountUserInput(app)
   const { renderThreads, renderActions } = mountThreadSidebar(app, selectThread, openNewThread)
@@ -180,7 +182,10 @@ export function mount(app: AppState) {
     }
     createButton.disabled = create.disabled || !providers.validNew()
       || !!(newThreadProject.value && (app.projects.status !== 'ready' || !app.projects.records.has(newThreadProject.value)))
-    if (connectionDialog.open) providers.renderServer()
+    if (connectionDialog.open) {
+      providers.renderServer()
+      renderConnectionDetails()
+    }
     const message = routeError || app.error || app.threadActionError
     for (const alert of [error, listError]) {
       if (alert.textContent !== message) alert.textContent = message
@@ -430,6 +435,7 @@ export function mount(app: AppState) {
       clearEndpointError()
       connectionDialog.showModal()
       providers.renderServer()
+      renderConnectionDetails()
       if (!mobile.matches) endpoint.focus()
     }
   }

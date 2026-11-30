@@ -1,0 +1,124 @@
+import type { RateLimitWindow } from '../protocol/generated/v2/RateLimitWindow.ts'
+import type { AppState } from '../state/app.ts'
+import type { ConnectionDetails } from '../state/connection-details.ts'
+import { byId } from './elements.ts'
+import { element, setText } from './text-block.ts'
+
+const accountTypes = { apiKey: 'API key', chatgpt: 'ChatGPT', amazonBedrock: 'Amazon Bedrock', gcp: 'Google Cloud' }
+const remoteStates = { disabled: 'Disabled', connecting: 'Connecting', connected: 'Connected', errored: 'Connection error' }
+
+function rateWindow(label: string, window: RateLimitWindow | null) {
+  if (!window) return
+  const duration = window.windowDurationMins == null ? label : `${window.windowDurationMins} min window`
+  const reset = window.resetsAt == null ? 'reset time not reported' : `resets ${new Date(window.resetsAt * 1000).toLocaleString()}`
+  return `${duration} · ${window.usedPercent}% used · ${reset}`
+}
+
+export function mountConnectionDetails(app: AppState, dialog: HTMLDialogElement) {
+  let owner: ConnectionDetails | undefined
+  const host = byId('connection-details')
+
+  function section<K extends 'account' | 'rates' | 'memory' | 'remote' | 'clients'>(
+    name: string, key: K, load: (details: ConnectionDetails) => unknown,
+    lines: (value: NonNullable<ConnectionDetails[K]['value']>) => string[],
+    available: (details: ConnectionDetails) => boolean = () => true,
+  ) {
+    const node = element('details')
+    const title = element('summary')
+    title.textContent = name
+    const status = element('p')
+    status.setAttribute('role', 'status')
+    const output = element('ul')
+    const refresh = element('button')
+    refresh.type = 'button'
+    refresh.textContent = `Refresh ${name.toLowerCase()}`
+    refresh.onclick = () => { if (owner && !refresh.disabled) void load(owner) }
+    node.append(title, status, output, refresh)
+    node.ontoggle = () => {
+      if (node.open && dialog.open && owner?.[key].state === 'unread' && !refresh.disabled) void load(owner)
+    }
+    let previous: unknown
+    let signature = ''
+    return {
+      node,
+      render() {
+        const detail = owner?.[key]
+        const enabled = !!owner && app.connection === 'connected' && available(owner)
+        refresh.disabled = !enabled || detail?.state === 'loading'
+        refresh.hidden = !enabled
+        const state = detail?.state ?? 'unread'
+        setText(status, app.connection !== 'connected' ? 'Connect to App Server to view this section.'
+          : !enabled ? 'No connected remote environment is registered.'
+            : state === 'unread' ? 'Not retrieved.'
+              : state === 'loading' ? 'Loading…'
+                : state === 'unsupported' ? 'This App Server does not support this read.'
+                  : state === 'error' ? 'Could not retrieve this information.' : '')
+        status.hidden = !status.textContent
+        const value = enabled ? detail?.value : undefined
+        if (previous !== value) {
+          previous = value
+          const rows = value === undefined ? [] : lines(value as NonNullable<ConnectionDetails[K]['value']>)
+          const next = JSON.stringify(rows)
+          if (signature !== next) {
+            signature = next
+            output.replaceChildren(...rows.map(text => {
+              const item = element('li')
+              item.textContent = text
+              return item
+            }))
+            output.hidden = !rows.length
+          }
+        }
+      },
+    }
+  }
+
+  const account = section('Account', 'account', details => details.readAccount(), ({ account, requiresOpenaiAuth }) => {
+    const auth = requiresOpenaiAuth ? 'OpenAI authentication required' : 'OpenAI authentication optional'
+    if (!account) return ['No account reported.', auth]
+    const fields = [accountTypes[account.type], auth]
+    if (account.type === 'chatgpt') {
+      fields.push(`Plan · ${account.planType}`)
+      if (account.email) fields.push(account.email)
+      if (account.workspaceName) fields.push(`Workspace · ${account.workspaceName}`)
+    }
+    if (account.type === 'amazonBedrock') {
+      fields.push(account.usesCodexManagedCredentials ? 'Codex-managed credentials' : 'External credentials')
+    }
+    return fields
+  })
+
+  const rates = section('Rate limits', 'rates', details => details.readRates(), buckets =>
+    [...buckets].flatMap(([id, bucket]) => {
+      const windows = [rateWindow('Primary window', bucket.primary), rateWindow('Secondary window', bucket.secondary)]
+        .filter((window): window is string => !!window)
+      return windows.length ? windows.map(window => `${bucket.limitName || id} · ${window}`)
+        : [`${bucket.limitName || id} · No windows reported`]
+    }))
+  const memory = section('Memory', 'memory', details => details.readMemory(), value => [
+    value.v2Ready ? 'Ready' : 'Not ready',
+    `Consolidated threads · ${value.v2ConsolidatedThreads.toLocaleString()}`,
+  ])
+  const remote = section('Remote Control', 'remote', details => details.readRemote(), value => [remoteStates[value.status]])
+  const clients = section('Registered clients', 'clients', details => details.readClients(), ({ data }) =>
+    data.length ? data.map(entry => [entry.displayName || entry.clientId, entry.deviceType, entry.platform].filter(Boolean).join(' · '))
+      : ['No registered clients reported.'],
+    details => !!details.remote.value?.environmentId && details.remote.value.status === 'connected')
+  const more = element('button')
+  more.type = 'button'
+  more.textContent = 'More registered clients'
+  more.onclick = () => { void owner?.readClients(true) }
+  clients.node.append(more)
+  remote.node.append(clients.node)
+  const sections = [account, rates, memory, remote, clients]
+  host.append(account.node, rates.node, memory.node, remote.node)
+  return () => {
+    if (owner !== app.connectionDetails) {
+      owner = app.connectionDetails
+      for (const { node } of sections) node.open = false
+    }
+    for (const entry of sections) entry.render()
+    more.hidden = owner?.remote.value?.status !== 'connected' || !owner.clients.value?.nextCursor
+    more.disabled = owner?.clients.state === 'loading'
+  }
+}

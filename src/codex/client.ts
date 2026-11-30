@@ -304,6 +304,14 @@ export class CodexClient {
     }
   }
 
+  readAccount() { return this.call('account/read', { refreshToken: false }) }
+  readRateLimits() { return this.call('account/rateLimits/read', { excludeResetCreditDetails: true }) }
+  readMemoryStatus() { return this.call('memory/status', {}) }
+  readRemoteControl() { return this.call('remoteControl/status/read', undefined) }
+  listRemoteClients(environmentId: string, cursor: string | null) {
+    return this.call('remoteControl/client/list', { environmentId, cursor, limit: 25 })
+  }
+
   async listProviders() {
     const { data, defaultProviderId, canChangeDefault } = await this.call('modelProvider/list', {})
     return {
@@ -395,12 +403,12 @@ export class CodexClient {
     if (!validResult(method, result)) {
       throw new RpcProtocolError(`Invalid ${method} response. Check the Codex version.`)
     }
-    if ('threadId' in params && (method === 'thread/read' || method === 'thread/resume'
+    if (params && 'threadId' in params && (method === 'thread/read' || method === 'thread/resume'
       || method === 'thread/unarchive' || method === 'thread/metadata/update')
       && (result as Results['thread/read']).thread.id !== params.threadId) {
       throw new RpcProtocolError(`Unexpected thread in ${method} response.`)
     }
-    if ('projectId' in params && (method === 'project/read' || method === 'project/update')
+    if (params && 'projectId' in params && (method === 'project/read' || method === 'project/update')
       && (result as Results['project/read']).project.id !== params.projectId) {
       throw new RpcProtocolError(`Unexpected project in ${method} response.`)
     }

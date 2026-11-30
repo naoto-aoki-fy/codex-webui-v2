@@ -31,6 +31,10 @@ import type { ThreadResumeParams } from "./v2/ThreadResumeParams"
 import type { ThreadTurnsListParams } from "./v2/ThreadTurnsListParams"
 import type { ThreadItemsListParams } from "./v2/ThreadItemsListParams"
 import type { ThreadItemsReadParams } from "./v2/ThreadItemsReadParams"
+import type { GetAccountParams } from "./v2/GetAccountParams"
+import type { GetAccountRateLimitsParams } from "./v2/GetAccountRateLimitsParams"
+import type { MemoryStatusParams } from "./v2/MemoryStatusParams"
+import type { RemoteControlClientsListParams } from "./v2/RemoteControlClientsListParams"
 import type { ModelProviderListParams } from "./v2/ModelProviderListParams"
 import type { ModelProviderDefaultSetParams } from "./v2/ModelProviderDefaultSetParams"
 import type { ModelListParams } from "./v2/ModelListParams"
@@ -64,6 +68,8 @@ import type { TurnPlanUpdatedNotification } from "./v2/TurnPlanUpdatedNotificati
 import type { PlanDeltaNotification } from "./v2/PlanDeltaNotification"
 import type { ReasoningSummaryPartAddedNotification } from "./v2/ReasoningSummaryPartAddedNotification"
 import type { ReasoningSummaryTextDeltaNotification } from "./v2/ReasoningSummaryTextDeltaNotification"
+import type { AccountRateLimitsUpdatedNotification } from "./v2/AccountRateLimitsUpdatedNotification"
+import type { RemoteControlStatusChangedNotification } from "./v2/RemoteControlStatusChangedNotification"
 import type { ServerRequestResolvedNotification } from "./v2/ServerRequestResolvedNotification"
 import type { ThreadSettingsUpdatedNotification } from "./v2/ThreadSettingsUpdatedNotification"
 import type { ThreadTokenUsageUpdatedNotification } from "./v2/ThreadTokenUsageUpdatedNotification"
@@ -102,6 +108,11 @@ import type { ThreadResumeResponse } from "./v2/ThreadResumeResponse"
 import type { ThreadTurnsListResponse } from "./v2/ThreadTurnsListResponse"
 import type { ThreadItemsListResponse } from "./v2/ThreadItemsListResponse"
 import type { ThreadItemsReadResponse } from "./v2/ThreadItemsReadResponse"
+import type { GetAccountResponse } from "./v2/GetAccountResponse"
+import type { GetAccountRateLimitsResponse } from "./v2/GetAccountRateLimitsResponse"
+import type { MemoryStatusResponse } from "./v2/MemoryStatusResponse"
+import type { RemoteControlStatusReadResponse } from "./v2/RemoteControlStatusReadResponse"
+import type { RemoteControlClientsListResponse } from "./v2/RemoteControlClientsListResponse"
 import type { ModelProviderListResponse } from "./v2/ModelProviderListResponse"
 import type { ConfigWriteResponse } from "./v2/ConfigWriteResponse"
 import type { ModelListResponse } from "./v2/ModelListResponse"
@@ -149,6 +160,11 @@ export type ClientRequest =
   | { "method": "thread/turns/list", id: RequestId, params: ThreadTurnsListParams, }
   | { "method": "thread/items/list", id: RequestId, params: ThreadItemsListParams, }
   | { "method": "thread/items/read", id: RequestId, params: ThreadItemsReadParams, }
+  | { "method": "account/read", id: RequestId, params: GetAccountParams, }
+  | { "method": "account/rateLimits/read", id: RequestId, params?: GetAccountRateLimitsParams | undefined, }
+  | { "method": "memory/status", id: RequestId, params: MemoryStatusParams, }
+  | { "method": "remoteControl/status/read", id: RequestId, params: undefined, }
+  | { "method": "remoteControl/client/list", id: RequestId, params: RemoteControlClientsListParams, }
   | { "method": "modelProvider/list", id: RequestId, params: ModelProviderListParams, }
   | { "method": "modelProvider/default/set", id: RequestId, params: ModelProviderDefaultSetParams, }
   | { "method": "model/list", id: RequestId, params: ModelListParams, }
@@ -183,6 +199,8 @@ export type ServerNotification =
   | { "method": "item/plan/delta", "params": PlanDeltaNotification }
   | { "method": "item/reasoning/summaryPartAdded", "params": ReasoningSummaryPartAddedNotification }
   | { "method": "item/reasoning/summaryTextDelta", "params": ReasoningSummaryTextDeltaNotification }
+  | { "method": "account/rateLimits/updated", "params": AccountRateLimitsUpdatedNotification }
+  | { "method": "remoteControl/status/changed", "params": RemoteControlStatusChangedNotification }
   | { "method": "serverRequest/resolved", "params": ServerRequestResolvedNotification }
   | { "method": "thread/settings/updated", "params": ThreadSettingsUpdatedNotification }
   | { "method": "thread/tokenUsage/updated", "params": ThreadTokenUsageUpdatedNotification }
@@ -223,6 +241,11 @@ export type Results = {
   "thread/turns/list": ThreadTurnsListResponse
   "thread/items/list": ThreadItemsListResponse
   "thread/items/read": ThreadItemsReadResponse
+  "account/read": GetAccountResponse
+  "account/rateLimits/read": GetAccountRateLimitsResponse
+  "memory/status": MemoryStatusResponse
+  "remoteControl/status/read": RemoteControlStatusReadResponse
+  "remoteControl/client/list": RemoteControlClientsListResponse
   "modelProvider/list": ModelProviderListResponse
   "modelProvider/default/set": ConfigWriteResponse
   "model/list": ModelListResponse
