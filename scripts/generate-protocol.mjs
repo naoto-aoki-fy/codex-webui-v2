@@ -42,6 +42,8 @@ const operations = {
   'thread/turns/list': 'ThreadTurnsListResponse',
   'thread/items/list': 'ThreadItemsListResponse',
   'thread/items/read': 'ThreadItemsReadResponse',
+  'modelProvider/list': 'ModelProviderListResponse',
+  'modelProvider/default/set': 'ConfigWriteResponse',
   'model/list': 'ModelListResponse',
   'collaborationMode/list': 'CollaborationModeListResponse',
   'experimentalFeature/list': 'ExperimentalFeatureListResponse',
@@ -71,7 +73,7 @@ const checkout = mkdtempSync(join(tmpdir(), 'codex-webui-types-'))
 try {
   execFileSync(cli, ['app-server', 'generate-ts', '--experimental', '--out', checkout])
   const files = new Map()
-  const roots = new Set()
+  const roots = new Set(['v2/ModelProviderError.ts'])
   const imports = new Map()
   function collect(file) {
     if (files.has(file)) return
