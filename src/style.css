@@ -620,3 +620,5 @@ dialog :is(select, summary):focus-visible {
   flex-wrap: wrap;
   gap: .4rem;
 }
+
+.mcp-server > p { margin: .25rem .6rem; }

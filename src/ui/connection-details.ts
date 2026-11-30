@@ -1,6 +1,7 @@
 import type { RateLimitWindow } from '../protocol/generated/v2/RateLimitWindow.ts'
 import type { AppState } from '../state/app.ts'
 import type { ConnectionDetails } from '../state/connection-details.ts'
+import { action, statusLine } from './tool-catalogs.ts'
 import { byId } from './elements.ts'
 import { element, setText } from './text-block.ts'
 
@@ -112,13 +113,28 @@ export function mountConnectionDetails(app: AppState, dialog: HTMLDialogElement)
   clients.node.append(more)
   remote.node.append(clients.node)
   const sections = [account, rates, memory, remote, clients]
-  host.append(account.node, rates.node, memory.node, remote.node)
+  const reloadStatus = statusLine()
+  const reload = action('Reload MCP servers…', () => {
+    if (dialog.open && app.canReloadMcp
+      && window.confirm('Reload MCP configuration for all loaded threads?')) void app.reloadMcp()
+  })
+  const mcp = element('section')
+  mcp.append(reload, reloadStatus)
+  host.append(account.node, rates.node, memory.node, remote.node, mcp)
   return () => {
     if (owner !== app.connectionDetails) {
       owner = app.connectionDetails
       for (const { node } of sections) node.open = false
     }
     for (const entry of sections) entry.render()
+    reload.disabled = !app.canReloadMcp
+    const reloadMessage = app.mcpReload === 'pending' ? 'Reloading MCP configuration…'
+      : app.mcpReload === 'done' ? 'MCP configuration reloaded.'
+        : app.mcpReload === 'unsupported' ? 'This App Server does not support MCP reload.'
+          : app.mcpReload === 'unconfirmed'
+            ? 'Could not confirm MCP reload. Refresh MCP servers in a thread before reloading again.' : ''
+    setText(reloadStatus, reloadMessage)
+    reloadStatus.hidden = !reloadMessage
     clients.node.hidden = !owner?.remote.value
     more.hidden = owner?.remote.value?.status !== 'connected' || !owner.clients.value?.nextCursor
     more.disabled = owner?.clients.state === 'loading'

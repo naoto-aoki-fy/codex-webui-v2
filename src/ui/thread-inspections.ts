@@ -1,6 +1,7 @@
 import type { AppState } from '../state/app.ts'
 import type { BackgroundTerminals } from '../state/background-terminals.ts'
 import { byId } from './elements.ts'
+import { mountToolCatalogs } from './tool-catalogs.ts'
 import { element, setText } from './text-block.ts'
 
 export function mountThreadInspections(app: AppState, dialog: HTMLDialogElement) {
@@ -21,6 +22,7 @@ export function mountThreadInspections(app: AppState, dialog: HTMLDialogElement)
   refresh.textContent = 'Refresh background processes'
   section.append(title, status, feedback, rows, more, refresh)
   host.append(section)
+  const renderTools = mountToolCatalogs(app, host, () => dialog.open && !host.hidden)
   let owner: BackgroundTerminals | undefined
   let shown: BackgroundTerminals['list']['value']
   const visible = () => dialog.open && !host.hidden && section.open
@@ -29,10 +31,16 @@ export function mountThreadInspections(app: AppState, dialog: HTMLDialogElement)
   section.ontoggle = () => {
     if (visible() && owner?.list.state === 'unread') void owner.read()
   }
-  dialog.addEventListener('close', () => { if (!dialog.open) section.open = false })
+  dialog.addEventListener('close', () => {
+    if (!dialog.open) {
+      section.open = false
+      renderTools(false)
+    }
+  })
 
   return (active: boolean) => {
     host.hidden = !active
+    renderTools(active && dialog.open)
     const next = active && dialog.open ? app.backgroundTerminals : undefined
     if (owner !== next) {
       section.open = false

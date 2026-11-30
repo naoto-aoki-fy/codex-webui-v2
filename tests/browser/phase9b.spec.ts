@@ -109,3 +109,90 @@ test('background processes are lazy, paginated and confirmed once, with no repla
     [list, { threadId: 'alpha', cursor: null, limit: 25 }],
   ])
 })
+
+const mcpList = 'mcpServerStatus/list'
+const reloadMcp = 'config/mcpServer/reload'
+const registration = (environmentId: string | null, fields = {}) => ({
+  name: 'same', environmentId, runtimeStatus: null, authStatus: 'notLoggedIn',
+  tools: {}, toolsError: null, resources: [], resourceTemplates: [], ...fields,
+})
+
+test('MCP browses exact registrations and retires inventory on notifications and reload', async ({ page }) => {
+  let late: Reply | undefined
+  let reloads = 0
+  const server = await fixture(page, (frame, reply, fail) => {
+    if (frame.method === reloadMcp) {
+      if (++reloads === 1) return fail(-32603)
+      void server.disconnect()
+      return
+    }
+    if (frame.method !== mcpList) return fail(-32601)
+    if (frame.params?.detail === 'full') {
+      if (frame.params.environmentId === 'local') {
+        late = reply
+        return
+      }
+      return reply({ data: [registration('remote', {
+        toolsError: 'private error', resources: [{ name: 'resource', description: '<b>resource</b>', _meta: 'private' }],
+        resourceTemplates: [{ name: 'template', description: 'Template description' }],
+      })], nextCursor: null })
+    }
+    reply({ data: [registration(frame.params?.cursor ? 'remote' : 'local')], nextCursor: frame.params?.cursor ? null : 'next' })
+  })
+  await page.goto('/#/thread/alpha')
+  await expect(page.locator('#title')).toHaveText('alpha')
+  const dialog = await openActions(page)
+  await dialog.getByText('Tools', { exact: true }).click()
+  expect(server.frames()).toEqual([])
+  await dialog.getByText('MCP', { exact: true }).click()
+  await expect(dialog.getByText('Connection · Unknown')).toBeVisible()
+  await expect(dialog.getByText('Authentication · Not logged in')).toBeVisible()
+  await dialog.getByRole('button', { name: 'More MCP servers' }).click()
+  await dialog.getByText('same · local', { exact: true }).click()
+  await expect.poll(() => !!late).toBe(true)
+  server.emit('mcpServer/startupStatus/updated', { threadId: 'alpha', name: 'same', environmentId: 'local', status: 'ready' })
+  await expect(dialog.getByText('Connection · Connected')).toBeVisible()
+  late?.({ data: [registration('local', { tools: { stale: { name: 'Stale tool' } } })], nextCursor: null })
+  await dialog.getByText('same · remote', { exact: true }).click()
+  await expect(dialog.getByText('Tool discovery failed.')).toBeVisible()
+  await expect(dialog.getByText('resource · <b>resource</b>', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('template · Template description')).toBeVisible()
+  await expect(dialog).not.toContainText('Stale tool')
+  await expect(dialog).not.toContainText('private error')
+  expect(server.frames().map(frame => frame.params)).toEqual([
+    { threadId: 'alpha', cursor: null, limit: 25, detail: 'toolsAndAuthOnly' },
+    { threadId: 'alpha', cursor: 'next', limit: 25, detail: 'toolsAndAuthOnly' },
+    { threadId: 'alpha', serverName: 'same', environmentId: 'local', detail: 'full' },
+    { threadId: 'alpha', serverName: 'same', environmentId: 'remote', detail: 'full' },
+  ])
+
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  server.emit('mcpServer/startupStatus/updated', { threadId: null, name: 'same', environmentId: 'local', status: 'starting' })
+  const settingsButton = page.getByRole('button', { name: 'Connection Settings' }).first()
+  const settings = page.locator('#connection-dialog')
+  const reload = settings.getByRole('button', { name: 'Reload MCP servers…' })
+  await settingsButton.click()
+  expect(server.frames()).toHaveLength(4)
+  page.once('dialog', message => message.accept())
+  await reload.click()
+  await expect(settings).toContainText('Could not confirm MCP reload.')
+  await expect(reload).toBeDisabled()
+  expect(server.frames().filter(frame => frame.method === reloadMcp).map(frame => frame.params)).toEqual([undefined])
+  await page.locator('#cancel-connection').click()
+  await openActions(page)
+  await dialog.getByText('Tools', { exact: true }).click()
+  await dialog.getByText('MCP', { exact: true }).click()
+  await expect(dialog.getByText('same · local', { exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await settingsButton.click()
+  await expect(reload).toBeEnabled()
+  page.once('dialog', message => message.accept())
+  await reload.click()
+  await expect(settings).toContainText('Could not confirm MCP reload.')
+  await page.locator('#cancel-connection').click()
+  await page.locator('#reconnect').click()
+  await expect(page.locator('#title')).toHaveText('alpha')
+  await settingsButton.click()
+  await expect(reload).toBeDisabled()
+  expect(server.frames().filter(frame => frame.method === reloadMcp)).toHaveLength(2)
+})

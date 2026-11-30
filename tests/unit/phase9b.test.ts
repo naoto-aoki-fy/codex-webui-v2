@@ -72,3 +72,29 @@ test('terminal stop sends once, refreshes after a natural exit, and retires on d
   expect(terminals.feedback).toBe('Could not confirm termination.')
   expect(transport.sent.at(-1)?.method).toBe(stopMethod)
 })
+
+test('MCP ignores another thread and applies pending startup events to the exact registration', async () => {
+  const { ThreadMcp } = await import('../../src/state/thread-mcp.ts')
+  const { client, transport } = await connect()
+  const mcp = new ThreadMcp('alpha', client, () => true, () => {}, () => {})
+  mcp.visible = () => true
+  const first = mcp.read()
+  const entry = { name: 'test', runtimeStatus: null, authStatus: 'unsupported',
+    tools: {}, resources: [], resourceTemplates: [] }
+  const startup = { threadId: 'alpha', name: 'test', environmentId: 'remote',
+    status: 'ready' as const, error: null, failureReason: null }
+  mcp.startup({ ...startup, threadId: 'beta', environmentId: null })
+  mcp.startup(startup)
+  transport.reply('mcpServerStatus/list', { data: [{ ...entry, environmentId: null },
+    { ...entry, environmentId: 'remote' }], nextCursor: null })
+  await first
+  expect(mcp.list.value?.data.map(row => row.runtimeStatus)).toEqual([null, 'connected'])
+  const reading = mcp.readDetail(mcp.list.value!.data[1])
+  mcp.visible = () => false
+  mcp.startup({ ...startup, threadId: null })
+  transport.reply('mcpServerStatus/list', { data: [{ ...entry, environmentId: 'remote' }], nextCursor: null })
+  await reading
+  expect(mcp.list.state).toBe('unread')
+  expect(mcp.details.size).toBe(0)
+  expect(transport.sent.filter(frame => frame.method === 'mcpServerStatus/list')).toHaveLength(2)
+})

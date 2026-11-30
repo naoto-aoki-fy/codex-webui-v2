@@ -334,6 +334,30 @@ export class CodexClient {
     return terminated
   }
 
+  async listMcpServers(threadId: string, cursor: string | null) {
+    const { data, nextCursor } = await this.call('mcpServerStatus/list', {
+      threadId, cursor, limit: 25, detail: 'toolsAndAuthOnly',
+    })
+    return { nextCursor, data: data.map(({ name, environmentId, authStatus, runtimeStatus }) => ({
+      name, environmentId: environmentId ?? null, authStatus, runtimeStatus: runtimeStatus ?? null,
+    })) }
+  }
+
+  async readMcpServer(threadId: string, serverName: string, environmentId: string | null) {
+    const { data } = await this.call('mcpServerStatus/list', { threadId, serverName, environmentId, detail: 'full' })
+    const registration = data.find(row => row.name === serverName && (row.environmentId ?? null) === environmentId)
+    if (!registration) return null
+    const describe = ({ name, description }: { name: string; description?: string | null }) => ({ name, description })
+    return {
+      toolsFailed: registration.toolsError != null,
+      tools: Object.values(registration.tools).flatMap(tool => tool ? [describe(tool)] : []),
+      resources: registration.resources.map(describe),
+      resourceTemplates: registration.resourceTemplates.map(describe),
+    }
+  }
+
+  reloadMcp() { return this.call('config/mcpServer/reload', undefined) }
+
   readAccount() { return this.call('account/read', { refreshToken: false }) }
   readRateLimits() { return this.call('account/rateLimits/read', { excludeResetCreditDetails: true }) }
   readMemoryStatus() { return this.call('memory/status', {}) }
