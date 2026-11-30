@@ -31,6 +31,9 @@ After the server selects compression, the browser fetches the pinned `zstd-codec
 | Composer capabilities | `model/list`, `collaborationMode/list`, `experimentalFeature/list`, `thread/settings/updated` |
 | Run configuration and usage | `thread/settings/updated`, `thread/tokenUsage/updated`, `thread/compact/start`, canonical `contextCompaction` item lifecycle |
 | Connection details | `account/read`, `account/rateLimits/read`, `account/rateLimits/updated`, `memory/status`, `remoteControl/status/read`, `remoteControl/status/changed`, `remoteControl/client/list` |
+| Background processes | `thread/backgroundTerminals/list`, `thread/backgroundTerminals/terminate` |
+| Tool catalogs | `mcpServerStatus/list`, `config/mcpServer/reload`, `mcpServer/startupStatus/updated`, `skills/list`, `skills/changed`, `plugin/installed`, `plugin/read`, `app/list`, `app/list/updated` |
+| Provider capabilities | `modelProvider/capabilities/read` |
 | Thread goals | `thread/goal/get`, `thread/goal/set`, `thread/goal/clear`, `thread/goal/updated`, `thread/goal/cleared` |
 | Inline review | `review/start`, native turn and item lifecycle, `turn/interrupt` |
 | Plans and reasoning summaries | `turn/plan/updated`, `item/plan/delta`, `item/reasoning/summaryPartAdded`, `item/reasoning/summaryTextDelta` |
@@ -304,3 +307,36 @@ Opening Thread goal fetches `thread/goal/get` for the selected native thread ID.
 Run `python tests/native/phase9.py /path/to/codex` with Codex CLI 0.171.0. The fixture runs an isolated App Server and a local model endpoint over loopback. It verifies effective thread configuration, provider discovery, the signed-out account response, authentication-required rate limits, memory readiness, disabled Remote Control, usage and canonical compaction completion. It also checks native goal creation, budget set, omission and removal, pause, resume and clear, plus review acknowledgment, delegated turn identity on resume, native interruption, and successful completion with assistant output.
 
 The mocked Chrome suite checks that initial connection, opening a saved conversation and loading another history page add zero Phase 9 RPCs. It exercises the detail sections, explicit registered-client paging, sanitized provider display, mobile goals and compaction, native review request and interruption shapes, and archived or read-only controls. Authenticated account and rate-limit success, a registered native remote environment and remote deployment acceptance remain pending.
+
+## Phase 9B tool browsing and background processes
+
+Opening Thread actions or Tools adds no RPCs. Background Processes, MCP, Skills, Plugins and Apps each load on their first expansion for the selected thread. Connection Settings loads Provider capabilities only on explicit expansion. Startup, conversation resume and older-history loads add zero Phase 9B requests.
+
+| Surface | Pinned contract |
+| --- | --- |
+| Background Processes | The native list uses the selected `threadId` and opaque cursor. Rows show the reported command, working directory and process ID. OS PID, CPU percentage and resident memory are optional. The pinned Linux fixture reported null for those system metrics. After confirmation, Stop sends the exact `threadId` and `processId` once. The open list is refreshed after the reply, including when `terminated` is false. A closed list is invalidated and refreshes on its next expansion. A false reply displays “Could not confirm termination.” A process can disappear from the list after natural exit while its session ID still accepts termination. The list reflects manual refreshes and the post-stop read. |
+| MCP | The paged overview sends `threadId` and `detail: "toolsAndAuthOnly"`. Runtime connection and authentication have separate fields. Expanding a registration sends `detail: "full"`, `threadId`, `serverName` and its reported `environmentId`, with null for a thread-wide registration. The browser uses the matching registration and projects the names and descriptions of tools, resources and templates. Tool discovery failure, a successful empty tool inventory and unknown connection state have separate displays. |
+| Skills | `skills/list` receives the selected thread's cwd in `cwds`. Returned Skills remain visible when other locations report exploration errors. Details reuse the fetched Skill metadata. A refresh after `skills/changed` bypasses the native cache. |
+| Plugins | `plugin/installed` receives the cwd in `cwds`. A detail read sends the native Plugin name with exactly one of `marketplacePath` or `remoteMarketplaceName`, according to the returned marketplace. Results are checked against the requested identity. |
+| Apps | `app/list` receives the selected `threadId` and opaque cursor. Enabled configuration and accessibility are independent booleans. App descriptions and owning Plugin names are already in the page. An unscoped `app/list/updated` invalidates cached pages. App Server can broadcast an unscoped preview just before a scoped reply. A matching scoped page satisfies that invalidation. A conflicting preview can trigger one scoped re-read of the open section without applying the broadcast data or starting a retry loop. |
+| Provider capabilities | `modelProvider/capabilities/read` takes an empty params object and reports `imageGeneration` and `webSearch` for the effective provider. Connection Settings displays one set. The [Provider guide](model-providers.md#connection-level-capabilities) describes its scope. |
+
+A confirmed `config/mcpServer/reload` in Connection Settings sends one parameterless request. Reload applies across loaded threads. Success and errors invalidate cached MCP lists and per-registration details. If the reload could not be confirmed, refresh the MCP list in a thread before trying again. Reconnect never resends a stop or reload. A new connection requires a fresh process list before enabling Stop.
+
+MCP startup notifications update rows by thread, name and registration environment. An unscoped startup notification invalidates the MCP cache. Notifications only request fresh lists for visible sections. Changing the connection or selected thread retires pending pages and details. Cwd changes also retire the affected catalog reads. List updates supersede pending details, and failed page additions retain displayed rows. A repeated cursor stops pagination until refresh. The client retains display fields in memory and renders them as DOM text. Command text and RPC payloads stay out of diagnostics and storage. External icons, installation URLs, and opaque MCP metadata are excluded from the display data.
+
+### Phase 9B verification
+
+Run type checking, Vitest, mocked Chrome, the production build, and the loopback fixture with an installed Codex CLI 0.171.0.
+
+```sh
+npm run typecheck
+npm test
+npm run test:browser
+npm run build
+python3 -B tests/native/phase9b.py /absolute/path/to/codex
+```
+
+Unit and mocked Chrome verify lazy fetch counts, startup and history silence, cursor loops and failures, stale responses, same-name MCP registrations and Plugins, partial Skill results, Apps notifications and independent enabled/accessibility flags. Chrome checks a naturally exited process, disconnection during stop or reload, and reconnect without replay.
+
+The native fixture uses a disposable Linux App Server, a local Responses endpoint, two fixture background terminals, local stdio MCP registrations, a repo Skill and a local marketplace. It checks terminal pagination, successful termination, natural exit, a false result for an absent process ID, and post-operation lists. It verifies scoped MCP inventory and list changes on two loaded threads after a successful reload. It also verifies cwd-scoped Skills and installed Plugins, the local Plugin detail, the signed-out Apps response and Provider flags for two effective provider configurations. Authenticated Apps rows and pagination, remote MCP registrations, remote Plugin details, native OS metrics and deployment acceptance remain pending.

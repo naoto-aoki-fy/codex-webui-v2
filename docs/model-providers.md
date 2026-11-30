@@ -29,3 +29,9 @@ The [native fixture](../tests/native/multi_provider.py) runs two distinct local 
 Mocked Chrome and unit tests separately exercise provider selection, catalog isolation, missing-provider recovery, preference scoping, server-default confirmation and list filtering. Managed-policy rejection is covered with structured RPC fixtures. Acceptance against a deployed administrator policy, authenticated providers, Windows, and remote deployments remains pending. The existing native Phase 7B transfer fixture was blocked in this environment by nested bubblewrap socket-directory permissions. The mocked Chrome transfer suite passed.
 
 Connection Settings displays each provider's native type and user-layer editability. For custom gateways it shows the reported authentication mode. Other provider types can omit an explicit authentication mode in the pinned list response. The browser retains only the display fields and does not retain environment variable names, credential paths, or provider URLs from this response.
+
+## Connection-level capabilities
+
+Expand **Provider capabilities** in **Connection Settings** to see whether the effective App Server provider reports image generation and web search support. The pinned `modelProvider/capabilities/read` request has no provider ID, so the flags appear as a single connection-wide set. Refresh the section after an external configuration change. Changing the default through WebUI invalidates the displayed result and requires a fresh read.
+
+The Phase 9B loopback fixture verified native responses for the OpenAI and Amazon Bedrock defaults without making inference requests. Mocked Chrome verified the lazy read, independent display of both flags and the unsupported response. Authenticated execution of image generation and web search and provider-by-provider queries remain outside this verification. See the [Phase 9B protocol notes](protocol.md#phase-9b-tool-browsing-and-background-processes).

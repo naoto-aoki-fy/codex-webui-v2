@@ -57,18 +57,26 @@ Implementation and verification are tracked separately. Implemented indicates a 
 | 9 | CONNECTION-01 | P2 | On-demand account, rate limits, memory and Remote Control details | Implemented | Mocked Chrome verifies lazy reads, rate-limit updates and registered-client paging. Native 0.171.0 verified signed-out account, authentication-required rate limits, memory and disabled Remote Control. Authenticated and registered-client success remains pending. |
 | 9 | GOAL-01 | P2 | Native thread goals | Implemented | Unit, mocked Chrome and native 0.171.0 cover writes and clearing. The native probe confirmed that an omitted budget preserves it and explicit null removes it. |
 | 9 | REVIEW-01 | P2 | Inline native code review and interruption | Implemented | Mocked Chrome covers review inputs and interruption. The native fixture verified the outer and delegated turn IDs, the active ID on resume interruption with the delegated ID, and successful completion with assistant output. |
+| 9B | TERMINALS-01 | P2 | Selected-thread background process snapshots and confirmed termination | Implemented | Unit and mocked Chrome cover lazy pagination, stale pages, natural exit and disconnect without replay. Native 0.171.0 verified two pages, a successful stop, a natural exit, an absent ID and the follow-up lists. Native OS metrics were unavailable in the fixture. |
+| 9B | TOOLS-01 | P2 | Selected-thread MCP browsing and connection-wide configuration reload | Implemented | Mocked Chrome and unit tests cover same-name registrations, startup events, inventory invalidation and unconfirmed reload. Native 0.171.0 verified local stdio inventory and updated lists for two loaded threads after reload. Remote registration success remains pending. |
+| 9B | TOOLS-02 | P2 | Cwd-scoped Skills and installed Plugins, and selected-thread Apps | Implemented | Unit and mocked Chrome cover partial Skill results, invalidation, marketplace targeting, independent App flags and cursor retirement. Native 0.171.0 verified local Skills and Plugin detail, and the signed-out Apps response. Remote Plugin lookup and authenticated Apps remain pending. |
+| 9B | PROVIDERS-02 | P2 | Connection-level image generation and web search capability display | Implemented | Mocked Chrome verifies explicit expansion, one result set and unsupported display. Native 0.171.0 returned the expected flags for OpenAI and Amazon Bedrock configurations without calling either provider. |
 
 **Phase 7A** covers Native Workspace Browsing and Inline Images. **Phase 7B** covers Command-Assisted Workspace and File Transfer.
 
 See [Phase 8A verification](historical-response-metadata.md#verification), [Phase 7B verification](protocol.md#phase-7b-verification), [Phase 7A verification](protocol.md#phase-7a-verification), [Phase 6 verification](protocol.md#phase-6-verification), [Phase 5 verification](protocol.md#phase-5-verification), [Phase 4 verification](protocol.md#phase-4-verification), [Phase 3 verification](protocol.md#phase-3-verification) and [protected product requirements](product-requirements.md) for acceptance criteria. Future feasibility work starts with native APIs and does not authorize an application backend.
 
 
-## Phase 9 deferrals
+## Remaining Phase 9 and 9B work
 
 | Candidate | Required follow-up |
 | --- | --- |
-| Skills | Carry the native Skill input consistently through drafts, Send, Steer and recovery after an unconfirmed submission. |
-| MCP, Plugins and Apps | Handle detail views, pagination, scope and enabled state, and refresh results after configuration reload. |
-| Background processes | Scope to native background terminals, page through results and handle processes that exit before an explicit stop. |
+| Skills in the composer | Carry the native Skill input through drafts, Send, Steer and recovery after an unconfirmed submission. |
+| MCP tool execution and Resource bodies | Define input and approval handling, execution feedback and output-size limits before enabling calls or fetching resource content. |
+| Authentication, settings editing and installation management | Define credential and policy handling, configuration write confirmation and recovery, and installation consent. Phase 9B reads the catalogs and offers an explicit MCP reload. |
+| OS-wide process management | Requires process enumeration and permission controls beyond the native background terminal API for one thread. |
 | Git and worktrees | General status, diff and worktree browsing require bounded output and cross-environment path handling. Phase 9 supports native review target selection. |
-| UI, diagnostics and provider capabilities | Theme, fonts, notifications and latency measurement are independent changes. Provider display uses the explicit fields in the pinned list response. |
+| Per-provider capability comparison | Wait for a native capability request that accepts a provider ID. The pinned request reports one effective connection-wide set. |
+| UI and diagnostics | Theme, fonts, general client notifications and latency measurement are independent changes. |
+
+See the [Phase 9B protocol and verification record](protocol.md#phase-9b-tool-browsing-and-background-processes).
