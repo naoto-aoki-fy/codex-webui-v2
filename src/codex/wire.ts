@@ -86,6 +86,7 @@ function turn(value: unknown) {
   return isRecord(value) && id(value.id)
     && (value.status === 'inProgress' || value.status === 'completed'
       || value.status === 'failed' || value.status === 'interrupted')
+    && (value.rootTurnId == null || id(value.rootTurnId))
     && Array.isArray(value.items) && value.items.every(item)
     && (value.error == null || isRecord(value.error))
 }

@@ -1596,10 +1596,15 @@ test('starts one inline review, reconciles its turn and interrupts the native tu
   socket.reply('review/start', { reviewThreadId: 'a', turn })
   expect(await review).toBe(true)
   expect(app.draft).toBe('Keep the prompt')
+  expect(app.canStop).toBe(false)
+  socket.receive({ method: 'turn/started', params: { threadId: 'a',
+    turn: { ...turn, id: 'review-delegate', rootTurnId: turn.id } } })
   expect(app.canStop).toBe(true)
   const stopping = app.stop()
-  expect(socket.sent.at(-1)?.params).toEqual({ threadId: 'a', turnId: turn.id })
+  expect(socket.sent.at(-1)?.params).toEqual({ threadId: 'a', turnId: 'review-delegate' })
   socket.receive({ method: 'turn/completed', params: { threadId: 'a', turn: { ...turn, status: 'interrupted' } } })
+  expect(app.active?.turns.get('review-delegate')?.status).toBe('interrupted')
+  expect(app.interrupting.has('a')).toBe(false)
   socket.reply('turn/interrupt', {})
   await stopping
   expect(app.canStop).toBe(false)
@@ -1622,4 +1627,25 @@ test('does not trust a review acknowledgment for a different thread or repeat it
   const replacement = await initialize()
   expect(app.canReview('a')).toBe(true)
   expect(replacement.sent.some(frame => frame.method === 'review/start')).toBe(false)
+})
+
+test('reconciles a delegated review restored by resume with the outer terminal event', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const opening = app.select('a')
+  socket.reply('thread/resume', { ...resume('a'), initialTurnsPage: { nextCursor: null, data: [
+    { id: 'delegate', rootTurnId: 'outer', status: 'inProgress', items: [] },
+  ] } })
+  await opening
+  expect(app.canStop).toBe(true)
+  const stopping = app.stop()
+  expect(socket.sent.at(-1)?.params).toEqual({ threadId: 'a', turnId: 'delegate' })
+  socket.receive({ method: 'item/completed', params: { threadId: 'a', turnId: 'outer',
+    item: { id: 'exit', type: 'exitedReviewMode', review: '' } } })
+  socket.receive({ method: 'turn/completed', params: { threadId: 'a',
+    turn: { id: 'outer', status: 'interrupted', items: [] } } })
+  socket.reply('turn/interrupt', {})
+  await stopping
+  expect(app.active?.running).toBeUndefined()
+  expect(app.interrupting.has('a')).toBe(false)
 })

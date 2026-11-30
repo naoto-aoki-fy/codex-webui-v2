@@ -513,7 +513,7 @@ export class AppState {
     try {
       const turn = await client.startReview(id, target)
       if (this.client !== client || this.threadLists.isDeleted(id)) return false
-      conversation.updateTurn(turn)
+      conversation.updateTurn(turn).reviewRoot = true
       conversation.reviewStatus = undefined
       this.emit({ type: 'turn', threadId: id, turnId: turn.id })
       return true
@@ -779,8 +779,9 @@ export class AppState {
 
   get canStop() {
     const id = this.activeId
-    return !!id && this.connection === 'connected' && !!this.active?.running?.started
-      && (this.active.ready || this.active.steerUnconfirmed) && !this.interrupting.has(id)
+    const running = this.active?.running
+    return !!id && this.connection === 'connected' && !!running?.started && !running.reviewRoot
+      && (this.active?.ready || this.active?.steerUnconfirmed) && !this.interrupting.has(id)
   }
 
   get canConfirmHistoryReview() { return this.idleThread && this.uncertainSubmission }
@@ -2512,10 +2513,20 @@ export class AppState {
           if (updated.itemsRead === 'loaded') updated.itemsRead = undefined
           this.loadVisibleHistoryItems()
         }
-        conversation.serverActive = updated.status === 'inProgress' || !!conversation.running
-        if (event.method === 'turn/completed' && this.interrupting.get(threadId) === turn.id) {
-          this.interrupting.delete(threadId)
+        if (event.method === 'turn/completed') {
+          if (this.interrupting.get(threadId) === turn.id) this.interrupting.delete(threadId)
+          if (updated.reviewRoot) {
+            // Inline review finishes on the outer turn even when a delegate was active.
+            for (const delegate of conversation.turns.values()) {
+              if (delegate.id === turn.id || delegate.rootTurnId !== turn.id || delegate.status !== 'inProgress') continue
+              delegate.status = updated.status
+              delegate.terminalEventObserved = true
+              if (this.interrupting.get(threadId) === delegate.id) this.interrupting.delete(threadId)
+              this.emit({ type: 'turn', threadId, turnId: delegate.id })
+            }
+          }
         }
+        conversation.serverActive = updated.status === 'inProgress' || !!conversation.running
         this.emit({ type: 'turn', threadId, turnId: turn.id })
         if (this.activeId === threadId) {
           this.emit({ type: 'controls' })
@@ -2528,10 +2539,6 @@ export class AppState {
         const { item, threadId, turnId } = event.params
         const conversation = this.conversation(threadId)
         conversation.updateItem(turnId, item, event.method === 'item/completed')
-        if (item.type === 'enteredReviewMode') {
-          const turn = conversation.turns.get(turnId)!
-          turn.started = true
-        }
         if (item.type === 'contextCompaction' && conversation.compacting) {
           const compact = conversation.compaction!
           compact.turnId ??= turnId

@@ -33,6 +33,8 @@ export type HistoryPage = { cursor: string | null }
 export type TurnView = {
   id: string
   status: Turn['status']
+  rootTurnId?: string
+  reviewRoot?: boolean
   error: TurnError | null
   started: boolean
   observed: boolean
@@ -118,7 +120,11 @@ export class Conversation {
 
   get running(): TurnView | undefined {
     let running: TurnView | undefined
-    for (const turn of this.turns.values()) if (turn.status === 'inProgress') running = turn
+    for (const turn of this.turns.values()) {
+      if (turn.status !== 'inProgress') continue
+      if (turn.reviewRoot && running?.rootTurnId === turn.id) continue
+      running = turn
+    }
     return running
   }
 
@@ -135,6 +141,7 @@ export class Conversation {
 
   updateTurn(snapshot: Turn, source: 'ack' | 'event' | 'history' = 'ack') {
     const turn = this.getOrCreateTurn(snapshot.id)
+    turn.rootTurnId = snapshot.rootTurnId ?? turn.rootTurnId
     turn.started ||= source !== 'ack'
     turn.observed ||= source !== 'history'
     // A delayed turn/start reply may still say inProgress after turn/completed.
@@ -267,6 +274,9 @@ export class Conversation {
 
   updateItem(turnId: string, item: ThreadItem, completed: boolean) {
     const view = this.item(turnId, item.id)
+    if (item.type === 'enteredReviewMode' || item.type === 'exitedReviewMode') {
+      this.getOrCreateTurn(turnId).reviewRoot = true
+    }
     if (completed || !view.completed) {
       if (completed || (view.stream && view.stream !== item.type)) clearStream(view)
       view.item = item
