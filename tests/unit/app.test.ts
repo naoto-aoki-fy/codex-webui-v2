@@ -930,6 +930,20 @@ test('uses the native local environment cwd and guards an unconfirmed thread sta
   socket.reply('thread/list', { data: [], nextCursor: null })
 })
 
+test.each([true, false])('retires a canceled creation while directory validation is pending (%s)', async isDirectory => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  let current = true
+  const creating = app.create('/workspace', undefined, {}, () => current)
+  expect(socket.sent.at(-1)?.method).toBe('fs/getMetadata')
+  current = false
+  socket.reply('fs/getMetadata', { isDirectory, isFile: false, isSymlink: false, createdAtMs: 0, modifiedAtMs: 0 })
+  await creating
+  expect(socket.sent.some(frame => frame.method === 'thread/start')).toBe(false)
+  expect(app.error).toBe('')
+  expect(app.creating).toBe(false)
+})
+
 test('changes regular date sort parameters and fences delayed pages and their cursors', async () => {
   const { app, initialize } = setup()
   const socket = await initialize({ nextCursor: 'updated-more' })
