@@ -15,20 +15,20 @@ const invalid = 'App Server returned an invalid SQLite list response.'
 
 type SortKey = 'updated_at' | 'created_at' | 'section_position' | 'title'
 export type SqliteThreadFilters = Pick<ThreadListParams,
-  'sectionId' | 'projectId' | 'searchTerm' | 'includedThreadIds'> & {
+  'sectionId' | 'projectId' | 'searchTerm' | 'includedThreadIds' | 'modelProviders'> & {
     archived: boolean; sortKey: SortKey; sortDirection: SortDirection; cwd?: string
   }
 type Cursor = [order: number | string | null, id: string]
 export type ThreadListRow = {
   id: string; name: string | null; cwd: string; updatedAt: number; createdAt: number
-  projectId?: string | null; sectionId?: string | null
+  modelProvider?: string; projectId?: string | null; sectionId?: string | null
 }
-type Row = [string, string | null, string, number, number, string | null, string | null]
+type Row = [string, string | null, string, number, number, string | null, string | null, (string | null)?]
 
 const nullableText = (value: unknown): value is string | null => value === null || typeof value === 'string'
 
 function isRow(row: unknown): row is Row {
-  return Array.isArray(row) && row.length === 7 && isThreadId(row[0])
+  return Array.isArray(row) && (row.length === 7 || (row.length === 8 && nullableText(row[7]))) && isThreadId(row[0])
     && nullableText(row[1]) && typeof row[2] === 'string'
     && Number.isSafeInteger(row[3]) && Number.isSafeInteger(row[4])
     && nullableText(row[5]) && nullableText(row[6])
@@ -108,7 +108,8 @@ export class SqliteSidebar {
   }
 
   async threads(feature: string, filters: SqliteThreadFilters, savedCursor: string | null) {
-    const value = await this.read(feature, { ...filters, cursor: savedCursor === null ? null : JSON.parse(savedCursor) })
+    const value = await this.read(feature, { ...filters, cursor: savedCursor === null ? null : JSON.parse(savedCursor) },
+      filters.modelProviders?.length ? feature + ':provider' : feature)
     if (!value) return
     const { rows, cursor } = readPage(value)
     if (!rows.every(isRow) || new Set(rows.map(row => row[0])).size !== rows.length
@@ -129,8 +130,9 @@ export class SqliteSidebar {
         readStates.set(id, { firstUnread, revision })
       }
     }
-    const data: ThreadListRow[] = rows.map(([id, name, cwd, updatedAt, createdAt, projectId, sectionId]) => ({
+    const data: ThreadListRow[] = rows.map(([id, name, cwd, updatedAt, createdAt, projectId, sectionId, modelProvider]) => ({
       id, name, cwd, updatedAt: updatedAt / 1000, createdAt: createdAt / 1000,
+      modelProvider: modelProvider || undefined,
       projectId: value.projects ? projectId : undefined,
       sectionId: value.sections ? sectionId : undefined,
     }))

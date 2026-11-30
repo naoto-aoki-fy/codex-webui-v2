@@ -34,7 +34,8 @@ def populate(db, workspace, project, empty):
                    tuple(values.values()))
 
     for index in range(1, 86):
-        add(index, cwd=str(workspace / "second") if index % 2 == 0 else str(workspace))
+        add(index, cwd=str(workspace / "second") if index % 2 == 0 else str(workspace),
+            model_provider="second" if index % 2 == 0 else "fixture")
     add(100, preview="")
     add(101, archived=1, preview="", project_id=empty)
     add(102, attached_thread_parent_id=thread_id(1))
@@ -96,6 +97,11 @@ def compare(cli):
 
             for name, filters in [
                 ("ordinary", {}),
+                ("ordinary", {"modelProviders": ["fixture"]}),
+                ("archived", {"archived": True, "modelProviders": ["fixture"]}),
+                ("projectMembers", {"projectId": project, "sortKey": "created_at", "modelProviders": ["second"]}),
+                ("pinnedMembers", {"sectionId": PIN, "sortKey": "section_position",
+                                   "sortDirection": "asc", "modelProviders": ["second"]}),
                 ("cwd", {"cwd": str(workspace)}),
                 ("archived", {"archived": True}),
                 ("projectMembers", {"projectId": project, "sortKey": "created_at"}),
@@ -112,7 +118,7 @@ def compare(cli):
 
                 def native(cursor):
                     page = server.result("thread/list", cursor=cursor, limit=40, useStateDbOnly=True,
-                                         modelProviders=[], **params)
+                                         **({"modelProviders": []} | params))
                     return page, page.get("nextCursor")
 
                 pages = list(rpc_pages(sql))
@@ -121,13 +127,16 @@ def compare(cli):
                 native_ids = [thread["id"] for page in expected for thread in page["data"]]
                 assert sql_ids and len(sql_ids) == len(set(sql_ids)) and sql_ids == native_ids, (
                     name, len(sql_ids), len(native_ids), set(sql_ids) ^ set(native_ids))
+                native_providers = {thread["id"]: thread["modelProvider"]
+                                    for page in expected for thread in page["data"]}
                 for page in pages:
+                    assert all(row[7] == native_providers[row[0]] for row in page["rows"])
                     for id, (position, revision) in page["receipts"].items():
                         receipt = next(page["readStates"][id] for page in expected if id in page["readStates"])
                         first = None if position is None else {"type": "threadStart"} if position == "" else {
                             "type": "turn", "turnId": position}
                         assert receipt == {"firstUnread": first, "revision": revision}, (name, id, receipt)
-                print(f"{name}: {len(sql_ids)} IDs in matching order")
+                print(f"{name} {params.get('modelProviders', 'all providers')}: {len(sql_ids)} IDs in matching order")
 
             for sort, direction in [("position", "asc"), ("recencyAt", "desc")]:
                 params = dict(sortKey=sort, sortDirection=direction)

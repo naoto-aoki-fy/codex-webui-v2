@@ -1,17 +1,6 @@
 import type { ModeKind } from '../protocol/generated/ModeKind.ts'
 import type { AppState } from '../state/app.ts'
-import { byId } from './elements.ts'
-
-type Choice = { label: string; value: string }
-
-function options(select: HTMLSelectElement, choices: Choice[], selected = '') {
-  // Keep controls and their options stable during unrelated thread and turn updates.
-  if (select.options.length !== choices.length || choices.some((choice, index) =>
-    select.options[index]?.value !== choice.value || select.options[index]?.text !== choice.label)) {
-    select.replaceChildren(...choices.map(({ label, value }) => new Option(label, value)))
-  }
-  if (select.value !== selected) select.value = selected
-}
+import { byId, options } from './elements.ts'
 
 export function mountComposerSettings(app: AppState) {
   const trigger = byId<HTMLButtonElement>('composer-settings')
@@ -26,8 +15,7 @@ export function mountComposerSettings(app: AppState) {
   retry.onclick = () => { void app.retryModels() }
   model.onchange = () => app.updateComposer({ modelId: model.value || undefined })
   mode.onchange = () => app.updateComposer({ mode: (mode.value || undefined) as ModeKind | undefined })
-  tier.onchange = () => app.updateComposer({ serviceTier: tier.value === 'priority' || tier.value === 'default'
-    ? tier.value : undefined })
+  tier.onchange = () => app.updateComposer({ serviceTier: tier.value || undefined })
 
   function render() {
     const active = app.active
@@ -37,6 +25,11 @@ export function mountComposerSettings(app: AppState) {
     const current = app.composerSettings
     const { models = [], status } = app.catalog ?? {}
     const effective = active?.execution
+    const provider = app.activeProvider
+    const providerInfo = byId('composer-provider')
+    providerInfo.hidden = !provider
+    providerInfo.textContent = provider
+      ? `${app.providerLabel(provider)} · Start a new conversation to use a different provider.` : ''
     const serverDefault = models.find(model => model.isDefault)
     const inherited = models.find(model => model.model === effective?.model)
     const automatic = effective?.model
@@ -50,11 +43,11 @@ export function mountComposerSettings(app: AppState) {
     ], selectedModel)
     const modelText = current.model && [current.model.description, current.model.availabilityNux?.message]
       .filter(Boolean).join(' ')
-    byId('composer-model-info').textContent = status === 'loading' ? 'Loading model catalog…'
+    byId('composer-model-info').textContent = app.activeProviderIssue || (status === 'loading' ? 'Loading model catalog…'
       : status === 'error' ? 'Model catalog unavailable. You can send using the thread’s settings.'
         : !status ? 'Model catalog unavailable.'
           : !models.length ? 'App Server advertised no selectable models.'
-            : modelText || (serverDefault ? `Server default is ${serverDefault.displayName}.` : '')
+            : modelText || (serverDefault ? `Server default is ${serverDefault.displayName}.` : ''))
     model.disabled = !enabled || !models.length || !!current.preset?.model
     retry.hidden = status !== 'error'
 
@@ -87,20 +80,21 @@ export function mountComposerSettings(app: AppState) {
       : current.choices.some(mode => mode.mode === 'plan') && !mode.disabled ? ''
         : 'Plan Mode is unavailable for this conversation.'
 
-    byId('composer-tier-field').hidden = !current.tier
+    byId('composer-tier-field').hidden = !current.tiers.length
     tier.disabled = !enabled
-    if (current.tier) {
+    if (current.tiers.length) {
       options(tier, [
         { label: 'Automatic', value: '' },
-        { label: 'Standard', value: 'default' },
-        { label: current.tier.name, value: current.tier.id },
+        ...(current.tier && !current.tiers.some(tier => tier.id === 'default')
+          ? [{ label: 'Standard', value: 'default' }] : []),
+        ...current.tiers.map(tier => ({ label: tier.name, value: tier.id })),
       ], current.serviceTier)
       const defaultTier = effective?.serviceTier ?? current.model?.defaultServiceTier
       byId('composer-tier-info').textContent = [
-        current.tier.description, defaultTier ? `Automatic uses the server’s tier (${defaultTier}).` : '',
+        current.tiers.find(tier => tier.id === current.serviceTier)?.description ?? current.tier?.description, defaultTier ? `Automatic uses the server’s tier (${defaultTier}).` : '',
       ].filter(Boolean).join(' ')
     }
-    const label = [current.model?.displayName, current.preset?.name, current.serviceTier === 'priority' ? current.tier?.name : '']
+    const label = [current.model?.displayName, current.preset?.name, current.tiers.find(tier => tier.id === current.serviceTier)?.name]
       .filter(Boolean).join(' · ')
     const caption = label ? `Settings · ${label}` : 'Execution settings'
     byId('composer-settings-caption').textContent = caption

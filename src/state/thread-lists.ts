@@ -129,10 +129,16 @@ export class ThreadLists {
       updatedAt: row?.value.updatedAt ?? thread!.updatedAt,
       createdAt: row?.value.createdAt ?? thread!.createdAt,
       projectId: this.projectId(id),
+      modelProvider: thread?.modelProvider || row?.value.modelProvider,
       status: status && status.revision > (this.snapshots.get(id) ?? 0)
         ? status.value : thread?.status ?? { type: 'notLoaded' as const },
       ephemeral: thread?.ephemeral ?? false,
     }
+  }
+
+  *providerIds() {
+    for (const { modelProvider } of this.metadata.values()) if (modelProvider) yield modelProvider
+    for (const { value } of this.listRows.values()) if (value.modelProvider) yield value.modelProvider
   }
 
   projectId(id: string) {

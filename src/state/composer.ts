@@ -8,10 +8,11 @@ import { isRecord } from '../rpc/client.ts'
 const fastTierId = 'priority'
 
 export type ComposerPreferences = {
+  modelProvider?: string
   modelId?: string
   effort?: string | null
   mode?: ModeKind
-  serviceTier?: 'default' | typeof fastTierId
+  serviceTier?: string
 }
 
 export type EffectiveSettings = {
@@ -28,10 +29,12 @@ export function readComposerPreferences(raw: string): ComposerPreferences {
   try { value = JSON.parse(raw) } catch { return {} }
   if (!isRecord(value)) return {}
   return {
+    modelProvider: typeof value.modelProvider === 'string' ? value.modelProvider || undefined : undefined,
     modelId: typeof value.modelId === 'string' ? value.modelId || undefined : undefined,
     effort: value.effort === null || typeof value.effort === 'string' ? value.effort : undefined,
     mode: value.mode === 'plan' || value.mode === 'default' ? value.mode : undefined,
-    serviceTier: value.serviceTier === fastTierId || value.serviceTier === 'default' ? value.serviceTier : undefined,
+    serviceTier: typeof value.serviceTier === 'string' && (typeof value.modelProvider === 'string'
+      || value.serviceTier === fastTierId || value.serviceTier === 'default') ? value.serviceTier : undefined,
   }
 }
 
@@ -44,7 +47,8 @@ export function resolveComposer(
 ) {
   const preferredModel = models.find(model => model.id === saved.modelId)
   const inheritedModel = models.find(model => model.model === effective.model)
-  const choices = modes.filter(mode => mode.mode === 'plan' || mode.mode === 'default')
+  const choices = modes.filter(mode => (mode.mode === 'plan' || mode.mode === 'default')
+    && (mode.model || preferredModel || inheritedModel))
     .filter(mode => !mode.model || models.some(model => model.model === mode.model))
   const preset = choices.find(mode => mode.mode === saved.mode)
   const model = (preset?.model ? models.find(model => model.model === preset.model) : preferredModel) ?? inheritedModel
@@ -57,8 +61,10 @@ export function resolveComposer(
     : supportsEffort(effortPreference) ? effortPreference : undefined
   const changesModel = !!model && model.model !== effective.model
   const advertisedFastTier = model?.serviceTiers?.find(tier => tier.id === fastTierId)
-  const tier = fastEnabled ? advertisedFastTier : undefined
-  const serviceTier = tier && (!saved.modelId || preferredModel) ? saved.serviceTier : undefined
+  const tiers = (model?.serviceTiers ?? []).filter(tier => tier.id !== fastTierId || fastEnabled)
+  const tier = tiers.find(tier => tier.id === fastTierId)
+  const validTier = tiers.some(tier => tier.id === saved.serviceTier) || (tier && saved.serviceTier === 'default')
+  const serviceTier = validTier && (!saved.modelId || preferredModel) ? saved.serviceTier : undefined
 
   const settings: TurnSettings = {}
   if (serviceTier) settings.serviceTierForTurn = serviceTier
@@ -79,6 +85,6 @@ export function resolveComposer(
   }
   return {
     preferredModel, model, efforts, defaultEffort, effort, choices, preset,
-    advertisedFastTier, tier, serviceTier, settings,
+    advertisedFastTier, tiers, tier, serviceTier, settings,
   }
 }

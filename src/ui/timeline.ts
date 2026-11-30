@@ -34,7 +34,6 @@ class TurnElement {
     private readonly inspectFile?: (path: string, trigger: HTMLButtonElement) => void,
   ) {
     this.plan.hidden = true
-    this.error.textContent = 'App Server reported an execution error.'
     this.loading.setAttribute('role', 'status')
     this.retry.type = 'button'
     this.retry.textContent = 'Retry saved items'
@@ -53,6 +52,11 @@ class TurnElement {
   updateHeader(turn: TurnView) {
     setText(this.heading, statuses[turn.status])
     this.error.hidden = !turn.error && !turn.failed
+    if (!this.error.hidden) {
+      setText(this.error, turn.error?.codexErrorInfo === 'unauthorized'
+        ? 'App Server reported an authorization failure. Check provider access on the server.'
+        : 'App Server reported an execution error.')
+    }
     this.loading.hidden = turn.itemsRead !== 'loading' && turn.itemsRead !== 'queued' && turn.itemsRead !== 'error'
     setText(this.loading, turn.itemsRead === 'error' ? 'Could not load saved items.' : 'Loading saved items…')
     this.retry.hidden = turn.itemsRead !== 'error'

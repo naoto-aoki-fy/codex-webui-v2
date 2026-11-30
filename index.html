@@ -29,6 +29,8 @@
           </select>
         </div>
         <select id="thread-search-project" aria-label="Title search project" hidden></select>
+        <select id="provider-filter" aria-label="Filter threads by provider" aria-describedby="provider-filter-help" hidden></select>
+        <p id="provider-filter-help" role="status" hidden></p>
         <button id="archived-view" type="button">Archived conversations</button>
         <div class="sidebar-requests mobile-only">
           <button id="sidebar-approvals" type="button" aria-haspopup="dialog" hidden>Pending approvals</button>
@@ -71,6 +73,7 @@
           <div class="conversation-heading">
             <h2 id="title" tabindex="-1">Conversation</h2>
             <p id="conversation-project" hidden></p>
+            <p id="conversation-provider" hidden></p>
             <p id="cwd"></p>
             <a id="fork-source" hidden>Open source conversation</a>
           </div>
@@ -126,6 +129,7 @@
           <div class="composer-actions">
             <div class="composer-feedback" hidden>
               <p id="thread-status" role="status"></p>
+              <button id="refresh-thread-providers" type="button" hidden>Refresh providers</button>
               <button id="retry-thread" type="button" hidden>Retry opening thread</button>
               <button id="confirm-history" type="button" hidden>I reviewed the history</button>
             </div>
@@ -195,6 +199,7 @@
     <dialog id="composer-dialog" aria-labelledby="composer-heading">
       <div class="execution-settings">
         <h2 id="composer-heading" tabindex="-1" autofocus>Execution settings</h2>
+        <p id="composer-provider" hidden></p>
         <label for="composer-model">Model</label>
         <select id="composer-model" aria-describedby="composer-model-info"></select>
         <p id="composer-model-info" role="status"></p>
@@ -250,6 +255,18 @@
         <label for="directory">Working directory on the App Server host</label>
         <input id="directory" name="directory" placeholder="/path/to/workspace" required>
         <div id="thread-workspace"></div>
+        <label for="new-thread-provider">Model provider</label>
+        <select id="new-thread-provider" aria-describedby="new-thread-provider-status"></select>
+        <p id="new-thread-provider-status" role="status" hidden></p>
+        <button id="new-thread-refresh-providers" type="button" hidden>Refresh providers</button>
+        <label for="new-thread-model">Model</label>
+        <select id="new-thread-model" aria-describedby="new-thread-model-status"></select>
+        <p id="new-thread-model-status" role="status" hidden></p>
+        <button id="new-thread-retry-models" type="button" hidden>Retry model catalog</button>
+        <div id="new-thread-effort-field" class="settings-field" hidden>
+          <label for="new-thread-effort">Reasoning effort</label>
+          <select id="new-thread-effort"></select>
+        </div>
         <p id="new-thread-error" class="error" role="alert" hidden></p>
         <div class="dialog-actions">
           <button id="cancel-thread" type="button">Cancel</button>
@@ -300,10 +317,30 @@
         <input id="history-directory" autocomplete="off" autocapitalize="off" spellcheck="false"
           maxlength="4096" aria-describedby="history-directory-help">
         <p id="history-directory-help">Optional. Thread lists and historical metadata use this directory if Codex stores SQLite databases outside Codex home.</p>
+        <fieldset class="provider-settings">
+          <legend>Model providers on the current connection</legend>
+          <p id="server-provider-status" role="status"></p>
+          <ul id="server-provider-list" hidden></ul>
+          <button id="refresh-providers" type="button">Refresh providers</button>
+          <label for="server-provider-choice" hidden>New server default</label>
+          <select id="server-provider-choice" hidden></select>
+          <button id="change-default-provider" type="button" hidden>Review default change</button>
+          <p id="server-provider-feedback" role="status" hidden></p>
+        </fieldset>
         <p id="endpoint-error" class="error" role="alert"></p>
         <div class="dialog-actions">
           <button id="cancel-connection" type="button">Cancel</button>
           <button type="submit" class="primary">Save and Connect</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="default-provider-dialog" aria-labelledby="default-provider-heading" aria-describedby="default-provider-description">
+      <form method="dialog">
+        <h2 id="default-provider-heading">Change App Server default provider</h2>
+        <p id="default-provider-description"></p>
+        <div class="dialog-actions">
+          <button value="cancel" autofocus>Cancel</button>
+          <button value="apply" id="apply-default-provider">Change server default</button>
         </div>
       </form>
     </dialog>

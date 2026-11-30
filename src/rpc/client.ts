@@ -3,7 +3,7 @@ import { TransportError, type Transport } from '../transport/websocket.ts'
 export type RpcId = string | number
 export type RpcNotification = { method: string; params: unknown }
 export type RpcRequest = RpcNotification & { id: RpcId }
-type RpcErrorBody = { code: number; message: string }
+type RpcErrorBody = { code: number; message: string; data?: unknown }
 
 type Events = {
   notification(event: RpcNotification): void
@@ -27,7 +27,7 @@ export class RpcRemoteError extends Error {
   readonly permissionDenied: boolean
   readonly commandStartFailed: boolean
 
-  constructor(readonly code: number, method: string, message = '') {
+  constructor(readonly code: number, method: string, message = '', readonly data?: unknown) {
     super(code === -32601
       ? `App Server does not support ${method}. Check the Codex version.`
       : `App Server rejected ${method} (RPC code ${code}).`)
@@ -105,7 +105,7 @@ export class RpcClient {
     }
     if (!request) return
     const pending = this.finish(id, request)
-    if (isRpcError(error)) pending.reject(new RpcRemoteError(error.code, pending.method, error.message))
+    if (isRpcError(error)) pending.reject(new RpcRemoteError(error.code, pending.method, error.message, error.data))
     else pending.resolve(result)
   }
 

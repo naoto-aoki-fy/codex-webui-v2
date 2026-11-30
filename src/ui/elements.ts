@@ -3,3 +3,14 @@ export function byId<T extends HTMLElement>(id: string) {
   if (!node) throw new Error(`Missing #${id}`)
   return node as T
 }
+
+type Choice = { label: string; value: string }
+
+export function options(select: HTMLSelectElement, choices: Choice[], selected = '') {
+  // Keep controls and their options stable during unrelated thread and turn updates.
+  if (select.options.length !== choices.length || choices.some((choice, index) =>
+    select.options[index]?.value !== choice.value || select.options[index]?.text !== choice.label)) {
+    select.replaceChildren(...choices.map(({ label, value }) => new Option(label, value)))
+  }
+  if (select.value !== selected) select.value = selected
+}

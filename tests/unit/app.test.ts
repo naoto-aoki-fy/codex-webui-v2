@@ -8,7 +8,7 @@ import { MockTransport } from './mock-transport.ts'
 const tick = () => Promise.resolve()
 const thread = (id: string) => ({ id, name: id, status: { type: 'idle' }, canAcceptDirectInput: true })
 const resume = (id: string) => ({
-  thread: thread(id), initialTurnsPage: { data: [], nextCursor: null },
+  thread: thread(id), modelProvider: 'fixture-provider', initialTurnsPage: { data: [], nextCursor: null },
 })
 
 function setup(preferences?: Preferences) {
@@ -20,10 +20,10 @@ function setup(preferences?: Preferences) {
   }, preferences)
   async function initialize({
     endpoint, deferCatalog = false, deferProjects = false, loaded: loadedIds = [] as string[],
-    listed = [thread('a'), { ...thread('b'), canAcceptDirectInput: null }], nextCursor = null,
+    demandCatalog = true, listed = [thread('a'), { ...thread('b'), canAcceptDirectInput: null }], nextCursor = null,
   }: {
     endpoint?: string; deferCatalog?: boolean; deferProjects?: boolean; loaded?: string[];
-    listed?: object[]; nextCursor?: string | null
+    demandCatalog?: boolean; listed?: object[]; nextCursor?: string | null
   } = {}) {
     const connecting = endpoint === undefined ? app.connect() : app.saveEndpoint(endpoint)
     const socket = sockets.at(-1)!
@@ -40,8 +40,12 @@ function setup(preferences?: Preferences) {
     if (app.activeId) socket.reply('thread/resume', resume(app.activeId))
     socket.reply('thread/loaded/list', { data: loadedIds, nextCursor: null })
     socket.reply('collaborationMode/list', { data: modes })
-    if (!deferCatalog) socket.reply('model/list', { data: [fastModel, otherModel], nextCursor: null })
+    socket.reply('modelProvider/list', { data: [], defaultProviderId: 'fixture-provider', canChangeDefault: false })
     await connecting
+    if (demandCatalog) {
+      void app.loadNewThreadCatalog()
+      if (!deferCatalog) socket.reply('model/list', { data: [fastModel, otherModel], nextCursor: null })
+    }
     socket.reply('threadSection/list', { data: [], nextCursor: null })
     return socket
   }
@@ -84,7 +88,7 @@ test('reconnect restores selection and draft, and drops stale responses and appr
   expect(app.draft).toBe('Keep this prompt')
   expect(replacement.sent.map(frame => frame.method)).toEqual([
     'initialize', 'initialized', 'project/list', 'thread/list', 'thread/resume', 'thread/loaded/list',
-    'model/list', 'collaborationMode/list', 'experimentalFeature/list', 'threadSection/list',
+    'modelProvider/list', 'collaborationMode/list', 'model/list', 'experimentalFeature/list', 'threadSection/list',
   ])
 })
 
@@ -249,7 +253,7 @@ test('loads pages in server order, rejects repeated cursors and retries independ
   socket.reply('model/list', { data: [otherModel, hidden], nextCursor: 'second' })
   await vi.waitFor(() => expect(socket.sent.at(-1)?.params).toMatchObject({ cursor: 'second' }))
   socket.reply('model/list', { data: [fastModel, otherModel], nextCursor: 'second' })
-  await vi.waitFor(() => expect(app.catalog?.status).toBe('error'))
+  await vi.waitFor(() => expect(app.newThreadCatalog()?.status).toBe('error'))
   const opening = app.select('a')
   socket.reply('thread/resume', resume('a'))
   await opening
@@ -269,7 +273,7 @@ test('persists settings by endpoint and thread with in-memory storage fallback',
   const a = await initialize({ deferCatalog: true })
   const b = await initialize({ endpoint: 'wss://remote.example.test/codex/ws' })
   a.reply('model/list', { data: [], nextCursor: null })
-  await vi.waitFor(() => expect(app.catalog?.models.map(model => model.id)).toEqual([fastModel.id, otherModel.id]))
+  await vi.waitFor(() => expect(app.newThreadCatalog()?.models.map(model => model.id)).toEqual([fastModel.id, otherModel.id]))
   const opening = app.select('a')
   b.reply('thread/resume', resume('a'))
   await opening
@@ -1257,4 +1261,134 @@ test('reports an unsupported native operation without falling back to another mu
   expect(app.forkFeedback?.message).toContain('does not support thread/fork')
   expect(app.forkUnconfirmed('a')).toBe(false)
   expect(socket.sent.some(frame => ['thread/start', 'turn/start'].includes(frame.method ?? ''))).toBe(false)
+})
+
+function providerList(defaultProviderId = 'alpha', canChangeDefault = true) {
+  return { defaultProviderId, canChangeDefault, data: ['alpha', 'beta'].map(id => ({
+    id, name: 'Same gateway', canEdit: true, settings: { type: 'customGateway', auth: { mode: 'none' } },
+    baseUrl: 'https://example.test',
+  })) }
+}
+
+test('loads independent provider catalogs on demand and keeps overlapping model IDs separate', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize({ demandCatalog: false })
+  expect(socket.sent.some(frame => frame.method === 'model/list')).toBe(false)
+  const discovery = app.refreshProviders()
+  socket.reply('modelProvider/list', providerList('implicit'))
+  await discovery
+  expect(app.newThreadProviderId()).toBe('implicit')
+  expect(app.providerLabel('alpha')).toBe('Same gateway (alpha)')
+  expect(app.providerLabel('beta')).toBe('Same gateway (beta)')
+  expect(app.providers.list?.data[0]).not.toHaveProperty('baseUrl')
+  const alpha = app.loadNewThreadCatalog('alpha')!
+  const older = socket.sent.at(-1)!
+  const beta = app.loadNewThreadCatalog('beta')!
+  const betaModel = { ...fastModel, displayName: 'Beta model', serviceTiers: [] }
+  socket.reply('model/list', historyPage(betaModel))
+  await beta
+  expect(app.newThreadCatalog('beta')?.models).toEqual([betaModel])
+  expect(app.newThreadCatalog('alpha')?.status).toBe('loading')
+  const refresh = app.refreshProviders()
+  socket.reply('modelProvider/list', providerList())
+  await refresh
+  const newAlpha = app.loadNewThreadCatalog('alpha')!
+  socket.reply('model/list', historyPage(otherModel))
+  await newAlpha
+  socket.receive({ id: older.id, result: historyPage(fastModel) })
+  await alpha
+  expect(app.newThreadCatalog('alpha')?.models).toEqual([otherModel])
+})
+
+test('reconciles an uncertain default write before enabling any second mutation', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize({ demandCatalog: false })
+  const first = app.refreshProviders()
+  socket.reply('modelProvider/list', providerList())
+  await first
+  const list = app.providers.list!
+  const mutation = app.setDefaultProvider('beta', list)
+  await app.setDefaultProvider('beta', list)
+  expect(socket.sent.filter(frame => frame.method === 'modelProvider/default/set')).toHaveLength(1)
+  socket.receive({ id: socket.sent.at(-1)?.id, error: { code: -32603, message: 'Private server message' } })
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('modelProvider/list'))
+  socket.receive({ id: socket.sent.at(-1)?.id, error: { code: -32603, message: 'Still offline' } })
+  await mutation
+  expect(app.canSetDefaultProvider).toBe(false)
+  expect(app.defaultProviderFeedback).not.toContain('Private')
+  const refreshed = app.refreshProviders()
+  socket.reply('modelProvider/list', providerList('beta', false))
+  await refreshed
+  expect(app.providers.list?.defaultProviderId).toBe('beta')
+  expect(app.canSetDefaultProvider).toBe(false)
+  expect(app.preferredProvider).toBeUndefined()
+})
+
+test('opens history when managed admission rejects resume and never sends input on a fallback route', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize({ listed: [{ ...thread('a'), modelProvider: 'alpha' }], demandCatalog: false })
+  const opening = app.select('a')
+  const resume = socket.sent.findLast(frame => frame.method === 'thread/resume')
+  expect(resume?.params).not.toHaveProperty('modelProvider')
+  socket.receive({ id: resume?.id, error: { code: -32600, message: 'Private policy detail',
+    data: { type: 'modelProviderPolicyConflict', modelProvider: 'alpha', requiredModelProvider: 'beta' } } })
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/list'))
+  socket.reply('thread/list', historyPage())
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/turns/list'))
+  socket.reply('thread/turns/list', historyPage(forkHistory('saved')))
+  await opening
+  app.draft = 'Keep this'
+  await app.submit()
+  expect(app.activeProvider).toBe('alpha')
+  expect(app.active?.historyLoaded).toBe(true)
+  expect(app.activeProviderIssue).toMatch(/managed provider/)
+  expect(app.draft).toBe('Keep this')
+  expect(socket.sent.some(frame => frame.method === 'turn/start')).toBe(false)
+})
+
+test('retires native thread pagination when provider filter changes without changing selection', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize({ nextCursor: 'all-next', demandCatalog: false })
+  const oldPage = app.listThreads()
+  const older = socket.sent.at(-1)!
+  app.setProviderFilter('alpha')
+  expect(socket.sent.at(-1)?.params).toMatchObject({ modelProviders: ['alpha'], cursor: null })
+  socket.reply('thread/list', historyPage({ ...thread('a'), modelProvider: 'alpha' }))
+  socket.receive({ id: older.id, result: historyPage({ ...thread('b'), modelProvider: 'beta' }) })
+  await oldPage
+  await vi.waitFor(() => expect(app.ordinaryThreadIds()).toEqual(['a']))
+  expect(app.activeId).toBeNull()
+  expect(socket.sent.some(frame => frame.method === 'thread/readState/update')).toBe(false)
+})
+
+test('validates provider discovery before applying malformed or duplicated native entries', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize({ demandCatalog: false })
+  const previous = app.providers.list
+  const refreshing = app.refreshProviders()
+  const list = providerList()
+  socket.reply('modelProvider/list', { ...list, data: [list.data[0], list.data[0]] })
+  await refreshing
+  expect(app.providers.status).toBe('error')
+  expect(app.providers.list).toBe(previous)
+  expect(app.canUseNewThreadProvider('alpha')).toBe(false)
+  expect(app.canUseNewThreadProvider()).toBe(true)
+})
+
+test('keeps new-thread preferences separate by endpoint, native default, and explicit provider', async () => {
+  const preferences = new Preferences()
+  preferences.set('new-thread-provider', 'alpha')
+  preferences.set('new-thread-composer.alpha', JSON.stringify({ modelId: fastModel.id, effort: 'none' }))
+  preferences.set('new-thread-composer.beta', JSON.stringify({ modelId: fastModel.id, effort: 'low' }))
+  const { app, initialize } = setup(preferences)
+  const socket = await initialize({ demandCatalog: false })
+  const refreshing = app.refreshProviders()
+  socket.reply('modelProvider/list', providerList('beta'))
+  await refreshing
+  expect(app.preferredProvider).toBe('alpha')
+  expect(app.newThreadPreferences('alpha').effort).toBe('none')
+  expect(app.newThreadPreferences().effort).toBe('low')
+  await initialize({ endpoint: 'wss://separate.example.test/codex/ws', demandCatalog: false })
+  expect(app.preferredProvider).toBeUndefined()
+  expect(app.newThreadPreferences('alpha')).toEqual({})
 })
