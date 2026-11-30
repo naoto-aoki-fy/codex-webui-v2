@@ -1423,6 +1423,7 @@ test('keeps the reading position during streaming and follows output near the bo
   const live = page.locator('[data-type=agentMessage]').last()
   await expect(live).toContainText('Live output')
   expect(await scroll.evaluate(node => node.scrollTop)).toBe(120)
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(page.viewportSize()!.height)
   await scroll.evaluate(node => { node.scrollTop = node.scrollHeight - node.clientHeight - 30 })
   fixture.notify('item/agentMessage/delta', { ...base, delta: 'At the end\n'.repeat(30) })
   await expect(live).toContainText('At the end')
