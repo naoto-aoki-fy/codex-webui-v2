@@ -846,13 +846,13 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }
     await expectNoHorizontalScroll('html, body, .layout, .sidebar, #threads')
     await expect(threadsHeading).toBeInViewport({ ratio: 1 })
     await expect(search).toBeInViewport({ ratio: 1 })
+    const headingTop = (await threadsHeading.boundingBox())!.y
     const listTop = await sidebar.locator('.sidebar-scroll').evaluate(node => {
       node.scrollTop = node.scrollHeight
       return node.scrollTop
     })
     expect(listTop).toBeGreaterThan(0)
-    await expect(threadsHeading).not.toBeInViewport()
-    await expect(search).not.toBeInViewport()
+    expect((await threadsHeading.boundingBox())!.y).toBeCloseTo(headingTop - listTop)
     await expect(lastThread).toBeInViewport({ ratio: 1 })
     await expect(alphaButton).toBeInViewport({ ratio: 1 })
 
@@ -881,7 +881,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }
     await expect(threadsHeading).toBeFocused()
     await expect(lastThread).toBeInViewport({ ratio: 1 })
     expect(await sidebar.locator('.sidebar-scroll').evaluate(node => node.scrollTop)).toBe(listTop)
-    await expect(threadsHeading).not.toBeInViewport()
+    expect((await threadsHeading.boundingBox())!.y).toBeCloseTo(headingTop - listTop)
     await expect(lastThread).toBeInViewport({ ratio: 1 })
     fixture.notify('thread/name/updated', { threadId: 'thread-0', threadName: 'Updated thread' })
     await expect(list.getByRole('button', { name: /^Updated thread/ })).toBeVisible()
@@ -2349,6 +2349,7 @@ test('keeps the destination accessible when navigation changes during a pending 
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks('defer')
   await page.goto('/#/thread/alpha')
+  await page.getByRole('button', { name: 'Conversation actions' }).click()
   await page.getByRole('button', { name: 'Fork', exact: true }).click()
   await page.getByRole('button', { name: 'Create fork' }).click()
   await expect(page.getByText('Creating conversation fork…').filter({ visible: true })).toBeVisible()
@@ -2816,6 +2817,11 @@ test('keeps code within the conversation column and saves choices from the mobil
   const models = page.getByRole('group', { name: 'Model choices', exact: true })
   const detailed = models.getByRole('button', { name: otherModel.displayName })
   expect((await models.boundingBox())!.y < (await model.boundingBox())!.y).toBe(true)
+  await page.keyboard.press('Shift+Tab')
+  await expect(model).toBeFocused()
+  await model.press('Escape')
+  await expect(models).toBeHidden()
+  await model.press('Enter')
   await detailed.click()
   await expect(model).toHaveAccessibleName(`Model: ${otherModel.displayName}`)
   await effort.click()

@@ -23,12 +23,17 @@ function button(label: string, click: () => void) {
 }
 
 const relativeTime = new Intl.RelativeTimeFormat('en', { style: 'narrow', numeric: 'auto' })
-const timeUnits = [['year', 31536000], ['month', 2592000], ['day', 86400], ['hour', 3600], ['minute', 60]] as const
+const timeUnits = [
+  ['year', 31536000, 'y'], ['month', 2592000, 'mo'], ['day', 86400, 'd'], ['hour', 3600, 'h'], ['minute', 60, 'm'],
+] as const
 
 function threadTime(timestamp: number) {
   const seconds = Math.round((timestamp * 1000 - Date.now()) / 1000)
   const unit = timeUnits.find(([, size]) => Math.abs(seconds) >= size)
-  return unit ? relativeTime.format(Math.trunc(seconds / unit[1]), unit[0]) : 'Now'
+  if (!unit) return { label: 'Now', text: 'Now' }
+  const amount = Math.trunc(seconds / unit[1])
+  const text = `${Math.abs(amount)}${unit[2]}`
+  return { label: relativeTime.format(amount, unit[0]), text: amount > 0 ? `in ${text}` : text }
 }
 
 export function mountThreadSidebar(
@@ -363,7 +368,9 @@ export function mountThreadSidebar(
       if (Number.isFinite(date.getTime())) {
         time.dateTime = date.toISOString()
         time.title = date.toLocaleString()
-        time.textContent = threadTime(timestamp)
+        const relative = threadTime(timestamp)
+        time.textContent = relative.text
+        time.setAttribute('aria-label', relative.label)
       }
     }
     row.append(openThread, time, menu)
@@ -565,7 +572,7 @@ export function mountThreadSidebar(
         if (!projectId) unassigned.push(id)
         else if (!app.projects.records.has(projectId)) unknown.push(id)
       }
-      if (app.projects.records.size) {
+      if (app.projects.records.size && unassigned.length) {
         const title = element('h3')
         title.textContent = 'Unassigned'
         nodes.push(title)

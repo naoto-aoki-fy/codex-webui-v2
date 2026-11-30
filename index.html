@@ -149,13 +149,13 @@
               <button id="expand-composer" class="icon-button" type="button" aria-label="Expand message input" title="Expand message input" aria-controls="composer-editor" aria-expanded="false"><span class="ui-icon icon-expand" aria-hidden="true"></span></button>
             </div>
           </div>
+          <div class="composer-feedback" hidden>
+            <p id="thread-status" role="status"></p>
+            <button id="refresh-thread-providers" type="button" hidden>Refresh providers</button>
+            <button id="retry-thread" type="button" hidden>Retry opening thread</button>
+            <button id="confirm-history" type="button" hidden>I reviewed the history</button>
+          </div>
           <div class="composer-actions">
-            <div class="composer-feedback" hidden>
-              <p id="thread-status" role="status"></p>
-              <button id="refresh-thread-providers" type="button" hidden>Refresh providers</button>
-              <button id="retry-thread" type="button" hidden>Retry opening thread</button>
-              <button id="confirm-history" type="button" hidden>I reviewed the history</button>
-            </div>
             <details id="composer-tools" class="composer-tools">
               <summary aria-label="Attachments" title="Attachments and execution settings"><span class="ui-icon icon-plus" aria-hidden="true"></span></summary>
               <div class="attachment-menu">
