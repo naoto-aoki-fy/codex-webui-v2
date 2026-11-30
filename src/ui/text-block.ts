@@ -65,7 +65,9 @@ export function copyableBlock(
   title.textContent = label
   feedback.setAttribute('role', 'status')
   button.type = 'button'
-  button.textContent = 'Copy'
+  const icon = element('span', 'ui-icon icon-copy')
+  icon.setAttribute('aria-hidden', 'true')
+  button.append(icon, 'Copy')
   button.setAttribute('aria-label', actionLabel)
   button.onclick = async () => {
     const copied = await copyText(value())

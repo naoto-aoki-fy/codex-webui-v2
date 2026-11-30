@@ -1,6 +1,76 @@
 import type { ModeKind } from '../protocol/generated/ModeKind.ts'
 import type { AppState } from '../state/app.ts'
 import { byId, options } from './elements.ts'
+import { element, setText } from './text-block.ts'
+
+function mountPicker(id: string, label: string, select: HTMLSelectElement, tools: HTMLDetailsElement) {
+  const trigger = byId<HTMLButtonElement>(id)
+  const caption = trigger.querySelector('span')!
+  const menu = byId(trigger.getAttribute('aria-controls')!)
+  let choices = ''
+
+  function close(focus = false) {
+    if (menu.hidden) return
+    menu.hidden = true
+    trigger.setAttribute('aria-expanded', 'false')
+    if (focus) trigger.focus()
+  }
+
+  trigger.onclick = () => {
+    if (!menu.hidden) return close()
+    tools.open = false
+    menu.hidden = false
+    trigger.setAttribute('aria-expanded', 'true')
+    const choice = menu.querySelector<HTMLButtonElement>('[aria-pressed="true"]') ?? menu.querySelector('button')
+    choice?.focus()
+  }
+  menu.onkeydown = event => {
+    if (event.key !== 'Escape') return
+    event.preventDefault()
+    close(true)
+  }
+  menu.addEventListener('focusout', event => {
+    if (event.relatedTarget instanceof Node && (menu.contains(event.relatedTarget) || event.relatedTarget === trigger)) return
+    close()
+  })
+  document.addEventListener('click', event => {
+    if (event.target instanceof Node && !menu.contains(event.target) && !trigger.contains(event.target)) close()
+  })
+
+  return {
+    close,
+    render(value?: string) {
+      const title = value ? `${label}: ${value}` : label
+      setText(caption, value || label)
+      trigger.title = title
+      trigger.setAttribute('aria-label', title)
+      trigger.disabled = select.disabled || !select.options.length
+      if (trigger.disabled) close()
+      const options = Array.from(select.options)
+      const signature = JSON.stringify(options.map(option => [option.value, option.label]))
+      if (choices !== signature) {
+        close()
+        choices = signature
+        menu.replaceChildren(...options.map(option => {
+          const choice = element('button')
+          choice.type = 'button'
+          choice.textContent = option.label
+          choice.value = option.value
+          choice.onclick = () => {
+            if (menu.hidden || trigger.disabled || select.disabled || choice.parentElement !== menu) return
+            close(true)
+            select.value = choice.value
+            select.dispatchEvent(new Event('change'))
+          }
+          return choice
+        }))
+      }
+      for (const choice of menu.querySelectorAll('button')) {
+        choice.setAttribute('aria-pressed', String(choice.value === select.value))
+      }
+    },
+  }
+}
 
 export function mountComposerSettings(app: AppState) {
   const trigger = byId<HTMLButtonElement>('composer-settings')
@@ -11,7 +81,19 @@ export function mountComposerSettings(app: AppState) {
   const tier = byId<HTMLSelectElement>('composer-tier')
   const retry = byId<HTMLButtonElement>('retry-models')
 
-  trigger.onclick = () => { render(); dialog.showModal() }
+  const tools = byId<HTMLDetailsElement>('composer-tools')
+  const modelPicker = mountPicker('pick-model', 'Model', model, tools)
+  const effortPicker = mountPicker('pick-effort', 'Reasoning effort', effort, tools)
+  trigger.onclick = () => {
+    render()
+    dialog.showModal()
+  }
+  dialog.addEventListener('close', () => {
+    if (!dialog.open && tools.open) {
+      tools.open = false
+      tools.querySelector('summary')?.focus({ preventScroll: true })
+    }
+  })
   retry.onclick = () => { void app.retryModels() }
   model.onchange = () => app.updateComposer({ modelId: model.value || undefined })
   mode.onchange = () => app.updateComposer({ mode: (mode.value || undefined) as ModeKind | undefined })
@@ -64,7 +146,7 @@ export function mountComposerSettings(app: AppState) {
       const selected = current.efforts[Number(effort.value)]
       app.updateComposer({ effort: effort.value === '' ? undefined : effort.value === 'default' ? null : selected?.reasoningEffort })
     }
-    effort.disabled = !enabled
+    effort.disabled = !enabled || !current.efforts.length
     const effortValue = current.settings.collaborationMode?.settings.reasoning_effort
       ?? current.settings.effort ?? effective?.effort
     byId('composer-effort-info').textContent =
@@ -94,12 +176,9 @@ export function mountComposerSettings(app: AppState) {
         current.tiers.find(tier => tier.id === current.serviceTier)?.description ?? current.tier?.description, defaultTier ? `Automatic uses the server’s tier (${defaultTier}).` : '',
       ].filter(Boolean).join(' ')
     }
-    const label = [current.model?.displayName ?? inherited?.displayName ?? effective?.model, effortValue]
-      .filter(Boolean).join(' · ')
-    const caption = label || 'Execution settings'
-    byId('composer-settings-caption').textContent = caption
-    trigger.title = caption
+    modelPicker.render(current.model?.displayName ?? inherited?.displayName ?? effective?.model)
+    effortPicker.render(effortValue ?? undefined)
   }
 
-  return render
+  return { render, closePickers: () => { modelPicker.close(); effortPicker.close() } }
 }

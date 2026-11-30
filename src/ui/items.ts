@@ -232,6 +232,7 @@ function commandExecution(node: HTMLElement, signal: AbortSignal, load?: (id: st
     const execution = item?.type === 'commandExecution' ? item : undefined
     setText(preview, execution?.command ?? '')
     setText(status, executionStatus(execution?.status))
+    status.dataset.status = execution?.status ?? ''
     setText(command, execution?.command ?? '')
     command.hidden = !execution?.command
     const info = [
