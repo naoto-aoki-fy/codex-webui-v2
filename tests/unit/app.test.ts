@@ -1282,6 +1282,7 @@ test('loads independent provider catalogs on demand and keeps overlapping model 
   expect(app.providerLabel('beta')).toBe('Same gateway (beta)')
   expect(app.providers.list?.data[0]).toEqual({
     id: 'alpha', name: 'Same gateway', canEdit: true, type: 'customGateway', auth: 'environmentVariable',
+    origin: 'https://example.test',
   })
   const alpha = app.loadNewThreadCatalog('alpha')!
   const older = socket.sent.at(-1)!
@@ -1291,6 +1292,10 @@ test('loads independent provider catalogs on demand and keeps overlapping model 
   await beta
   expect(app.newThreadCatalog('beta')?.models).toEqual([betaModel])
   expect(app.newThreadCatalog('alpha')?.status).toBe('loading')
+  expect(app.newThreadChoiceError('alpha', fastModel.id)).toContain('still loading')
+  expect(app.newThreadChoiceError('alpha')).toBeUndefined()
+  expect(app.newThreadChoiceError('beta', 'deleted')).toContain('model is unavailable')
+  expect(app.newThreadChoiceError('beta', fastModel.id, 'unavailable')).toContain('reasoning effort is unavailable')
   const refresh = app.refreshProviders()
   socket.reply('modelProvider/list', providerList())
   await refresh
@@ -1511,6 +1516,35 @@ test('keeps connection details lazy and discards reads superseded by a notificat
   const replacement = await initialize()
   expect(app.connectionDetails?.account.state).toBe('unread')
   expect(replacement.sent.filter(frame => names.includes(frame.method ?? ''))).toEqual([])
+  expect(details.account.state).toBe('unread')
+  expect(details.rates.value).toBeUndefined()
+})
+
+test('invalidates both account reads on account updates and accepts only fresh replies', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const details = app.connectionDetails!
+  const staleAccount = details.readAccount()
+  const oldAccountId = socket.sent.at(-1)?.id
+  const staleRates = details.readRates()
+  const oldRatesId = socket.sent.at(-1)?.id
+  socket.receive({ method: 'account/updated', params: { authMode: {}, planType: null } })
+  expect(details.account.state).toBe('loading')
+  socket.receive({ method: 'account/updated', params: { authMode: 'chatgpt', planType: 'plus', reason: 'workspaceRoutingReady' } })
+  expect(details.account.state).toBe('unread')
+  expect(details.rates.state).toBe('unread')
+  expect(socket.sent.filter(frame => frame.method?.startsWith('account/'))).toHaveLength(2)
+  const freshAccount = details.readAccount()
+  const freshRates = details.readRates()
+  const rateLimits = { limitId: 'codex', limitName: null, primary: null, secondary: null }
+  socket.reply('account/read', { account: { type: 'apiKey' }, requiresOpenaiAuth: true })
+  socket.reply('account/rateLimits/read', { rateLimits })
+  await Promise.all([freshAccount, freshRates])
+  socket.receive({ id: oldAccountId, result: { account: null, requiresOpenaiAuth: true } })
+  socket.receive({ id: oldRatesId, result: { rateLimits: { ...rateLimits, limitId: 'obsolete' } } })
+  await Promise.all([staleAccount, staleRates])
+  expect(details.account.value?.account).toEqual({ type: 'apiKey' })
+  expect([...details.rates.value!.keys()]).toEqual(['codex'])
 })
 
 test('loads goals on demand, orders notifications ahead of reads and guards explicit mutations', async () => {

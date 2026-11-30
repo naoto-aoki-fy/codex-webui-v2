@@ -31,6 +31,11 @@ export class ConnectionDetails {
     return this.providerCapabilities.read(() => this.client.readProviderCapabilities())
   }
 
+  resetAuthentication() {
+    this.account.reset()
+    this.rates.reset()
+  }
+
   readAccount() {
     return this.account.read(async () => {
       const { account, requiresOpenaiAuth } = await this.client.readAccount()

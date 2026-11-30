@@ -1,4 +1,5 @@
 import { CommandExecution, type ClientParams } from './command-exec.ts'
+import { gatewayAuthMode, providerOrigin } from './providers.ts'
 import type {
   ServerRequestResults, ClientRequest, Results, ServerNotification, ServerRequest,
 } from '../protocol/generated/mvp.ts'
@@ -432,9 +433,10 @@ export class CodexClient {
     const { data, defaultProviderId, canChangeDefault } = await this.call('modelProvider/list', {})
     return {
       defaultProviderId, canChangeDefault,
-      data: data.map(({ id, name, canEdit, settings }) => ({
+      data: data.map(({ id, name, canEdit, baseUrl, settings }) => ({
         id, name, canEdit, type: settings.type,
-        auth: settings.type === 'customGateway' ? settings.auth?.mode : undefined,
+        origin: providerOrigin(baseUrl),
+        auth: settings.type === 'customGateway' ? gatewayAuthMode(settings.auth?.mode) : undefined,
       })),
     }
   }

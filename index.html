@@ -323,8 +323,10 @@
         <p id="new-thread-provider-status" role="status" hidden></p>
         <button id="new-thread-refresh-providers" type="button" hidden>Refresh providers</button>
         <label for="new-thread-model">Model</label>
-        <select id="new-thread-model" aria-describedby="new-thread-model-status"></select>
+        <select id="new-thread-model" aria-describedby="new-thread-model-status new-thread-catalog-default new-thread-model-selection"></select>
         <p id="new-thread-model-status" role="status" hidden></p>
+        <p id="new-thread-catalog-default" hidden></p>
+        <p id="new-thread-model-selection" hidden></p>
         <button id="new-thread-retry-models" type="button" hidden>Retry model catalog</button>
         <div id="new-thread-effort-field" class="settings-field" hidden>
           <label for="new-thread-effort">Reasoning effort</label>
@@ -428,7 +430,11 @@
     <dialog id="default-provider-dialog" aria-labelledby="default-provider-heading" aria-describedby="default-provider-description">
       <form method="dialog">
         <h2 id="default-provider-heading">Change App Server default provider</h2>
-        <p id="default-provider-description"></p>
+        <p id="default-provider-description">This changes the App Server default routing for new conversations.</p>
+        <dl class="default-provider-preview">
+          <div><dt>Current</dt><dd id="default-provider-current"></dd></div>
+          <div><dt>After change</dt><dd id="default-provider-after"></dd></div>
+        </dl>
         <div class="dialog-actions">
           <button value="cancel" autofocus>Cancel</button>
           <button value="apply" id="apply-default-provider">Change server default</button>

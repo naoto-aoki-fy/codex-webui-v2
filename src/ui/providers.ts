@@ -1,4 +1,4 @@
-import { providerErrorMessage } from '../codex/providers.ts'
+import { providerAuthentication, providerErrorMessage } from '../codex/providers.ts'
 import type { AppState } from '../state/app.ts'
 import { byId, options } from './elements.ts'
 
@@ -49,19 +49,21 @@ export function mountProviderControls(app: AppState, newThread: HTMLDialogElemen
   }
   model.onchange = () => {
     modelId = model.value || undefined
+    if (!newCatalog()?.models.find(model => model.id === modelId)?.supportedReasoningEfforts
+      ?.some(option => option.reasoningEffort === reasoning)) reasoning = undefined
     updateControls()
   }
-  effort.onchange = () => { reasoning = effort.value || undefined }
+  effort.onchange = () => {
+    reasoning = effort.value || undefined
+    updateControls()
+  }
 
   function newCatalog() {
     return app.newThreadCatalog(selection)
   }
 
   function validNew() {
-    return app.canUseNewThreadProvider(selection)
-      && !newCatalog()?.providerError
-      && (!modelId || !!newCatalog()?.models.some(model => model.id === modelId))
-      && (!reasoning || newCatalog()?.status === 'ready')
+    return !app.newThreadChoiceError(selection, modelId, reasoning)
   }
 
   function renderNew() {
@@ -77,11 +79,10 @@ export function mountProviderControls(app: AppState, newThread: HTMLDialogElemen
     if (missing) choices.push({ value: selection!, label: `${selection} (unavailable)` })
     options(provider, choices, selection)
     provider.disabled = app.creating
-    message('new-thread-provider-status', missing
-      ? 'The preferred provider is unavailable. Refresh providers or choose a different provider.'
-      : status === 'loading' ? 'Loading providers…'
-        : status === 'ready' ? !listed.length ? 'No explicit provider choices were returned.' : ''
-          : 'Provider discovery is unavailable. App Server can still resolve its default.')
+    message('new-thread-provider-status', status === 'loading' ? 'Loading providers…'
+      : status !== 'ready' ? 'Provider discovery is unavailable. App Server can still resolve its default.'
+        : missing ? 'The selected provider is unavailable. Refresh providers or choose a different provider.'
+          : !listed.length ? 'No explicit provider choices were returned.' : '')
     refreshNew.hidden = status === 'ready' && !missing
     refreshNew.disabled = status === 'loading' || app.creating || app.changingDefaultProvider
     const catalog = newCatalog()
@@ -98,33 +99,41 @@ export function mountProviderControls(app: AppState, newThread: HTMLDialogElemen
     options(model, [
       { value: '', label: 'Automatic' },
       ...models.map(model => ({ value: model.id, label: model.displayName })),
-      ...(modelId && !selected ? [{ value: modelId, label: invalidModel ? 'Saved model unavailable' : 'Saved model' }] : []),
+      ...(modelId && !selected ? [{ value: modelId, label: invalidModel ? 'Selected model unavailable' : 'Selected model' }] : []),
     ], modelId)
     model.disabled = app.creating || (!models.length && !modelId)
+    const efforts = selected?.supportedReasoningEfforts ?? []
+    const invalidEffort = !!reasoning && !!selected && !efforts.some(option => option.reasoningEffort === reasoning)
     message('new-thread-model-status', catalog?.providerError ? providerErrorMessage(catalog.providerError)
       : catalog?.status === 'error' ? 'Model catalog unavailable. Check provider access on the App Server or retry.'
-        : catalog?.status === 'loading' ? 'Loading model catalog…'
+        : catalog?.status === 'loading' || (!catalog && effective && status === 'ready' && !missing) ? 'Loading model catalog…'
           : invalidModel ? 'Choose an available model or use Automatic.'
-            : catalog && !models.length ? 'App Server listed no selectable models.'
-              : selected?.description ?? (defaultModel && !modelId ? `Catalog default · ${defaultModel.displayName}` : ''))
+            : invalidEffort ? 'Choose an available reasoning effort or use Automatic.'
+              : catalog && !models.length ? 'App Server listed no selectable models.'
+                : selected?.description ?? '')
+    message('new-thread-catalog-default', catalog?.status === 'ready'
+      ? `Catalog default · ${defaultModel?.displayName ?? 'Not reported'}` : '')
+    const remembered = modelId && modelId === app.newThreadPreferences(selection).modelId
+    message('new-thread-model-selection', modelId
+      ? remembered ? 'Explicit model · Remembered by this browser' : 'Explicit model'
+      : 'Automatic · App Server resolves the model')
     retryModels.hidden = catalog?.status !== 'error'
     retryModels.disabled = app.creating
-    const efforts = selected?.supportedReasoningEfforts ?? []
-    const supported = efforts.some(option => option.reasoningEffort === reasoning)
-    if (catalog?.status === 'ready' && !supported) reasoning = undefined
-    byId('new-thread-effort-field').hidden = !efforts.length
+    byId('new-thread-effort-field').hidden = !efforts.length && !invalidEffort
     effort.disabled = app.creating
     options(effort, [
       { value: '', label: selected?.defaultReasoningEffort ? `Automatic · ${selected.defaultReasoningEffort}` : 'Automatic' },
       ...efforts.map(option => ({ value: option.reasoningEffort, label: option.reasoningEffort })),
-    ], supported ? reasoning : '')
+      ...(invalidEffort ? [{ value: reasoning!, label: 'Selected effort unavailable' }] : []),
+    ], reasoning)
   }
 
   review.onclick = () => {
     const { list } = app.providers
     if (!list || review.disabled) return
     intent = { id: serverChoice.value, list }
-    message('default-provider-description', `Set ${app.providerLabel(intent.id)} as the server-wide default for new conversations?`)
+    message('default-provider-current', app.providerLabel(list.defaultProviderId))
+    message('default-provider-after', app.providerLabel(intent.id))
     renderServer()
     confirmation.showModal()
   }
@@ -149,13 +158,14 @@ export function mountProviderControls(app: AppState, newThread: HTMLDialogElemen
         : status === 'error' ? 'Provider discovery failed. Refresh to retry.'
           : status === 'unavailable' ? 'Provider discovery is unavailable on this connection.'
             : !data.length ? 'No explicit providers were returned.'
-              : !list?.canChangeDefault ? 'The App Server default is controlled by server configuration.' : '',
+              : !data.some(({ id }) => id === defaultId) ? 'The effective default has no explicit list entry.' : '',
+      status === 'ready' && data.length && !list?.canChangeDefault
+        ? 'The App Server default is controlled by server configuration.' : '',
     ].filter(Boolean).join(' '))
-    const authLabels = { none: 'No authentication', environmentVariable: 'Environment variable authentication',
-      externallyConfigured: 'Externally configured authentication' }
-    const entries = data.map(({ id, type, canEdit, auth }) => [
-      app.providerLabel(id), type, canEdit ? 'Editable' : 'Read-only',
-      auth ? authLabels[auth] : 'Authentication not reported', id === defaultId ? 'default' : '',
+    const entries = data.map(({ id, type, canEdit, auth, origin }) => [
+      app.providerLabel(id), type, canEdit ? 'Editable in App Server user configuration' : 'Read-only in App Server user configuration',
+      origin, 'Communication specifications not reported',
+      providerAuthentication(auth), id === defaultId ? 'default' : '',
     ].filter(Boolean).join(' · '))
     const signature = JSON.stringify(entries)
     if (serverListSignature !== signature) {
@@ -176,7 +186,7 @@ export function mountProviderControls(app: AppState, newThread: HTMLDialogElemen
     serverChoice.hidden = review.hidden = !app.canSetDefaultProvider || !alternatives.length
     serverChoice.labels?.forEach(label => { label.hidden = serverChoice.hidden })
     review.disabled = serverChoice.hidden || !serverChoice.value
-    apply.disabled = !app.canSetDefaultProvider || intent?.list !== list
+    apply.disabled = !intent || !app.canSetDefaultProvider || intent.list !== list
     message('server-provider-feedback', app.defaultProviderFeedback)
   }
 

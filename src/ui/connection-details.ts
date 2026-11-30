@@ -8,6 +8,14 @@ import { element, setText } from './text-block.ts'
 const accountTypes = { apiKey: 'API key', chatgpt: 'ChatGPT', amazonBedrock: 'Amazon Bedrock', gcp: 'Google Cloud' }
 const remoteStates = { disabled: 'Disabled', connecting: 'Connecting', connected: 'Connected', errored: 'Connection error' }
 
+export function accountStatus(account: ConnectionDetails['account']['value']) {
+  if (!account) return []
+  return [
+    account.account ? 'Authenticated' : account.requiresOpenaiAuth ? 'Unauthenticated' : 'No account reported.',
+    account.requiresOpenaiAuth ? 'OpenAI authentication required' : 'OpenAI authentication optional',
+  ]
+}
+
 function rateWindow(label: string, window: RateLimitWindow | null) {
   if (!window) return
   const duration = window.windowDurationMins == null ? label : `${window.windowDurationMins} min window`
@@ -17,6 +25,7 @@ function rateWindow(label: string, window: RateLimitWindow | null) {
 
 export function mountConnectionDetails(app: AppState, dialog: HTMLDialogElement) {
   let owner: ConnectionDetails | undefined
+  let endpoint = app.connectionEndpoint
   const host = byId('connection-details')
 
   function section<K extends 'account' | 'rates' | 'memory' | 'remote' | 'clients' | 'providerCapabilities'>(
@@ -38,6 +47,7 @@ export function mountConnectionDetails(app: AppState, dialog: HTMLDialogElement)
     refresh.textContent = `Refresh ${name.toLowerCase()}`
     refresh.onclick = () => { if (dialog.open && node.open && owner && !refresh.disabled) void load(owner) }
     node.append(title, status, output, refresh)
+    const authenticationDetail = key === 'account' || key === 'rates'
     node.ontoggle = () => {
       if (node.open && dialog.open && owner && !refresh.disabled
         && (!firstOnly || owner[key].state === 'unread')) void load(owner)
@@ -52,6 +62,12 @@ export function mountConnectionDetails(app: AppState, dialog: HTMLDialogElement)
         refresh.disabled = !enabled || detail?.state === 'loading'
         refresh.hidden = !enabled
         const state = detail?.state ?? 'unread'
+        if (authenticationDetail && enabled && state === 'unread' && dialog.open && node.open) {
+          queueMicrotask(() => {
+            if (dialog.open && node.open && owner && app.connection === 'connected'
+              && owner[key].state === 'unread') void load(owner)
+          })
+        }
         setText(status, app.connection !== 'connected' ? 'Connect to App Server to view this section.'
           : !enabled ? unavailable
             : state === 'unread' ? 'Not retrieved.'
@@ -59,7 +75,7 @@ export function mountConnectionDetails(app: AppState, dialog: HTMLDialogElement)
                 : state === 'unsupported' ? 'This App Server does not support this read.'
                   : state === 'error' ? 'Could not retrieve this information.' : '')
         status.hidden = !status.textContent
-        const value = enabled ? detail?.value : undefined
+        const value = enabled && (!authenticationDetail || state === 'ready') ? detail?.value : undefined
         if (previous !== value) {
           previous = value
           const rows = value === undefined ? [] : lines(value as NonNullable<ConnectionDetails[K]['value']>)
@@ -78,10 +94,11 @@ export function mountConnectionDetails(app: AppState, dialog: HTMLDialogElement)
     }
   }
 
-  const account = section('Account', 'account', details => details.readAccount(), ({ account, requiresOpenaiAuth }) => {
-    const auth = requiresOpenaiAuth ? 'OpenAI authentication required' : 'OpenAI authentication optional'
-    if (!account) return ['No account reported.', auth]
-    const fields = [accountTypes[account.type], auth]
+  const account = section('Account', 'account', details => details.readAccount(), value => {
+    const { account } = value
+    const status = accountStatus(value)
+    if (!account) return status
+    const fields = [accountTypes[account.type], ...status]
     if (account.type === 'chatgpt') {
       fields.push(`Plan · ${account.planType}`)
       if (account.email) fields.push(account.email)
@@ -120,7 +137,11 @@ export function mountConnectionDetails(app: AppState, dialog: HTMLDialogElement)
       `Image generation · ${imageGeneration ? 'Supported' : 'Unavailable'}`,
       `Web search · ${webSearch ? 'Supported' : 'Unavailable'}`,
     ], () => !app.changingDefaultProvider, 'Wait for the provider default change to finish.', true)
-  dialog.addEventListener('close', () => { if (!dialog.open) capabilities.node.open = false })
+  dialog.addEventListener('close', () => {
+    if (!dialog.open) {
+      account.node.open = rates.node.open = capabilities.node.open = false
+    }
+  })
   const sections = [account, rates, memory, remote, clients, capabilities]
   const reloadStatus = statusLine()
   const reload = action('Reload MCP servers…', () => {
@@ -133,7 +154,12 @@ export function mountConnectionDetails(app: AppState, dialog: HTMLDialogElement)
   return () => {
     if (owner !== app.connectionDetails) {
       owner = app.connectionDetails
-      for (const { node } of sections) node.open = false
+      for (const { node } of sections) {
+        if (endpoint !== app.connectionEndpoint || !dialog.open || (node !== account.node && node !== rates.node)) {
+          node.open = false
+        }
+      }
+      endpoint = app.connectionEndpoint
     }
     for (const entry of sections) entry.render()
     reload.disabled = !app.canReloadMcp

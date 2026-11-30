@@ -82,7 +82,7 @@ const notifications = [
   'item/reasoning/summaryPartAdded', 'item/reasoning/summaryTextDelta',
   'thread/goal/updated', 'thread/goal/cleared',
   'mcpServer/startupStatus/updated', 'skills/changed', 'app/list/updated',
-  'account/rateLimits/updated', 'remoteControl/status/changed',
+  'account/updated', 'account/rateLimits/updated', 'remoteControl/status/changed',
   'serverRequest/resolved', 'thread/settings/updated', 'thread/tokenUsage/updated',
 ]
 const serverRequests = {

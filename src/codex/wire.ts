@@ -297,7 +297,7 @@ export function validResult(method: string, value: unknown) {
           || typeof entry.canEdit !== 'boolean' || !isRecord(entry.settings) || !id(entry.settings.type)) return false
         const auth = entry.settings.auth
         if (entry.settings.type === 'customGateway' && auth != null
-          && (!isRecord(auth) || !['none', 'environmentVariable', 'externallyConfigured'].includes(auth.mode as string))) return false
+          && (!isRecord(auth) || !id(auth.mode))) return false
         ids.add(entry.id)
         return true
       })
@@ -341,6 +341,8 @@ export function validNotification(method: string, value: unknown): boolean | und
       && (params.changeType === 'created' || params.changeType === 'updated' || params.changeType === 'deleted')
     case 'thread/readState/changed': return hasThread && readState(params.readState)
     case 'thread/settings/updated': return hasThread && executionSettings(params.threadSettings)
+    case 'account/updated': return (params.authMode === null || id(params.authMode))
+      && (params.planType === null || id(params.planType)) && optionalText(params.reason)
     case 'account/rateLimits/updated': return rateSnapshot(params.rateLimits)
     case 'remoteControl/status/changed': return remoteStatus(params)
     case 'thread/goal/updated': return hasThread && isRecord(params.goal)

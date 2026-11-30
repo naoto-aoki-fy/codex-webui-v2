@@ -5,6 +5,33 @@ import { isRecord, RpcRemoteError } from '../rpc/client.ts'
 export type ProviderList = Awaited<ReturnType<CodexClient['listProviders']>>
 export type ProviderError = ModelProviderError['type']
 
+export function providerOrigin(value: unknown) {
+  if (typeof value !== 'string' || /[\s\x00-\x1f\x7f\\]|%(?![0-9a-f]{2})/iu.test(value)) return
+  const authority = /^https?:\/\/([^/?#]+)/i.exec(value)?.[1]
+  if (!authority || authority.includes('@')) return
+  try {
+    const url = new URL(value)
+    if (!url.username && !url.password) return url.origin
+  } catch { /* Malformed endpoints have no display origin. */ }
+}
+
+export function gatewayAuthMode(mode: unknown) {
+  switch (mode) {
+    case 'none':
+    case 'environmentVariable':
+    case 'externallyConfigured': return mode
+  }
+}
+
+export function providerAuthentication(mode: ReturnType<typeof gatewayAuthMode>) {
+  switch (mode) {
+    case 'none': return 'No authentication required'
+    case 'environmentVariable': return 'Environment variable authentication · Status unknown'
+    case 'externallyConfigured': return 'Externally configured authentication · Status unknown'
+    default: return 'Authentication method not reported · Status unknown'
+  }
+}
+
 export function providerError(error: unknown): ProviderError | undefined {
   if (!(error instanceof RpcRemoteError) || !isRecord(error.data)
     || typeof error.data.modelProvider !== 'string' || !error.data.modelProvider) return

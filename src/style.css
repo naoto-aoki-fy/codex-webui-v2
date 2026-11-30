@@ -569,7 +569,16 @@ dialog :is(select, summary):focus-visible {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-#new-thread-model-status, #new-thread-provider-status, #composer-provider { overflow-wrap: anywhere; }
+#new-thread-model-status, #new-thread-provider-status, #new-thread-catalog-default,
+#new-thread-model-selection, #composer-provider { overflow-wrap: anywhere; }
+.default-provider-preview {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .65rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.default-provider-preview dd { margin: .25rem 0 0; }
 .provider-settings select, #new-thread-form select {
   min-width: 0;
   max-width: 100%;
