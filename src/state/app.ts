@@ -2059,7 +2059,7 @@ export class AppState {
     } finally {
       if (current()) {
         conversation.loading = false
-        this.emit({ type: 'controls' })
+        this.emit({ type: id === this.activeId && conversation.ready ? 'composer' : 'controls' })
       }
     }
   }
