@@ -18,6 +18,7 @@ import { threadHash } from '../state/thread-route.ts'
 import { mountBrowserNotifications } from './browser-notifications.ts'
 import { mountSidebarLayout } from './sidebar-layout.ts'
 import { mountConnectionDiagnostics } from './connection-diagnostics.ts'
+import { pageTitle } from './page-title.ts'
 
 export function mount(app: AppState) {
   const layout = document.querySelector<HTMLElement>('.layout')!
@@ -257,6 +258,8 @@ export function mount(app: AppState) {
     const name = threadTitle(thread)
     if (heading.textContent !== name) heading.textContent = name
     heading.title = name
+    const tabTitle = pageTitle(id ? name : undefined, thread?.cwd, app.platformFamily)
+    if (document.title !== tabTitle) document.title = tabTitle
     cwd.textContent = thread?.cwd ?? ''
     const provider = app.activeProvider
     const providerHeading = byId('conversation-provider')

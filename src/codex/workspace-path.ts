@@ -15,6 +15,17 @@ function windowsPath(path: string, platform: string) {
   return platform === 'windows' || (!platform && !!windowsRoot(path))
 }
 
+export function workspaceBasename(path: string, platform: string) {
+  if (windowsPath(path, platform)) {
+    const root = windowsRoot(path)
+    const trimmed = path.replace(/[/\\]+$/, '')
+    if (root && trimmed === root.replace(/[/\\]+$/, '')) return root
+    return trimmed.split(/[/\\]/).at(-1) || path.charAt(0)
+  }
+  const trimmed = path.replace(/\/+$/, '')
+  return trimmed.split('/').at(-1) || path.charAt(0)
+}
+
 export function isAbsoluteWorkspace(path: string, platform: string) {
   if (path.includes('\0')) return false
   return windowsPath(path, platform) ? !!windowsRoot(path) : path.startsWith('/')
