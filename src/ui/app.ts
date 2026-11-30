@@ -114,6 +114,14 @@ export function mount(app: AppState) {
   const sidebar = mountSidebarLayout(layout, mobile, !app.activeId)
   const composerTools = byId<HTMLDetailsElement>('composer-tools')
   const composerToolsTrigger = composerTools.querySelector('summary')!
+  const listOptions = byId<HTMLDetailsElement>('history-options')
+  // Check the original target before a control can rerender the page.
+  layout.addEventListener('click', event => {
+    if (!(event.target instanceof Node)) return
+    for (const menu of [composerTools, listOptions]) {
+      if (menu.open && !menu.contains(event.target)) menu.open = false
+    }
+  }, { capture: true })
   const composerGoal = byId<HTMLButtonElement>('composer-thread-goal')
   const goal = mountThreadGoal(app)
   composerGoal.onclick = () => {

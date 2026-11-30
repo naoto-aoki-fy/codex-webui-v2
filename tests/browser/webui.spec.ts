@@ -2859,6 +2859,106 @@ test('keeps pending approvals accessible in a mobile sidebar with no search resu
   expect(fixture.responses.size).toBe(0)
 })
 
+for (const mobile of [false, true]) {
+  test.describe(mobile ? 'Mobile taps' : 'Desktop clicks', () => {
+    test.use({ hasTouch: mobile, isMobile: mobile, viewport: mobile
+      ? { width: 390, height: 760 } : { width: 1440, height: 900 } })
+
+    test('dismiss menus outside while preserving control actions and focus', async ({ page }) => {
+      await installFixture(page, '**/codex/ws', false, true, true)
+      await page.goto('/#/thread/alpha')
+      const press = (target: Locator, position?: { x: number; y: number }) =>
+        mobile ? target.tap({ position }) : target.click({ position })
+      const title = page.locator('#title')
+      const history = page.locator('#scroll')
+      const tools = page.getByLabel('Attachments', { exact: true })
+      const description = page.locator('#attachment-memory')
+      const draft = page.getByRole('textbox', { name: 'Message' })
+      const execution = page.getByRole('dialog', { name: 'Execution settings' })
+      const listOptions = page.getByLabel('List options', { exact: true })
+      const view = page.getByRole('radiogroup', { name: 'Sidebar view' })
+      const threadView = view.getByText('Threads', { exact: true })
+      const sort = page.getByLabel('Thread sort order', { exact: true })
+      const betaRow = page.locator('#threads [data-thread-id=beta]')
+
+      await expect(title).toHaveText('Alpha')
+      await press(tools)
+      await press(description)
+      await expect(description).toBeVisible()
+      await press(tools)
+      await expect(description).toBeHidden()
+      await press(tools)
+      await press(history, { x: 10, y: 100 })
+      await expect(description).toBeHidden()
+      await press(tools)
+      // Tap the draft between the open menu and the composer view buttons.
+      await press(draft, { x: 261, y: 12 })
+      await expect(description).toBeHidden()
+      await expect(draft).toBeFocused()
+      await page.keyboard.insertText('Continue typing')
+      await expect(draft).toHaveValue('Continue typing')
+      await press(tools)
+      await page.getByRole('button', { name: 'Execution settings' }).press('Escape')
+      await expect(description).toBeHidden()
+      await expect(tools).toBeFocused()
+
+      await press(tools)
+      await press(page.getByRole('button', { name: 'Execution settings' }))
+      await expect(execution).toBeVisible()
+      await press(execution.getByRole('button', { name: 'Done' }))
+      await expect(execution).toBeHidden()
+      await expect(description).toBeHidden()
+      await expect(tools).toBeFocused()
+
+      if (mobile) {
+        await press(tools)
+        await press(page.locator('#show-threads'))
+        await expect(description).toBeHidden()
+      }
+      await press(listOptions)
+      await expect(view).toBeVisible()
+      await press(listOptions)
+      await expect(view).toBeHidden()
+      await press(listOptions)
+      await press(threadView)
+      await expect(view.getByRole('radio', { name: 'Threads', exact: true })).toBeChecked()
+      await sort.selectOption('title-desc')
+      await expect(sort).toHaveValue('title-desc')
+      await expect(view).toBeVisible()
+      await sort.press('Escape')
+      await expect(view).toBeHidden()
+      await expect(listOptions).toBeFocused()
+
+      await press(listOptions)
+      if (mobile) {
+        await press(page.locator('#sidebar-backdrop'), { x: 375, y: 200 })
+        await expect(view).toBeHidden()
+        await expect(page.locator('#show-threads')).toBeFocused()
+        await press(page.locator('#show-threads'))
+        await expect(view).toBeHidden()
+      } else {
+        await press(history, { x: 10, y: 100 })
+        await expect(view).toBeHidden()
+        await expect(history).toBeFocused()
+      }
+      await press(listOptions)
+      await press(betaRow)
+      await expect(page.locator('#history-options[open]')).toHaveCount(0)
+      await expect(title).toHaveText('Beta')
+      await expect(mobile ? title : betaRow).toBeFocused()
+
+      if (!mobile) {
+        const alphaRow = page.locator('#threads [data-thread-id=alpha]')
+        await press(tools)
+        await press(alphaRow)
+        await expect(description).toBeHidden()
+        await expect(title).toHaveText('Alpha')
+        await expect(alphaRow).toBeFocused()
+      }
+    })
+  })
+}
+
 test('switches project sort orders, restores the choice on reload and moves projects in manual order', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   await page.goto('/')
@@ -2873,6 +2973,7 @@ test('switches project sort orders, restores the choice on reload and moves proj
   await expect(projects).toHaveText(['Project A', 'Project B'])
   await expect(moveDown).toHaveCount(0)
   await b.click()
+  await listOptions.click()
   await sort.focus()
   await sort.selectOption('position')
   await expect(projects).toHaveText(['Project B', 'Project A'])
@@ -2892,6 +2993,7 @@ test('switches project sort orders, restores the choice on reload and moves proj
   expect(fixture.frames.filter(frame => frame.method === 'project/move').map(frame => frame.params))
     .toEqual(['project-b', null].map(beforeProjectId => ({ projectId: 'project-a', beforeProjectId })))
 
+  await listOptions.click()
   await sort.selectOption('recencyAt')
   await expect(projects).toHaveText(['Project A', 'Project B'])
   await expect(moveUp).toHaveCount(0)
@@ -2929,6 +3031,7 @@ test('creates, edits and reorders native projects with a browsable server worksp
   await expect(root).toHaveValue('/workspace/Team ü')
   await dialog.getByRole('button', { name: 'Create project' }).click()
   await expect(dialog).toBeHidden()
+  await expect(page.getByRole('button', { name: 'New project' })).toBeFocused()
   expect(fixture.frames.find(frame => frame.method === 'project/create')?.params).toMatchObject({
     name: 'Team <ü>', roots: [{ path: '/workspace/Team ü' }],
   })
@@ -2939,6 +3042,7 @@ test('creates, edits and reorders native projects with a browsable server worksp
   await dialog.getByLabel(/Metadata as a JSON/).fill('{"kind":"fixture"}')
   await dialog.getByRole('button', { name: 'Save project' }).click()
   await expect(dialog).toBeHidden()
+  await page.locator('#history-options summary').click()
   await page.getByLabel('Project sort order').selectOption('position')
   const changed = page.getByRole('region', { name: 'Renamed project' })
   await changed.getByRole('button', { name: 'Move Renamed project up' }).click()
@@ -3222,7 +3326,8 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.populateSidebarViews()
   await page.goto('/')
-  await page.locator('#history-options summary').click()
+  const listOptions = page.locator('#history-options summary')
+  await listOptions.click()
   const view = page.getByRole('radiogroup', { name: 'Sidebar view' })
   const rows = page.locator('#threads .thread-title')
   const threads = page.locator('#threads')
@@ -3243,6 +3348,7 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   fixture.notify('thread/status/changed', { threadId: 'delta', status: { type: 'active', activeFlags: [] } })
   await expect(middle).toHaveText(['/workspace/a/repo', 'fixture-provider', 'Unread · Running'])
 
+  await listOptions.click()
   await view.getByRole('radio', { name: 'Threads' }).check()
   await expect(sort).toHaveValue('updated-desc')
   await sort.selectOption({ label: 'Title A–Z' })
@@ -3253,6 +3359,7 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   await expect(page.getByRole('button', { name: 'More threads', exact: true })).toBeHidden()
   await expect(rows).toHaveText(['Pinned conversation', 'Aardvark', 'Alpha', 'Member', 'Middle'])
 
+  await listOptions.click()
   await view.getByRole('radio', { name: 'Working directories' }).check()
   await expect(sort).toHaveValue('title-asc')
   await expect(groups).toHaveText(['/workspace/a/repo', '/workspace/b/repo'])
@@ -3267,13 +3374,14 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   await b.locator('[data-thread-id=beta]').click()
   await expect(title).toHaveText('Aardvark')
 
+  await listOptions.click()
   await cwdOrder.selectOption('path-desc')
   await expect(groups).toHaveText(['/workspace/b/repo', '/workspace/a/repo'])
   await sort.selectOption('title-desc')
   await expect(threads.getByRole('region', { name: '/workspace/a/repo' }).locator('.thread-title'))
     .toHaveText(['Middle', 'Member', 'Alpha'])
   await page.reload()
-  await page.locator('#history-options summary').click()
+  await listOptions.click()
   await expect(view.getByRole('radio', { name: 'Working directories' })).toBeChecked()
   await expect(cwdOrder).toHaveValue('path-desc')
   await expect(sort).toHaveValue('title-desc')
