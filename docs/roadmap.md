@@ -111,6 +111,12 @@ Live and saved timelines group consecutive native operations and visible reasoni
 
 Type checking, 196 TypeScript unit tests, 35 Python tests, all 103 mocked Chrome tests and the production and Pages builds passed. Chrome verified mixed group order and counts as summary text arrived and when an empty summary completed. It also verified individual Markdown disclosures, an open standalone summary joining a group, and the same grouping after reloading saved history. Existing regressions cover Markdown and clipboard handling, plan steps, grouping boundaries, scroll position and deferred history output.
 
+### Copy full Codex responses
+
+Each Codex response has a Copy button beneath its heading. It uses the same Markdown source as the visible response, including partial text during streaming and finalized text after completion or from saved history. The shared copy action provides clipboard fallback and feedback.
+
+Type checking, all 226 unit tests, all 107 mocked Chrome tests and the production build passed. Chrome verified exact clipboard payloads across streaming updates, completion and reload, with neighboring responses and operation labels excluded. It also verified individual quote and code copying, fallback copying without the Clipboard API and feedback when copying fails.
+
 ## Remaining Phase 9 and 9B work
 
 | Candidate | Required follow-up |

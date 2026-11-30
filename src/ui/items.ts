@@ -137,9 +137,13 @@ function userMessage(node: HTMLElement, signal: AbortSignal,
 function agentMessage(node: HTMLElement, signal: AbortSignal, files?: ConversationFiles): Renderer {
   titled(node, 'Codex')
   const body = element('div', 'markdown')
-  node.append(body)
+  let source = ''
+  node.append(copyAction('Copy response', () => source, signal), body)
   const render = markdownRenderer(body, signal, files)
-  return ({ item, delta }) => render((item?.type === 'agentMessage' ? item.text : '') + delta)
+  return ({ item, delta }) => {
+    source = (item?.type === 'agentMessage' ? item.text : '') + delta
+    render(source)
+  }
 }
 
 function proposedPlan(node: HTMLElement, signal: AbortSignal): Renderer {

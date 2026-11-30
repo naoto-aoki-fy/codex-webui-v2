@@ -261,7 +261,9 @@ main { display: flex; flex-direction: column; min-height: 0; min-width: 0; backg
   margin-inline-end: .5rem;
 }
 .item[data-type="agentMessage"] { background: transparent; border: 0; padding-inline: 0; }
-.item:is([data-type="userMessage"], [data-type="agentMessage"]) > h4,
+.item[data-type="agentMessage"] > h4 + .text-block-bar { padding-inline: 0; margin-block-end: .35rem; }
+.item[data-type="agentMessage"] > h4 + .text-block-bar button { margin-inline-start: 0; }
+.item[data-type="userMessage"] > h4,
 .turn[data-status="completed"] > h3 { position: absolute; clip-path: inset(50%); }
 .item[data-type="commandExecution"] {
   background: var(--surface);

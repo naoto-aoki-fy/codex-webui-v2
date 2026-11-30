@@ -1464,7 +1464,19 @@ test('supports the selection clipboard fallback and reports when copying is unav
   await expect(execution.getByRole('status')).toHaveText('Copied')
   await expect(button).toBeFocused()
   expect(await page.evaluate(() => Reflect.get(window, 'fallbackText'))).toBe(output)
+
+  const source = '**Response**\r\n\r\n> [Quote](https://example.org)\r\n'
+  fixture.notify('item/completed', { threadId: 'alpha', turnId: 'copy', item: agent(source) })
+  const responseBar = page.locator('[data-turn-id=copy] [data-type=agentMessage] > .text-block-bar')
+  const copyResponse = responseBar.getByRole('button', { name: 'Copy response' })
+  await copyResponse.click()
+  await expect(responseBar.getByRole('status')).toHaveText('Copied')
+  await expect(copyResponse).toBeFocused()
+  expect(await page.evaluate(() => Reflect.get(window, 'fallbackText'))).toBe(source)
+
   await page.evaluate(() => Object.defineProperty(document, 'execCommand', { value: () => false }))
+  await copyResponse.click()
+  await expect(responseBar.getByRole('status')).toHaveText('Could not copy. Select the text to copy manually.')
   await button.click()
   await expect(execution.getByRole('status')).toHaveText('Could not copy. Select the text to copy manually.')
   expect(await execution.getByLabel('Command output', { exact: true }).textContent()).toBe(output)
@@ -1787,6 +1799,89 @@ test('streams incomplete Markdown, reuses stable blocks and copies fenced code',
   expect(await page.evaluate(() => Reflect.get(window, 'copiedMarkdown'))).toEqual([
     '  const greeting = "<b>";  \n', '\tsecond\n',
   ])
+})
+
+test('copies each Codex response as Markdown while streaming, after completion and from saved history', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.addInitScript(() => {
+    const writes: string[] = []
+    Reflect.set(window, 'responseCopies', writes)
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async (text: string) => { writes.push(text) },
+    } })
+  })
+  await page.goto('/#/thread/alpha')
+  await expect(page.getByText('Recent history')).toBeVisible()
+  const base = { threadId: 'alpha', turnId: 'response-copy' }
+  const receive = (itemId: string, delta: string) => fixture.notify('item/agentMessage/delta', { ...base, itemId, delta })
+  const complete = (item: object) => fixture.notify('item/completed', { ...base, item })
+  const responses = (turnId: string) => page.locator(`[data-turn-id="${turnId}"] > .turn-items > [data-type=agentMessage]`)
+  const copies = () => page.evaluate(() => Reflect.get(window, 'responseCopies'))
+
+  async function copyResponse(response: Locator) {
+    const heading = response.locator(':scope > h4')
+    await expect(heading).toHaveText('Codex')
+    await expect(heading).toHaveCSS('position', 'static')
+    await expect(response.getByRole('button', { name: 'Copy response', exact: true })).toHaveCount(1)
+    const bar = response.locator(':scope > h4 + .text-block-bar')
+    const button = bar.getByRole('button', { name: 'Copy response', exact: true })
+    await expect(button).toHaveText('Copy')
+    await button.click()
+    await expect(bar.getByRole('status')).toHaveText('Copied')
+  }
+
+  const live = responses(base.turnId)
+  const first = live.first()
+  const initial = 'First **draft**\r\n\r\n> A quote with a [guide](https://example.org/guide)\r\n'
+  receive('first', initial)
+  await expect(first.getByRole('link', { name: 'guide' })).toBeVisible()
+  await copyResponse(first)
+  expect(await copies()).toEqual([initial])
+
+  const code = '\ttext with trailing spaces  '
+  const partial = initial + '\r\n```txt\r\n' + code + '\r\n'
+  receive('first', partial.slice(initial.length))
+  await expect(first.getByRole('button', { name: 'Copy code (txt)' })).toBeVisible()
+  await copyResponse(first)
+  expect(await copies()).toEqual([initial, partial])
+
+  const firstFinal = { ...agent(partial.replace('**draft**', '**final**') + '```\r\n'), id: 'first', phase: 'commentary' }
+  complete(firstFinal)
+  await expect(first.locator('strong')).toHaveText('final')
+  const operations = [
+    { id: 'reasoning', type: 'reasoning', summary: ['**Operation summary**'], content: [] },
+    { id: 'search', type: 'webSearch', query: 'Operation query' },
+  ]
+  for (const item of operations) complete(item)
+  const second = live.nth(1)
+  const secondDraft = '> **Second draft**\n> Another line\n\nSee [details](https://example.org/details).\n'
+  receive('second', secondDraft)
+  await expect(second.getByRole('link', { name: 'details' })).toBeVisible()
+  await expect(page.locator('[data-turn-id=response-copy] .operation-group > summary')).toHaveText('2 operations')
+  await copyResponse(second)
+  await copyResponse(first)
+  expect(await copies()).toEqual([initial, partial, secondDraft, firstFinal.text])
+
+  const secondFinal = { ...agent(secondDraft.replace('Second draft', 'Second answer')), id: 'second', phase: 'final_answer' }
+  complete(secondFinal)
+  fixture.notify('turn/completed', { ...base, turn: turn(base.turnId, 'completed') })
+  await expect(second.locator('strong')).toHaveText('Second answer')
+  await copyResponse(second)
+  await first.getByRole('button', { name: 'Copy quote' }).click()
+  await first.getByRole('button', { name: 'Copy code (txt)' }).click()
+  expect(await copies()).toEqual([
+    initial, partial, secondDraft, firstFinal.text, secondFinal.text,
+    'A quote with a [guide](https://example.org/guide)', code + '\n',
+  ])
+
+  fixture.setRecentItems([firstFinal, ...operations, secondFinal])
+  await page.reload()
+  const saved = responses('recent')
+  await expect(saved).toHaveCount(2)
+  await expect(page.locator('[data-turn-id=recent] .operation-group > summary')).toHaveText('2 operations')
+  await copyResponse(saved.nth(1))
+  await copyResponse(saved.first())
+  expect(await copies()).toEqual([secondFinal.text, firstFinal.text])
 })
 
 test('copies Markdown from individual inputs, nested quotes, code and current plans', async ({ page }) => {
