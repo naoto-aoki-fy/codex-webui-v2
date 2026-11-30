@@ -279,3 +279,9 @@ python3 -B tests/native/deferred_history.py --codex /path/to/codex --baseline /p
 Thread actions show the sandbox type, approval policy and active permission profile from the thread start or resume response and `thread/settings/updated`. The overview displays reported fields without fetching configuration. Token usage comes from `thread/tokenUsage/updated` and shows the raw recent and cumulative breakdowns and the reported context limit. Historical response metadata continues to use its existing source.
 
 `thread/compact/start` acknowledges submission with an empty result. The browser waits for the canonical `contextCompaction` item completion to report success. The pinned server does not send the deprecated `thread/compacted` event to v2 clients. A failed or unconfirmed operation is never resent. Reconnect resumes the thread through the existing synchronization path.
+
+## Connection detail reads
+
+Account, Rate limits, Memory and Remote Control are fetched when their sections are opened or refreshed. Account uses `refreshToken: false`. Rate limits show backend-reported usage and reset times for each reported window and merge sparse notifications by limit ID. A notification supersedes a pending read in the same section. Memory reports the pinned readiness result and consolidated-thread count. Registered-client pages require the server-provided environment ID from a connected Remote Control status and a separate user action to open the list or load another page.
+
+All four sections are scoped to the current connection. Account and usage values stay in memory. An unsupported method, a failed read and an empty result have distinct displays. Initial connection, conversation resume and history pagination make no detail reads.

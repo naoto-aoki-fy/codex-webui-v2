@@ -1,3 +1,4 @@
+import { ConnectionDetails } from './connection-details.ts'
 import { runConfiguration } from '../codex/run-configuration.ts'
 import { defaultWriteError, providerError, providerErrorMessage, providerLabel, type ProviderError, type ProviderList } from '../codex/providers.ts'
 import {
@@ -73,6 +74,7 @@ export class AppState {
   readonly blockedThreadActions = new Map<string, ThreadAction>()
   get threads() { return this.threadLists.metadata }
   readonly requests = new Map<RequestId, ServerRequest>()
+  connectionDetails?: ConnectionDetails
   providers: ProviderDiscovery = { status: 'unavailable' }
   changingDefaultProvider = false
   defaultProviderFeedback = ''
@@ -750,6 +752,7 @@ export class AppState {
       disconnected: error => {
         if (this.client !== client) return
         this.client = undefined
+        this.connectionDetails = undefined
         this.filesystem = undefined
         this.historyMetadata?.clear()
         this.historyMetadata = undefined
@@ -790,6 +793,9 @@ export class AppState {
       warning: error => { if (this.client === client) this.report(error) },
     })
     this.client = client
+    this.connectionDetails = new ConnectionDetails(client, () => {
+      if (this.client === client) this.emit({ type: 'controls' })
+    })
     this.filesystem = new WorkspaceFilesystem(client.commands, () => {
       if (this.client === client) this.emit({ type: 'controls' })
     })
@@ -2316,6 +2322,12 @@ export class AppState {
       case 'thread/readState/changed':
         this.threadLists.setReadState(event.params.threadId, event.params.readState)
         this.emit({ type: 'threads' })
+        break
+      case 'account/rateLimits/updated':
+        this.connectionDetails?.updateRates(event.params.rateLimits)
+        break
+      case 'remoteControl/status/changed':
+        this.connectionDetails?.updateRemote(event.params)
         break
       case 'thread/tokenUsage/updated':
         this.conversation(event.params.threadId).tokenUsage = event.params.tokenUsage

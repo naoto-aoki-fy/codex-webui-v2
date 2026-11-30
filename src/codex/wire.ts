@@ -135,6 +135,30 @@ function tokenUsage(value: unknown) {
     && (value.modelContextWindow === null || index(value.modelContextWindow))
 }
 
+function account(value: unknown) {
+  return value === null || (isRecord(value) && (
+    value.type === 'apiKey' || value.type === 'gcp'
+    || (value.type === 'amazonBedrock' && typeof value.usesCodexManagedCredentials === 'boolean')
+    || (value.type === 'chatgpt' && id(value.planType) && optionalText(value.email) && optionalText(value.workspaceName))
+  ))
+}
+
+function rateWindow(value: unknown) {
+  return value === null || (isRecord(value) && index(value.usedPercent)
+    && (value.windowDurationMins === null || index(value.windowDurationMins))
+    && (value.resetsAt === null || (index(value.resetsAt) && Number(value.resetsAt) <= 8_640_000_000_000)))
+}
+
+function rateSnapshot(value: unknown) {
+  return isRecord(value) && optionalText(value.limitId) && optionalText(value.limitName)
+    && rateWindow(value.primary) && rateWindow(value.secondary)
+}
+
+function remoteStatus(value: Record<string, unknown>) {
+  return ['disabled', 'connecting', 'connected', 'errored'].some(status => value.status === status)
+    && (value.environmentId === null || id(value.environmentId))
+}
+
 // Check fields consumed by the application. Generated types define the full wire contract.
 export function validResult(method: string, value: unknown) {
   if (!isRecord(value)) return false
@@ -187,6 +211,14 @@ export function validResult(method: string, value: unknown) {
         && id(value.model) && id(value.modelProvider) && executionSettings(value)
     case 'thread/resume':
       return thread(value.thread) && executionSettings(value) && (value.initialTurnsPage == null || page(value.initialTurnsPage, turn))
+    case 'account/read': return account(value.account) && typeof value.requiresOpenaiAuth === 'boolean'
+    case 'account/rateLimits/read': return rateSnapshot(value.rateLimits)
+      && (value.rateLimitsByLimitId == null || (isRecord(value.rateLimitsByLimitId)
+        && Object.values(value.rateLimitsByLimitId).every(rateSnapshot)))
+    case 'memory/status': return index(value.v2ConsolidatedThreads) && typeof value.v2Ready === 'boolean'
+    case 'remoteControl/status/read': return remoteStatus(value)
+    case 'remoteControl/client/list': return page(value, entry => isRecord(entry)
+      && id(entry.clientId) && optionalText(entry.displayName) && optionalText(entry.deviceType) && optionalText(entry.platform))
     case 'modelProvider/list': {
       if (!id(value.defaultProviderId) || typeof value.canChangeDefault !== 'boolean' || !Array.isArray(value.data)) return false
       const ids = new Set<string>()
@@ -234,6 +266,8 @@ export function validNotification(method: string, value: unknown): boolean | und
       && (params.changeType === 'created' || params.changeType === 'updated' || params.changeType === 'deleted')
     case 'thread/readState/changed': return hasThread && readState(params.readState)
     case 'thread/settings/updated': return hasThread && executionSettings(params.threadSettings)
+    case 'account/rateLimits/updated': return rateSnapshot(params.rateLimits)
+    case 'remoteControl/status/changed': return remoteStatus(params)
     case 'thread/tokenUsage/updated': return turnId && tokenUsage(params.tokenUsage)
     case 'thread/status/changed': return hasThread && status(params.status)
     case 'turn/started':

@@ -1464,3 +1464,51 @@ test('tracks thread-scoped usage and compact completion ahead of its acknowledgm
   expect(app.threadUsage('b')).toBeUndefined()
   expect(replacement.sent.some(frame => frame.method === 'thread/compact/start')).toBe(false)
 })
+
+test('keeps connection details lazy and discards reads superseded by a notification or reconnect', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const names = ['account/read', 'account/rateLimits/read', 'memory/status', 'remoteControl/status/read', 'remoteControl/client/list']
+  expect(socket.sent.filter(frame => names.includes(frame.method ?? ''))).toEqual([])
+  const details = app.connectionDetails!
+  const read = details.readAccount()
+  expect(socket.sent.at(-1)?.params).toEqual({ refreshToken: false })
+  socket.reply('account/read', { account: null, requiresOpenaiAuth: false })
+  await read
+  expect(details.account.value?.account).toBeNull()
+  const memory = details.readMemory()
+  socket.reply('memory/status', { v2ConsolidatedThreads: -1, v2Ready: true })
+  await memory
+  expect(details.memory.state).toBe('error')
+
+  const staleRates = details.readRates()
+  const snapshot = { limitId: 'codex', limitName: null, secondary: null,
+    primary: { usedPercent: 6, windowDurationMins: 300, resetsAt: null } }
+  socket.receive({ method: 'account/rateLimits/updated', params: { rateLimits: snapshot } })
+  socket.reply('account/rateLimits/read', {
+    rateLimits: { ...snapshot, primary: { ...snapshot.primary, usedPercent: 1 } },
+  })
+  await staleRates
+  expect(details.rates.value?.get('codex')?.primary?.usedPercent).toBe(6)
+
+  const staleRemote = details.readRemote()
+  const remote = { status: 'connected', environmentId: 'from-server' }
+  socket.receive({ method: 'remoteControl/status/changed', params: remote })
+  const staleClients = details.readClients()
+  expect(socket.sent.at(-1)?.params).toEqual({ environmentId: 'from-server', limit: 25, cursor: null })
+  socket.reply('remoteControl/status/read', { status: 'disabled', environmentId: null })
+  await staleRemote
+  expect(details.remote.value).toEqual(remote)
+  socket.receive({ method: 'remoteControl/status/changed', params: { ...remote, environmentId: 'replacement' } })
+  socket.reply('remoteControl/client/list', { data: [{ clientId: 'obsolete' }], nextCursor: null })
+  await staleClients
+  expect(details.clients.state).toBe('unread')
+  expect(details.clients.value).toBeUndefined()
+
+  const abandoned = details.readAccount()
+  socket.disconnect()
+  await abandoned
+  const replacement = await initialize()
+  expect(app.connectionDetails?.account.state).toBe('unread')
+  expect(replacement.sent.filter(frame => names.includes(frame.method ?? ''))).toEqual([])
+})
