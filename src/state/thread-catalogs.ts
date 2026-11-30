@@ -94,6 +94,7 @@ export class ThreadCatalogs {
       }
       return page
     }, app => app.id, more)
+    this.appNotice = undefined
     if (invalidated && this.current()) {
       this.apps.reset()
       if (this.visible?.('apps')) await this.readApps(false, true)

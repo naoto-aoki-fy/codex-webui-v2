@@ -78,7 +78,9 @@ def verify_mcp(server, thread_id, config):
     assert detail["toolsError"] is None
     second_thread = server.result("thread/start", historyMode="paginated")["thread"]["id"]
     config.write_text(config.read_text().replace("[mcp_servers.beta]", "[mcp_servers.gamma]"))
-    assert server.call("config/mcpServer/reload", None)["result"] == {}
+    server.serial += 1
+    server.send({"id": server.serial, "method": "config/mcpServer/reload"})
+    assert server.until(lambda frame: frame.get("id") == server.serial)["result"] == {}
     for loaded in (thread_id, second_thread):
         result = server.result(method, threadId=loaded, detail="toolsAndAuthOnly")
         assert {entry["name"] for entry in result["data"]} == {"alpha", "gamma"}, result

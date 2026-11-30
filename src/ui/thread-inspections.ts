@@ -26,11 +26,12 @@ export function mountThreadInspections(app: AppState, dialog: HTMLDialogElement)
   let owner: BackgroundTerminals | undefined
   let shown: BackgroundTerminals['list']['value']
   const visible = () => dialog.open && !host.hidden && section.open
+  const loadVisible = () => {
+    if (visible() && owner && !owner.stopping && owner.list.state === 'unread') void owner.read()
+  }
   refresh.onclick = () => { if (visible()) void owner?.read() }
   more.onclick = () => { if (visible()) void owner?.read(true) }
-  section.ontoggle = () => {
-    if (visible() && owner?.list.state === 'unread') void owner.read()
-  }
+  section.ontoggle = loadVisible
   dialog.addEventListener('close', () => {
     if (!dialog.open) {
       section.open = false
@@ -93,5 +94,6 @@ export function mountThreadInspections(app: AppState, dialog: HTMLDialogElement)
     for (const [index, stop] of Array.from(rows.querySelectorAll('button')).entries()) {
       stop.disabled = !owner?.canStop(data[index])
     }
+    loadVisible()
   }
 }
