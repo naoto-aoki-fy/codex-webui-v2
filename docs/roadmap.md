@@ -56,7 +56,7 @@ Implementation and verification are tracked separately. Implemented indicates a 
 | 9 | CONTEXT-01 | P2 | Live usage and manual context compaction | Implemented | Unit and mocked Chrome cover thread scoping and acknowledgment ordering. The native loopback fixture received raw usage counts and the canonical compaction completion item. |
 | 9 | CONNECTION-01 | P2 | On-demand account, rate limits, memory and Remote Control details | Implemented | Mocked Chrome verifies lazy reads, rate-limit updates and registered-client paging. Native 0.171.0 verified signed-out account, authentication-required rate limits, memory and disabled Remote Control. Authenticated and registered-client success remains pending. |
 | 9 | GOAL-01 | P2 | Native thread goals | Implemented | Unit, mocked Chrome and native 0.171.0 cover writes and clearing. The native probe confirmed that an omitted budget preserves it and explicit null removes it. |
-| 9 | REVIEW-01 | P2 | Inline native code review and interruption | Implemented | Mocked Chrome covers review inputs and interruption. The native fixture verified the outer and delegated turn IDs, the active ID on resume and interruption with the delegated ID. |
+| 9 | REVIEW-01 | P2 | Inline native code review and interruption | Implemented | Mocked Chrome covers review inputs and interruption. The native fixture verified the outer and delegated turn IDs, the active ID on resume interruption with the delegated ID, and successful completion with assistant output. |
 
 **Phase 7A** covers Native Workspace Browsing and Inline Images. **Phase 7B** covers Command-Assisted Workspace and File Transfer.
 

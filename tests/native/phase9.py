@@ -122,6 +122,16 @@ trust_level = "trusted"
             Model.respond.set()
             print("Native inline review turn identity and interruption verified.", flush=True)
 
+            completed_review = server.result("review/start", threadId=thread_id, delivery="inline",
+                                             target={"type": "custom", "instructions": "Review the sample."})
+            completed_id = completed_review["turn"]["id"]
+            completed = server.event("turn/completed", lambda p: p["turn"]["id"] == completed_id)
+            assert completed["turn"]["status"] == "completed", completed
+            output = server.event("item/completed", lambda p: p["turnId"] == completed_id and
+                                  p["item"]["type"] == "agentMessage")
+            assert "Fixture response" in output["item"]["text"], output
+            print("Native review completion and assistant output verified.", flush=True)
+
             def get_goal():
                 return server.result("thread/goal/get", threadId=thread_id)["goal"]
 
