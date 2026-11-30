@@ -222,7 +222,7 @@ main { display: flex; flex-direction: column; min-height: 0; min-width: 0; backg
 [data-connection-status][data-state="connected"] { color: var(--accent); }
 .error { color: var(--error); overflow-wrap: anywhere; white-space: pre-wrap; }
 #error { padding: .6rem 1.25rem; }
-.scroll { flex: 1; min-height: 0; overflow: auto; padding: .65rem var(--chat-gutter); font-size: .875rem; }
+.scroll { position: relative; flex: 1; min-height: 0; overflow: auto; padding: .65rem var(--chat-gutter); font-size: .875rem; }
 #timeline, #history-controls { width: min(100%, var(--chat-width)); margin-inline: auto; }
 #composer, #approvals {
   width: min(calc(100% - 2 * var(--chat-gutter)), var(--chat-width));
