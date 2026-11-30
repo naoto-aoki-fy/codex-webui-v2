@@ -4,11 +4,56 @@ import { MockTransport } from './mock-transport.ts'
 
 async function setup() {
   const transport = new MockTransport()
-  const events = { notification: vi.fn(), request: vi.fn(), disconnected: vi.fn(), protocolError: vi.fn() }
+  const events = { notification: vi.fn(), request: vi.fn(), disconnected: vi.fn(), protocolError: vi.fn(), responseTime: vi.fn() }
   const rpc = new RpcClient(transport, events, 10)
   await rpc.connect()
   return { transport, events, rpc }
 }
+
+test('measures the latest matched reply in arrival order and clears it when the session retires', async () => {
+  const clock = vi.spyOn(performance, 'now')
+  try {
+    const { rpc, transport, events } = await setup()
+    clock.mockReturnValue(100)
+    const first = rpc.call('first', {}, undefined, null)
+    clock.mockReturnValue(103)
+    const second = expect(rpc.call('second', {}, undefined, null)).rejects.toBeInstanceOf(RpcRemoteError)
+    clock.mockReturnValue(111)
+    transport.receive({ id: 2, error: { code: -32602, message: 'Private error body' } })
+    await second
+    expect(rpc.latestResponseTime).toBe(8)
+    clock.mockReturnValue(115)
+    transport.reply('first', null)
+    await first
+    expect(rpc.latestResponseTime).toBe(15)
+
+    const abort = new AbortController()
+    const canceled = expect(rpc.call('canceled', {}, abort.signal)).rejects.toBe('canceled')
+    abort.abort('canceled')
+    await canceled
+    transport.reply('canceled', null)
+    transport.receive({ method: 'progress', params: {} })
+    const malformed = expect(rpc.call('malformed', {})).rejects.toBeInstanceOf(RpcProtocolError)
+    transport.receive({ id: 4, result: {}, error: {} })
+    await malformed
+    transport.reply('malformed', null)
+    expect(rpc.latestResponseTime).toBe(15)
+    expect(events.responseTime).toHaveBeenCalledTimes(2)
+
+    rpc.close()
+    expect(rpc.latestResponseTime).toBeUndefined()
+    const next = await setup()
+    expect(next.rpc.latestResponseTime).toBeUndefined()
+    const initialize = next.rpc.call('initialize', {})
+    clock.mockReturnValue(119)
+    next.transport.reply('initialize', null)
+    await initialize
+    expect(next.rpc.latestResponseTime).toBe(4)
+    expect(next.transport.sent.map(frame => frame.method)).toEqual(['initialize'])
+  } finally {
+    clock.mockRestore()
+  }
+})
 
 test('correlates out-of-order replies, notifications and server requests independently', async () => {
   const { rpc, transport, events } = await setup()
@@ -37,6 +82,7 @@ test('rejects native errors and releases requests on timeout and disconnect', as
     await vi.advanceTimersByTimeAsync(11)
     await timedOut
     transport.reply('timed', { tooLate: true })
+    expect(events.responseTime).toHaveBeenCalledTimes(1)
     const pending = expect(rpc.call('pending', {})).rejects.toThrow('Fixture disconnected')
     transport.disconnect()
     await pending

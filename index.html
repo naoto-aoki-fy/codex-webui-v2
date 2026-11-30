@@ -386,6 +386,16 @@
           <button id="toggle-browser-notifications" type="button"></button>
           <p id="browser-notification-status" role="status"></p>
         </fieldset>
+        <details id="connection-diagnostics">
+          <summary>Connection diagnostics</summary>
+          <dl>
+            <dt>Connection status</dt><dd id="diagnostic-status"></dd>
+            <dt>WebSocket scheme</dt><dd id="diagnostic-scheme"></dd>
+            <dt>Communication method</dt><dd id="diagnostic-method"></dd>
+            <dt>Latest RPC response time</dt><dd id="diagnostic-response-time" aria-describedby="diagnostic-time-help"></dd>
+          </dl>
+          <p id="diagnostic-time-help">Includes server processing time.</p>
+        </details>
         <fieldset class="provider-settings">
           <legend>Model providers on the current connection</legend>
           <p id="server-provider-status" role="status"></p>
