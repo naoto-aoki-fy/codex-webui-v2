@@ -1,6 +1,6 @@
 # App Server protocol
 
-The supported baseline is **Codex CLI and App Server 0.171.0**. The browser connects over the native WebSocket and exchanges one JSON-RPC message per WebSocket message. The client sends `initialize`, validates the response, then sends `initialized` before synchronizing threads. It opts into experimental APIs for paginated history, collaboration modes, structured user input, message search and read receipts. See the [App Server protocol guide](https://developers.openai.com/codex/app-server/) and [pinned App Server source](https://github.com/openai/codex/tree/rust-v0.171.0/codex-rs/app-server).
+The supported baseline is **Codex CLI and App Server 0.171.0**. The browser connects over the native WebSocket and exchanges one JSON-RPC message per WebSocket message. The client sends `initialize`, validates the response, then sends `initialized` before synchronizing threads. It opts into experimental APIs for paginated history, collaboration modes, structured user input, message search, read receipts and the adopted Phase 9 capabilities. See the [App Server protocol guide](https://developers.openai.com/codex/app-server/) and [pinned App Server source](https://github.com/openai/codex/tree/rust-v0.171.0/codex-rs/app-server).
 
 ## WebSocket compression
 
@@ -29,6 +29,10 @@ After the server selects compression, the browser fetches the pinned `zstd-codec
 | Command-assisted file operations | `command/exec`, `command/exec/write`, `command/exec/outputDelta`, `command/exec/terminate` |
 | History and execution | `thread/turns/list`, `thread/items/list`, `thread/items/read`, `turn/start`, `turn/steer`, `turn/interrupt`, turn lifecycle, item start and completion, assistant and command deltas, file patch updates and execution errors |
 | Composer capabilities | `model/list`, `collaborationMode/list`, `experimentalFeature/list`, `thread/settings/updated` |
+| Run configuration and usage | `thread/settings/updated`, `thread/tokenUsage/updated`, `thread/compact/start`, canonical `contextCompaction` item lifecycle |
+| Connection details | `account/read`, `account/rateLimits/read`, `account/rateLimits/updated`, `memory/status`, `remoteControl/status/read`, `remoteControl/status/changed`, `remoteControl/client/list` |
+| Thread goals | `thread/goal/get`, `thread/goal/set`, `thread/goal/clear`, `thread/goal/updated`, `thread/goal/cleared` |
+| Inline review | `review/start`, native turn and item lifecycle, `turn/interrupt` |
 | Plans and reasoning summaries | `turn/plan/updated`, `item/plan/delta`, `item/reasoning/summaryPartAdded`, `item/reasoning/summaryTextDelta` |
 | Server requests | `item/commandExecution/requestApproval`, `item/fileChange/requestApproval`, `item/tool/requestUserInput`, `serverRequest/resolved` |
 
@@ -293,3 +297,10 @@ Opening Thread goal fetches `thread/goal/get` for the selected native thread ID.
 ## Inline code review
 
 `review/start` receives the selected native thread ID, an inline delivery mode and one of four native review targets. Review requires an idle, writable thread. The returned thread ID must match the requested thread. The returned turn and live review items join the ordinary timeline. In 0.171.0 the review acknowledgment and entry item use the outer review ID. The `turn/started` event identifies the active delegate and links it through `rootTurnId`. Stop waits for that active ID and sends it with `turn/interrupt`. The terminal event on the outer review also settles the delegate in the UI. The browser does not generate diffs or query branches. An unconfirmed start is guarded until reconnect and thread synchronization.
+
+
+## Phase 9 verification
+
+Run `python tests/native/phase9.py /path/to/codex` with Codex CLI 0.171.0. The fixture runs an isolated App Server and a local model endpoint over loopback. It verifies effective thread configuration, provider discovery, the signed-out account response, authentication-required rate limits, memory readiness, disabled Remote Control, usage and canonical compaction completion. It also checks native goal creation, budget set, omission and removal, pause, resume and clear, plus review acknowledgment, delegated turn identity on resume and native interruption.
+
+The mocked Chrome suite checks that initial connection, opening a saved conversation and loading another history page add zero Phase 9 RPCs. It exercises the detail sections, explicit registered-client paging, sanitized provider display, mobile goals and compaction, native review request and interruption shapes, and archived or read-only controls. Authenticated account and rate-limit success, a registered native remote environment and remote deployment acceptance remain pending.
