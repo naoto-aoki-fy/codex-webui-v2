@@ -185,6 +185,24 @@ function mcpStatus(value: unknown) {
     && Array.isArray(value.resourceTemplates) && value.resourceTemplates.every(namedDescription)
 }
 
+function skillMetadata(value: unknown) {
+  return namedDescription(value) && isRecord(value) && id(value.path) && id(value.scope)
+    && typeof value.enabled === 'boolean' && optionalText(value.pluginId)
+}
+
+function pluginSummary(value: unknown) {
+  return isRecord(value) && id(value.id) && id(value.name)
+    && typeof value.installed === 'boolean' && typeof value.enabled === 'boolean'
+    && (value.interface == null || (isRecord(value.interface) && optionalText(value.interface.displayName)
+      && optionalText(value.interface.shortDescription) && optionalText(value.interface.longDescription)))
+}
+
+function appsEntry(value: unknown) {
+  return namedDescription(value) && isRecord(value) && id(value.id)
+    && typeof value.isAccessible === 'boolean' && typeof value.isEnabled === 'boolean'
+    && Array.isArray(value.pluginDisplayNames) && value.pluginDisplayNames.every(entry => typeof entry === 'string')
+}
+
 // Check fields consumed by the application. Generated types define the full wire contract.
 export function validResult(method: string, value: unknown) {
   if (!isRecord(value)) return false
@@ -247,6 +265,20 @@ export function validResult(method: string, value: unknown) {
       return thread(value.thread) && executionSettings(value) && (value.initialTurnsPage == null || page(value.initialTurnsPage, turn))
     case 'mcpServerStatus/list': return page(value, mcpStatus)
     case 'config/mcpServer/reload': return Object.keys(value).length === 0
+    case 'skills/list': return Array.isArray(value.data) && value.data.every(entry => isRecord(entry)
+      && id(entry.cwd) && Array.isArray(entry.skills) && entry.skills.every(skillMetadata) && Array.isArray(entry.errors))
+    case 'plugin/installed': return Array.isArray(value.marketplaceLoadErrors)
+      && Array.isArray(value.marketplaces) && value.marketplaces.every(market => isRecord(market)
+        && id(market.name) && optionalText(market.path) && Array.isArray(market.plugins) && market.plugins.every(pluginSummary))
+    case 'plugin/read': {
+      const plugin = value.plugin
+      return isRecord(plugin) && id(plugin.marketplaceName) && optionalText(plugin.marketplacePath)
+        && pluginSummary(plugin.summary) && optionalText(plugin.description)
+        && Array.isArray(plugin.skills) && plugin.skills.every(namedDescription)
+        && Array.isArray(plugin.apps) && plugin.apps.every(namedDescription)
+        && Array.isArray(plugin.mcpServers) && plugin.mcpServers.every(id)
+    }
+    case 'app/list': return page(value, appsEntry)
     case 'account/read': return account(value.account) && typeof value.requiresOpenaiAuth === 'boolean'
     case 'account/rateLimits/read': return rateSnapshot(value.rateLimits)
       && (value.rateLimitsByLimitId == null || (isRecord(value.rateLimitsByLimitId)
@@ -288,6 +320,8 @@ export function validNotification(method: string, value: unknown): boolean | und
   const hasThread = isThreadId(params.threadId)
   const turnId = hasThread && id(params.turnId)
   switch (method) {
+    case 'skills/changed': return isRecord(value)
+    case 'app/list/updated': return Array.isArray(params.data) && params.data.every(appsEntry)
     case 'mcpServer/startupStatus/updated': return (params.threadId == null || hasThread)
       && id(params.name) && optionalText(params.environmentId) && mcpStartupStates.some(state => state === params.status)
     case 'command/exec/outputDelta': return id(params.processId)

@@ -109,13 +109,52 @@ def mcp():
         print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
 
 
+def local_plugin(home, workspace):
+    (workspace / ".git").mkdir()
+    market = workspace / ".agents/plugins/marketplace.json"
+    market.parent.mkdir(parents=True)
+    market.write_text(json.dumps({"name": "fixture-market", "plugins": [{
+        "name": "demo", "source": {"source": "local", "path": "./plugins/demo"},
+    }]}))
+    source = workspace / "plugins/demo"
+    manifest = {"name": "demo", "description": "Local plugin fixture"}
+    for root in (source, home / "plugins/cache/fixture-market/demo/local"):
+        plugin = root / ".codex-plugin"
+        plugin.mkdir(parents=True)
+        (plugin / "plugin.json").write_text(json.dumps(manifest))
+    skill = workspace / ".agents/skills/fixture/SKILL.md"
+    skill.parent.mkdir(parents=True)
+    skill.write_text("---\nname: fixture\ndescription: Local skill fixture\n---\n")
+    return market, skill
+
+
+def verify_catalogs(server, thread_id, workspace, market, skill):
+    scope, = server.result("skills/list", cwds=[str(workspace)])["data"]
+    row = next(row for row in scope["skills"] if row["name"] == "fixture")
+    assert scope["cwd"] == str(workspace) and row["path"] == str(skill)
+    assert row["description"] == "Local skill fixture" and row["scope"] == "repo" and row["enabled"] is True
+    markets = server.result("plugin/installed", cwds=[str(workspace)])["marketplaces"]
+    local = next((entry for entry in markets if entry["path"] == str(market)), None)
+    assert local and any(plugin["name"] == "demo" and plugin["installed"] and plugin["enabled"]
+                         for plugin in local["plugins"]), markets
+    details = server.result("plugin/read", marketplacePath=local["path"], pluginName="demo")["plugin"]
+    assert details["marketplacePath"] == str(market) and details["summary"]["name"] == "demo"
+    assert details["description"] == "Local plugin fixture", details
+    apps = server.result("app/list", threadId=thread_id, limit=1, cursor=None)
+    assert apps == {"data": [], "nextCursor": None}, apps
+    print("Native cwd-scoped Skills and installed Plugins, exact local Plugin detail and signed-out Apps verified.", flush=True)
+
+
 def verify(cli):
     assert subprocess.check_output([cli, "--version"], text=True).strip() == "codex-cli 0.171.0"
     with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(("127.0.0.1", 0), TerminalModel) as model:
         home = Path(directory, "home")
         home.mkdir(mode=0o700)
+        # Keep Codex's optional curated marketplace sync from contacting its public Git remote.
+        (home / ".gitconfig").write_text('[protocol "https"]\nallow = never\n[protocol "http"]\nallow = never\n')
         workspace = Path(directory, "workspace")
         workspace.mkdir()
+        market, skill = local_plugin(home, workspace)
         model.workspace = workspace
         threading.Thread(target=model.serve_forever, daemon=True).start()
         config = home / "config.toml"
@@ -125,6 +164,12 @@ model_provider = "fixture"
 approval_policy = "never"
 sandbox_mode = "danger-full-access"
 check_for_update_on_startup = false
+[features]
+plugins = true
+remote_plugin = false
+apps = true
+[plugins."demo@fixture-market"]
+enabled = true
 [model_providers.fixture]
 name = "Fixture"
 base_url = "http://127.0.0.1:{model.server_port}/v1"
@@ -143,6 +188,7 @@ args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--mcp"]
             thread_id = server.result("thread/start", cwd=str(workspace), historyMode="paginated")["thread"]["id"]
             verify_terminals(server, thread_id, workspace)
             verify_mcp(server, thread_id, config)
+            verify_catalogs(server, thread_id, workspace, market, skill)
 
 
 if __name__ == "__main__":

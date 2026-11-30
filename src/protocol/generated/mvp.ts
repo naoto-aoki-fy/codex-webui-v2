@@ -37,6 +37,10 @@ import type { ThreadTurnsListParams } from "./v2/ThreadTurnsListParams"
 import type { ThreadItemsListParams } from "./v2/ThreadItemsListParams"
 import type { ThreadItemsReadParams } from "./v2/ThreadItemsReadParams"
 import type { ListMcpServerStatusParams } from "./v2/ListMcpServerStatusParams"
+import type { SkillsListParams } from "./v2/SkillsListParams"
+import type { PluginInstalledParams } from "./v2/PluginInstalledParams"
+import type { PluginReadParams } from "./v2/PluginReadParams"
+import type { AppsListParams } from "./v2/AppsListParams"
 import type { GetAccountParams } from "./v2/GetAccountParams"
 import type { GetAccountRateLimitsParams } from "./v2/GetAccountRateLimitsParams"
 import type { MemoryStatusParams } from "./v2/MemoryStatusParams"
@@ -78,6 +82,8 @@ import type { ReasoningSummaryTextDeltaNotification } from "./v2/ReasoningSummar
 import type { ThreadGoalUpdatedNotification } from "./v2/ThreadGoalUpdatedNotification"
 import type { ThreadGoalClearedNotification } from "./v2/ThreadGoalClearedNotification"
 import type { McpServerStatusUpdatedNotification } from "./v2/McpServerStatusUpdatedNotification"
+import type { SkillsChangedNotification } from "./v2/SkillsChangedNotification"
+import type { AppListUpdatedNotification } from "./v2/AppListUpdatedNotification"
 import type { AccountRateLimitsUpdatedNotification } from "./v2/AccountRateLimitsUpdatedNotification"
 import type { RemoteControlStatusChangedNotification } from "./v2/RemoteControlStatusChangedNotification"
 import type { ServerRequestResolvedNotification } from "./v2/ServerRequestResolvedNotification"
@@ -125,6 +131,10 @@ import type { ThreadItemsListResponse } from "./v2/ThreadItemsListResponse"
 import type { ThreadItemsReadResponse } from "./v2/ThreadItemsReadResponse"
 import type { ListMcpServerStatusResponse } from "./v2/ListMcpServerStatusResponse"
 import type { McpServerRefreshResponse } from "./v2/McpServerRefreshResponse"
+import type { SkillsListResponse } from "./v2/SkillsListResponse"
+import type { PluginInstalledResponse } from "./v2/PluginInstalledResponse"
+import type { PluginReadResponse } from "./v2/PluginReadResponse"
+import type { AppsListResponse } from "./v2/AppsListResponse"
 import type { GetAccountResponse } from "./v2/GetAccountResponse"
 import type { GetAccountRateLimitsResponse } from "./v2/GetAccountRateLimitsResponse"
 import type { MemoryStatusResponse } from "./v2/MemoryStatusResponse"
@@ -185,6 +195,10 @@ export type ClientRequest =
   | { "method": "thread/items/read", id: RequestId, params: ThreadItemsReadParams, }
   | { "method": "mcpServerStatus/list", id: RequestId, params: ListMcpServerStatusParams, }
   | { "method": "config/mcpServer/reload", id: RequestId, params: undefined, }
+  | { "method": "skills/list", id: RequestId, params: SkillsListParams, }
+  | { "method": "plugin/installed", id: RequestId, params: PluginInstalledParams, }
+  | { "method": "plugin/read", id: RequestId, params: PluginReadParams, }
+  | { "method": "app/list", id: RequestId, params: AppsListParams, }
   | { "method": "account/read", id: RequestId, params: GetAccountParams, }
   | { "method": "account/rateLimits/read", id: RequestId, params?: GetAccountRateLimitsParams | undefined, }
   | { "method": "memory/status", id: RequestId, params: MemoryStatusParams, }
@@ -228,6 +242,8 @@ export type ServerNotification =
   | { "method": "thread/goal/updated", "params": ThreadGoalUpdatedNotification }
   | { "method": "thread/goal/cleared", "params": ThreadGoalClearedNotification }
   | { "method": "mcpServer/startupStatus/updated", "params": McpServerStatusUpdatedNotification }
+  | { "method": "skills/changed", "params": SkillsChangedNotification }
+  | { "method": "app/list/updated", "params": AppListUpdatedNotification }
   | { "method": "account/rateLimits/updated", "params": AccountRateLimitsUpdatedNotification }
   | { "method": "remoteControl/status/changed", "params": RemoteControlStatusChangedNotification }
   | { "method": "serverRequest/resolved", "params": ServerRequestResolvedNotification }
@@ -277,6 +293,10 @@ export type Results = {
   "thread/items/read": ThreadItemsReadResponse
   "mcpServerStatus/list": ListMcpServerStatusResponse
   "config/mcpServer/reload": McpServerRefreshResponse
+  "skills/list": SkillsListResponse
+  "plugin/installed": PluginInstalledResponse
+  "plugin/read": PluginReadResponse
+  "app/list": AppsListResponse
   "account/read": GetAccountResponse
   "account/rateLimits/read": GetAccountRateLimitsResponse
   "memory/status": MemoryStatusResponse

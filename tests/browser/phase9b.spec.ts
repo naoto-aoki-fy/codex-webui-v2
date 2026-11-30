@@ -196,3 +196,109 @@ test('MCP browses exact registrations and retires inventory on notifications and
   await expect(reload).toBeDisabled()
   expect(server.frames().filter(frame => frame.method === reloadMcp)).toHaveLength(2)
 })
+
+const skillList = 'skills/list'
+const installed = 'plugin/installed'
+const pluginRead = 'plugin/read'
+const appsList = 'app/list'
+const sampleSkill = { name: 'sample skill', description: '<i>skill description</i>', path: '/fixture/alpha/SKILL.md',
+  scope: 'repo', enabled: false, pluginId: 'sample@market' }
+const samplePlugin = { id: 'sample@market', name: 'sample', enabled: true, installed: true,
+  interface: { displayName: 'Sample plugin', shortDescription: 'Plugin summary', logoUrl: 'https://invalid.test/plugin.png' } }
+const sampleApp = (id: string, isEnabled: boolean, isAccessible: boolean) => ({
+  id, name: id, description: '<img src=x> App description', pluginDisplayNames: ['Sample plugin'], isEnabled, isAccessible,
+  logoUrl: 'https://invalid.test/app.png', installUrl: 'https://invalid.test/install',
+})
+
+test('Skills, Plugins and Apps load independently and scope notifications and stale pages', async ({ page }) => {
+  let lateSkill: Reply | undefined
+  let lateApp: Reply | undefined
+  let skillsReads = 0
+  const server = await fixture(page, (frame, reply, fail) => {
+    if (frame.method === skillList) {
+      if (++skillsReads === 2) {
+        lateSkill = reply
+        return
+      }
+      return reply({ data: [{ cwd: '/fixture/alpha', skills: [sampleSkill], errors: [{ message: 'private' }] }] })
+    }
+    if (frame.method === installed) return reply({ marketplaces: [
+      { name: 'local', path: '/fixture/market.json', plugins: [samplePlugin] },
+      { name: 'remote', path: null, plugins: [{ ...samplePlugin, id: 'sample@remote', enabled: false }] },
+    ], marketplaceLoadErrors: [] })
+    if (frame.method === pluginRead) {
+      const local = !!frame.params?.marketplacePath
+      return reply({ plugin: { marketplaceName: local ? 'local' : 'remote', marketplacePath: frame.params?.marketplacePath ?? null,
+        summary: samplePlugin, description: local ? 'Local detail' : 'Remote detail',
+        apps: [], skills: [], mcpServers: [] } })
+    }
+    if (frame.method === appsList) {
+      if (frame.params?.cursor) {
+        lateApp = reply
+        return
+      }
+      if (frame.params?.threadId === 'beta') return reply({ data: [sampleApp('Beta app', true, true)], nextCursor: null })
+      return reply({ data: [sampleApp('Alpha app', false, true), sampleApp('Other app', true, false)], nextCursor: 'page-two' })
+    }
+    fail(-32601)
+  })
+  await page.goto('/#/thread/alpha')
+  await expect(page.locator('#title')).toHaveText('alpha')
+  const dialog = await openActions(page)
+  await dialog.getByText('Tools', { exact: true }).click()
+  expect(server.frames()).toEqual([])
+  await dialog.getByText('Skills', { exact: true }).click()
+  await expect(dialog.getByText('Some skill locations could not be read.')).toBeVisible()
+  await dialog.getByText('sample skill', { exact: true }).click()
+  await expect(dialog.getByText('<i>skill description</i>', { exact: true })).toBeVisible()
+  await expect(dialog).toContainText('Disabled · Scope · repo · Path · /fixture/alpha/SKILL.md · Plugin · sample@market')
+  expect(server.frames().map(frame => frame.method)).toEqual([skillList])
+  expect(server.frames()[0].params).toEqual({ cwds: ['/fixture/alpha'] })
+  server.emit('skills/changed', {})
+  await expect.poll(() => !!lateSkill).toBe(true)
+  server.emit('skills/changed', {})
+  await expect.poll(() => skillsReads).toBe(3)
+  lateSkill?.({ data: [{ cwd: '/fixture/alpha', skills: [{ ...sampleSkill, name: 'Stale skill' }], errors: [] }] })
+  await expect(dialog.getByText('sample skill', { exact: true })).toBeVisible()
+  await expect(dialog).not.toContainText('Stale skill')
+
+  await dialog.getByText('Plugins', { exact: true }).click()
+  await expect(dialog.getByText('Sample plugin · /fixture/market.json', { exact: true })).toBeVisible()
+  expect(server.frames().filter(frame => frame.method === pluginRead)).toEqual([])
+  expect(server.frames().find(frame => frame.method === installed)?.params).toEqual({ cwds: ['/fixture/alpha'] })
+  await dialog.getByText('Sample plugin · /fixture/market.json', { exact: true }).click()
+  await expect(dialog.getByText('Local detail', { exact: true })).toBeVisible()
+  await dialog.getByText('Sample plugin · remote', { exact: true }).click()
+  await expect(dialog.getByText('Remote detail', { exact: true })).toBeVisible()
+  expect(server.frames().filter(frame => frame.method === pluginRead).map(frame => frame.params)).toEqual([
+    { pluginName: 'sample', marketplacePath: '/fixture/market.json' },
+    { pluginName: 'sample', remoteMarketplaceName: 'remote' },
+  ])
+
+  await dialog.locator('summary').getByText('Apps', { exact: true }).click()
+  await dialog.getByText('Alpha app · Disabled · Accessible', { exact: true }).click()
+  await expect(dialog.locator('details:has(> summary:text-is("Alpha app · Disabled · Accessible"))').getByText('<img src=x> App description', { exact: true })).toBeVisible()
+  await expect(dialog.locator('details:has(> summary:text-is("Alpha app · Disabled · Accessible"))').getByText('Plugins · Sample plugin', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('Other app · Enabled · Inaccessible', { exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: 'More apps' }).click()
+  await expect.poll(() => !!lateApp).toBe(true)
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('button', { name: /^beta \/fixture\/beta/ }).click()
+  await expect(page.locator('#title')).toHaveText('beta')
+  const previousRequests = server.frames().length
+  lateApp?.({ data: [sampleApp('Stale app', true, true)], nextCursor: null })
+  server.emit('app/list/updated', { data: [sampleApp('Other thread update', true, true)] })
+  server.emit('skills/changed', {})
+  await openActions(page)
+  await dialog.getByText('Tools', { exact: true }).click()
+  expect(server.frames()).toHaveLength(previousRequests)
+  await dialog.locator('summary').getByText('Apps', { exact: true }).click()
+  await expect(dialog.getByText('Beta app · Enabled · Accessible')).toBeVisible()
+  await expect(dialog).not.toContainText('Stale app')
+  await expect(dialog).not.toContainText('Other thread update')
+  expect(server.frames().filter(frame => frame.method === appsList).map(frame => frame.params)).toEqual([
+    { threadId: 'alpha', cursor: null, limit: 25 },
+    { threadId: 'alpha', cursor: 'page-two', limit: 25 },
+    { threadId: 'beta', cursor: null, limit: 25 },
+  ])
+})
