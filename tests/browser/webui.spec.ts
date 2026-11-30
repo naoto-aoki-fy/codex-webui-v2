@@ -906,6 +906,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }
     await expect(list.locator('[data-thread-id]')).toHaveCount(12)
     await expect(page.locator('main')).toHaveAttribute('inert', '')
     await expect(alphaButton.getByText(alpha.cwd)).toBeVisible()
+    expect((await alphaButton.boundingBox())!.height).toBeGreaterThanOrEqual(44)
     await expectNoHorizontalScroll('html, body, .layout, .sidebar, #threads')
     await expect(threadsHeading).toBeInViewport({ ratio: 1 })
     await expect(search).toBeInViewport({ ratio: 1 })
@@ -1009,7 +1010,7 @@ test('opens and dismisses the drawer without changing the selected conversation'
   await expect(draft).toHaveValue('Keep this draft')
 
   await toggle.press('Space')
-  await page.mouse.click(375, 200)
+  await page.locator('#sidebar-backdrop').click({ position: { x: 375, y: 200 } })
   await expect(toggle).toBeFocused()
   await toggle.press('Enter')
   await sidebar.locator('[data-thread-id=beta]').click()
