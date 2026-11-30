@@ -2,7 +2,7 @@ import { expect, test, vi } from 'vitest'
 import { CodexClient } from '../../src/codex/client.ts'
 import { parseMetadata, recoverMetadata, type Target } from '../../src/history/metadata.ts'
 import { historicalTimestamp } from '../../src/ui/response-metadata.ts'
-import { metadataBatches } from '../../src/history/loading.ts'
+import { HistoryLoading, metadataBatches } from '../../src/history/loading.ts'
 import { Conversation, type ItemView } from '../../src/state/conversation.ts'
 import { MockTransport } from './mock-transport.ts'
 
@@ -104,4 +104,29 @@ test('prioritizes newly paginated turns beyond the bounded newest window', () =>
   expect(batches).toHaveLength(4)
   expect(batches[0].map(turn => turn.id)).toEqual(older)
   expect(new Set(batches.flat().map(turn => turn.id)).size).toBe(100)
+})
+
+
+test('clears the visible recovery state immediately when switching history', async () => {
+  const { client, last } = await prepared()
+  const conversation = new Conversation()
+  const turn = conversation.getOrCreateTurn('turn')
+  turn.status = 'completed'
+  turn.items.set('response', {
+    id: 'response', item: { id: 'response', type: 'agentMessage', text: '', phase: null,
+      moderation: null, memoryCitation: null, delivery: null, questions: null },
+    delta: '', live: false, completed: true,
+  })
+  const loading = new HistoryLoading(client, '/history', () => {})
+  try {
+    loading.request(id, conversation, '')
+    await vi.waitFor(() => expect(last('thread/read')).toBeDefined())
+    expect(loading.loading).toBe(true)
+    loading.clear()
+    expect(loading.loading).toBe(false)
+    expect(loading.status).toBe('')
+  } finally {
+    loading.clear()
+    client.close()
+  }
 })
