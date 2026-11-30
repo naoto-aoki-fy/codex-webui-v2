@@ -54,17 +54,10 @@ export async function copyText(text: string, container?: HTMLElement) {
   }
 }
 
-export function copyAction(
-  actionLabel: string, value: () => string, signal: AbortSignal, label?: string,
-) {
+export function copyAction(actionLabel: string, value: () => string, signal: AbortSignal) {
   const bar = element('div', 'text-block-bar')
   const feedback = element('span')
   const button = element('button')
-  if (label) {
-    const title = element('span')
-    title.textContent = label
-    bar.append(title)
-  }
   feedback.setAttribute('role', 'status')
   button.type = 'button'
   const icon = element('span', 'ui-icon icon-copy')
@@ -77,7 +70,7 @@ export function copyAction(
       feedback.textContent = copied ? 'Copied' : 'Could not copy. Select the text to copy manually.'
     }
   }
-  bar.append(button, feedback)
+  bar.append(feedback, button)
   return bar
 }
 
@@ -85,6 +78,8 @@ export function copyableBlock(
   label: string, text: HTMLElement, value: () => string, signal: AbortSignal, actionLabel = `Copy ${label}`,
 ) {
   const node = element('div', 'text-block')
-  node.append(copyAction(actionLabel, value, signal, label), text)
+  const heading = element('div', 'text-block-heading')
+  heading.textContent = label
+  node.append(heading, text, copyAction(actionLabel, value, signal))
   return node
 }

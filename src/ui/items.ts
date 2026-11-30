@@ -71,7 +71,7 @@ function userMessage(node: HTMLElement, signal: AbortSignal,
         markdownRenderer(text, inputLifetime, files)(input.text)
         const paths = inspectFile ? uploadedPaths(input.text) : []
         const group = element('div')
-        group.append(copyAction('Copy message text', () => input.text, signal), text)
+        group.append(text)
         for (const path of paths) {
           const inspect = element('button')
           inspect.type = 'button'
@@ -80,6 +80,7 @@ function userMessage(node: HTMLElement, signal: AbortSignal,
           inspect.onclick = () => inspectFile?.(path, inspect)
           group.append(inspect)
         }
+        group.append(copyAction('Copy message text', () => input.text, inputLifetime))
         return group
       }
       if (input.type === 'image' && 'url' in input && typeof input.url === 'string' && input.url.startsWith('data:')) {
@@ -138,7 +139,7 @@ function agentMessage(node: HTMLElement, signal: AbortSignal, files?: Conversati
   titled(node, 'Codex')
   const body = element('div', 'markdown')
   let source = ''
-  node.append(copyAction('Copy response', () => source, signal), body)
+  node.append(body, copyAction('Copy response', () => source, signal))
   const render = markdownRenderer(body, signal, files)
   return ({ item, delta }) => {
     source = (item?.type === 'agentMessage' ? item.text : '') + delta
@@ -151,7 +152,7 @@ function proposedPlan(node: HTMLElement, signal: AbortSignal): Renderer {
   const body = element('div', 'markdown')
   let current: ItemView
   const source = ({ item, delta }: ItemView) => (item?.type === 'plan' ? item.text : '') + delta
-  node.append(copyAction('Copy proposed plan', () => source(current), signal), body)
+  node.append(body, copyAction('Copy proposed plan', () => source(current), signal))
   const render = markdownRenderer(body, signal)
   return view => {
     current = view
@@ -254,7 +255,7 @@ export function executionPlan(node: HTMLElement, signal: AbortSignal) {
   const steps = element('ol', 'plan-steps')
   const rows: ReturnType<typeof planRow>[] = []
   let current: TurnPlanUpdatedNotification
-  node.append(copyAction('Copy execution plan', () => executionPlanMarkdown(current), signal), description, steps)
+  node.append(description, steps, copyAction('Copy execution plan', () => executionPlanMarkdown(current), signal))
 
   function planRow() {
     const row = element('li')

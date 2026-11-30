@@ -275,17 +275,18 @@ export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement) {
     summary.textContent = 'Loading metadata…'
     const feedback = element('p')
     feedback.setAttribute('role', 'status')
-    const actions = element('div', 'dialog-actions')
-    actions.append(copy('Copy absolute path', path, feedback, current))
+    const actions = element('div', 'dialog-actions workspace-file-actions')
+    const copyActions = element('div', 'dialog-actions')
+    copyActions.append(copy('Copy absolute path', path, feedback, current))
     const relative = workspaceRelative(app.workspaceCwd, path, app.platformFamily)
-    if (relative) actions.append(copy('Copy workspace-relative path', relative, feedback, current))
+    if (relative) copyActions.append(copy('Copy workspace-relative path', relative, feedback, current))
     if (app.canAttach) actions.append(button('Insert path reference', () => {
       if (!current() || !app.canAttach) return
       inserted = true
       dialog.close()
       insertPath(draft, path)
     }))
-    detail.replaceChildren(heading, absolute, summary, actions, feedback)
+    detail.replaceChildren(heading, absolute, summary, actions, copyActions, feedback)
     heading.focus()
     try {
       const meta = await app.fileMetadata(path)

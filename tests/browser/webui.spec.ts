@@ -31,6 +31,36 @@ async function setVisibility(page: Page, state: DocumentVisibilityState) {
   }, state)
 }
 
+async function expectCopyAfter(target: Locator, ...buttons: Locator[]) {
+  await expect(target).toBeVisible()
+  const targetNode = await target.elementHandle()
+  const positions = []
+  for (const button of buttons) {
+    await expect(button).toBeVisible()
+    const position = await button.evaluate((node, content) => {
+      const target = content.getBoundingClientRect()
+      const action = node.getBoundingClientRect()
+      return {
+        follows: !!(content.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING),
+        top: action.top,
+        left: action.left,
+        right: action.right,
+        targetBottom: target.bottom,
+        targetRight: target.right,
+      }
+    }, targetNode)
+    expect(position.follows).toBe(true)
+    expect(position.top).toBeGreaterThanOrEqual(position.targetBottom - 1)
+    positions.push(position)
+  }
+  for (const [index, action] of positions.entries()) {
+    const next = positions[index + 1]
+    if (!next || next.top > action.top + 1) expect(Math.abs(action.right - action.targetRight)).toBeLessThanOrEqual(1)
+    else expect(action.right).toBeLessThan(next.left)
+  }
+  return positions.map(({ top }) => top)
+}
+
 async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/ws', remote = false, manage = false, projectsEnabled = false) {
   const commands = mockWorkspaceCommands()
   let workspaceFixtures = false
@@ -1607,6 +1637,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
       await expect(copy).toHaveCSS('background-color', palette.highlight)
       await link.focus()
       await page.keyboard.press('Tab')
+      await expect(code.getByLabel('sh code', { exact: true })).toBeFocused()
+      await page.keyboard.press('Tab')
       await expect(copy).toBeFocused()
       await expect(copy).toHaveCSS('outline-color', 'rgb(58, 131, 247)')
       await expect(copy).toHaveCSS('outline-width', '2px')
@@ -1826,7 +1858,7 @@ test('copies each Codex response as Markdown while streaming, after completion a
     await expect(heading).toHaveText('Codex')
     await expect(heading).toHaveCSS('position', 'static')
     await expect(response.getByRole('button', { name: 'Copy response', exact: true })).toHaveCount(1)
-    const bar = response.locator(':scope > h4 + .text-block-bar')
+    const bar = response.locator(':scope > .markdown + .text-block-bar')
     const button = bar.getByRole('button', { name: 'Copy response', exact: true })
     await expect(button).toHaveText('Copy')
     await button.click()
@@ -1910,7 +1942,8 @@ test('copies Markdown from individual inputs, nested quotes, code and current pl
   await expect(inputs).toHaveCount(3)
   await expect(inputs.nth(0).getByRole('heading', { name: 'First input' })).toBeVisible()
   await expect(inputs.nth(0).getByRole('button', { name: /Inspect uploaded file/ })).toBeVisible()
-  await expect(inputs.nth(0).locator(':scope > :last-child')).toHaveText(/Inspect uploaded file/)
+  await expect(inputs.nth(0).locator(':scope > button + .text-block-bar').getByRole('button', { name: 'Copy message text' }))
+    .toBeVisible()
   await expect(inputs.nth(1)).toHaveText(/screenshot.png/)
   await expect(inputs.nth(2).locator('strong')).toHaveText('input')
   await expect(inputs.nth(2).locator('code')).toHaveCSS('color', 'rgb(13, 13, 13)')
@@ -1925,9 +1958,11 @@ test('copies Markdown from individual inputs, nested quotes, code and current pl
   }
   await copy(inputs.nth(0).getByRole('button', { name: 'Copy message text' }), first)
   await copy(inputs.nth(2).getByRole('button', { name: 'Copy message text' }), second)
-  const quotes = user.getByRole('button', { name: 'Copy quote' })
-  await copy(quotes.nth(0), ['**Outer** [guide](https://example.org)', '> *Inner*', '', '```txt', code, '```'].join('\n'))
-  await copy(quotes.nth(1), '*Inner*')
+  const outer = user.locator('.user-text > div > .quote-block')
+  const inner = outer.locator('blockquote .quote-block')
+  const copyQuote = (quote: Locator) => quote.locator(':scope > .text-block-bar').getByRole('button', { name: 'Copy quote' })
+  await copy(copyQuote(outer), ['**Outer** [guide](https://example.org)', '> *Inner*', '', '```txt', code, '```'].join('\n'))
+  await copy(copyQuote(inner), '*Inner*')
   await copy(user.getByRole('button', { name: 'Copy code (txt)' }), code + '\n')
 
   const base = { threadId: 'alpha', turnId: 'markdown-plans' }
@@ -1981,6 +2016,113 @@ test('copies Markdown from individual inputs, nested quotes, code and current pl
     '1. [Completed] Review *change*\n\n   ```diff\n   -old\n   +new\n   ```\n2. [In progress]\n\n   > **Verified**')
   expect(await page.evaluate(() => Reflect.get(window, 'unsafe'))).toBeUndefined()
 })
+
+for (const width of [1440, 360]) {
+  test(`places conversation copy actions below their content at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    const fixture = await installFixture(page)
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: {
+        writeText: async (value: string) => { document.documentElement.dataset.copy = value },
+      } })
+    })
+    const code = 'long-code-'.repeat(160)
+    const quote = ['**Outer**', '> *Inner*', '', '```txt', code, '```'].join('\n')
+    const response = ['Answer', '', ...quote.split('\n').map(line => `> ${line}`), '', 'End of answer'].join('\n')
+    fixture.setRecentItems([
+      { id: 'prompt', type: 'userMessage', content: [{ type: 'text', text: '**User text**' }] },
+      agent(response),
+    ])
+    await page.goto('/#/thread/alpha')
+    const user = page.locator('[data-type=userMessage]')
+    await expectCopyAfter(user.locator('.user-text'), user.getByRole('button', { name: 'Copy message text' }))
+
+    const answer = page.locator('[data-type=agentMessage]')
+    const outer = answer.locator('.markdown > div > .quote-block')
+    const inner = outer.locator('blockquote .quote-block')
+    const copyQuote = (quote: Locator) => quote.locator(':scope > .text-block-bar button')
+    const copyAnswer = answer.getByRole('button', { name: 'Copy response' })
+    const copyCode = answer.getByRole('button', { name: 'Copy code (txt)' })
+    const pre = answer.getByLabel('txt code', { exact: true })
+    await expect(answer.locator('.text-block-heading + pre')).toHaveCount(1)
+    await expect(answer.locator('.text-block-heading')).toHaveText('txt')
+    await expectCopyAfter(pre, copyCode)
+    await expectCopyAfter(inner.locator(':scope > blockquote'), copyQuote(inner))
+    await expectCopyAfter(outer.locator(':scope > blockquote'), copyQuote(outer))
+    await expectCopyAfter(answer.locator(':scope > .markdown'), copyAnswer)
+    await pre.evaluate(node => { node.scrollLeft = node.scrollWidth })
+    expect(await pre.evaluate(node => node.scrollLeft)).toBeGreaterThan(0)
+    for (const [button, payload] of [
+      [copyCode, code + '\n'], [copyQuote(inner), '*Inner*'], [copyQuote(outer), quote], [copyAnswer, response],
+    ] as const) {
+      await button.click()
+      await expect(page.locator('html')).toHaveAttribute('data-copy', payload)
+    }
+    expect(await pre.evaluate(node => node.scrollLeft)).toBeGreaterThan(0)
+
+    const base = { threadId: 'alpha', turnId: 'copy-layout' }
+    fixture.notify('turn/plan/updated', { ...base, explanation: 'Working plan', plan: [{ step: 'Check work', status: 'pending' }] })
+    const plan = page.locator('.execution-plan')
+    await expectCopyAfter(plan.locator('.plan-steps'), plan.getByRole('button', { name: 'Copy execution plan' }))
+    fixture.notify('item/completed', { ...base, item: { id: 'plan', type: 'plan', text: 'Suggested steps' } })
+    const proposal = page.locator('[data-type=plan]')
+    await expectCopyAfter(proposal.locator('.markdown'), proposal.getByRole('button', { name: 'Copy proposed plan' }))
+
+    const items = [
+      { id: 'command', type: 'commandExecution', command: 'fixture', aggregatedOutput: 'Command result' },
+      { id: 'mcp', type: 'mcpToolCall', server: 'fixture', tool: 'lookup', result: { content: [{ type: 'text', text: 'MCP result' }] } },
+      { id: 'change', type: 'fileChange', changes: [{ path: 'file.txt', kind: { type: 'add' }, diff: '+new' }] },
+    ]
+    for (const item of items) fixture.notify('item/completed', { ...base, item: { ...item, status: 'completed' } })
+    await page.getByText('3 operations', { exact: true }).click()
+    for (const [type, label, heading] of [
+      ['commandExecution', 'Command output', 'command output'], ['mcpToolCall', 'MCP result', 'MCP result'], ['fileChange', 'Diff', 'diff'],
+    ]) {
+      const item = page.locator(`[data-type=${type}]`)
+      await item.locator('summary').click()
+      await expect(item.locator('.text-block-heading + pre')).toHaveAttribute('aria-label', label)
+      await expect(item.locator('.text-block-heading')).toHaveText(heading)
+      await expectCopyAfter(item.getByLabel(label, { exact: true }), item.getByRole('button', { name: `Copy ${heading}` }))
+    }
+  })
+
+  test(`places panel copy actions at the bottom right at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 })
+    const fixture = await installFixture(page)
+    fixture.enableWorkspaceCommands()
+    await page.goto('/#/thread/alpha')
+
+    await page.getByRole('button', { name: 'Conversation actions' }).click()
+    await expectCopyAfter(page.locator('#thread-action-buttons'), page.getByRole('button', { name: 'Copy thread link' }))
+    await page.keyboard.press('Escape')
+
+    await page.getByLabel('Attachments', { exact: true }).click()
+    await page.getByRole('button', { name: 'Workspace files' }).click()
+    const workspace = page.getByRole('dialog', { name: 'Workspace files' })
+    await workspace.getByRole('button', { name: 'File · example.txt' }).click()
+    const pathButtons = [
+      workspace.getByRole('button', { name: 'Copy absolute path' }),
+      workspace.getByRole('button', { name: 'Copy workspace-relative path' }),
+    ]
+    await workspace.getByRole('button', { name: 'Preview text' }).click()
+    const pathRows = await expectCopyAfter(workspace.getByText('/workspace/alpha/example.txt', { exact: true }), ...pathButtons)
+    const previewRows = await expectCopyAfter(workspace.getByLabel('File contents', { exact: true }),
+      workspace.getByRole('button', { name: 'Copy visible preview' }),
+      workspace.getByRole('button', { name: 'Copy complete file' }))
+    for (const [first, second] of [pathRows, previewRows]) {
+      if (width === 360) expect(second).toBeGreaterThan(first)
+      else expect(second).toBeCloseTo(first)
+    }
+    await workspace.getByRole('button', { name: 'Close', exact: true }).click()
+
+    if (width === 360) await page.getByRole('button', { name: 'Threads', exact: true }).click()
+    await page.getByRole('button', { name: 'Connection Settings' }).click()
+    const diagnostics = page.locator('#connection-diagnostics')
+    await diagnostics.locator('summary').click()
+    await expectCopyAfter(diagnostics.getByText('Includes server processing time.'),
+      diagnostics.getByRole('button', { name: 'Copy diagnostics' }))
+  })
+}
 
 test('groups consecutive mixed operations while preserving disclosures and the reading position', async ({ page }) => {
   const fixture = await installFixture(page)

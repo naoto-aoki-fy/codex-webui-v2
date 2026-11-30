@@ -81,6 +81,7 @@ export function mountThreadSidebar(
   const name = byId<HTMLInputElement>('thread-name')
   const nameLabel = byId('thread-name-label')
   const close = byId<HTMLButtonElement>('close-thread-actions')
+  const copy = byId<HTMLButtonElement>('copy-thread-link')
   const confirm = byId<HTMLButtonElement>('confirm-thread-action')
   const error = byId('thread-action-error')
   let dialogId: string | undefined
@@ -239,6 +240,7 @@ export function mountThreadSidebar(
       moveProjectSignature = updateOptions(moveProject, 'Unassigned', moveProject.value, moveProjectSignature)
     }
     close.textContent = confirmation ? 'Cancel' : 'Close'
+    copy.hidden = !!confirmation
     confirm.hidden = !confirmation
     confirm.textContent = confirmation === 'rename' ? 'Save name' : confirmation ? actions[confirmation] : ''
     confirm.disabled = !canConfirm || !!pending
@@ -261,20 +263,22 @@ export function mountThreadSidebar(
       node.disabled = !!pending || (action === 'archive' && unsafe)
       return node
     })
-    const copy = button('Copy thread link', async () => {
-      const lists = app.threadLists
-      const url = new URL(location.origin)
-      url.pathname = location.pathname
-      url.hash = threadHash(id)
-      const copied = await copyText(url.href)
-      if (!dialog.open || dialogId !== id || app.threadLists !== lists) return
-      message = copied ? '' : 'Could not copy the link. Open the thread and copy the address from the browser.'
-      renderDialog()
-      if (copied) notice.textContent = 'Thread link copied.'
-    })
-    copy.dataset.action = 'copy'
-    choices.replaceChildren(...buttons, copy)
-    if (focused) [...buttons, copy].find(node => node.dataset.action === focused)?.focus()
+    choices.replaceChildren(...buttons)
+    if (focused) buttons.find(node => node.dataset.action === focused)?.focus()
+  }
+
+  copy.onclick = async () => {
+    const id = dialogId
+    if (!id) return
+    const lists = app.threadLists
+    const url = new URL(location.origin)
+    url.pathname = location.pathname
+    url.hash = threadHash(id)
+    const copied = await copyText(url.href, dialog)
+    if (!dialog.open || dialogId !== id || app.threadLists !== lists) return
+    message = copied ? '' : 'Could not copy the link. Open the thread and copy the address from the browser.'
+    renderDialog()
+    if (copied) notice.textContent = 'Thread link copied.'
   }
 
   form.onsubmit = event => {
