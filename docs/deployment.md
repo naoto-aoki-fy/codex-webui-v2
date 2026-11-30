@@ -62,7 +62,7 @@ GitHub Pages serves the static UI over HTTPS. The browser connects directly to T
 ### Publish the UI
 
 1. For the first deployment, set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. [GitHub Pages publishing sources](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
-2. Push to `main`. After **WebUI CI** passes, **Deploy WebUI to GitHub Pages** builds and publishes the checked commit from `dist/`. For a manual deployment, open the Pages workflow, select **Run workflow**, and choose `main`. The manual run installs the locked dependencies, runs unit tests, and builds before publishing. Follow [Configure the PC](#configure-the-pc) to connect the published UI to the Codex App Server through Tailscale Serve.
+2. Push to `main` to trigger **Deploy WebUI to GitHub Pages**. For a manual deployment, open the same workflow, select **Run workflow**, and choose `main`. Both triggers check out the selected commit, set up Node.js 24, install locked dependencies with `npm ci`, build with `npm exec -- vite build`, upload `dist/`, and deploy it to Pages. Follow [Configure the PC](#configure-the-pc) to connect the published UI to the Codex App Server through Tailscale Serve.
 3. Open the public URL shown in the successful Actions run's `github-pages` deployment. Confirm that the WebUI appears, then reload with the browser's Network panel open and check that the JavaScript and CSS requests return HTTP 200. Vite's relative asset URLs resolve under the repository path, for example `/codex-webui-v2/`.
 4. Use just the scheme and hostname from the published URL as the Nginx Origin, for example `https://username.github.io`. Include the port if it is non-default. Every project on the same Pages host shares that Origin. This deployment assumes that every project and all other content on that host are trusted.
 
@@ -279,7 +279,9 @@ If the connection stays open, curl times out after printing the 101 response. Ch
 
 ## Automated checks
 
-For automated checks, use `npm run typecheck`, `npm test`, `npm run test:browser` and `npm run build`. Playwright uses an existing stable Google Chrome installation via its `chrome` channel and starts Vite automatically. Most tests intercept browser WebSockets. The compression test uses a loopback WebSocket fixture with the independent Zstandard implementation available in Node 22.15 and later. These tests need neither a Codex account nor Nginx.
+GitHub Actions runs only the Pages deployment workflow. Run `npm run typecheck`, `npm test`, `npm run test:browser`, `python3 -B -m unittest discover -s tests/python`, and `npm run build` locally. The local build includes type checking. To reproduce the Pages build after `npm ci`, run `npm exec -- vite build` and check `dist/index.html`.
+
+Playwright uses an existing stable Google Chrome installation via its `chrome` channel and starts Vite automatically. Most tests intercept browser WebSockets. The compression test uses a loopback WebSocket fixture with the independent Zstandard implementation available in Node 22.15 and later. These tests need neither a Codex account nor Nginx.
 
 ## Verification
 
@@ -288,7 +290,7 @@ For automated checks, use `npm run typecheck`, `npm test`, `npm run test:browser
 | Unit and mocked Chrome | Wire validation, stale connections, history/live reconciliation, uncertain sends, approval controls, endpoint-specific storage and streaming responsiveness. |
 | Native App Server 0.171.0 with a local model fixture | Handshake, listing, thread creation, prompt streaming, interruption, reconnect during execution, recovery after server restart, command approval replay with explicit cancel, and file-change approval with explicit decline. The declined file was not created. |
 | Local deployment | Chrome loaded the production build and retrieved native threads through a disposable rootless Nginx proxy. A local Pages proxy accepted the exact configured Origin and rejected a different or absent Origin. |
-| Hosted CI and Pages | All CI steps passed for `83ffa45`. The automatic Pages build and deploy jobs succeeded for the same commit, and the public static page returned HTTP 200. [CI run](https://github.com/vast-cow/codex-webui-v2/actions/runs/46126990503) · [Pages run](https://github.com/vast-cow/codex-webui-v2/actions/runs/46127024339) |
+| Historical hosted CI and Pages | All CI steps passed for `83ffa45`. The automatic Pages build and deploy jobs succeeded for the same commit, and the public static page returned HTTP 200. The direct-push Pages workflow awaits publication verification after merge to `main`. [CI run](https://github.com/vast-cow/codex-webui-v2/actions/runs/46126990503) · [Pages run](https://github.com/vast-cow/codex-webui-v2/actions/runs/46127024339) |
 | Pending host verification | Authenticated provider execution, App Server access from a remote tailnet device and through Tailscale Serve, and configured production TLS/authentication. The local tailnet had no configured Serve HTTPS handler. |
 
 ### Rootless Nginx and Tailscale checklist
