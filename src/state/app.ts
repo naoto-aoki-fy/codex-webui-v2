@@ -2571,6 +2571,7 @@ export class AppState {
       }
       case 'thread/started': {
         const { thread } = event.params
+        if (thread.ephemeral === true) return
         const revision = this.threadLists.begin()
         this.threadLists.merge(thread, revision)
         this.threadLists.setArchived(thread.id, false, revision)
