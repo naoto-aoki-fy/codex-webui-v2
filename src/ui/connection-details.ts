@@ -19,10 +19,12 @@ export function mountConnectionDetails(app: AppState, dialog: HTMLDialogElement)
   let owner: ConnectionDetails | undefined
   const host = byId('connection-details')
 
-  function section<K extends 'account' | 'rates' | 'memory' | 'remote' | 'clients'>(
+  function section<K extends 'account' | 'rates' | 'memory' | 'remote' | 'clients' | 'providerCapabilities'>(
     name: string, key: K, load: (details: ConnectionDetails) => unknown,
     lines: (value: NonNullable<ConnectionDetails[K]['value']>) => string[],
     available: (details: ConnectionDetails) => boolean = () => true,
+    unavailable = 'No connected remote environment is registered.',
+    firstOnly = false,
   ) {
     const node = element('details')
     const title = element('summary')
@@ -34,10 +36,11 @@ export function mountConnectionDetails(app: AppState, dialog: HTMLDialogElement)
     const refresh = element('button')
     refresh.type = 'button'
     refresh.textContent = `Refresh ${name.toLowerCase()}`
-    refresh.onclick = () => { if (owner && !refresh.disabled) void load(owner) }
+    refresh.onclick = () => { if (dialog.open && node.open && owner && !refresh.disabled) void load(owner) }
     node.append(title, status, output, refresh)
     node.ontoggle = () => {
-      if (node.open && dialog.open && owner && !refresh.disabled) void load(owner)
+      if (node.open && dialog.open && owner && !refresh.disabled
+        && (!firstOnly || owner[key].state === 'unread')) void load(owner)
     }
     let previous: unknown
     let signature = ''
@@ -50,7 +53,7 @@ export function mountConnectionDetails(app: AppState, dialog: HTMLDialogElement)
         refresh.hidden = !enabled
         const state = detail?.state ?? 'unread'
         setText(status, app.connection !== 'connected' ? 'Connect to App Server to view this section.'
-          : !enabled ? 'No connected remote environment is registered.'
+          : !enabled ? unavailable
             : state === 'unread' ? 'Not retrieved.'
               : state === 'loading' ? 'Loading…'
                 : state === 'unsupported' ? 'This App Server does not support this read.'
@@ -112,7 +115,13 @@ export function mountConnectionDetails(app: AppState, dialog: HTMLDialogElement)
   more.onclick = () => { void owner?.readClients(true) }
   clients.node.append(more)
   remote.node.append(clients.node)
-  const sections = [account, rates, memory, remote, clients]
+  const capabilities = section('Provider capabilities', 'providerCapabilities', details => details.readProviderCapabilities(),
+    ({ imageGeneration, webSearch }) => [
+      `Image generation · ${imageGeneration ? 'Supported' : 'Unavailable'}`,
+      `Web search · ${webSearch ? 'Supported' : 'Unavailable'}`,
+    ], () => !app.changingDefaultProvider, 'Wait for the provider default change to finish.', true)
+  dialog.addEventListener('close', () => { if (!dialog.open) capabilities.node.open = false })
+  const sections = [account, rates, memory, remote, clients, capabilities]
   const reloadStatus = statusLine()
   const reload = action('Reload MCP servers…', () => {
     if (dialog.open && app.canReloadMcp
@@ -120,7 +129,7 @@ export function mountConnectionDetails(app: AppState, dialog: HTMLDialogElement)
   })
   const mcp = element('section')
   mcp.append(reload, reloadStatus)
-  host.append(account.node, rates.node, memory.node, remote.node, mcp)
+  host.append(account.node, rates.node, memory.node, remote.node, capabilities.node, mcp)
   return () => {
     if (owner !== app.connectionDetails) {
       owner = app.connectionDetails

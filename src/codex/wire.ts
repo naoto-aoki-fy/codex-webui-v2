@@ -287,6 +287,8 @@ export function validResult(method: string, value: unknown) {
     case 'remoteControl/status/read': return remoteStatus(value)
     case 'remoteControl/client/list': return page(value, entry => isRecord(entry)
       && id(entry.clientId) && optionalText(entry.displayName) && optionalText(entry.deviceType) && optionalText(entry.platform))
+    case 'modelProvider/capabilities/read':
+      return typeof value.imageGeneration === 'boolean' && typeof value.webSearch === 'boolean'
     case 'modelProvider/list': {
       if (!id(value.defaultProviderId) || typeof value.canChangeDefault !== 'boolean' || !Array.isArray(value.data)) return false
       const ids = new Set<string>()

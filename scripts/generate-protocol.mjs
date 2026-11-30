@@ -59,6 +59,7 @@ const operations = {
   'memory/status': 'MemoryStatusResponse',
   'remoteControl/status/read': 'RemoteControlStatusReadResponse',
   'remoteControl/client/list': 'RemoteControlClientsListResponse',
+  'modelProvider/capabilities/read': 'ModelProviderCapabilitiesReadResponse',
   'modelProvider/list': 'ModelProviderListResponse',
   'modelProvider/default/set': 'ConfigWriteResponse',
   'model/list': 'ModelListResponse',

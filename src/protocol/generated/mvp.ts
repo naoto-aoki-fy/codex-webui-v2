@@ -45,6 +45,7 @@ import type { GetAccountParams } from "./v2/GetAccountParams"
 import type { GetAccountRateLimitsParams } from "./v2/GetAccountRateLimitsParams"
 import type { MemoryStatusParams } from "./v2/MemoryStatusParams"
 import type { RemoteControlClientsListParams } from "./v2/RemoteControlClientsListParams"
+import type { ModelProviderCapabilitiesReadParams } from "./v2/ModelProviderCapabilitiesReadParams"
 import type { ModelProviderListParams } from "./v2/ModelProviderListParams"
 import type { ModelProviderDefaultSetParams } from "./v2/ModelProviderDefaultSetParams"
 import type { ModelListParams } from "./v2/ModelListParams"
@@ -140,6 +141,7 @@ import type { GetAccountRateLimitsResponse } from "./v2/GetAccountRateLimitsResp
 import type { MemoryStatusResponse } from "./v2/MemoryStatusResponse"
 import type { RemoteControlStatusReadResponse } from "./v2/RemoteControlStatusReadResponse"
 import type { RemoteControlClientsListResponse } from "./v2/RemoteControlClientsListResponse"
+import type { ModelProviderCapabilitiesReadResponse } from "./v2/ModelProviderCapabilitiesReadResponse"
 import type { ModelProviderListResponse } from "./v2/ModelProviderListResponse"
 import type { ConfigWriteResponse } from "./v2/ConfigWriteResponse"
 import type { ModelListResponse } from "./v2/ModelListResponse"
@@ -204,6 +206,7 @@ export type ClientRequest =
   | { "method": "memory/status", id: RequestId, params: MemoryStatusParams, }
   | { "method": "remoteControl/status/read", id: RequestId, params: undefined, }
   | { "method": "remoteControl/client/list", id: RequestId, params: RemoteControlClientsListParams, }
+  | { "method": "modelProvider/capabilities/read", id: RequestId, params: ModelProviderCapabilitiesReadParams, }
   | { "method": "modelProvider/list", id: RequestId, params: ModelProviderListParams, }
   | { "method": "modelProvider/default/set", id: RequestId, params: ModelProviderDefaultSetParams, }
   | { "method": "model/list", id: RequestId, params: ModelListParams, }
@@ -302,6 +305,7 @@ export type Results = {
   "memory/status": MemoryStatusResponse
   "remoteControl/status/read": RemoteControlStatusReadResponse
   "remoteControl/client/list": RemoteControlClientsListResponse
+  "modelProvider/capabilities/read": ModelProviderCapabilitiesReadResponse
   "modelProvider/list": ModelProviderListResponse
   "modelProvider/default/set": ConfigWriteResponse
   "model/list": ModelListResponse
