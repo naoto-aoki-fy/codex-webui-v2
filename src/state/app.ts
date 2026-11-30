@@ -3,6 +3,7 @@ import { ThreadMcp } from './thread-mcp.ts'
 import { BackgroundTerminals } from './background-terminals.ts'
 import type { ReviewTarget } from '../protocol/generated/v2/ReviewTarget.ts'
 import { ConnectionDetails } from './connection-details.ts'
+import { turnErrorMessage } from '../codex/turn-errors.ts'
 import { runConfiguration } from '../codex/run-configuration.ts'
 import { defaultWriteError, providerError, providerErrorMessage, providerLabel, type ProviderError, type ProviderList } from '../codex/providers.ts'
 import {
@@ -425,6 +426,22 @@ export class AppState {
   newThreadCatalog(provider?: string) {
     const id = this.newThreadProviderId(provider)
     return id && this.providers.status === 'ready' ? this.catalogs.get(id) : undefined
+  }
+
+  newThreadChoiceError(provider?: string, modelId?: string, effort?: string | null) {
+    if (!this.canUseNewThreadProvider(provider)) return 'The selected provider is unavailable.'
+    const catalog = this.newThreadCatalog(provider)
+    if (catalog?.providerError) return providerErrorMessage(catalog.providerError)
+    if (modelId && catalog?.status !== 'ready') {
+      return catalog?.status === 'error' ? 'The model catalog could not be retrieved.' : 'The model catalog is still loading.'
+    }
+    const model = catalog?.models.find(model => model.id === modelId)
+    if (modelId && !model) return 'The selected model is unavailable for this provider.'
+    if (effort !== undefined && !model) return 'Choose a model before setting its reasoning effort.'
+    const selectedEffort = effort ?? (effort === null ? model?.defaultReasoningEffort : undefined)
+    if (selectedEffort && !model?.supportedReasoningEfforts?.some(option => option.reasoningEffort === selectedEffort)) {
+      return 'The selected reasoning effort is unavailable for this model.'
+    }
   }
 
   loadNewThreadCatalog(provider?: string, retry = false) {
@@ -922,6 +939,7 @@ export class AppState {
     const previousHistory = sameEndpoint ? this.active : undefined
     this.historyEndpoint = endpoint
     this.client = undefined
+    this.connectionDetails?.resetAuthentication()
     this.connectionDetails?.providerCapabilities.reset()
     this.filesystem = undefined
     this.historyMetadata?.clear()
@@ -1000,6 +1018,7 @@ export class AppState {
         if (this.client !== client) return
         this.client = undefined
         this.initialized = false
+        this.connectionDetails?.resetAuthentication()
         this.connectionDetails?.providerCapabilities.reset()
         this.connectionDetails = undefined
         this.mcp?.reset()
@@ -2306,14 +2325,10 @@ export class AppState {
       if (modelId && catalog !== expectedCatalog) {
         throw new Error('The model catalog changed. Review the model choice before creating the thread.')
       }
-      if (catalog?.providerError) throw new Error(providerErrorMessage(catalog.providerError))
+      const choiceError = this.newThreadChoiceError(provider, modelId, effort)
+      if (choiceError) throw new Error(choiceError)
       const model = catalog?.models.find(model => model.id === modelId)
-      if (modelId && !model) throw new Error('The selected model is unavailable for this provider.')
-      if (effort !== undefined && !model) throw new Error('Choose a model before setting its reasoning effort.')
       const selectedEffort = effort ?? (effort === null ? model?.defaultReasoningEffort : undefined)
-      if (selectedEffort && !model?.supportedReasoningEfforts?.some(option => option.reasoningEffort === selectedEffort)) {
-        throw new Error('The selected reasoning effort is unavailable for this model.')
-      }
       sent = true
       const result = await client.createThread(cwd, projectId, {
         modelProvider: provider, model: model?.model, effort: selectedEffort,
@@ -2616,6 +2631,10 @@ export class AppState {
       case 'mcpServer/startupStatus/updated':
         this.mcp?.startup(event.params)
         break
+      case 'account/updated':
+        this.connectionDetails?.resetAuthentication()
+        this.emit({ type: 'controls' })
+        break
       case 'account/rateLimits/updated':
         this.connectionDetails?.updateRates(event.params.rateLimits)
         break
@@ -2770,15 +2789,16 @@ export class AppState {
         break
       }
       case 'error': {
-        const { threadId, turnId, willRetry } = event.params
+        const { threadId, turnId, willRetry, error } = event.params
         if (!willRetry) {
           const turn = this.conversations.get(threadId)?.turns.get(turnId)
           if (turn) {
             turn.failed = true
+            turn.error ??= turnErrorMessage(error.codexErrorInfo)
             this.emit({ type: 'turn', threadId, turnId })
           } else if (this.activeId === threadId) {
             // A turn can fail before Codex reports that execution began.
-            this.report('App Server reported an execution error before the turn began.')
+            this.report(turnErrorMessage(error.codexErrorInfo, true))
           }
         }
         break

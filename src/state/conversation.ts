@@ -9,7 +9,7 @@ import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
 import type { ThreadStatus } from '../protocol/generated/v2/ThreadStatus.ts'
 import type { ThreadActiveFlag } from '../protocol/generated/v2/ThreadActiveFlag.ts'
 import type { Turn } from '../protocol/generated/v2/Turn.ts'
-import type { TurnError } from '../protocol/generated/v2/TurnError.ts'
+import { turnErrorMessage } from '../codex/turn-errors.ts'
 import type { TurnPlanUpdatedNotification } from '../protocol/generated/v2/TurnPlanUpdatedNotification.ts'
 
 export type ItemView = {
@@ -36,7 +36,7 @@ export type TurnView = {
   status: Turn['status']
   rootTurnId?: string
   reviewRoot?: boolean
-  error: TurnError | null
+  error: string | null
   started: boolean
   observed: boolean
   terminalEventObserved?: boolean
@@ -151,7 +151,7 @@ export class Conversation {
     if (turn.status === 'inProgress'
       || (source === 'event' && snapshot.status !== 'inProgress' && !turn.terminalEventObserved)) {
       turn.status = snapshot.status
-      turn.error = snapshot.error ?? turn.error
+      if (snapshot.error) turn.error = turnErrorMessage(snapshot.error.codexErrorInfo)
     }
     turn.terminalEventObserved ||= source === 'event' && snapshot.status !== 'inProgress'
     const full = snapshot.itemsView === 'full'

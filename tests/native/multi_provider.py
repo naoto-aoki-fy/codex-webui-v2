@@ -154,10 +154,11 @@ def main(cli, browser):
                 completed(server, [a])
                 if browser:
                     subprocess.run(["node", str(Path(__file__).with_name("multi-provider-browser.mjs")),
-                                    server.url, str(work)], check=True, timeout=45)
+                                    server.url, str(work), str(alpha.server_port), str(beta.server_port)],
+                                   check=True, timeout=60)
                     expect_route(alpha_model.requests, "low", "Chrome alpha")
                     expect_route(beta_model.requests, "high", "Chrome beta")
-                    print("Production Chrome verified new threads and actual routing through both providers.")
+                    print("Production Chrome verified provider details, default changes and actual routing.")
             with Server(cli, work, home, config_overrides=("-c", 'model_provider="beta"')) as server:
                 providers = server.result("modelProvider/list")
                 assert providers["defaultProviderId"] == "beta" and not providers["canChangeDefault"], providers

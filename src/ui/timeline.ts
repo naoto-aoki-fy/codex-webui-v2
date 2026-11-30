@@ -1,4 +1,5 @@
 import type { Snapshot, TurnMetadata } from '../history/metadata.ts'
+import { turnErrorMessage } from '../codex/turn-errors.ts'
 import type { Conversation, TurnView } from '../state/conversation.ts'
 import { finalForkResponse } from '../state/conversation.ts'
 import { element, executionPlan, ItemElement } from './items.ts'
@@ -53,9 +54,7 @@ class TurnElement {
     setText(this.heading, statuses[turn.status])
     this.error.hidden = !turn.error && !turn.failed
     if (!this.error.hidden) {
-      setText(this.error, turn.error?.codexErrorInfo === 'unauthorized'
-        ? 'App Server reported an authorization failure. Check provider access on the server.'
-        : 'App Server reported an execution error.')
+      setText(this.error, turn.error ?? turnErrorMessage(undefined))
     }
     this.loading.hidden = turn.itemsRead !== 'loading' && turn.itemsRead !== 'queued' && turn.itemsRead !== 'error'
     setText(this.loading, turn.itemsRead === 'error' ? 'Could not load saved items.' : 'Loading saved items…')

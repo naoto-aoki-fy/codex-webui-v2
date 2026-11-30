@@ -80,3 +80,22 @@ See [Phase 8A verification](historical-response-metadata.md#verification), [Phas
 | UI and diagnostics | Phase 9C adds per-destination hidden-page notifications, negotiated transport and RPC timing, a shared runtime check and redacted diagnostics copy. Verified with unit tests, Python script tests, mocked Chrome and native loopback smoke checks. Real OS notifications and deployment verification remain open. Theme, fonts and zstd CLI version retrieval are deferred. [Phase 9C protocol and verification](protocol.md#phase-9c-browser-notifications-and-connection-diagnostics) |
 
 See the [Phase 9B protocol and verification record](protocol.md#phase-9b-tool-browsing-and-background-processes).
+
+## Phase 10A and 10B low-risk scope
+
+| Item | Implementation | Verification |
+| --- | --- | --- |
+| 10A-01 | Existing provider list and effective default. Discovery distinguishes a default absent from the explicit list, an empty list and retrieval failure. | Pinned loopback discovery, unit tests and mocked Chrome. |
+| 10A-02 | Safe HTTP(S) origin and native type. Editability describes the App Server layer. Communication specifications are unreported. | Unit tests and mocked Chrome cover exclusion and truncation. Production Chrome displayed origins from two local providers on pinned App Server. |
+| 10A-06 | Existing explicit confirmation and native default write with list read-back. A refreshed list or disconnected session invalidates confirmation. | Unit and mocked Chrome cover stale confirmation and write recovery. Pinned loopback and production Chrome verified default changes. |
+| 10A-07 | New thread distinguishes the catalog default, Automatic, explicit model and browser memory. Per-provider server configuration values are deferred. | Mocked Chrome verifies selection labels and memory. Pinned loopback verifies provider-scoped catalogs and model selection. |
+| 10A-08 | Validate the provider, explicit model and reasoning effort. Automatic preserves server resolution. | Unit and mocked Chrome cover loading, unavailable choices, failed discovery and stale catalogs. Production Chrome exercised local provider/model/effort combinations. |
+| 10A-14 | Side-by-side preview for new default routing. | Mocked Chrome at mobile width and production Chrome against pinned loopback. |
+| 10B-01 | Display gateway methods and the connection-level Account method. | Unit and mocked Chrome cover recognized and unknown methods. Production Chrome verified externally configured gateways on pinned loopback. |
+| 10B-02/21 | Distinguish provider-level no-auth and unknown status from connection-level account evidence and retrieval failures. | Unit and mocked Chrome cover status cases. Pinned loopback verified the signed-out Account response. Authenticated deployment verification is pending. |
+| 10B-03 | Existing on-demand Account type and ChatGPT plan display. | Mocked Chrome verifies type, plan and explicit no-refresh read. Pinned loopback verifies the signed-out response. Authenticated ChatGPT acceptance is pending. |
+| 10B-06 | Login cancellation deferred until WebUI can identify a login it owns. | Deferred. |
+| 10B-07 | Account updates and reconnect invalidate Account and Rate limits and supersede pending reads. | Unit and mocked Chrome cover invalidation, visibility and reconnect. A real account change is unverified. |
+| 10B-16 | Fixed wording for structured authentication, permission, limit and communication errors. | Unit and mocked Chrome cover mapping and redaction. Real provider error responses and credential expiration are unverified. |
+
+See the [provider guide](model-providers.md) and [protocol notes](protocol.md#phase-10-authentication-and-error-evidence).

@@ -4,7 +4,9 @@ Connect WebUI to one Codex App Server 0.171.0. Configure the provider definition
 
 ## Create and continue conversations
 
-In **New thread**, choose the current server default or a configured provider. Choose a project and working directory as usual. The model picker loads the chosen provider's visible models and follows native pagination. It shows server descriptions and the catalog default. Choose a model explicitly to see its advertised reasoning options, including `none` when available. **Automatic** delegates model or effort resolution to App Server. Retry a failing catalog or refresh provider discovery. A removed browser preference stays visible until you choose an available provider or the server default.
+In **New thread**, choose the current server default or a configured provider. Choose a project and working directory as usual. The model picker loads the chosen provider's visible models and follows native pagination. **Catalog default** identifies the `isDefault` model from that provider's catalog. **Automatic** delegates model or effort resolution to App Server. An explicit model can be selected for this creation or restored from a previous successful creation in this browser. Choose a model explicitly to see its advertised reasoning options, including `none` when available.
+
+Provider choices, explicit models and reasoning efforts are validated against current discovery and the selected provider's catalog. Loading, retrieval failures and removed choices are shown separately. A removed browser preference stays visible so you can choose an available option or use the server default or **Automatic** where available. The catalog default and browser preference have separate labels. Reading or editing a per-provider server configuration value is deferred because pinned `config/read` reads the full configuration and generic writes cannot verify the effective value for one provider.
 
 A successful creation remembers your provider choice and any model and effort choices for that provider on this endpoint. **Server default** follows the effective default each time. Existing conversations retain the provider saved by App Server. Their execution settings are stored separately, with their own provider and catalog. Plan Mode requires an available model in that catalog. Fast requires both the provider's advertised priority tier and the thread's enabled Fast Mode feature. Model choice and execution settings do not move a conversation to another provider.
 
@@ -14,7 +16,17 @@ Provider names appear in the sidebar and conversation header. The provider filte
 
 ## Change the server default
 
-Open **Connection Settings**, review the effective default, and choose **Review default change**. Confirm only when you intend to change the App Server configuration for new default-routed work. The control follows the server's write capability. WebUI reads back the effective configuration before making the control available again. If a connection drops during the change, reconnect and review the effective value. An explicit provider choice in **New thread** does not change this setting.
+Open **Connection Settings**, review the effective default, and choose **Review default change**. The preview shows the current and proposed provider side by side with their names and IDs. The change applies to new default-routed conversations. The control follows the server's write capability and requires a current list and connection at confirmation. WebUI reads back the effective default after the write. If a connection drops during the change, reconnect and review the effective value. An explicit provider choice in **New thread** applies to that conversation.
+
+## Provider details and authentication
+
+Connection Settings displays each provider's native type and its editability in the App Server user configuration layer. Editability describes the server configuration. WebUI offers the separate default-routing action. A displayable HTTP(S) endpoint appears as a plain-text origin. URLs with credentials, malformed URLs and unreported URLs are omitted. WebUI retains only the origin from an accepted URL. The list schema does not report communication specifications.
+
+For custom gateways, an explicit `none` means **No authentication required**. An environment variable or external configuration identifies the method, with status shown as **Unknown**. Other providers and unrecognized methods have unknown status. The browser excludes environment variable names and credential paths from these rows.
+
+Expand **Account** to read the connection's reported account type and login status. ChatGPT details include the reported plan. An absent account appears as **Unauthenticated** when App Server requires OpenAI authentication and as **No account reported** otherwise. Retrieval failures have their own state. These readings apply to the connection and never supply per-provider status. Account updates invalidate both Account and Rate limits. Open sections request fresh data, and closed sections read it on expansion. Reconnect discards data from the old connection.
+
+Turn errors use fixed messages for authentication, permissions, limits and communication failures when supported structured information is available. Login cancellation is deferred because WebUI does not own an in-progress login target. The pinned turn error shape cannot establish credential expiration.
 
 ## Unavailable providers
 
@@ -28,7 +40,7 @@ The [native fixture](../tests/native/multi_provider.py) runs two distinct local 
 
 Mocked Chrome and unit tests separately exercise provider selection, catalog isolation, missing-provider recovery, preference scoping, server-default confirmation and list filtering. Managed-policy rejection is covered with structured RPC fixtures. Acceptance against a deployed administrator policy, authenticated providers, Windows, and remote deployments remains pending. The existing native Phase 7B transfer fixture was blocked in this environment by nested bubblewrap socket-directory permissions. The mocked Chrome transfer suite passed.
 
-Connection Settings displays each provider's native type and user-layer editability. For custom gateways it shows the reported authentication mode. Other provider types can omit an explicit authentication mode in the pinned list response. The browser retains only the display fields and does not retain environment variable names, credential paths, or provider URLs from this response.
+Phase 10 unit and mocked Chrome coverage exercises safe origin projection, the default change preview, cancellation, disconnect and read-back, catalog selection, connection-scoped account status, and stale Account and Rate limits reads. The pinned loopback fixtures use disposable configuration and local providers. Account changes on a real authenticated connection, credential expiration, and deployment acceptance remain pending.
 
 ## Connection-level capabilities
 

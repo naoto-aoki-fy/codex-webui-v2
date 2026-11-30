@@ -187,8 +187,8 @@ export function mount(app: AppState) {
       || !!(newThreadProject.value && (app.projects.status !== 'ready' || !app.projects.records.has(newThreadProject.value)))
     if (connectionDialog.open) {
       providers.renderServer()
-      renderConnectionDetails()
     }
+    renderConnectionDetails()
     const message = routeError || app.error || app.threadActionError
     for (const alert of [error, listError]) {
       if (alert.textContent !== message) alert.textContent = message

@@ -85,6 +85,7 @@ import type { ThreadGoalClearedNotification } from "./v2/ThreadGoalClearedNotifi
 import type { McpServerStatusUpdatedNotification } from "./v2/McpServerStatusUpdatedNotification"
 import type { SkillsChangedNotification } from "./v2/SkillsChangedNotification"
 import type { AppListUpdatedNotification } from "./v2/AppListUpdatedNotification"
+import type { AccountUpdatedNotification } from "./v2/AccountUpdatedNotification"
 import type { AccountRateLimitsUpdatedNotification } from "./v2/AccountRateLimitsUpdatedNotification"
 import type { RemoteControlStatusChangedNotification } from "./v2/RemoteControlStatusChangedNotification"
 import type { ServerRequestResolvedNotification } from "./v2/ServerRequestResolvedNotification"
@@ -247,6 +248,7 @@ export type ServerNotification =
   | { "method": "mcpServer/startupStatus/updated", "params": McpServerStatusUpdatedNotification }
   | { "method": "skills/changed", "params": SkillsChangedNotification }
   | { "method": "app/list/updated", "params": AppListUpdatedNotification }
+  | { "method": "account/updated", "params": AccountUpdatedNotification }
   | { "method": "account/rateLimits/updated", "params": AccountRateLimitsUpdatedNotification }
   | { "method": "remoteControl/status/changed", "params": RemoteControlStatusChangedNotification }
   | { "method": "serverRequest/resolved", "params": ServerRequestResolvedNotification }

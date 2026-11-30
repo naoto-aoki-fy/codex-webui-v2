@@ -33,8 +33,16 @@ async function fixture(page: Page) {
   let holdAlpha = true
   let failProviders = false
   let failBetaCatalog = false
+  let close: () => void
+  let emit: (method: string, params: object) => void
+  let account: object | null = null
+  let requiresOpenaiAuth = false
+  let failAccount = false
+  let rate = 12
 
   await page.routeWebSocket('**/codex/ws', socket => {
+    close = () => socket.close()
+    emit = (method, params) => socket.send(JSON.stringify({ method, params }))
     socket.onMessage(raw => {
       const frame = JSON.parse(String(raw)) as Frame
       frames.push(frame)
@@ -56,9 +64,18 @@ async function fixture(page: Page) {
           if (failProviders) return fail(-32603)
           return reply({ defaultProviderId: defaultProvider, canChangeDefault: true,
             data: ['alpha', 'beta'].filter(id => !removed.has(id)).map(id => ({
-              id, name: 'Same gateway', canEdit: true, baseUrl: null, settings: { type: 'customGateway' },
+              id, name: 'Same gateway', canEdit: id === 'alpha',
+              baseUrl: id === 'alpha' ? 'https://gateway.example.test:8443/private-path?q=query-secret#fragment-secret'
+                : 'https://user:credential-secret@private-host.test',
+              settings: { type: 'customGateway', auth: id === 'alpha'
+                ? { mode: 'none' } : { mode: 'environmentVariable', envKey: 'ENV_SECRET' } },
             })),
           })
+        case 'account/read': return failAccount ? fail(-32603) : reply({ account, requiresOpenaiAuth })
+        case 'account/rateLimits/read': return reply({ rateLimits: {
+          limitId: 'codex', limitName: null, secondary: null,
+          primary: { usedPercent: rate, windowDurationMins: null, resetsAt: null },
+        } })
         case 'modelProvider/default/set':
           defaultProvider = String(params.providerId)
           return reply({ status: 'ok', version: 'v2', filePath: '/private/config.toml', overriddenMetadata: null })
@@ -106,6 +123,11 @@ async function fixture(page: Page) {
   })
   return {
     frames, removed,
+    disconnect() { close() },
+    emit(method: string, params: object) { emit(method, params) },
+    setAccount(value: object | null, required: boolean) { account = value; requiresOpenaiAuth = required },
+    setRate(value: number) { rate = value },
+    failAccount(value: boolean) { failAccount = value },
     releaseAlpha() { holdAlpha = false; releaseAlpha?.() },
     failProviders(value: boolean) { failProviders = value },
     failBetaCatalog(value: boolean) { failBetaCatalog = value },
@@ -125,11 +147,14 @@ test('creates and continues provider-scoped conversations and changes the defaul
   await expect(provider.locator('option').first()).toHaveText('Server default · Same gateway (alpha)')
   await provider.selectOption('beta')
   await expect(model.locator('option').last()).toHaveText('Beta model')
+  await expect(creation.getByText('Catalog default · Beta model')).toBeVisible()
+  await expect(creation.getByText('Automatic · App Server resolves the model')).toBeVisible()
   await expect(effort).toBeHidden()
   server.releaseAlpha()
   await expect(model.locator('option').last()).toHaveText('Beta model')
   await page.getByLabel('Project', { exact: true }).selectOption('team')
   await model.selectOption(fastModel.id)
+  await expect(creation.getByText('Explicit model', { exact: true })).toBeVisible()
   await effort.selectOption('none')
   await page.getByRole('button', { name: 'Create thread', exact: true }).click()
   await expect(page.locator('#conversation-provider')).toHaveText('Same gateway (beta)')
@@ -140,6 +165,7 @@ test('creates and continues provider-scoped conversations and changes the defaul
   await newThread.click()
   await expect(provider).toHaveValue('beta')
   await expect(model).toHaveValue(fastModel.id)
+  await expect(creation.getByText('Explicit model · Remembered by this browser')).toBeVisible()
   await provider.selectOption('alpha')
   await expect(model.locator('option').last()).toHaveText('Alpha model')
   await page.getByLabel('Project', { exact: true }).selectOption('team')
@@ -156,15 +182,33 @@ test('creates and continues provider-scoped conversations and changes the defaul
   await expect(page.locator('#conversation-provider')).toHaveText('Same gateway (beta)')
   await page.getByRole('textbox', { name: 'Message' }).fill('Provider beta input')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect.poll(() => server.frames.some(frame => frame.method === 'turn/start')).toBe(true)
+  server.emit('turn/completed', { threadId: 'beta', turn: { id: 'live', status: 'failed', items: [],
+    error: { message: 'private-turn-message', additionalDetails: 'private-response-body',
+      codexErrorInfo: { responseStreamConnectionFailed: { httpStatusCode: 403 } } },
+  } })
+  await expect(page.getByText('Provider permissions are insufficient.')).toBeVisible()
+  expect(await page.locator('body').innerText()).not.toMatch(/private-turn-message|private-response-body/)
+  await page.getByRole('textbox', { name: 'Message' }).fill('Keep the beta draft')
+  await expect(page.locator('#composer-model option:checked')).toContainText('Beta model')
   expect(server.frames.findLast(frame => frame.method === 'thread/resume')?.params).not.toHaveProperty('modelProvider')
   await page.getByRole('button', { name: /Connection Settings/ }).first().click()
   await page.getByLabel('New server default').selectOption('beta')
   await page.getByRole('button', { name: 'Review default change' }).click()
-  await page.getByRole('dialog', { name: 'Change App Server default provider' }).getByRole('button', { name: 'Cancel' }).click()
+  const preview = page.getByRole('dialog', { name: 'Change App Server default provider' })
+  await expect(preview.locator('dt')).toHaveText(['Current', 'After change'])
+  await expect(preview.locator('dd')).toHaveText(['Same gateway (alpha)', 'Same gateway (beta)'])
+  await preview.getByRole('button', { name: 'Cancel' }).click()
   expect(server.frames.some(frame => frame.method === 'modelProvider/default/set')).toBe(false)
   await page.getByRole('button', { name: 'Review default change' }).click()
   await page.getByRole('button', { name: 'Change server default' }).click()
   await expect(page.locator('#server-provider-status')).toContainText('Effective default · Same gateway (beta)')
+  expect(server.frames.slice(server.frames.findIndex(frame => frame.method === 'modelProvider/default/set') + 1)
+    .some(frame => frame.method === 'modelProvider/list')).toBe(true)
+  await page.locator('#cancel-connection').click()
+  await expect(page.locator('#conversation-provider')).toHaveText('Same gateway (beta)')
+  await expect(page.locator('#composer-model option:checked')).toContainText('Beta model')
+  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('Keep the beta draft')
   await page.reload()
   await expect(page.locator('#conversation-provider')).toHaveText('Same gateway (beta)')
   await newThread.click()
@@ -195,4 +239,111 @@ test('recovers provider discovery and catalog failures and opens unavailable-pro
   await expect(page.locator('#conversation-provider')).toContainText('beta')
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+})
+
+test('invalidates default confirmation when discovery changes or the connection drops at mobile width', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  const server = await fixture(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: /Connection Settings/ }).first().click()
+  await page.getByLabel('New server default').selectOption('beta')
+  await page.getByRole('button', { name: 'Review default change' }).click()
+  const preview = page.getByRole('dialog', { name: 'Change App Server default provider' })
+  const columns = await preview.locator('dt').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top))
+  expect(columns[0]).toBe(columns[1])
+  const apply = preview.getByRole('button', { name: 'Change server default' })
+  const cancel = preview.getByRole('button', { name: 'Cancel' })
+  await page.locator('#refresh-providers').evaluate((button: HTMLButtonElement) => button.click())
+  await expect(apply).toBeDisabled()
+  await cancel.click()
+  await page.getByRole('button', { name: 'Review default change' }).click()
+  await expect(apply).toBeEnabled()
+  server.disconnect()
+  await expect(apply).toBeDisabled()
+  await cancel.click()
+  expect(server.frames.some(frame => frame.method === 'modelProvider/default/set')).toBe(false)
+})
+
+test('distinguishes an implicit effective provider, an empty explicit list and failed discovery', async ({ page }) => {
+  const server = await fixture(page)
+  server.removed.add('alpha')
+  await page.goto('/')
+  await page.getByRole('button', { name: /Connection Settings/ }).first().click()
+  const status = page.locator('#server-provider-status')
+  const refresh = page.locator('#refresh-providers')
+  await expect(status).toContainText('Effective default · alpha')
+  await expect(status).toContainText('The effective default has no explicit list entry.')
+  server.removed.add('beta')
+  await refresh.click()
+  await expect(status).toContainText('No explicit providers were returned.')
+  server.failProviders(true)
+  await refresh.click()
+  await expect(status).toContainText('Provider discovery failed.')
+})
+
+test('keeps authentication evidence scoped and refreshes only expanded connection details', async ({ page }) => {
+  const server = await fixture(page)
+  const logs: string[] = []
+  page.on('console', entry => logs.push(entry.text()))
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: /Connection Settings/ }).first().click()
+  const dialog = page.locator('#connection-dialog')
+  const providerRows = dialog.locator('#server-provider-list li')
+  const account = dialog.locator('details').filter({ has: page.getByText('Account', { exact: true }) })
+  const rates = dialog.locator('details').filter({ has: page.getByText('Rate limits', { exact: true }) })
+  const accountRequests = () => server.frames.filter(frame => frame.method === 'account/read').length
+  const rateRequests = () => server.frames.filter(frame => frame.method === 'account/rateLimits/read').length
+  const updated = () => server.emit('account/updated', { authMode: null, planType: null, reason: null })
+  await expect(providerRows.first()).toContainText('https://gateway.example.test:8443')
+  await expect(providerRows.first()).toContainText('No authentication required')
+  await expect(providerRows.last()).toContainText('Environment variable authentication · Status unknown')
+  expect(accountRequests()).toBe(0)
+  await account.locator('summary').click()
+  await expect(account.getByText('No account reported.')).toBeVisible()
+  expect(server.frames.find(frame => frame.method === 'account/read')?.params).toEqual({ refreshToken: false })
+  await rates.locator('summary').click()
+  await expect(rates.getByText(/12% used/)).toBeVisible()
+  await rates.locator('summary').click()
+  server.setAccount(null, true)
+  server.setRate(26)
+  updated()
+  await expect(account.getByText('Unauthenticated', { exact: true })).toBeVisible()
+  expect(rateRequests()).toBe(1)
+  await expect(rates).not.toContainText('12% used')
+  await rates.locator('summary').click()
+  await expect(rates.getByText(/26% used/)).toBeVisible()
+  await account.locator('summary').click()
+  server.setAccount({ type: 'apiKey' }, true)
+  server.setRate(32)
+  updated()
+  await expect(rates.getByText(/32% used/)).toBeVisible()
+  expect(accountRequests()).toBe(2)
+  await expect(account).not.toContainText('Unauthenticated')
+  await account.locator('summary').click()
+  await expect(account.getByText('API key', { exact: true })).toBeVisible()
+  await expect(account.getByText('Authenticated', { exact: true })).toBeVisible()
+  await expect(providerRows.last()).toContainText('Status unknown')
+  server.disconnect()
+  await expect(account).not.toContainText('API key')
+  await expect(rates).not.toContainText('32% used')
+  server.failAccount(true)
+  await dialog.getByRole('button', { name: 'Save and Connect' }).click()
+  await expect(dialog).toBeHidden()
+  await page.getByRole('button', { name: /Connection Settings/ }).first().click()
+  await account.locator('summary').click()
+  await expect(account.getByText('Could not retrieve this information.')).toBeVisible()
+  await expect(account).not.toContainText('API key')
+  await page.locator('#connection-diagnostics summary').click()
+  await page.locator('#copy-connection-diagnostics').click()
+  const content = await page.evaluate(() => JSON.stringify({
+    dom: document.documentElement.outerHTML, local: localStorage, session: sessionStorage,
+  }))
+  const diagnostics = await page.locator('#diagnostic-copy-text').inputValue()
+  expect(diagnostics).toContain('Connection')
+  expect([content, diagnostics, ...logs].join('\n')).not.toMatch(
+    /private-path|query-secret|fragment-secret|credential-secret|private-host\.test|ENV_SECRET|Fixture private detail/,
+  )
 })
