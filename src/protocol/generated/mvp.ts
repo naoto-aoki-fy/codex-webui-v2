@@ -30,6 +30,8 @@ import type { ThreadResumeParams } from "./v2/ThreadResumeParams"
 import type { ThreadTurnsListParams } from "./v2/ThreadTurnsListParams"
 import type { ThreadItemsListParams } from "./v2/ThreadItemsListParams"
 import type { ThreadItemsReadParams } from "./v2/ThreadItemsReadParams"
+import type { ModelProviderListParams } from "./v2/ModelProviderListParams"
+import type { ModelProviderDefaultSetParams } from "./v2/ModelProviderDefaultSetParams"
 import type { ModelListParams } from "./v2/ModelListParams"
 import type { CollaborationModeListParams } from "./v2/CollaborationModeListParams"
 import type { ExperimentalFeatureListParams } from "./v2/ExperimentalFeatureListParams"
@@ -97,6 +99,8 @@ import type { ThreadResumeResponse } from "./v2/ThreadResumeResponse"
 import type { ThreadTurnsListResponse } from "./v2/ThreadTurnsListResponse"
 import type { ThreadItemsListResponse } from "./v2/ThreadItemsListResponse"
 import type { ThreadItemsReadResponse } from "./v2/ThreadItemsReadResponse"
+import type { ModelProviderListResponse } from "./v2/ModelProviderListResponse"
+import type { ConfigWriteResponse } from "./v2/ConfigWriteResponse"
 import type { ModelListResponse } from "./v2/ModelListResponse"
 import type { CollaborationModeListResponse } from "./v2/CollaborationModeListResponse"
 import type { ExperimentalFeatureListResponse } from "./v2/ExperimentalFeatureListResponse"
@@ -141,6 +145,8 @@ export type ClientRequest =
   | { "method": "thread/turns/list", id: RequestId, params: ThreadTurnsListParams, }
   | { "method": "thread/items/list", id: RequestId, params: ThreadItemsListParams, }
   | { "method": "thread/items/read", id: RequestId, params: ThreadItemsReadParams, }
+  | { "method": "modelProvider/list", id: RequestId, params: ModelProviderListParams, }
+  | { "method": "modelProvider/default/set", id: RequestId, params: ModelProviderDefaultSetParams, }
   | { "method": "model/list", id: RequestId, params: ModelListParams, }
   | { "method": "collaborationMode/list", id: RequestId, params: CollaborationModeListParams, }
   | { "method": "experimentalFeature/list", id: RequestId, params: ExperimentalFeatureListParams, }
@@ -211,6 +217,8 @@ export type Results = {
   "thread/turns/list": ThreadTurnsListResponse
   "thread/items/list": ThreadItemsListResponse
   "thread/items/read": ThreadItemsReadResponse
+  "modelProvider/list": ModelProviderListResponse
+  "modelProvider/default/set": ConfigWriteResponse
   "model/list": ModelListResponse
   "collaborationMode/list": CollaborationModeListResponse
   "experimentalFeature/list": ExperimentalFeatureListResponse
