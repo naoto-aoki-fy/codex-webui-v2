@@ -5,7 +5,7 @@ import type { AppState, ThreadAction } from '../state/app.ts'
 import type { CwdOrder, ListKind, SearchScope, SidebarView, ThreadOrder } from '../state/thread-lists.ts'
 import { threadHash } from '../state/thread-route.ts'
 import { byId, options } from './elements.ts'
-import { copyText, element } from './text-block.ts'
+import { copyText, element, setText } from './text-block.ts'
 import { mountProjectDialog, projectOptions } from './projects.ts'
 
 const actions: Record<ThreadAction, string> = {
@@ -165,9 +165,10 @@ export function mountThreadSidebar(
       : ''
     const configuration = app.threadRunConfiguration(id)
     byId('thread-run-configuration').hidden = !!confirmation
-    byId('thread-sandbox').textContent = configuration?.sandbox ?? 'Not reported'
-    byId('thread-approval-policy').textContent = configuration?.approvalPolicy ?? 'Not reported'
-    byId('thread-permission-profile').textContent = configuration?.profile ?? 'Not reported'
+    const unavailable = configuration ? 'Not reported' : 'Not retrieved'
+    setText(byId('thread-sandbox'), configuration?.sandbox ?? unavailable)
+    setText(byId('thread-approval-policy'), configuration?.approvalPolicy ?? unavailable)
+    setText(byId('thread-permission-profile'), configuration?.profile === null ? 'None reported' : configuration?.profile ?? unavailable)
     review.trigger.hidden = !!confirmation || id !== app.activeId
     const reviewStatus = id === app.activeId ? app.active?.reviewStatus : undefined
     review.trigger.disabled = !app.canReview(id) && reviewStatus !== 'unsupported' && reviewStatus !== 'unconfirmed'
@@ -551,7 +552,6 @@ export function mountThreadSidebar(
     threads.setAttribute('aria-busy', String(page.loading))
     sidebar.scrollTop = scrollTop
     activeActions.hidden = !app.activeId || !store.has(app.activeId)
-    if (dialog.open) renderDialog()
   }
   return { renderThreads, renderActions: () => {
     if (dialog.open) renderDialog()

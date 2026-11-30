@@ -5,6 +5,15 @@ import { RpcRemoteError } from '../rpc/client.ts'
 
 type DetailState = 'unread' | 'loading' | 'ready' | 'unsupported' | 'error'
 type RateBucket = Pick<RateLimitSnapshot, 'limitName' | 'primary' | 'secondary'>
+function mergeRateWindow(current: RateBucket['primary'], previous?: RateBucket['primary']) {
+  if (!current) return previous ?? null
+  return {
+    usedPercent: current.usedPercent,
+    windowDurationMins: current.windowDurationMins ?? previous?.windowDurationMins ?? null,
+    resetsAt: current.resetsAt ?? previous?.resetsAt ?? null,
+  }
+}
+
 type RemoteStatus = Pick<Results['remoteControl/status/read'], 'status' | 'environmentId'>
 type RemoteClient = Pick<Results['remoteControl/client/list']['data'][number], 'clientId' | 'displayName' | 'deviceType' | 'platform'>
 type Clients = { data: RemoteClient[]; nextCursor: string | null; cursors: Set<string> }
@@ -89,8 +98,8 @@ export class ConnectionDetails {
     const previous = buckets.get(key)
     buckets.set(key, {
       limitName: limitName ?? previous?.limitName ?? null,
-      primary: primary ?? previous?.primary ?? null,
-      secondary: secondary ?? previous?.secondary ?? null,
+      primary: mergeRateWindow(primary, previous?.primary),
+      secondary: mergeRateWindow(secondary, previous?.secondary),
     })
     this.rates.update(buckets)
   }

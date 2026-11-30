@@ -254,6 +254,9 @@ export function mount(app: AppState) {
       : id && app.submitting.has(id) ? 'Submitting…'
       : connected && active?.running && !active.running.started ? 'Turn queued'
       : connected && (active?.running || active?.serverActive) ? 'Turn running'
+      : active?.reviewStatus === 'unconfirmed' ? 'Review start unconfirmed. Reconnect and review the conversation.'
+      : active?.compaction?.status === 'unconfirmed' ? 'Compaction unconfirmed. Reconnect and review the conversation.'
+      : active?.goal.mutation === 'unconfirmed' ? 'Goal change unconfirmed. Refresh the goal from Thread actions.'
       : providerIssue ? providerIssue
       : app.uncertainSubmission ? 'Previous message unconfirmed. Review the refreshed history before sending again.'
       : app.checkingComposerSettings ? 'Checking saved execution settings…'

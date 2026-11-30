@@ -8,6 +8,6 @@ export function runConfiguration(settings: Pick<ThreadStartResponse, 'approvalPo
     sandbox: sandbox?.type,
     approvalPolicy: typeof settings.approvalPolicy === 'object' && settings.approvalPolicy
       ? 'granular' : settings.approvalPolicy,
-    profile: settings.activePermissionProfile?.id,
+    profile: settings.activePermissionProfile === null ? null : settings.activePermissionProfile?.id,
   }
 }
