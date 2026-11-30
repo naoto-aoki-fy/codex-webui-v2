@@ -52,8 +52,23 @@ Implementation and verification are tracked separately. Implemented indicates a 
 | 8A | METADATA-01 | P2 | CAP-003 Historical Response Metadata | Implemented on Linux | Native timestamps and bounded read-only recovery from legacy, paginated SQLite-indexed and compressed rollouts with physical lineage resolution. |
 | 8A | METADATA-02 | P2 | Historical response metadata acceptance | Partially verified | Disposable native 0.171.0, production Chrome over loopback, and mocked Chrome cover the core formats, lifecycle, and attached-thread and subagent history isolation. Managed-policy denial, the nested deny-read control, authenticated-provider, Windows, and remote acceptance remain pending. |
 | 8A | CONV-02 | P1 | Summary-first saved history and deferred tool output | Implemented | Mocked Chrome covers mobile scroll anchoring, archives, retries and history forks. Native 0.171.0 and production Chrome verify output deferral and measure time and transfer under simulated 3G. [Results](protocol.md#saved-history-verification) |
-| 9 | ADVANCED-01 | P3 | Advanced capabilities | Planned | Assess native support and user value before choosing scope. |
+| 9 | RUN-01 | P2 | Thread run configuration and connection provider overview | Implemented | Mocked Chrome covers live settings and sanitized provider summaries. Native 0.171.0 returned the display fields on thread start and provider discovery. |
+| 9 | CONTEXT-01 | P2 | Live usage and manual context compaction | Implemented | Unit and mocked Chrome cover thread scoping and acknowledgment ordering. The native loopback fixture received raw usage counts and the canonical compaction completion item. |
+| 9 | CONNECTION-01 | P2 | On-demand account, rate limits, memory and Remote Control details | Implemented | Mocked Chrome verifies lazy reads, rate-limit updates and registered-client paging. Native 0.171.0 verified signed-out account, authentication-required rate limits, memory and disabled Remote Control. Authenticated and registered-client success remains pending. |
+| 9 | GOAL-01 | P2 | Native thread goals | Implemented | Unit, mocked Chrome and native 0.171.0 cover writes and clearing. The native probe confirmed that an omitted budget preserves it and explicit null removes it. |
+| 9 | REVIEW-01 | P2 | Inline native code review and interruption | Implemented | Mocked Chrome covers review inputs and interruption. The native fixture verified the outer and delegated turn IDs, the active ID on resume and interruption with the delegated ID. |
 
 **Phase 7A** covers Native Workspace Browsing and Inline Images. **Phase 7B** covers Command-Assisted Workspace and File Transfer.
 
 See [Phase 8A verification](historical-response-metadata.md#verification), [Phase 7B verification](protocol.md#phase-7b-verification), [Phase 7A verification](protocol.md#phase-7a-verification), [Phase 6 verification](protocol.md#phase-6-verification), [Phase 5 verification](protocol.md#phase-5-verification), [Phase 4 verification](protocol.md#phase-4-verification), [Phase 3 verification](protocol.md#phase-3-verification) and [protected product requirements](product-requirements.md) for acceptance criteria. Future feasibility work starts with native APIs and does not authorize an application backend.
+
+
+## Phase 9 deferrals
+
+| Candidate | Required follow-up |
+| --- | --- |
+| Skills | Carry the native Skill input consistently through drafts, Send, Steer and recovery after an unconfirmed submission. |
+| MCP, Plugins and Apps | Handle detail views, pagination, scope and enabled state, and refresh results after configuration reload. |
+| Background processes | Scope to native background terminals, page through results and handle processes that exit before an explicit stop. |
+| Git and worktrees | General status, diff and worktree browsing require bounded output and cross-environment path handling. Phase 9 supports native review target selection. |
+| UI, diagnostics and provider capabilities | Theme, fonts, notifications and latency measurement are independent changes. Provider display uses the explicit fields in the pinned list response. |

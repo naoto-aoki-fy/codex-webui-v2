@@ -1,0 +1,268 @@
+import { expect, test, type Page } from '@playwright/test'
+
+type Frame = { method: string; id: number; params?: Record<string, unknown> }
+type Goal = { threadId: string; objective: string; tokenBudget: number | null; status: string;
+  tokensUsed: number; timeUsedSeconds: number; createdAt: number; updatedAt: number }
+
+const phase9 = /^(account\/|memory\/status$|remoteControl\/|thread\/(goal\/|compact\/)|review\/start$)/
+const counts = { totalTokens: 30, inputTokens: 20, cachedInputTokens: 5, cacheWriteInputTokens: 0,
+  outputTokens: 10, reasoningOutputTokens: 3 }
+const turn = (id: string, status = 'inProgress', rootTurnId: string | null = null) => ({ id, status, rootTurnId, items: [] })
+const configuration = { sandbox: { type: 'workspaceWrite' }, approvalPolicy: 'on-request',
+  activePermissionProfile: { id: ':workspace', extends: null } }
+
+async function fixture(page: Page) {
+  const frames: Frame[] = []
+  const records = [
+    { id: 'alpha', name: 'Alpha', canAcceptDirectInput: true },
+    { id: 'readonly', name: 'Read-only', canAcceptDirectInput: false },
+    { id: 'archived', name: 'Archived fixture', canAcceptDirectInput: true },
+  ].map(thread => ({ ...thread, cwd: '/fixture', status: { type: 'idle' }, modelProvider: 'gateway' }))
+  let emit = (_method: string, _params: object) => {}
+  let compactComplete = () => {}
+  const goals = new Map<string, Goal>()
+
+  await page.routeWebSocket('**/codex/ws', socket => {
+    emit = (method, params) => socket.send(JSON.stringify({ method, params }))
+    socket.onMessage(raw => {
+      const frame = JSON.parse(String(raw)) as Frame
+      frames.push(frame)
+      const params = frame.params ?? {}
+      const threadId = String(params.threadId)
+      const thread = records.find(record => record.id === threadId)
+      const reply = (result: unknown) => socket.send(JSON.stringify({ id: frame.id, result }))
+      const error = (code: number) => socket.send(JSON.stringify({ id: frame.id, error: { code, message: 'fixture' } }))
+      switch (frame.method) {
+        case 'initialize': return reply({ userAgent: 'fixture/0.171.0' })
+        case 'initialized': return
+        case 'modelProvider/list':
+          return reply({ defaultProviderId: 'gateway', canChangeDefault: false, data: [
+            { id: 'gateway', name: 'Fixture gateway', canEdit: true,
+              settings: { type: 'customGateway', auth: { mode: 'environmentVariable', envKey: 'SECRET_ENV_KEY' } } },
+            { id: 'gcp', name: 'Fixture Google Cloud', canEdit: false,
+              settings: { type: 'gcp', credentialFile: '/private/credentials.json' } },
+          ] })
+        case 'project/list':
+        case 'thread/loaded/list':
+        case 'threadSection/list':
+        case 'collaborationMode/list':
+        case 'experimentalFeature/list':
+        case 'model/list': return reply({ data: [], nextCursor: null })
+        case 'thread/list':
+          return reply({ nextCursor: null, data: records.filter(record => (record.id === 'archived') === !!params.archived
+            && (!Array.isArray(params.includedThreadIds) || params.includedThreadIds.includes(record.id))) })
+        case 'thread/read': return reply({ thread })
+        case 'thread/resume':
+          if (threadId === 'archived') return error(-32600)
+          return reply({ thread, ...configuration, initialTurnsPage: { data: [], nextCursor: threadId === 'alpha' ? 'past' : null } })
+        case 'thread/turns/list':
+          return reply({ nextCursor: null, data: [{ ...turn('past', 'completed'), itemsView: 'full',
+            items: [{ id: 'past-message', type: 'agentMessage', text: 'Stored response' }] }] })
+        case 'account/read': return reply({ account: { type: 'chatgpt', email: '<b>fixture</b>@example.test',
+          planType: 'plus', workspaceName: null }, requiresOpenaiAuth: true })
+        case 'account/rateLimits/read': return reply({ rateLimits: { limitId: 'codex', limitName: null,
+          primary: { usedPercent: 23, windowDurationMins: 300, resetsAt: 1796020000 }, secondary: null } })
+        case 'memory/status': return reply({ v2Ready: true, v2ConsolidatedThreads: 14 })
+        case 'remoteControl/status/read': return reply({ status: 'connected', environmentId: 'native-environment' })
+        case 'remoteControl/client/list': return reply(params.cursor
+          ? { data: [{ clientId: 'phone', displayName: 'Fixture phone' }], nextCursor: null }
+          : { data: [{ clientId: 'laptop', displayName: 'Fixture laptop' }], nextCursor: 'next-client' })
+        case 'thread/goal/get': return reply({ goal: goals.get(threadId) ?? null })
+        case 'thread/goal/set': {
+          const current = goals.get(threadId)
+          const next = { threadId, objective: String(params.objective ?? current?.objective),
+            status: String(params.status ?? current?.status ?? 'active'),
+            tokenBudget: params.tokenBudget === undefined ? current?.tokenBudget ?? null : params.tokenBudget as number | null,
+            tokensUsed: 0, timeUsedSeconds: 0, createdAt: 0, updatedAt: 0 }
+          goals.set(threadId, next)
+          emit('thread/goal/updated', { threadId, turnId: null, goal: next })
+          return reply({ goal: next })
+        }
+        case 'thread/goal/clear':
+          goals.delete(threadId)
+          emit('thread/goal/cleared', { threadId })
+          return reply({ cleared: true })
+        case 'thread/compact/start': {
+          const compact = turn('compact-turn')
+          compactComplete = () => {
+            emit('item/completed', { threadId, turnId: compact.id, item: { id: 'compaction', type: 'contextCompaction' } })
+            emit('turn/completed', { threadId, turn: { ...compact, status: 'completed' } })
+          }
+          emit('turn/started', { threadId, turn: compact })
+          return reply({})
+        }
+        case 'review/start': {
+          const outer = turn('outer-review')
+          const delegate = turn('active-review', 'inProgress', outer.id)
+          emit('item/started', { threadId, turnId: outer.id,
+            item: { id: 'review', type: 'enteredReviewMode', review: 'Review fixture' } })
+          emit('turn/started', { threadId, turn: delegate })
+          return reply({ reviewThreadId: threadId, turn: outer })
+        }
+        case 'turn/interrupt':
+          emit('turn/completed', { threadId, turn: turn(String(params.turnId) === 'active-review'
+            ? 'outer-review' : String(params.turnId), 'interrupted') })
+          return reply({})
+        default: return error(-32601)
+      }
+    })
+  })
+  return { frames, phaseFrames: () => frames.filter(frame => phase9.test(frame.method)),
+    emit: (method: string, params: object) => emit(method, params), complete: () => compactComplete() }
+}
+
+test('opens Phase 9 connection sections on demand without startup or history RPCs', async ({ page }) => {
+  const server = await fixture(page)
+  await page.goto('/#/thread/alpha')
+  await expect(page.locator('#title')).toHaveText('Alpha')
+  await page.locator('#older').click()
+  await expect(page.getByText('Stored response', { exact: true })).toBeVisible()
+  expect(server.phaseFrames()).toEqual([])
+  await page.getByRole('button', { name: 'Connection Settings' }).first().click()
+  const dialog = page.getByRole('dialog', { name: 'Connection Settings' })
+  await expect(dialog).toContainText('customGateway · Editable · Environment variable authentication')
+  await expect(dialog).toContainText('gcp · Read-only · Authentication not reported')
+  await expect(dialog).not.toContainText('SECRET_ENV_KEY')
+  await expect(dialog).not.toContainText('/private/credentials.json')
+  expect(server.phaseFrames()).toEqual([])
+
+  await dialog.getByText('Account', { exact: true }).click()
+  await expect(dialog.getByText('<b>fixture</b>@example.test', { exact: true })).toBeVisible()
+  expect(server.frames.find(frame => frame.method === 'account/read')?.params).toEqual({ refreshToken: false })
+  await dialog.getByText('Rate limits', { exact: true }).click()
+  await expect(dialog).toContainText('23% used · resets')
+  server.emit('account/rateLimits/updated', { rateLimits: {
+    limitId: 'codex', limitName: null, primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: null }, secondary: null,
+  } })
+  await expect(dialog).toContainText('42% used · resets')
+  await dialog.getByText('Memory', { exact: true }).click()
+  await expect(dialog).toContainText('Consolidated threads · 14')
+  await dialog.getByText('Remote Control', { exact: true }).click()
+  await expect(dialog.getByText('Connected', { exact: true })).toBeVisible()
+  expect(server.frames.filter(frame => frame.method === 'remoteControl/client/list')).toEqual([])
+  await dialog.getByText('Registered clients', { exact: true }).click()
+  await expect(dialog.getByText('Fixture laptop')).toBeVisible()
+  await dialog.getByRole('button', { name: 'More registered clients' }).click()
+  await expect(dialog.getByText('Fixture phone')).toBeVisible()
+  expect(server.phaseFrames().map(frame => frame.method)).toEqual(['account/read', 'account/rateLimits/read',
+    'memory/status', 'remoteControl/status/read', 'remoteControl/client/list', 'remoteControl/client/list'])
+  expect(server.frames.filter(frame => frame.method === 'remoteControl/client/list').map(frame => frame.params))
+    .toEqual([{ environmentId: 'native-environment', cursor: null, limit: 25 },
+      { environmentId: 'native-environment', cursor: 'next-client', limit: 25 }])
+  const storage = await page.evaluate(() => JSON.stringify(localStorage))
+  for (const value of ['fixture</b>@example.test', 'SECRET_ENV_KEY', 'native-environment']) expect(storage).not.toContain(value)
+})
+
+test('shows configuration and usage and operates on goals, Compact and Review on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 640 })
+  const server = await fixture(page)
+  await page.goto('/#/thread/alpha')
+  await expect(page.locator('#title')).toHaveText('Alpha')
+  const actions = page.locator('#thread-actions-dialog')
+  await page.getByRole('button', { name: 'Conversation actions' }).click()
+  await expect(actions.locator('#thread-sandbox')).toHaveText('workspaceWrite')
+  server.emit('thread/settings/updated', { threadId: 'alpha', threadSettings: {
+    sandboxPolicy: { type: 'readOnly' }, approvalPolicy: 'never', activePermissionProfile: { id: ':read-only' },
+  } })
+  await expect(actions.locator('#thread-permission-profile')).toHaveText(':read-only')
+  server.emit('thread/tokenUsage/updated', { threadId: 'alpha', turnId: 'prior',
+    tokenUsage: { total: { ...counts, totalTokens: 120 }, last: counts, modelContextWindow: 1000 } })
+  await actions.getByText('Token usage', { exact: true }).click()
+  await expect(actions).toContainText('Context limit 1,000 tokens')
+  await expect(actions.locator('#thread-usage-counts')).toContainText('120')
+  expect(server.phaseFrames()).toEqual([])
+
+  await actions.getByRole('button', { name: 'Thread goal' }).click()
+  const goal = page.getByRole('dialog', { name: 'Thread goal' })
+  await expect(goal.getByText('No goal saved.')).toBeVisible()
+  await goal.getByLabel('Objective').fill('Complete the mobile fixture')
+  await goal.getByLabel('Token budget (optional)').fill('1000')
+  await goal.getByRole('button', { name: 'Save goal' }).click()
+  await expect(goal).toContainText('Active · 0 tokens used')
+  await goal.getByRole('button', { name: 'Pause goal' }).click()
+  await expect(goal).toContainText('Paused · 0 tokens used')
+  await goal.getByRole('button', { name: 'Resume goal' }).click()
+  await expect(goal).toContainText('Active · 0 tokens used')
+  await goal.getByRole('button', { name: 'Clear goal…' }).click()
+  await goal.getByRole('button', { name: 'Cancel', exact: true }).click()
+  expect(server.frames.filter(frame => frame.method === 'thread/goal/clear')).toHaveLength(0)
+  await goal.getByRole('button', { name: 'Clear goal…' }).click()
+  await goal.getByRole('button', { name: 'Clear goal', exact: true }).click()
+  await expect(goal.getByText('No goal saved.')).toBeVisible()
+  await page.keyboard.press('Escape')
+  expect(server.frames.filter(frame => /thread\/goal\/(set|clear)/.test(frame.method)).every(
+    frame => frame.params?.origin === 'user')).toBe(true)
+
+  const compact = actions.getByRole('button', { name: 'Compact context' })
+  await compact.click()
+  await expect(actions).toContainText('Compaction accepted. Waiting for completion')
+  await expect(compact).toBeDisabled()
+  server.complete()
+  await expect(actions).toContainText('Context compacted.')
+  expect(server.frames.filter(frame => frame.method === 'thread/compact/start')).toHaveLength(1)
+
+  await actions.getByRole('button', { name: 'Code review' }).click()
+  const review = page.getByRole('dialog', { name: 'Code review' })
+  await expect(review.getByLabel('Base branch')).toBeHidden()
+  await review.getByLabel('Review target').selectOption('baseBranch')
+  await expect(review.getByLabel('Base branch')).toBeVisible()
+  await expect(review.getByRole('button', { name: 'Start review' })).toBeDisabled()
+  await review.getByLabel('Review target').selectOption('commit')
+  await expect(review.getByLabel('Commit SHA')).toBeVisible()
+  await expect(review.getByLabel('Base branch')).toBeHidden()
+  await review.getByLabel('Review target').selectOption('custom')
+  await review.getByLabel('Review description').fill('Review the fixture')
+  await expect(review.getByLabel('Commit SHA')).toBeHidden()
+  await review.getByRole('button', { name: 'Start review' }).click()
+  await expect(actions).toBeHidden()
+  expect(server.frames.find(frame => frame.method === 'review/start')?.params).toEqual({
+    threadId: 'alpha', target: { type: 'custom', instructions: 'Review the fixture' }, delivery: 'inline',
+  })
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  expect(server.frames.find(frame => frame.method === 'turn/interrupt')?.params)
+    .toEqual({ threadId: 'alpha', turnId: 'active-review' })
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+})
+
+test('keeps Phase 9 execution controls disabled on archived and read-only threads', async ({ page }) => {
+  const server = await fixture(page)
+  for (const id of ['readonly', 'archived']) {
+    await page.goto(`/#/thread/${id}`)
+    await expect(page.locator('#title')).toHaveText(id === 'readonly' ? 'Read-only' : 'Archived fixture')
+    await page.getByRole('button', { name: 'Conversation actions' }).click()
+    await expect(page.getByRole('button', { name: 'Compact context' })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Code review' })).toBeDisabled()
+    await page.getByRole('button', { name: 'Thread goal' }).click()
+    await expect(page.getByText('No goal saved.', { exact: true })).toBeVisible()
+    await expect(page.getByLabel('Objective')).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Save goal' })).toBeDisabled()
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+  }
+  expect(server.phaseFrames().map(frame => frame.method)).toEqual(['thread/goal/get', 'thread/goal/get'])
+})
+
+test('sends the selected native uncommitted, branch and commit review targets', async ({ page }) => {
+  const server = await fixture(page)
+  const choices = [
+    { target: { type: 'uncommittedChanges' } },
+    { target: { type: 'baseBranch', branch: 'main' }, field: 'Base branch', input: ' main ' },
+    { target: { type: 'commit', sha: 'abcdef123', title: null }, field: 'Commit SHA', input: ' abcdef123 ' },
+  ]
+  await page.goto('/#/thread/alpha')
+  for (const { target, field, input } of choices) {
+    await page.getByRole('button', { name: 'Conversation actions' }).click()
+    await page.locator('#open-code-review').click()
+    const review = page.getByRole('dialog', { name: 'Code review' })
+    await review.getByLabel('Review target').selectOption(target.type)
+    if (field && input) await review.getByLabel(field, { exact: true }).fill(input)
+    else await expect(review.getByRole('textbox')).toHaveCount(0)
+    await review.getByRole('button', { name: 'Start review' }).click()
+    await expect(review).toBeHidden()
+    expect(server.frames.findLast(frame => frame.method === 'review/start')?.params)
+      .toEqual({ threadId: 'alpha', target, delivery: 'inline' })
+    await page.getByRole('button', { name: 'Stop', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+    if (target !== choices.at(-1)?.target) await page.reload()
+  }
+})
