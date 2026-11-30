@@ -165,7 +165,7 @@ function threadGoal(value: unknown) {
   return isRecord(value) && isThreadId(value.threadId) && id(value.objective)
     && ['active', 'paused', 'blocked', 'usageLimited', 'budgetLimited', 'complete'].some(status => value.status === status)
     && (value.tokenBudget === null || (index(value.tokenBudget) && value.tokenBudget !== 0))
-    && index(value.tokensUsed) && index(value.timeUsedSeconds)
+    && index(value.tokensUsed) && index(value.timeUsedSeconds) && index(value.createdAt)
 }
 
 // Check fields consumed by the application. Generated types define the full wire contract.
