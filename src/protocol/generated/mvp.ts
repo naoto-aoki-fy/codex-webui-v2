@@ -26,6 +26,8 @@ import type { ThreadLoadedListParams } from "./v2/ThreadLoadedListParams"
 import type { ThreadGoalGetParams } from "./v2/ThreadGoalGetParams"
 import type { ThreadGoalSetParams } from "./v2/ThreadGoalSetParams"
 import type { ThreadGoalClearParams } from "./v2/ThreadGoalClearParams"
+import type { ThreadBackgroundTerminalsListParams } from "./v2/ThreadBackgroundTerminalsListParams"
+import type { ThreadBackgroundTerminalsTerminateParams } from "./v2/ThreadBackgroundTerminalsTerminateParams"
 import type { ThreadCompactStartParams } from "./v2/ThreadCompactStartParams"
 import type { ThreadReadParams } from "./v2/ThreadReadParams"
 import type { ThreadStartParams } from "./v2/ThreadStartParams"
@@ -109,6 +111,8 @@ import type { ThreadLoadedListResponse } from "./v2/ThreadLoadedListResponse"
 import type { ThreadGoalGetResponse } from "./v2/ThreadGoalGetResponse"
 import type { ThreadGoalSetResponse } from "./v2/ThreadGoalSetResponse"
 import type { ThreadGoalClearResponse } from "./v2/ThreadGoalClearResponse"
+import type { ThreadBackgroundTerminalsListResponse } from "./v2/ThreadBackgroundTerminalsListResponse"
+import type { ThreadBackgroundTerminalsTerminateResponse } from "./v2/ThreadBackgroundTerminalsTerminateResponse"
 import type { ThreadCompactStartResponse } from "./v2/ThreadCompactStartResponse"
 import type { ThreadReadResponse } from "./v2/ThreadReadResponse"
 import type { ThreadStartResponse } from "./v2/ThreadStartResponse"
@@ -165,6 +169,8 @@ export type ClientRequest =
   | { "method": "thread/goal/get", id: RequestId, params: ThreadGoalGetParams, }
   | { "method": "thread/goal/set", id: RequestId, params: ThreadGoalSetParams, }
   | { "method": "thread/goal/clear", id: RequestId, params: ThreadGoalClearParams, }
+  | { "method": "thread/backgroundTerminals/list", id: RequestId, params: ThreadBackgroundTerminalsListParams, }
+  | { "method": "thread/backgroundTerminals/terminate", id: RequestId, params: ThreadBackgroundTerminalsTerminateParams, }
   | { "method": "thread/compact/start", id: RequestId, params: ThreadCompactStartParams, }
   | { "method": "thread/read", id: RequestId, params: ThreadReadParams, }
   | { "method": "thread/start", id: RequestId, params: ThreadStartParams, }
@@ -252,6 +258,8 @@ export type Results = {
   "thread/goal/get": ThreadGoalGetResponse
   "thread/goal/set": ThreadGoalSetResponse
   "thread/goal/clear": ThreadGoalClearResponse
+  "thread/backgroundTerminals/list": ThreadBackgroundTerminalsListResponse
+  "thread/backgroundTerminals/terminate": ThreadBackgroundTerminalsTerminateResponse
   "thread/compact/start": ThreadCompactStartResponse
   "thread/read": ThreadReadResponse
   "thread/start": ThreadStartResponse
