@@ -72,6 +72,8 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
   let deferAlpha = false
   let rejectNextInitialize = false
   let rejectNextCatalog = false
+  let advertisedModes = remote ? [] : modes
+  const inheritedPlanThreads = new Set<string>()
   let deferSteering = false
   let rejectSteering: (() => void) | undefined
   const remoteModel = model('Remote fixture', { isDefault: true })
@@ -235,7 +237,7 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
               ? pageOf([otherModel]) : pageOf([fastModel], 'models-more'))
           }
           break
-        case 'collaborationMode/list': reply({ data: remote ? [] : modes }); break
+        case 'collaborationMode/list': reply({ data: advertisedModes }); break
         case 'experimentalFeature/list': reply(pageOf([{ name: 'fast_mode', enabled: !remote }])); break
         case 'threadSection/list': reply(pageOf(manage ? [pin] : [])); break
         case 'thread/list':
@@ -362,7 +364,7 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
           }
           const respond = () => reply({
             model: remote ? remoteModel.model : fastModel.model, reasoningEffort: 'medium',
-            collaborationMode: { mode: 'default' },
+            collaborationMode: { mode: inheritedPlanThreads.has(threadId) ? 'plan' : 'default' },
             thread: managed.get(threadId) && manage ? managed.get(threadId) : [firstThread, beta, awaitingApproval].find(thread => thread.id === threadId) ?? created,
             initialTurnsPage: forkHistories.has(threadId) ? pageOf(forkHistories.get(threadId)!)
               : threadId === 'alpha' && forkHistory ? pageOf(forkHistory)
@@ -434,6 +436,8 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
     deferAlpha() { deferAlpha = true },
     failNextInitialize() { rejectNextInitialize = true },
     failNextCatalog() { rejectNextCatalog = true },
+    setModes(data: typeof modes) { advertisedModes = data },
+    inheritPlan(threadId: string) { inheritedPlanThreads.add(threadId) },
     deferSteering() { deferSteering = true },
     rejectSteering() { rejectSteering?.() },
     releaseAlpha() { pendingResumes.get('alpha')?.() },
@@ -2398,6 +2402,112 @@ test('configures native execution, restores per-thread settings, and isolates se
   await expect(speed).toBeHidden()
 })
 
+test('toggles Plan mode from the composer menu and sends the selected per-conversation mode', async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.deferAlpha()
+  fixture.inheritPlan('beta')
+  await page.goto('/')
+  await page.getByRole('button', { name: /^Alpha / }).click()
+
+  const tools = page.getByLabel('Attachments', { exact: true })
+  const plan = page.getByRole('button', { name: 'Plan mode', exact: true })
+  const settings = page.getByRole('button', { name: 'Execution settings', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Execution settings' })
+  const mode = dialog.getByLabel('Collaboration mode')
+  const done = dialog.getByRole('button', { name: 'Done' })
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  const send = page.getByRole('button', { name: 'Send', exact: true })
+  const turnRequests = () => fixture.frames.filter(frame => frame.method === 'turn/start')
+
+  await tools.click()
+  await expect(plan).toBeDisabled()
+  await expect.poll(() => fixture.frames.some(frame => frame.method === 'thread/resume')).toBe(true)
+  fixture.releaseAlpha()
+  await expect(plan).toBeEnabled()
+  await expect(plan).toHaveAttribute('aria-pressed', 'false')
+  await expect(plan.locator('+ button')).toHaveText('Execution settings')
+  await tools.click()
+  await draft.fill('Draft for Alpha')
+  await tools.click()
+  await plan.click()
+  await expect(plan).toBeHidden()
+  await expect(tools).toBeFocused()
+  await expect(dialog).toBeHidden()
+  await expect(draft).toHaveValue('Draft for Alpha')
+
+  await tools.click()
+  await expect(plan).toHaveAttribute('aria-pressed', 'true')
+  await expect(plan.getByText('✓')).toBeVisible()
+  await settings.click()
+  await expect(mode).toHaveValue('plan')
+  await mode.selectOption('')
+  await done.click()
+  await tools.click()
+  await expect(plan).toHaveAttribute('aria-pressed', 'false')
+  await expect(plan.getByText('✓')).toBeHidden()
+  await plan.click()
+
+  await page.getByRole('button', { name: /^Beta / }).click()
+  await draft.fill('Draft for Beta')
+  await tools.click()
+  await expect(plan).toBeEnabled()
+  await expect(plan).toHaveAttribute('aria-pressed', 'true')
+  await settings.click()
+  await expect(mode.locator('option:checked')).toHaveText('Automatic (Plan)')
+  await done.click()
+  await tools.click()
+  await plan.click()
+  await expect(tools).toBeFocused()
+  await expect(draft).toHaveValue('Draft for Beta')
+  await tools.click()
+  await expect(plan).toHaveAttribute('aria-pressed', 'false')
+  await settings.click()
+  await expect(mode).toHaveValue('default')
+  await done.click()
+  expect(turnRequests()).toHaveLength(0)
+  await send.click()
+  await expect.poll(() => turnRequests().map(frame => frame.params)).toMatchObject([
+    { threadId: 'beta', collaborationMode: { mode: 'default' } },
+  ])
+
+  await page.getByRole('button', { name: /^Alpha / }).click()
+  await expect(draft).toHaveValue('Draft for Alpha')
+  await tools.click()
+  await expect(plan).toHaveAttribute('aria-pressed', 'true')
+  await tools.click()
+  await send.click()
+  await expect.poll(() => turnRequests().at(1)?.params).toMatchObject({
+    threadId: 'alpha', collaborationMode: { mode: 'plan' },
+  })
+  await tools.click()
+  await expect(plan).toBeEnabled()
+  await fixture.sockets.at(-1)!.close({ code: 1011 })
+  await expect(page.locator('#status')).toHaveText('Disconnected')
+  await expect(plan).toBeDisabled()
+  expect(turnRequests()).toHaveLength(2)
+})
+
+for (const inherited of [false, true]) {
+  test(`disables Plan mode when the target preset is ${inherited ? 'missing' : 'incompatible'}`, async ({ page }) => {
+    const fixture = await installFixture(page)
+    if (inherited) fixture.inheritPlan('alpha')
+    fixture.setModes(inherited ? modes.filter(mode => mode.mode === 'plan')
+      : modes.map(mode => mode.mode === 'plan' ? { ...mode, model: 'unavailable-model' } : mode))
+    await page.goto('/')
+    await page.getByRole('button', { name: /^Alpha / }).click()
+    await page.getByLabel('Attachments', { exact: true }).click()
+    await page.getByRole('button', { name: 'Execution settings', exact: true }).click()
+    const mode = page.getByRole('dialog').getByLabel('Collaboration mode')
+    await expect(mode.locator('option')).toHaveText(inherited ? ['Automatic (Plan)', 'Plan']
+      : ['Automatic (Default)', 'Default'])
+    await page.getByRole('button', { name: 'Done' }).click()
+    await page.getByLabel('Attachments', { exact: true }).click()
+    const plan = page.getByRole('button', { name: 'Plan mode', exact: true })
+    await expect(plan).toHaveAttribute('aria-pressed', String(inherited))
+    await expect(plan).toBeDisabled()
+  })
+}
+
 test('retries a failed catalog while ordinary execution remains available', async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.failNextCatalog()
@@ -2408,6 +2518,9 @@ test('retries a failed catalog while ordinary execution remains available', asyn
   await settings.click()
   await expect(page.getByText(/Model catalog unavailable/)).toBeVisible()
   await page.getByRole('button', { name: 'Done' }).click()
+  await page.getByLabel('Attachments', { exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Plan mode', exact: true })).toBeDisabled()
+  await page.getByLabel('Attachments', { exact: true }).click()
   await page.getByRole('textbox', { name: 'Message' }).fill('Ordinary execution')
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
   await page.getByLabel('Attachments', { exact: true }).click()
@@ -2497,15 +2610,33 @@ test('answers multiple pending native requests across threads while preserving a
   await expect.poll(() => fixture.responses.get('approval')).toEqual({ decision: 'decline' })
 })
 
-test('opens compact execution settings by keyboard at a narrow viewport', async ({ page }) => {
+test('operates Plan mode and compact execution settings by keyboard at a narrow viewport', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 })
   await installFixture(page)
   await page.goto('/')
   await page.getByRole('button', { name: /^Alpha / }).click()
   const settings = page.getByRole('button', { name: 'Execution settings', exact: true })
   const tools = page.getByLabel('Attachments', { exact: true })
+  const plan = page.getByRole('button', { name: 'Plan mode', exact: true })
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  await draft.fill('Mobile draft')
   await tools.press('Enter')
-  await settings.focus()
+  await expect(plan).toBeEnabled()
+  expect((await plan.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+  for (const name of ['Workspace files', 'Attach images', 'Attach files', 'Plan mode']) {
+    await page.keyboard.press('Tab')
+    await expect(page.getByRole('button', { name, exact: true })).toBeFocused()
+  }
+  await page.keyboard.press('Enter')
+  await expect(plan).toBeHidden()
+  await expect(tools).toBeFocused()
+  await page.keyboard.press('Space')
+  await expect(plan).toHaveAttribute('aria-pressed', 'true')
+  await plan.click()
+  await expect(plan).toBeHidden()
+  await expect(tools).toBeFocused()
+  await tools.press('Enter')
+  await expect(plan).toHaveAttribute('aria-pressed', 'false')
   await settings.press('Enter')
   const dialog = page.getByRole('dialog', { name: 'Execution settings' })
   await expect(dialog.getByRole('heading')).toBeFocused()
@@ -2518,7 +2649,8 @@ test('opens compact execution settings by keyboard at a narrow viewport', async 
   await model.press('Escape')
   await expect(dialog).toBeHidden()
   await expect(tools).toBeFocused()
-  await expect(page.getByRole('textbox', { name: 'Message' })).toBeInViewport()
+  await expect(draft).toBeInViewport()
+  await expect(draft).toHaveValue('Mobile draft')
 })
 
 test('manages names, native pins, receipts and archived history without losing the draft', async ({ page }) => {
