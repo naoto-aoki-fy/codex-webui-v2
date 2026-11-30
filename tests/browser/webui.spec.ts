@@ -561,7 +561,7 @@ test('creates, streams, handles both approvals, interrupts and restores the thre
   const draft = page.getByRole('textbox', { name: 'Message' })
   await draft.fill('Hello from the browser')
   await page.getByRole('button', { name: 'Send' }).click()
-  await expect(page.locator('[data-type=userMessage] pre')).toHaveText('Hello from the browser')
+  await expect(page.locator('[data-type=userMessage] .markdown')).toHaveText('Hello from the browser')
   const message = page.locator('[data-type=agentMessage] .markdown')
   await expect(message).toHaveText('Streamed')
   await message.evaluate(node => node.dataset.sameNode = 'yes')
@@ -1307,7 +1307,7 @@ test('renders native historical and live reasoning, plan, command and file chang
   await expect(liveReasoning.locator('summary')).toBeVisible()
   await liveReasoning.locator('summary').focus()
   await page.keyboard.press('Enter')
-  await expect(liveReasoning.locator('pre')).toHaveText('First section\n\nSecond section', { useInnerText: true })
+  await expect(liveReasoning.locator('.markdown p')).toHaveText(['First section', 'Second section'])
 
   const proposal = { ...base, itemId: 'proposal' }
   fixture.notify('item/plan/delta', { ...proposal, delta: 'Draft proposal' })
@@ -1329,7 +1329,7 @@ test('renders native historical and live reasoning, plan, command and file chang
   } })
   fixture.notify('item/reasoning/summaryTextDelta', { ...reasoning, summaryIndex: 0, delta: 'ignored' })
   await expect(liveReasoning.locator('details')).toHaveAttribute('open')
-  await expect(liveReasoning.locator('pre')).toHaveText('Authoritative summary')
+  await expect(liveReasoning.locator('.markdown p')).toHaveText('Authoritative summary')
   await expect(page.getByText('Private live output')).toHaveCount(0)
 
   const diff = '--- a/file\n+++ b/file\n@@ -1 +1 @@\n-  old\n+  <img src="https://example.invalid/diff">\n'
@@ -1347,6 +1347,8 @@ test('renders native historical and live reasoning, plan, command and file chang
   const command = { id: 'command', type: 'commandExecution', command: 'fixture command', cwd: '/test/<b>', status: 'inProgress' }
   fixture.notify('item/started', { ...base, item: command })
   const execution = page.locator('[data-type=commandExecution]')
+  await expect(page.locator('[data-turn-id=working] .operation-group')).toHaveAttribute('open')
+  await expect(files.locator('details')).toHaveAttribute('open')
   await expect(execution.locator('summary')).toContainText('Running')
   await execution.locator('summary').click()
   await expect(execution.getByText('Working directory /test/<b>')).toBeVisible()
@@ -1399,6 +1401,7 @@ test('keeps long code, commands and diffs inside a mobile conversation', async (
   } })
   const command = page.locator('[data-type=commandExecution]')
   await expect(command.locator('summary')).toContainText('Declined')
+  await page.getByText('2 operations', { exact: true }).click()
   await command.locator('summary').click()
   const files = page.locator('[data-type=fileChange]')
   await files.locator('summary').click()
@@ -1520,7 +1523,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
       const code = page.locator('.markdown .text-block')
       await expect(page.locator('html')).toHaveCSS('color-scheme', palette.scheme)
       await expect(page.locator('main')).toHaveCSS('background-color', palette.canvas)
-      await expect(page.locator('.markdown')).toHaveCSS('color', palette.text)
+      await expect(page.locator('[data-type=agentMessage] .markdown')).toHaveCSS('color', palette.text)
       await expect(bubble).toHaveCSS('background-color', palette.bubble)
       await expect(bubble).toHaveCSS('color', 'rgb(255, 255, 255)')
       for (const element of [code, copy]) {
@@ -1683,7 +1686,9 @@ test('renders historical Markdown with safe links and without active HTML or emb
   await expect(body.locator('img, iframe, script, [onerror]')).toHaveCount(0)
   expect(await page.evaluate(() => Reflect.get(window, 'renderedUnsafe'))).toBeUndefined()
   expect(externalRequests).toEqual([])
-  expect(await page.locator('[data-type=userMessage] pre').textContent()).toBe('  # Original\n  **literal**')
+  const user = page.locator('[data-type=userMessage] .markdown')
+  await expect(user.getByRole('heading', { name: 'Original' })).toBeVisible()
+  await expect(user.locator('strong')).toHaveText('literal')
 })
 
 test('streams incomplete Markdown, reuses stable blocks and copies fenced code', async ({ page }) => {
@@ -1736,6 +1741,170 @@ test('streams incomplete Markdown, reuses stable blocks and copies fenced code',
   expect(await page.evaluate(() => Reflect.get(window, 'copiedMarkdown'))).toEqual([
     '  const greeting = "<b>";  \n', '\tsecond\n',
   ])
+})
+
+test('copies Markdown from individual inputs, nested quotes, code and current plans', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: async (value: string) => { Reflect.set(window, 'lastMarkdownCopy', value) },
+    } })
+  })
+  const code = '  <b>literal</b>  '
+  const quoted = ['> **Outer** [guide](https://example.org)', '> > *Inner*', '>', '> ```txt', `> ${code}`, '> ```'].join('\n')
+  const path = '/work/files/0123456789abcdef0123456789abcdef-note.txt'
+  const first = `# First input\n\n${quoted}\n\nUploaded server file (path reference): "${path}"`
+  const second = 'Second **input** with `inline code` [bad](javascript:alert) <img src=x onerror="window.unsafe=true">'
+  fixture.setRecentItems([{ id: 'prompt', type: 'userMessage', content: [
+    { type: 'text', text: first },
+    { type: 'localImage', path: '/work/screenshot.png' },
+    { type: 'text', text: second },
+  ] }])
+  await page.goto('/#/thread/alpha')
+  const user = page.locator('.user-content')
+  const inputs = user.locator(':scope > *')
+  await expect(inputs).toHaveCount(3)
+  await expect(inputs.nth(0).getByRole('heading', { name: 'First input' })).toBeVisible()
+  await expect(inputs.nth(0).getByRole('button', { name: /Inspect uploaded file/ })).toBeVisible()
+  await expect(inputs.nth(0).locator(':scope > :last-child')).toHaveText(/Inspect uploaded file/)
+  await expect(inputs.nth(1)).toHaveText(/screenshot.png/)
+  await expect(inputs.nth(2).locator('strong')).toHaveText('input')
+  await expect(inputs.nth(2).locator('code')).toHaveCSS('color', 'rgb(13, 13, 13)')
+  await expect(inputs.nth(2).locator('a, img, [onerror]')).toHaveCount(0)
+  await expect(inputs.nth(2)).toContainText('<img src=x onerror="window.unsafe=true">')
+  await expect(user.locator('blockquote blockquote em')).toHaveText('Inner')
+  await expect(user.getByRole('link', { name: 'guide' })).toBeVisible()
+
+  async function copy(button: Locator, expected: string) {
+    await button.click()
+    await expect.poll(() => page.evaluate(() => Reflect.get(window, 'lastMarkdownCopy'))).toBe(expected)
+  }
+  await copy(inputs.nth(0).getByRole('button', { name: 'Copy message text' }), first)
+  await copy(inputs.nth(2).getByRole('button', { name: 'Copy message text' }), second)
+  const quotes = user.getByRole('button', { name: 'Copy quote' })
+  await copy(quotes.nth(0), ['**Outer** [guide](https://example.org)', '> *Inner*', '', '```txt', code, '```'].join('\n'))
+  await copy(quotes.nth(1), '*Inner*')
+  await copy(user.getByRole('button', { name: 'Copy code (txt)' }), code + '\n')
+
+  const base = { threadId: 'alpha', turnId: 'markdown-plans' }
+  const reasoning = page.locator('[data-type=reasoning] details')
+  const summaryDelta = (delta: string) => fixture.notify('item/reasoning/summaryTextDelta', {
+    ...base, itemId: 'summary', summaryIndex: 0, delta,
+  })
+  summaryDelta('**Reasoning**')
+  await expect(reasoning).not.toHaveAttribute('open')
+  await reasoning.locator('summary').click()
+  summaryDelta('\n\n> *Live quote*')
+  await expect(reasoning.locator('blockquote em')).toHaveText('Live quote')
+  await expect(reasoning).toHaveAttribute('open')
+  await copy(reasoning.getByRole('button', { name: 'Copy quote' }), '*Live quote*')
+  await reasoning.locator('summary').click()
+  summaryDelta('\n> still streaming')
+  await expect(reasoning.locator('blockquote')).toContainText('still streaming')
+  await expect(reasoning).not.toHaveAttribute('open')
+
+  const proposal = page.locator('[data-type=plan]')
+  const proposedDelta = (delta: string) => fixture.notify('item/plan/delta', { ...base, itemId: 'proposal', delta })
+  proposedDelta('## Proposed\n\n- **First**')
+  await expect(proposal.getByRole('heading', { name: 'Proposed', exact: true })).toBeVisible()
+  await copy(proposal.getByRole('button', { name: 'Copy proposed plan' }), '## Proposed\n\n- **First**')
+  proposedDelta('\n- [Second](https://example.org)')
+  await expect(proposal.getByRole('link', { name: 'Second' })).toBeVisible()
+  await copy(proposal.getByRole('button', { name: 'Copy proposed plan' }),
+    '## Proposed\n\n- **First**\n- [Second](https://example.org)')
+
+  const plan = page.locator('.execution-plan')
+  const explanation = '**Work ahead**\n\n[Unsafe](javascript:alert) <script>window.unsafe=true</script>'
+  const step = 'Review *change*\n\n```diff\n-old\n+new\n```'
+  fixture.notify('turn/plan/updated', { ...base, explanation, plan: [
+    { step, status: 'inProgress' }, { step: '**Verify**', status: 'pending' },
+  ] })
+  await expect(plan.locator('strong')).toHaveText(['Work ahead', 'Verify'])
+  await expect(plan.locator('a, script')).toHaveCount(0)
+  await expect(plan.locator('.plan-status')).toHaveText(['In progress', 'Pending'])
+  await copy(plan.getByRole('button', { name: 'Copy code (diff)' }), '-old\n+new\n')
+  await copy(plan.getByRole('button', { name: 'Copy execution plan' }),
+    explanation + '\n\n1. [In progress] Review *change*\n\n   ```diff\n   -old\n   +new\n   ```\n2. [Pending] **Verify**')
+  const block = plan.locator('pre')
+  await block.evaluate(node => node.dataset.retained = 'yes')
+  fixture.notify('turn/plan/updated', { ...base, explanation: null, plan: [
+    { step, status: 'completed' }, { step: '> **Verified**', status: 'inProgress' },
+  ] })
+  await expect(plan.locator('.plan-status')).toHaveText(['Completed', 'In progress'])
+  await expect(block).toHaveAttribute('data-retained', 'yes')
+  await copy(plan.getByRole('button', { name: 'Copy quote' }), '**Verified**')
+  await copy(plan.getByRole('button', { name: 'Copy execution plan' }),
+    '1. [Completed] Review *change*\n\n   ```diff\n   -old\n   +new\n   ```\n2. [In progress] > **Verified**')
+  expect(await page.evaluate(() => Reflect.get(window, 'unsafe'))).toBeUndefined()
+})
+
+test('groups consecutive mixed operations while preserving disclosures and the reading position', async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.setRecentItems([agent('Earlier history\n\n' + 'History line\n'.repeat(120))])
+  await page.goto('/#/thread/alpha')
+  await expect(page.getByText('Earlier history', { exact: true })).toBeVisible()
+  const scroll = page.locator('#scroll')
+  await scroll.evaluate(node => { node.scrollTop = 120 })
+  const base = { threadId: 'alpha', turnId: 'mixed' }
+  const add = (id: string, type: string, fields = {}) =>
+    fixture.notify('item/completed', { ...base, item: { id, type, ...fields } })
+  const mixed = page.locator('[data-turn-id=mixed] > .turn-items')
+  const groups = mixed.locator(':scope > .operation-group')
+  add('command', 'commandExecution', { command: 'echo mixed', status: 'completed', aggregatedOutput: 'mixed output' })
+  const command = mixed.locator('[data-type=commandExecution] details')
+  await expect(command).toBeAttached()
+  await expect(groups).toHaveCount(0)
+  add('patch', 'fileChange', { status: 'completed', changes: [] })
+  const group = groups.first()
+  const heading = group.locator(':scope > summary')
+  await expect(heading).toHaveText('2 operations')
+  await expect(group).not.toHaveAttribute('open')
+  expect(await scroll.evaluate(node => node.scrollTop)).toBe(120)
+
+  await heading.click()
+  await command.locator('summary').click()
+  await expect(command.getByLabel('Command output', { exact: true })).toBeVisible()
+  add('search', 'webSearch', { query: 'Example query' })
+  add('mcp', 'mcpToolCall', { server: 'fixture', tool: 'lookup', status: 'completed' })
+  for (const type of ['dynamicToolCall', 'collabAgentToolCall', 'functionCallOutput', 'subAgentActivity',
+    'imageView', 'imageGeneration', 'sleep']) add(type, type)
+  await expect(heading).toHaveText('11 operations')
+  const operationTypes = (locator: Locator) =>
+    locator.locator('article').evaluateAll(nodes => nodes.map(node => node.dataset.type))
+  expect(await operationTypes(group)).toEqual([
+    'commandExecution', 'fileChange', 'webSearch', 'mcpToolCall', 'dynamicToolCall', 'collabAgentToolCall',
+    'functionCallOutput', 'subAgentActivity', 'imageView', 'imageGeneration', 'sleep',
+  ])
+  await expect(group).toHaveAttribute('open')
+  await expect(command).toHaveAttribute('open')
+  await heading.click()
+  add('another-wait', 'sleep')
+  await expect(heading).toHaveText('12 operations')
+  await expect(group).not.toHaveAttribute('open')
+  await expect(command).toHaveAttribute('open')
+  add('speech', 'agentMessage', { text: 'Between operations' })
+  add('search-again', 'webSearch')
+  add('wait-again', 'sleep')
+  add('reason', 'reasoning', { summary: ['Reasoning break'], content: [] })
+  add('view', 'imageView')
+  add('proposal', 'plan', { text: 'Plan break' })
+  add('after-plan', 'sleep')
+  await expect(mixed.locator(':scope > article, :scope > details > summary')).toHaveText([
+    '12 operations', /Between operations/, '2 operations', /Reasoning summary/, 'imageView',
+    /Plan break/, 'sleep',
+  ])
+  fixture.notify('item/completed', { threadId: 'alpha', turnId: 'next', item: { id: 'new-wait', type: 'sleep' } })
+  const next = page.locator('[data-turn-id=next] > .turn-items')
+  await expect(next.locator(':scope > article[data-type=sleep]')).toBeVisible()
+  await expect(next.locator('.operation-group')).toHaveCount(0)
+
+  await heading.click()
+  await expect(command.getByLabel('Command output', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Load older turns' }).click()
+  await expect(page.getByText('Older history', { exact: true })).toBeAttached()
+  await expect(group).toHaveAttribute('open')
+  await expect(command).toHaveAttribute('open')
+  await expect(groups.nth(1)).not.toHaveAttribute('open')
 })
 
 test('resolves references from later deltas and keeps pending content scoped to its thread', async ({ page }) => {

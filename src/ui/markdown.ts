@@ -1,5 +1,5 @@
 import { lexer, type MarkedToken, type Tokens } from 'marked'
-import { copyableBlock, element, scrollableText, setText } from './text-block.ts'
+import { copyAction, copyableBlock, element, scrollableText, setText } from './text-block.ts'
 
 export function parseMarkdown(source: string) {
   return lexer(source, { gfm: true, breaks: true })
@@ -33,6 +33,10 @@ export function codeContent(token: Tokens.Code) {
     }
   }
   return { language, text }
+}
+
+export function quoteContent(raw: string) {
+  return raw.replace(/(^|\n) {0,3}>[ \t]?/g, '$1')
 }
 
 function codeBlock(language: string, signal: AbortSignal) {
@@ -75,7 +79,11 @@ function renderToken(token: MarkedToken, signal: AbortSignal, depth = 0): Node |
       return container(headings[token.depth - 1] ?? 'h6')
     }
     case 'paragraph': return container('p')
-    case 'blockquote': return container('blockquote')
+    case 'blockquote': {
+      const quote = element('div', 'quote-block')
+      quote.append(copyAction('Copy quote', () => quoteContent(token.raw), signal), container('blockquote'))
+      return quote
+    }
     case 'list': {
       const list = token.ordered ? element('ol') : element('ul')
       if (list instanceof HTMLOListElement && typeof token.start === 'number') list.start = token.start

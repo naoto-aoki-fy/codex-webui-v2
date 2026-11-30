@@ -1,6 +1,6 @@
 import type { Tokens } from 'marked'
 import { expect, test } from 'vitest'
-import { codeContent, parseMarkdown, safeLink } from '../../src/ui/markdown.ts'
+import { codeContent, parseMarkdown, quoteContent, safeLink } from '../../src/ui/markdown.ts'
 
 test('lexes headings, nested formatting, GFM tables and lists', () => {
   const tokens = parseMarkdown('# Heading\n\n2. **bold and *italic***\n   - nested\n\n| A | B |\n| - | - |\n| ~~strike~~ | value |')
@@ -37,4 +37,9 @@ test('accepts incomplete links, emphasis and tables as readable tokens', () => {
   for (const source of ['[partial](https://', '**bold *nested', '| A | B |\n| --', '```ts\nconst result']) {
     expect(parseMarkdown(source).some(token => token.raw.includes(source))).toBe(true)
   }
+})
+
+test('strips a single quote marker and preserves nested Markdown and lazy continuation lines', () => {
+  expect(quoteContent('  > **bold**\r\n  >> [nested](https://example.org)\r\n>\r\n  lazy\r\n>     code  '))
+    .toBe('**bold**\r\n> [nested](https://example.org)\r\n\r\n  lazy\r\n    code  ')
 })

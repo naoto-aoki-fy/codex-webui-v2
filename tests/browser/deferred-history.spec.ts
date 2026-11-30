@@ -150,7 +150,7 @@ test('restores ordered history around the visible mobile paragraph and reads onl
   await expect(forkHere).toBeEnabled()
   expect(fixture.incoming.some(raw => raw.includes('End of saved output') || raw.includes(mcpText.slice(-100)))).toBe(false)
   expect(Math.abs((await reading.boundingBox())!.y - y)).toBeLessThan(3)
-  const items = page.locator('[data-turn-id=latest] .turn-items > article')
+  const items = page.locator('[data-turn-id=latest] .turn-items article')
   await expect(items).toHaveText([
     /Initial prompt/, /Intermediate response/, /echo saved-command/, /Intermediate instruction/,
     /fixture · text · Completed/, /Exit code 7/, /fixture · structured · Completed/, /Readable final response/,
@@ -167,6 +167,11 @@ test('restores ordered history around the visible mobile paragraph and reads onl
   await expect(success.getByLabel('Command output', { exact: true })).toContainText('End of saved output')
   await success.locator('summary').click()
   await success.locator('summary').click()
+  const group = page.locator('[data-turn-id=latest] .operation-group')
+  await expect(group.locator(':scope > summary')).toHaveText('3 operations')
+  await expect(group).not.toHaveAttribute('open')
+  await group.locator(':scope > summary').click()
+  expect(fixture.runs('thread/items/read')).toHaveLength(1)
   await items.nth(5).locator('summary').click()
   await expect(items.nth(5).getByLabel('Command output', { exact: true })).toHaveText('Failed output kept inline')
   await items.nth(6).locator('summary').click()
@@ -179,6 +184,8 @@ test('restores ordered history around the visible mobile paragraph and reads onl
   await expect.poll(() => fixture.pendingItems.has('source:older')).toBe(true)
   expect(fixture.runs('thread/items/list').filter(frame => frame.params.turnId === 'older')).toHaveLength(1)
   fixture.releaseItems(source, 'older')
+  await expect(group).toHaveAttribute('open')
+  await expect(items.nth(5).locator('details')).toHaveAttribute('open')
 
   await forkHere.click()
   await page.getByRole('button', { name: 'Create fork' }).click()
@@ -239,6 +246,8 @@ test('retries only the affected read after reconnecting or timing out', async ({
   await expect.poll(() => fixture.runs('thread/items/list')).toHaveLength(2)
   fixture.releaseItems()
   const tool = page.locator('[data-type=mcpToolCall]').first()
+  const group = page.locator('.operation-group')
+  await group.locator(':scope > summary').click()
   await tool.locator('summary').click()
   await expect.poll(() => fixture.runs('thread/items/read')).toHaveLength(1)
   await page.clock.fastForward(31_000)
@@ -253,6 +262,7 @@ test('retries only the affected read after reconnecting or timing out', async ({
   await page.getByRole('button', { name: 'Reconnect', exact: true }).filter({ visible: true }).click()
   await expect.poll(() => fixture.pendingItems.has('source:latest')).toBe(true)
   fixture.releaseItems()
+  await group.locator(':scope > summary').click()
   await tool.locator('summary').click()
   await expect(tool.getByLabel('MCP result', { exact: true })).toBeVisible()
   expect(fixture.runs('thread/items/read')).toHaveLength(2)

@@ -54,15 +54,17 @@ export async function copyText(text: string, container?: HTMLElement) {
   }
 }
 
-export function copyableBlock(
-  label: string, text: HTMLElement, value: () => string, signal: AbortSignal, actionLabel = `Copy ${label}`,
+export function copyAction(
+  actionLabel: string, value: () => string, signal: AbortSignal, label?: string,
 ) {
-  const node = element('div', 'text-block')
   const bar = element('div', 'text-block-bar')
-  const title = element('span')
   const feedback = element('span')
   const button = element('button')
-  title.textContent = label
+  if (label) {
+    const title = element('span')
+    title.textContent = label
+    bar.append(title)
+  }
   feedback.setAttribute('role', 'status')
   button.type = 'button'
   const icon = element('span', 'ui-icon icon-copy')
@@ -71,11 +73,18 @@ export function copyableBlock(
   button.setAttribute('aria-label', actionLabel)
   button.onclick = async () => {
     const copied = await copyText(value())
-    if (!signal.aborted && node.isConnected) {
+    if (!signal.aborted && bar.isConnected) {
       feedback.textContent = copied ? 'Copied' : 'Could not copy. Select the text to copy manually.'
     }
   }
-  bar.append(title, button, feedback)
-  node.append(bar, text)
+  bar.append(button, feedback)
+  return bar
+}
+
+export function copyableBlock(
+  label: string, text: HTMLElement, value: () => string, signal: AbortSignal, actionLabel = `Copy ${label}`,
+) {
+  const node = element('div', 'text-block')
+  node.append(copyAction(actionLabel, value, signal, label), text)
   return node
 }
