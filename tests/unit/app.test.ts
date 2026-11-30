@@ -1534,9 +1534,14 @@ test('invalidates both account reads on account updates and accepts only fresh r
   expect(details.account.state).toBe('unread')
   expect(details.rates.state).toBe('unread')
   expect(socket.sent.filter(frame => frame.method?.startsWith('account/'))).toHaveLength(2)
+  const rateLimits = { limitId: 'codex', limitName: null, primary: null, secondary: null }
+  const rolling = { method: 'account/rateLimits/updated', params: { rateLimits: { ...rateLimits, limitId: 'rolling' } } }
+  socket.receive(rolling)
+  expect(details.rates.state).toBe('unread')
   const freshAccount = details.readAccount()
   const freshRates = details.readRates()
-  const rateLimits = { limitId: 'codex', limitName: null, primary: null, secondary: null }
+  socket.receive(rolling)
+  expect(details.rates.state).toBe('loading')
   socket.reply('account/read', { account: { type: 'apiKey' }, requiresOpenaiAuth: true })
   socket.reply('account/rateLimits/read', { rateLimits })
   await Promise.all([freshAccount, freshRates])
@@ -1545,6 +1550,8 @@ test('invalidates both account reads on account updates and accepts only fresh r
   await Promise.all([staleAccount, staleRates])
   expect(details.account.value?.account).toEqual({ type: 'apiKey' })
   expect([...details.rates.value!.keys()]).toEqual(['codex'])
+  socket.receive(rolling)
+  expect([...details.rates.value!.keys()]).toEqual(['codex', 'rolling'])
 })
 
 test('loads goals on demand, orders notifications ahead of reads and guards explicit mutations', async () => {
