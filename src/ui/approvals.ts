@@ -78,7 +78,11 @@ export function mountApprovals(
   function desktopCard(approval: Approval) {
     const card = element('article', 'approval')
     const label = element('h3')
+    const targetLabel = element('p', 'approval-target')
+    targetLabel.textContent = target(approval)
     const text = element('pre')
+    text.tabIndex = 0
+    text.setAttribute('aria-label', 'Approval details')
     const controls = element('div', 'approval-actions')
     label.textContent = approvalTitle(approval)
     text.textContent = approvalDetails(app, approval)
@@ -91,7 +95,7 @@ export function mountApprovals(
       controls.append(open)
     }
     controls.append(...buttons(approval))
-    card.append(label, text, controls)
+    card.append(label, targetLabel, text, controls)
     return card
   }
 

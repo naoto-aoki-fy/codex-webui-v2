@@ -68,6 +68,12 @@ Implementation and verification are tracked separately. Implemented indicates a 
 See [Phase 8A verification](historical-response-metadata.md#verification), [Phase 7B verification](protocol.md#phase-7b-verification), [Phase 7A verification](protocol.md#phase-7a-verification), [Phase 6 verification](protocol.md#phase-6-verification), [Phase 5 verification](protocol.md#phase-5-verification), [Phase 4 verification](protocol.md#phase-4-verification), [Phase 3 verification](protocol.md#phase-3-verification) and [protected product requirements](product-requirements.md) for acceptance criteria. Future feasibility work starts with native APIs and does not authorize an application backend.
 
 
+## Reference layout alignment
+
+The [pinned Codex WebUI revision](https://github.com/naoto-aoki-fy/codex-webui/tree/1c5ba04569323e262a0a5d2ad0168cc00699052e) guided the sidebar and drawer layout, conversation header, timeline, composer and dialog styling. The reference source and its checked-in desktop and mobile screenshots informed this checkpoint. Side-by-side browser review of every requested screen in both color schemes remains pending.
+
+Type checking, 182 unit tests, 88 mocked Chrome tests and the production build passed. Mocked Chrome covers keyboard and backdrop dismissal with focus restoration, thread selection from the drawer, desktop width persistence, composer expansion and draft restoration, stopping with the editor hidden, reading position after the final older page, native Fork request handling and historical response metadata. Revert remains deferred under CAP-001. Verification for this checkpoint used mocked App Server responses.
+
 ## Remaining Phase 9 and 9B work
 
 | Candidate | Required follow-up |

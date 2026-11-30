@@ -94,9 +94,9 @@ export function mountComposerSettings(app: AppState) {
         current.tiers.find(tier => tier.id === current.serviceTier)?.description ?? current.tier?.description, defaultTier ? `Automatic uses the server’s tier (${defaultTier}).` : '',
       ].filter(Boolean).join(' ')
     }
-    const label = [current.model?.displayName, current.preset?.name, current.tiers.find(tier => tier.id === current.serviceTier)?.name]
+    const label = [current.model?.displayName ?? inherited?.displayName ?? effective?.model, effortValue]
       .filter(Boolean).join(' · ')
-    const caption = label ? `Settings · ${label}` : 'Execution settings'
+    const caption = label || 'Execution settings'
     byId('composer-settings-caption').textContent = caption
     trigger.title = caption
   }
