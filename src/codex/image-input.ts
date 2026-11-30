@@ -3,7 +3,7 @@ export const imageTotalLimit = 4 * 1024 * 1024
 export const imageCountLimit = 4
 const imagePixelLimit = 12_000_000
 
-function allowedDimensions(width: number, height: number) {
+export function allowedDimensions(width: number, height: number) {
   return width > 0 && height > 0 && width * height <= imagePixelLimit
 }
 

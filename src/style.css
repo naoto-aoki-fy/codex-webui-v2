@@ -968,6 +968,30 @@ dialog :is(select, summary):focus-visible {
   background: linear-gradient(var(--highlight), var(--highlight)), var(--panel);
 }
 
+.markdown button.conversation-file-link {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: .15em;
+  overflow-wrap: anywhere;
+}
+.conversation-file {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: .45rem;
+  padding: .6rem;
+}
+.conversation-file-content pre { position: relative; max-height: 18rem; }
+.conversation-file-content:not(:empty) { margin-block-end: .5rem; }
+.conversation-file p:empty { display: none; }
+.conversation-file mark { display: inline-block; min-width: 1ch; }
+
 #history-metadata-controls {
   padding-bottom: .45rem;
   color: var(--muted);

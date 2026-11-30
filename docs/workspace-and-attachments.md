@@ -10,6 +10,16 @@ The workspace dialog searches the conversation cwd using native `fuzzyFileSearch
 
 Both actions insert ordinary prompt text containing the absolute server path. Codex can resolve that path according to its execution environment and permissions. The native search decides relevance and ignore behavior. The browser debounces searches, uses the same native cancellation token for successive queries within each search control, and retires late responses when the query, endpoint, connection or conversation changes. Searches display up to 30 file matches.
 
+## File previews in conversations
+
+Select a Markdown file link or local image reference in a user or Codex message to read it from the connected App Server. Absolute paths and hostless `file:///…` URLs address server files. Relative paths resolve against the conversation's working directory. For example, `[Source](src/app.ts:42)` reads `src/app.ts`. The first 256 KiB can display as literal UTF-8 text, with line 42 highlighted if it falls in that range. **Open complete text** reads up to 10 MiB and opens it as plain text in a separate tab with its opener detached. Use `./README:4` to make an extensionless line reference unambiguous.
+
+PNG, JPEG, WebP, AVIF and GIF display inline when their bytes and dimensions pass validation and the browser decodes them. This includes animated PNG, WebP, AVIF and GIF. The preview limit is 12 megapixels. **Save original file** reads the file again and saves its original bytes under the server filename. Other files download as binary data under their original filenames. Conversation downloads and image reads use the existing 10 MiB transfer limit and the Linux command-assisted reader described below.
+
+**Show current image** on an `imageView` operation reads the current path recorded in that native item. Opening history and expanding operation groups leave file retrieval idle. Bare paths, paths in code and remote image alt text appear as text. Web links continue to open in a separate tab. Closing a preview or its operation group, removing the item, or switching threads or connections cancels pending reads and releases open image previews.
+
+Unit tests cover path and line resolution, external destinations, and WebP dimensions, animation and malformed data. Mocked Chrome covers local references in both message roles, line highlighting, opener isolation, downloads, `imageView` and cancellation. Chrome also decoded still and animated [libavif test images](https://github.com/AOMediaCodec/libavif/tree/main/tests/data). Native App Server, authenticated provider and remote deployment checks for this feature remain pending.
+
 ## Image attachments
 
 Use **Attach images**, drop PNG or JPEG files onto the composer, or paste an image into the message field. Ordinary text paste still works. The file picker remains available when drag-and-drop or clipboard image data is unavailable. Selecting an image never submits the prompt.
