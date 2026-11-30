@@ -34,6 +34,7 @@ import { isAbsoluteWorkspace, workspaceFromUri } from '../codex/workspace-path.t
 type Status = 'disconnected' | 'connecting' | 'connected'
 type Change =
   | { type: 'controls' | 'threads' | 'selection' | 'requests' | 'composer' | 'metadata' }
+  | { type: 'browserNotification'; kind: 'completed' | 'failed' | 'interrupted' | 'approval' | 'question' }
   | { type: 'history'; threadId: string; pageTurnIds?: string[] }
   | { type: 'historyItems'; threadId: string; turnId: string; itemId?: string }
   | { type: 'turn'; threadId: string; turnId: string }
@@ -106,6 +107,7 @@ export class AppState {
   readonly interrupting = new Map<string, string>()
   private readonly conversations = new Map<string, Conversation>()
   private readonly settledRequests = new Map<RequestId, string | null>()
+  private readonly completedTurnEvents = new Set<string>()
   private readonly listeners = new Set<(change: Change) => void>()
   private client?: CodexClient
   private readonly savedItemReads = new Map<TurnView, Promise<void>>()
@@ -115,6 +117,7 @@ export class AppState {
   private readonly forkHistoryChecks = new Map<string, ForkHistoryCheck>()
   private historyEndpoint?: string
   private endpoint: string
+  private destinationRevision = 0
 
   constructor(
     private readonly transport: (endpoint: string, useCompression: boolean) => Transport,
@@ -129,6 +132,14 @@ export class AppState {
 
   get customEndpoint() { return this.endpoint }
   get connectionEndpoint() { return this.endpoint || this.defaultEndpoint }
+  get notificationDestinationRevision() { return this.destinationRevision }
+  get browserNotifications() {
+    return this.preferences.get(this.preferenceKey('browser-notifications')) === 'enabled'
+  }
+
+  setBrowserNotifications(enabled: boolean) {
+    this.preferences.set(this.preferenceKey('browser-notifications'), enabled ? 'enabled' : '')
+  }
 
   get attachmentDirectory() { return this.preferences.get(this.preferenceKey('attachment-directory')) }
 
@@ -161,6 +172,7 @@ export class AppState {
     if (directory && !absoluteCommandPath(directory)) throw new Error('Use a normalized absolute Linux path for the attachment directory.')
     if (historyDirectory && !absoluteCommandPath(historyDirectory)) throw new Error('Use a normalized absolute Linux path for the SQLite history directory.')
     if (endpoint !== this.endpoint) {
+      if ((endpoint || this.defaultEndpoint) !== this.connectionEndpoint) this.destinationRevision++
       this.endpoint = endpoint
       this.preferences.set('endpoint', endpoint)
       this.activeId = this.savedSelection()
@@ -940,6 +952,7 @@ export class AppState {
     this.visibleHistoryTurns = []
     this.requests.clear()
     this.settledRequests.clear()
+    this.completedTurnEvents.clear()
     this.submitting.clear()
     this.steering.clear()
     this.draftRevisions.clear()
@@ -969,6 +982,12 @@ export class AppState {
         }
         this.requests.set(request.id, request)
         this.emit({ type: 'requests' })
+        const question = request.method === 'item/tool/requestUserInput'
+        const conversation = this.conversations.get(request.params.threadId)
+        if (this.browserNotifications && !conversation?.resumingRequests
+          && !conversation?.restoredRequestFlags?.includes(question ? 'waitingOnUserInput' : 'waitingOnApproval')) {
+          this.emit({ type: 'browserNotification', kind: question ? 'question' : 'approval' })
+        }
       },
       disconnected: error => {
         if (this.client !== client) return
@@ -1825,11 +1844,17 @@ export class AppState {
       let result
       let resumeError: unknown
       if (!subscribed && !this.threadLists.archiveState(id)) {
+        conversation.resumingRequests = true
         try {
           result = await client.resumeThread(id)
+          // The server replays pending requests after sending the resume response.
+          const status = conversation.statusRevision === statusRevision ? result.thread.status : conversation.status
+          conversation.restoredRequestFlags = status?.type === 'active' ? status.activeFlags : undefined
         } catch (error) {
           resumeError = error
           if (this.client === client) conversation.providerError = providerError(error)
+        } finally {
+          conversation.resumingRequests = false
         }
       }
       if (this.client !== client || this.conversations.get(id) !== conversation || this.threadLists.isDeleted(id)) return
@@ -2611,6 +2636,8 @@ export class AppState {
         const { threadId, status } = event.params
         const conversation = this.conversation(threadId)
         conversation.status = status
+        conversation.restoredRequestFlags = conversation.restoredRequestFlags?.filter(flag =>
+          status.type === 'active' && status.activeFlags.includes(flag))
         conversation.statusRevision++
         conversation.serverActive = status.type === 'active'
         this.threadLists.setStatus(threadId, status)
@@ -2640,6 +2667,11 @@ export class AppState {
           this.loadVisibleHistoryItems()
         }
         if (event.method === 'turn/completed') {
+          const key = JSON.stringify([threadId, turn.id])
+          if (turn.status !== 'inProgress' && !this.completedTurnEvents.has(key)) {
+            this.completedTurnEvents.add(key)
+            if (this.browserNotifications) this.emit({ type: 'browserNotification', kind: turn.status })
+          }
           if (this.interrupting.get(threadId) === turn.id) this.interrupting.delete(threadId)
           if (updated.reviewRoot) {
             // Inline review finishes on the outer turn even when a delegate was active.
