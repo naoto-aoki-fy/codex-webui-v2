@@ -176,6 +176,10 @@ export class CodexClient {
     return this.call('thread/readState/update', { threadId, operation: { type }, expectedRevision })
   }
 
+  compactThread(threadId: string) {
+    return this.call('thread/compact/start', { threadId })
+  }
+
   listLoadedThreads(cursor: string | null) {
     return this.call('thread/loaded/list', { cursor, limit: 40 })
   }

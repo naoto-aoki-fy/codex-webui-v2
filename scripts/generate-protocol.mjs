@@ -35,6 +35,7 @@ const operations = {
   'thread/readState/update': 'ThreadReadStateUpdateResponse',
   'thread/list': 'ThreadListResponse',
   'thread/loaded/list': 'ThreadLoadedListResponse',
+  'thread/compact/start': 'ThreadCompactStartResponse',
   'thread/read': 'ThreadReadResponse',
   'thread/start': 'ThreadStartResponse',
   'thread/fork': 'ThreadForkResponse',
@@ -61,7 +62,7 @@ const notifications = [
   'item/agentMessage/delta', 'item/commandExecution/outputDelta',
   'item/fileChange/patchUpdated', 'turn/plan/updated', 'item/plan/delta',
   'item/reasoning/summaryPartAdded', 'item/reasoning/summaryTextDelta',
-  'serverRequest/resolved', 'thread/settings/updated',
+  'serverRequest/resolved', 'thread/settings/updated', 'thread/tokenUsage/updated',
 ]
 const serverRequests = {
   'item/commandExecution/requestApproval': 'CommandExecutionRequestApprovalResponse',

@@ -23,6 +23,7 @@ import type { ThreadSearchParams } from "./v2/ThreadSearchParams"
 import type { ThreadReadStateUpdateParams } from "./v2/ThreadReadStateUpdateParams"
 import type { ThreadListParams } from "./v2/ThreadListParams"
 import type { ThreadLoadedListParams } from "./v2/ThreadLoadedListParams"
+import type { ThreadCompactStartParams } from "./v2/ThreadCompactStartParams"
 import type { ThreadReadParams } from "./v2/ThreadReadParams"
 import type { ThreadStartParams } from "./v2/ThreadStartParams"
 import type { ThreadForkParams } from "./v2/ThreadForkParams"
@@ -65,6 +66,7 @@ import type { ReasoningSummaryPartAddedNotification } from "./v2/ReasoningSummar
 import type { ReasoningSummaryTextDeltaNotification } from "./v2/ReasoningSummaryTextDeltaNotification"
 import type { ServerRequestResolvedNotification } from "./v2/ServerRequestResolvedNotification"
 import type { ThreadSettingsUpdatedNotification } from "./v2/ThreadSettingsUpdatedNotification"
+import type { ThreadTokenUsageUpdatedNotification } from "./v2/ThreadTokenUsageUpdatedNotification"
 import type { CommandExecutionRequestApprovalParams } from "./v2/CommandExecutionRequestApprovalParams"
 import type { FileChangeRequestApprovalParams } from "./v2/FileChangeRequestApprovalParams"
 import type { ToolRequestUserInputParams } from "./v2/ToolRequestUserInputParams"
@@ -92,6 +94,7 @@ import type { ThreadSearchResponse } from "./v2/ThreadSearchResponse"
 import type { ThreadReadStateUpdateResponse } from "./v2/ThreadReadStateUpdateResponse"
 import type { ThreadListResponse } from "./v2/ThreadListResponse"
 import type { ThreadLoadedListResponse } from "./v2/ThreadLoadedListResponse"
+import type { ThreadCompactStartResponse } from "./v2/ThreadCompactStartResponse"
 import type { ThreadReadResponse } from "./v2/ThreadReadResponse"
 import type { ThreadStartResponse } from "./v2/ThreadStartResponse"
 import type { ThreadForkResponse } from "./v2/ThreadForkResponse"
@@ -138,6 +141,7 @@ export type ClientRequest =
   | { "method": "thread/readState/update", id: RequestId, params: ThreadReadStateUpdateParams, }
   | { "method": "thread/list", id: RequestId, params: ThreadListParams, }
   | { "method": "thread/loaded/list", id: RequestId, params: ThreadLoadedListParams, }
+  | { "method": "thread/compact/start", id: RequestId, params: ThreadCompactStartParams, }
   | { "method": "thread/read", id: RequestId, params: ThreadReadParams, }
   | { "method": "thread/start", id: RequestId, params: ThreadStartParams, }
   | { "method": "thread/fork", id: RequestId, params: ThreadForkParams, }
@@ -181,6 +185,7 @@ export type ServerNotification =
   | { "method": "item/reasoning/summaryTextDelta", "params": ReasoningSummaryTextDeltaNotification }
   | { "method": "serverRequest/resolved", "params": ServerRequestResolvedNotification }
   | { "method": "thread/settings/updated", "params": ThreadSettingsUpdatedNotification }
+  | { "method": "thread/tokenUsage/updated", "params": ThreadTokenUsageUpdatedNotification }
 export type ServerRequest =
   | { "method": "item/commandExecution/requestApproval", id: RequestId, params: CommandExecutionRequestApprovalParams, }
   | { "method": "item/fileChange/requestApproval", id: RequestId, params: FileChangeRequestApprovalParams, }
@@ -210,6 +215,7 @@ export type Results = {
   "thread/readState/update": ThreadReadStateUpdateResponse
   "thread/list": ThreadListResponse
   "thread/loaded/list": ThreadLoadedListResponse
+  "thread/compact/start": ThreadCompactStartResponse
   "thread/read": ThreadReadResponse
   "thread/start": ThreadStartResponse
   "thread/fork": ThreadForkResponse

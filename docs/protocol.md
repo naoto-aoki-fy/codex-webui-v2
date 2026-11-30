@@ -273,3 +273,9 @@ Run the same fixture with the pinned executable and a production build from the 
 npm run build
 python3 -B tests/native/deferred_history.py --codex /path/to/codex --baseline /path/to/baseline/dist
 ```
+
+## Run configuration and context
+
+Thread actions show the sandbox type, approval policy and active permission profile from the thread start or resume response and `thread/settings/updated`. The overview displays reported fields without fetching configuration. Token usage comes from `thread/tokenUsage/updated` and shows the raw recent and cumulative breakdowns and the reported context limit. Historical response metadata continues to use its existing source.
+
+`thread/compact/start` acknowledges submission with an empty result. The browser waits for the canonical `contextCompaction` item completion to report success. The pinned server does not send the deprecated `thread/compacted` event to v2 clients. A failed or unconfirmed operation is never resent. Reconnect resumes the thread through the existing synchronization path.
