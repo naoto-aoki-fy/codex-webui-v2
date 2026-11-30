@@ -311,7 +311,7 @@ export function mountThreadSidebar(
     dialogId = undefined
   }
 
-  function renderRow(id: string, showProject = true) {
+  function renderRow(id: string, { showProject = true, showCwdAndProvider = true } = {}) {
     const thread = app.threadLists.displayThread(id)!
     const { title } = thread
     const row = element('div', 'thread-row')
@@ -325,22 +325,23 @@ export function mountThreadSidebar(
     const label = element('span', 'thread-title')
     label.textContent = title
     openThread.title = title
-    const details = element('span', 'thread-details')
-    const path = element('small')
-    path.textContent = thread.cwd
-    path.title = thread.cwd
-    details.append(path)
-    openThread.append(label, details)
-    if (thread.modelProvider) {
-      const provider = element('small', 'thread-provider')
-      provider.textContent = app.providerLabel(thread.modelProvider)
-      provider.title = provider.textContent
-      details.append(provider)
+    const detailItems: HTMLElement[] = []
+    if (showCwdAndProvider) {
+      const path = element('small')
+      path.textContent = thread.cwd
+      path.title = thread.cwd
+      detailItems.push(path)
+      if (thread.modelProvider) {
+        const provider = element('small', 'thread-provider')
+        provider.textContent = app.providerLabel(thread.modelProvider)
+        provider.title = provider.textContent
+        detailItems.push(provider)
+      }
     }
     if (showProject && thread.projectId) {
       const project = element('small')
       project.textContent = app.projects.records.get(thread.projectId)?.name ?? 'Project unavailable'
-      details.append(project)
+      detailItems.push(project)
     }
     const requests = [...app.requests.values()].filter(request => request.params.threadId === id)
     const flags = thread.status.type === 'active' ? thread.status.activeFlags : []
@@ -352,7 +353,13 @@ export function mountThreadSidebar(
     if (activity || unread) {
       const state = element('small', 'thread-activity')
       state.textContent = [unread ? 'Unread' : '', activity].filter(Boolean).join(' · ')
-      details.append(state)
+      detailItems.push(state)
+    }
+    openThread.append(label)
+    if (detailItems.length) {
+      const details = element('span', 'thread-details')
+      details.append(...detailItems)
+      openThread.append(details)
     }
     const menu = button('⋯', () => open(id, menu))
     menu.className = 'thread-actions'
@@ -491,7 +498,7 @@ export function mountThreadSidebar(
         if (!listStatus.textContent && !members.length && page?.loaded && page.cursor === null) {
           listStatus.textContent = 'No conversations in this project.'
         }
-        group.append(...members.map(id => renderRow(id, false)))
+        group.append(...members.map(id => renderRow(id, { showProject: false })))
         if (listStatus.textContent) group.append(listStatus)
         if (!page?.loaded || page.cursor !== null || page.error || page.loading) group.append(load)
       }
@@ -591,7 +598,7 @@ export function mountThreadSidebar(
           const title = element('h3')
           title.textContent = cwd || 'Working directory unavailable'
           group.setAttribute('aria-label', title.textContent)
-          group.append(title, ...ids.map(id => renderRow(id)))
+          group.append(title, ...ids.map(id => renderRow(id, { showCwdAndProvider: false })))
           nodes.push(group)
         }
       } else nodes.push(...sorted.map(id => renderRow(id)))

@@ -428,10 +428,13 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
     releaseFork() { pendingFork?.() },
     populateSidebarViews() {
       const first = managed.get('alpha')!
-      Object.assign(first, { cwd: '/workspace/a/repo', updatedAt: 30 })
-      Object.assign(managed.get('beta')!, { name: 'Aardvark', cwd: '/workspace/b/repo', updatedAt: 25 })
+      const modelProvider = 'fixture-provider'
+      Object.assign(first, { cwd: '/workspace/a/repo', modelProvider, updatedAt: 30 })
+      Object.assign(managed.get('beta')!, { name: 'Aardvark', cwd: '/workspace/b/repo', modelProvider, updatedAt: 25 })
+      Object.assign(managed.get('gamma')!, { modelProvider })
       managed.set('pinned-sidebar', { ...first, id: 'pinned-sidebar', name: 'Pinned conversation', section: pin, updatedAt: 40 })
       managed.set('delta', { ...first, id: 'delta', name: 'Middle', updatedAt: 20 })
+      readStates.delta = { firstUnread: { type: 'threadStart' }, revision: 'delta-r1' }
       managed.set('project-member', { ...first, id: 'project-member', name: 'Member', projectId: 'project-b', updatedAt: 10 })
       pinnedIds.push('pinned-sidebar')
     },
@@ -2798,6 +2801,8 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   const cwdOrder = page.getByLabel('Working directory sort order')
   const groups = threads.locator('.cwd-group h3')
   const pinned = threads.locator('[data-thread-id=pinned-sidebar]')
+  const middle = threads.locator('[data-thread-id=delta] .thread-details small')
+  const aardvark = threads.locator('[data-thread-id=beta]')
 
   await expect(view.getByRole('radio', { name: 'Projects' })).toBeChecked()
   await expect(pinned).toHaveCount(1)
@@ -2805,11 +2810,14 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   await expect(title).toHaveText('Alpha')
   await page.getByRole('region', { name: 'Project B' }).getByRole('button', { name: 'Load project threads' }).click()
   await expect(rows).toHaveText(['Pinned conversation', 'Alpha', 'Middle', 'Member', 'Aardvark'])
+  fixture.notify('thread/status/changed', { threadId: 'delta', status: { type: 'active', activeFlags: [] } })
+  await expect(middle).toHaveText(['/workspace/a/repo', 'fixture-provider', 'Unread · Running'])
 
   await view.getByRole('radio', { name: 'Threads' }).check()
   await expect(sort).toHaveValue('updated-desc')
   await sort.selectOption({ label: 'Title A–Z' })
   await expect(rows).toHaveText(['Pinned conversation', 'Aardvark', 'Alpha', 'Member', 'Middle'])
+  await expect(middle).toHaveText(['/workspace/a/repo', 'fixture-provider', 'Project A', 'Unread · Running'])
   await threads.locator('[data-thread-id=project-member]').click()
   await expect(title).toHaveText('Member')
   await expect(page.getByRole('button', { name: 'More threads', exact: true })).toBeHidden()
@@ -2819,9 +2827,13 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   await expect(sort).toHaveValue('title-asc')
   await expect(groups).toHaveText(['/workspace/a/repo', '/workspace/b/repo'])
   await expect(pinned).toHaveCount(1)
+  await expect(pinned.locator('.thread-details small')).toHaveText(['/workspace/a/repo', 'fixture-provider', 'Project A'])
   await expect(threads.locator('.cwd-group [data-thread-id=pinned-sidebar]')).toHaveCount(0)
+  await expect(middle).toHaveText(['Project A', 'Unread · Running'])
   const b = threads.getByRole('region', { name: '/workspace/b/repo' })
+  await expect(b.locator('h3')).toBeVisible()
   await expect(b.locator('[data-thread-id=beta]')).toBeVisible()
+  await expect(aardvark.locator('.thread-details')).toHaveCount(0)
   await b.locator('[data-thread-id=beta]').click()
   await expect(title).toHaveText('Aardvark')
 
@@ -2835,6 +2847,17 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   await expect(view.getByRole('radio', { name: 'Working directories' })).toBeChecked()
   await expect(cwdOrder).toHaveValue('path-desc')
   await expect(sort).toHaveValue('title-desc')
+
+  await page.getByRole('button', { name: 'Search and filters', exact: true }).click()
+  await page.getByRole('button', { name: 'Archived conversations', exact: true }).click()
+  await expect(threads.locator('[data-thread-id=gamma] .thread-details small')).toHaveText(['/workspace/gamma', 'fixture-provider'])
+  await page.getByRole('button', { name: 'Back to threads', exact: true }).click()
+  const search = page.getByRole('searchbox', { name: 'Search threads' })
+  await search.fill('Aardvark')
+  await expect(aardvark.locator('.thread-details small')).toHaveText(['/workspace/b/repo', 'fixture-provider'])
+  await search.clear()
+  await expect(groups).toHaveText(['/workspace/b/repo', '/workspace/a/repo'])
+  await expect(aardvark.locator('.thread-details')).toHaveCount(0)
 })
 
 test('forks full native history into its project and preserves back, forward, reload, and source composer preferences', async ({ page }) => {

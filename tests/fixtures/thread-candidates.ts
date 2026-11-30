@@ -11,7 +11,7 @@ export type CandidateRequest = {
 
 type Row = { id: string; name: string | null; cwd: string; createdAt: number; updatedAt?: number;
   title?: string; projectId?: string | null; section?: { id: string } | null; position?: number
-  threadSource?: 'user' | 'automation' | null }
+  threadSource?: 'user' | 'automation' | null; modelProvider?: string }
 
 export function replySqlite(socket: WebSocketRoute, frame: { id: string | number; processId: string }, value: unknown) {
   socket.send(JSON.stringify({ method: 'command/exec/outputDelta', params: {
@@ -48,7 +48,8 @@ export function replyToThreadCandidates(
     cursor: remaining.length > 40 && last ? [key(last), last.id] : null,
     rows: page.map(row => [row.id, row.name || row.title || null, row.cwd, (row.updatedAt ?? row.createdAt) * 1000,
       row.createdAt * 1000, metadata.projects ? row.projectId ?? null : null,
-      metadata.sections ? row.section?.id ?? null : null]),
+      metadata.sections ? row.section?.id ?? null : null,
+      ...(row.modelProvider === undefined ? [] : [row.modelProvider])]),
     ...metadata,
     receipts: readStates && Object.fromEntries(page.filter(row => row.threadSource == null || row.threadSource === 'user')
       .map(({ id }) => {
