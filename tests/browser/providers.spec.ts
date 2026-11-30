@@ -171,7 +171,7 @@ test('creates and continues provider-scoped conversations and changes the defaul
   await page.getByLabel('Project', { exact: true }).selectOption('team')
   await page.getByRole('button', { name: 'Create thread', exact: true }).click()
   await expect(page.locator('#conversation-provider')).toHaveText('Same gateway (alpha)')
-  await page.getByText('Search and filters', { exact: true }).click()
+  await page.getByRole('button', { name: 'Search and filters', exact: true }).click()
   await filter.selectOption('beta')
   await expect(page.getByText('Beta conversation', { exact: true })).toBeVisible()
   await expect(page.getByText('Alpha conversation', { exact: true })).toBeHidden()
