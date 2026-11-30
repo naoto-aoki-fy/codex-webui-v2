@@ -8,8 +8,8 @@
   --surface: #f9f9f9;
   --text: #0d0d0d;
   --muted: #5d5d5d;
-  --bubble: #000;
-  --bubble-text: #fff;
+  --bubble: color-mix(in oklab, var(--text) 5%, transparent);
+  --bubble-text: var(--text);
   --line: rgb(0 0 0 / 10%);
   --divider: rgb(0 0 0 / 5%);
   --highlight: #0000000d;
@@ -34,6 +34,7 @@
     --text: #ededed;
     --muted: #cdcdcd;
     --bubble: rgb(50 50 50 / 85%);
+    --bubble-text: #fff;
     --line: rgb(255 255 255 / 15%);
     --divider: rgb(255 255 255 / 5%);
     --highlight: #ffffff1a;

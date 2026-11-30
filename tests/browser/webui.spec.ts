@@ -1476,7 +1476,18 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
     const fixture = await installFixture(page, '**/codex/ws', false, false, true)
     fixture.setRecentItems([
-      { id: 'prompt', type: 'userMessage', content: [{ type: 'text', text: 'Show me how to run the checks.' }] },
+      {
+        id: 'prompt', type: 'userMessage',
+        content: [{ type: 'text', text: [
+          'Show me how to run the [checks](https://example.org/checks) with `npm`.',
+          '',
+          '> Run locally',
+          '',
+          '| Check |',
+          '| --- |',
+          '| Build |',
+        ].join('\n') }],
+      },
       agent([
         'Run these commands from the project directory. See the [setup guide](https://example.org/setup) for details.',
         '',
@@ -1494,6 +1505,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
     const send = page.getByRole('button', { name: 'Send', exact: true })
     const copy = page.getByRole('button', { name: 'Copy code (sh)' })
     const link = page.getByRole('link', { name: 'setup guide' })
+    const bubble = page.locator('[data-type="userMessage"]')
+    const userMarkdown = bubble.locator('.user-text')
     const selectedThread = sidebar.locator('.thread-row[data-active]')
     const otherThread = sidebar.locator('.thread-row').filter({ hasText: 'Beta' })
     const settings = page.getByRole('dialog', { name: 'Connection Settings' })
@@ -1503,30 +1516,59 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
         await page.screenshot({ path: testInfo.outputPath(`${name}.png`), animations: 'disabled' })
       }
     }
+    // Resolve the mix in Chrome so the assertion does not depend on OKLab rounding.
+    const lightBubble = await page.evaluate(() => {
+      const sample = document.createElement('div')
+      sample.hidden = true
+      sample.style.backgroundColor = 'color-mix(in oklab, #0d0d0d 5%, transparent)'
+      document.body.append(sample)
+      const color = getComputedStyle(sample).backgroundColor
+      sample.remove()
+      return color
+    })
     const light = {
       scheme: 'light', canvas: 'rgb(252, 252, 252)', panel: 'rgb(255, 255, 255)', surface: 'rgb(249, 249, 249)',
-      text: 'rgb(13, 13, 13)', muted: 'rgb(93, 93, 93)', bubble: 'rgb(0, 0, 0)', link: 'rgb(29, 78, 216)',
+      text: 'rgb(13, 13, 13)', muted: 'rgb(93, 93, 93)', link: 'rgb(29, 78, 216)',
+      bubble: lightBubble, bubbleText: 'rgb(13, 13, 13)', bubbleBorder: 'color(srgb 0.0509804 0.0509804 0.0509804 / 0.35)',
       line: 'rgba(0, 0, 0, 0.1)', divider: 'rgba(0, 0, 0, 0.05)', highlight: 'rgba(0, 0, 0, 0.05)',
       primary: 'rgb(0, 0, 0)', primaryText: 'rgb(255, 255, 255)', primaryHover: 'rgba(0, 0, 0, 0.8)',
     } as const
     const dark = {
       scheme: 'dark', canvas: 'rgb(14, 14, 14)', panel: 'rgb(33, 33, 33)', surface: 'rgb(33, 33, 33)',
-      text: 'rgb(237, 237, 237)', muted: 'rgb(205, 205, 205)', bubble: 'rgba(50, 50, 50, 0.85)', link: 'rgb(147, 197, 253)',
+      text: 'rgb(237, 237, 237)', muted: 'rgb(205, 205, 205)', link: 'rgb(147, 197, 253)',
+      bubble: 'rgba(50, 50, 50, 0.85)', bubbleText: 'rgb(255, 255, 255)', bubbleBorder: 'color(srgb 1 1 1 / 0.35)',
       line: 'rgba(255, 255, 255, 0.15)', divider: 'rgba(255, 255, 255, 0.05)', highlight: 'rgba(255, 255, 255, 0.1)',
       primary: 'rgb(255, 255, 255)', primaryText: 'rgb(0, 0, 0)', primaryHover: 'rgba(255, 255, 255, 0.8)',
     } as const
+
+    const expectUserPalette = async (palette: typeof light | typeof dark) => {
+      const quote = userMarkdown.locator('blockquote')
+      const header = userMarkdown.getByRole('columnheader', { name: 'Check' })
+      const cell = userMarkdown.getByRole('cell', { name: 'Build' })
+      await expect(bubble).toHaveCSS('background-color', palette.bubble)
+      await expect(bubble).toHaveCSS('color', palette.bubbleText)
+      await expect(userMarkdown.locator('p').first()).toHaveCSS('color', palette.bubbleText)
+      await expect(userMarkdown.getByRole('link', { name: 'checks' })).toHaveCSS('color', palette.bubbleText)
+      await expect(quote).toHaveCSS('color', palette.bubbleText)
+      await expect(quote).toHaveCSS('border-inline-start-color', palette.bubbleBorder)
+      await expect(cell).toHaveCSS('color', palette.bubbleText)
+      await expect(cell).toHaveCSS('border-top-color', palette.bubbleBorder)
+      for (const element of [userMarkdown.locator('code'), header]) {
+        await expect(element).toBeVisible()
+        await expect(element).toHaveCSS('background-color', palette.surface)
+        await expect(element).toHaveCSS('color', palette.text)
+      }
+    }
 
     await expect(copy).toBeVisible()
     for (const palette of [light, dark]) {
       await page.emulateMedia({ colorScheme: palette.scheme })
       await page.mouse.move(viewport.width - 1, 0)
-      const bubble = page.locator('[data-type="userMessage"]')
-      const code = page.locator('.markdown .text-block')
+      const code = page.locator('[data-type=agentMessage] .markdown .text-block')
       await expect(page.locator('html')).toHaveCSS('color-scheme', palette.scheme)
       await expect(page.locator('main')).toHaveCSS('background-color', palette.canvas)
       await expect(page.locator('[data-type=agentMessage] .markdown')).toHaveCSS('color', palette.text)
-      await expect(bubble).toHaveCSS('background-color', palette.bubble)
-      await expect(bubble).toHaveCSS('color', 'rgb(255, 255, 255)')
+      await expectUserPalette(palette)
       for (const element of [code, copy]) {
         await expect(element).toHaveCSS('background-color', palette.surface)
         await expect(element).toHaveCSS('color', palette.text)
@@ -1620,7 +1662,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
       await expect(approval).toBeHidden()
     }
     await page.emulateMedia({ colorScheme: 'light' })
+    await expect(page.locator('html')).toHaveCSS('color-scheme', light.scheme)
     await expect(composer).toHaveCSS('background-color', light.panel)
+    await expectUserPalette(light)
     expect(fixture.frames.filter(frame => frame.method === 'initialize')).toHaveLength(1)
   })
 }
