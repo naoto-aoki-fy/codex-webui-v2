@@ -1404,3 +1404,25 @@ test('requires an explicit start model before applying reasoning from its catalo
   expect(app.error).toContain('Choose a model')
   expect(socket.sent.some(frame => frame.method === 'thread/start')).toBe(false)
 })
+
+test('requires model review if discovery replaces a catalog during directory validation', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize({ demandCatalog: false })
+  async function load(model: typeof fastModel) {
+    const discovery = app.refreshProviders()
+    socket.reply('modelProvider/list', providerList())
+    await discovery
+    const catalog = app.loadNewThreadCatalog('alpha')
+    socket.reply('model/list', historyPage(model))
+    await catalog
+  }
+  await load(fastModel)
+  const pending = app.create('/workspace', undefined, { provider: 'alpha', modelId: fastModel.id })
+  await load({ ...fastModel, model: 'replacement-slug' })
+  socket.reply('fs/getMetadata', {
+    isDirectory: true, isFile: false, isSymlink: false, createdAtMs: 0, modifiedAtMs: 0,
+  })
+  await pending
+  expect(app.error).toContain('The model catalog changed')
+  expect(socket.sent.some(frame => frame.method === 'thread/start')).toBe(false)
+})

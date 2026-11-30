@@ -158,6 +158,12 @@ def main(cli, browser):
                     expect_route(alpha_model.requests, "low", "Chrome alpha")
                     expect_route(beta_model.requests, "high", "Chrome beta")
                     print("Production Chrome verified new threads and actual routing through both providers.")
+            with Server(cli, work, home, config_overrides=("-c", 'model_provider="beta"')) as server:
+                providers = server.result("modelProvider/list")
+                assert providers["defaultProviderId"] == "beta" and not providers["canChangeDefault"], providers
+                write = server.result("modelProvider/default/set", providerId="alpha")
+                assert write["status"] == "okOverridden", write
+                assert server.result("modelProvider/list")["defaultProviderId"] == "beta"
             config.write_text(common + 'model_provider = "beta"\n' + beta_config)
             with Server(cli, work, home) as server:
                 failure = server.call("thread/resume", {"threadId": a})
