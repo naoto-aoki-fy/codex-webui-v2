@@ -1,5 +1,8 @@
 import { expect, test } from 'vitest'
 import { CodexClient } from '../../src/codex/client.ts'
+import { ThreadCatalogs } from '../../src/state/thread-catalogs.ts'
+import type { AppInfo } from '../../src/protocol/generated/v2/AppInfo.ts'
+import { ThreadMcp } from '../../src/state/thread-mcp.ts'
 import { BackgroundTerminals } from '../../src/state/background-terminals.ts'
 import { MockTransport } from './mock-transport.ts'
 
@@ -74,7 +77,6 @@ test('terminal stop sends once, refreshes after a natural exit, and retires on d
 })
 
 test('MCP ignores another thread and applies pending startup events to the exact registration', async () => {
-  const { ThreadMcp } = await import('../../src/state/thread-mcp.ts')
   const { client, transport } = await connect()
   const mcp = new ThreadMcp('alpha', client, () => true, () => {}, () => {})
   mcp.visible = () => true
@@ -97,4 +99,56 @@ test('MCP ignores another thread and applies pending startup events to the exact
   expect(mcp.list.state).toBe('unread')
   expect(mcp.details.size).toBe(0)
   expect(transport.sent.filter(frame => frame.method === 'mcpServerStatus/list')).toHaveLength(2)
+})
+
+const app = (id: string): AppInfo => ({ id, name: id, description: null, logoUrl: 'https://invalid.test/icon',
+  logoUrlDark: null, iconAssets: null, iconDarkAssets: null, distributionChannel: null, branding: null,
+  appMetadata: null, labels: null, installUrl: null, isAccessible: true, isEnabled: false, pluginDisplayNames: [] })
+
+test('Apps coalesces matching native broadcasts and rejects a mismatched pending page', async () => {
+  const { client, transport } = await connect()
+  const catalogs = new ThreadCatalogs('alpha', '/fixture/alpha', client, () => true, () => {})
+  catalogs.visible = () => true
+  const read = catalogs.readApps()
+  catalogs.updateApps({ data: [app('one'), app('two')] })
+  transport.reply('app/list', { data: [app('one')], nextCursor: 'next' })
+  await read
+  expect(catalogs.apps.value?.data[0]).not.toHaveProperty('logoUrl')
+  expect(transport.sent.filter(frame => frame.method === 'app/list')).toHaveLength(1)
+  const append = catalogs.readApps(true)
+  catalogs.updateApps({ data: [app('other-thread')] })
+  transport.reply('app/list', { data: [app('stale')], nextCursor: null })
+  await expect.poll(() => transport.sent.filter(frame => frame.method === 'app/list')).toHaveLength(3)
+  expect(catalogs.apps.value).toBeUndefined()
+  catalogs.updateApps({ data: [app('other-thread')] })
+  transport.reply('app/list', { data: [app('fresh')], nextCursor: null })
+  await append
+  expect(catalogs.apps.value?.data.map(row => row.id)).toEqual(['fresh'])
+  catalogs.visible = () => false
+  catalogs.updateApps({ data: [app('closed')] })
+  expect(catalogs.apps.state).toBe('unread')
+  expect(transport.sent.filter(frame => frame.method === 'app/list')).toHaveLength(3)
+})
+
+test('cwd retirement discards plugin detail and partial Skills keep usable rows', async () => {
+  const { client, transport } = await connect()
+  let current = true
+  const catalogs = new ThreadCatalogs('alpha', '/fixture/alpha', client, () => current, () => {})
+  catalogs.visible = () => true
+  const skills = catalogs.readSkills()
+  transport.reply('skills/list', { data: [{ cwd: '/fixture/alpha', errors: [{ message: 'secret' }],
+    skills: [{ name: 'sample', description: 'Fixture', path: '/skill', scope: 'repo', enabled: true, pluginId: 'p@market' }] }] })
+  await skills
+  expect(catalogs.skills.value).toMatchObject({ skills: [{ name: 'sample', pluginId: 'p@market' }], errors: 1 })
+  const load = catalogs.readPlugins()
+  const summary = { id: 'p@market', name: 'p', enabled: true, installed: true }
+  transport.reply('plugin/installed', { marketplaces: [{ name: 'market', path: '/market', plugins: [summary] }],
+    marketplaceLoadErrors: [] })
+  await load
+  const detail = catalogs.readPlugin(catalogs.plugins.value!.plugins[0])
+  current = false
+  transport.reply('plugin/read', { plugin: { marketplacePath: '/market', marketplaceName: 'market', summary,
+    description: 'Stale', skills: [], apps: [], mcpServers: [] } })
+  await detail
+  expect([...catalogs.pluginDetails.values()][0]?.value).toBeUndefined()
 })

@@ -7,7 +7,7 @@ export class Detail<T> {
   value?: T
   private revision = 0
 
-  constructor(protected readonly changed: () => void) {}
+  constructor(protected readonly changed: () => void, private readonly current: () => boolean = () => true) {}
 
   update(value: T) {
     this.revision++
@@ -23,17 +23,17 @@ export class Detail<T> {
   }
 
   async read(load: () => Promise<T>, reconcile: (value: T) => T = value => value) {
-    if (this.state === 'loading') return
+    if (this.state === 'loading' || !this.current()) return
     const revision = ++this.revision
     this.state = 'loading'
     this.changed()
     try {
       const value = await load()
-      if (this.revision !== revision) return
+      if (this.revision !== revision || !this.current()) return
       this.update(reconcile(value))
       return true
     } catch (error) {
-      if (this.revision !== revision) return
+      if (this.revision !== revision || !this.current()) return
       this.state = error instanceof RpcRemoteError && error.methodNotFound ? 'unsupported' : 'error'
       this.changed()
     }

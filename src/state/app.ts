@@ -1,3 +1,4 @@
+import { ThreadCatalogs } from './thread-catalogs.ts'
 import { ThreadMcp } from './thread-mcp.ts'
 import { BackgroundTerminals } from './background-terminals.ts'
 import type { ReviewTarget } from '../protocol/generated/v2/ReviewTarget.ts'
@@ -82,6 +83,7 @@ export class AppState {
   connectionDetails?: ConnectionDetails
   private terminals?: BackgroundTerminals
   private mcp?: ThreadMcp
+  private toolCatalogs?: ThreadCatalogs
   mcpReload: 'pending' | 'unconfirmed' | 'done' | 'unsupported' | undefined
   private terminalStops = new Set<string>()
   providers: ProviderDiscovery = { status: 'unavailable' }
@@ -589,6 +591,21 @@ export class AppState {
     return this.mcp
   }
 
+  get threadCatalogs() {
+    const { client, activeId } = this
+    if (!client || this.connection !== 'connected' || !activeId) return
+    const cwd = this.threads.get(activeId)?.cwd ?? ''
+    if (this.toolCatalogs?.cwd !== cwd) {
+      this.toolCatalogs?.reset()
+      const current = () => this.client === client && this.toolCatalogs === state
+        && this.activeId === activeId && (this.threads.get(activeId)?.cwd ?? '') === cwd
+      const state: ThreadCatalogs = new ThreadCatalogs(activeId, cwd, client, current,
+        () => { if (this.client === client) this.emit({ type: 'controls' }) })
+      this.toolCatalogs = state
+    }
+    return this.toolCatalogs
+  }
+
   get canReloadMcp() {
     return this.connection === 'connected' && this.mcpReload !== 'pending'
       && this.mcpReload !== 'unconfirmed' && this.mcpReload !== 'unsupported'
@@ -867,6 +884,8 @@ export class AppState {
     const sameEndpoint = this.historyEndpoint === endpoint
     this.mcp?.reset()
     this.mcp = undefined
+    this.toolCatalogs?.reset()
+    this.toolCatalogs = undefined
     this.mcpReload = sameEndpoint && (this.mcpReload === 'pending' || this.mcpReload === 'unconfirmed')
       ? 'unconfirmed' : undefined
     const previousHistory = sameEndpoint ? this.active : undefined
@@ -944,6 +963,8 @@ export class AppState {
         this.connectionDetails = undefined
         this.mcp?.reset()
         this.mcp = undefined
+        this.toolCatalogs?.reset()
+        this.toolCatalogs = undefined
         if (this.mcpReload === 'pending') this.mcpReload = 'unconfirmed'
         this.terminals?.list.reset()
         this.terminals = undefined
@@ -1433,6 +1454,8 @@ export class AppState {
     this.selectionRevision++
     this.mcp?.reset()
     this.mcp = undefined
+    this.toolCatalogs?.reset()
+    this.toolCatalogs = undefined
     this.terminals?.list.reset()
     this.terminals = undefined
     this.historyMetadata?.clear()
@@ -2528,6 +2551,12 @@ export class AppState {
       case 'thread/readState/changed':
         this.threadLists.setReadState(event.params.threadId, event.params.readState)
         this.emit({ type: 'threads' })
+        break
+      case 'skills/changed':
+        this.toolCatalogs?.invalidateSkills()
+        break
+      case 'app/list/updated':
+        this.toolCatalogs?.updateApps(event.params)
         break
       case 'mcpServer/startupStatus/updated':
         this.mcp?.startup(event.params)

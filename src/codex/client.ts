@@ -50,6 +50,14 @@ export function userInputAnswers(questions: UserInputRequest['params']['question
   return answers
 }
 
+function describe({ name, description }: { name: string; description?: string | null }) {
+  return { name, description }
+}
+
+export function appDisplay({ id, name, description, isEnabled, isAccessible, pluginDisplayNames }: Results['app/list']['data'][number]) {
+  return { id, name, description, isEnabled, isAccessible, pluginDisplayNames }
+}
+
 const allSources = [
   'cli', 'vscode', 'exec', 'appServer', 'subAgent', 'subAgentReview',
   'subAgentCompact', 'subAgentThreadSpawn', 'subAgentOther', 'unknown',
@@ -347,7 +355,6 @@ export class CodexClient {
     const { data } = await this.call('mcpServerStatus/list', { threadId, serverName, environmentId, detail: 'full' })
     const registration = data.find(row => row.name === serverName && (row.environmentId ?? null) === environmentId)
     if (!registration) return null
-    const describe = ({ name, description }: { name: string; description?: string | null }) => ({ name, description })
     return {
       toolsFailed: registration.toolsError != null,
       tools: Object.values(registration.tools).flatMap(tool => tool ? [describe(tool)] : []),
@@ -357,6 +364,45 @@ export class CodexClient {
   }
 
   reloadMcp() { return this.call('config/mcpServer/reload', undefined) }
+
+  async listSkills(cwd: string, forceReload: boolean) {
+    const { data } = await this.call('skills/list', { cwds: [cwd], ...(forceReload ? { forceReload } : {}) })
+    return {
+      skills: data.flatMap(entry => entry.skills.map(({ name, description, path, scope, pluginId, enabled }) => ({
+        name, description, path, scope, pluginId, enabled,
+      }))),
+      errors: data.reduce((sum, entry) => sum + entry.errors.length, 0),
+    }
+  }
+
+  async listInstalledPlugins(cwd: string) {
+    const { marketplaces, marketplaceLoadErrors } = await this.call('plugin/installed', { cwds: [cwd] })
+    return {
+      plugins: marketplaces.flatMap(({ name: marketplace, path: marketplacePath, plugins }) =>
+        plugins.filter(plugin => plugin.installed).map(({ name, enabled, interface: presentation }) => ({
+          name, marketplace, marketplacePath: marketplacePath ?? null, enabled,
+          displayName: presentation?.displayName ?? name, description: presentation?.shortDescription,
+        }))),
+      errors: marketplaceLoadErrors.length,
+    }
+  }
+
+  async readPlugin(pluginName: string, marketplace: string, marketplacePath: string | null) {
+    const source = marketplacePath ? { marketplacePath } : { remoteMarketplaceName: marketplace }
+    const { plugin } = await this.call('plugin/read', { pluginName, ...source })
+    const matchesMarket = marketplacePath ? plugin.marketplacePath === marketplacePath
+      : plugin.marketplacePath == null && plugin.marketplaceName === marketplace
+    if (!matchesMarket || plugin.summary.name !== pluginName) throw new RpcProtocolError('Unexpected plugin identity.')
+    return {
+      description: plugin.summary.interface?.longDescription ?? plugin.description,
+      skills: plugin.skills.map(describe), apps: plugin.apps.map(describe), mcpServers: plugin.mcpServers,
+    }
+  }
+
+  async listApps(threadId: string, cursor: string | null) {
+    const { data, nextCursor } = await this.call('app/list', { threadId, cursor, limit: 25 })
+    return { data: data.map(appDisplay), nextCursor }
+  }
 
   readAccount() { return this.call('account/read', { refreshToken: false }) }
   readRateLimits() { return this.call('account/rateLimits/read', { excludeResetCreditDetails: true }) }
