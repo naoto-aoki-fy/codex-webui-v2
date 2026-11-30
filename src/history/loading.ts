@@ -42,6 +42,8 @@ export class HistoryLoading {
   private running?: AbortController
   private timer?: ReturnType<typeof setTimeout>
 
+  get loading() { return !!this.running }
+
   constructor(private readonly client: CodexClient, private readonly codexHome: string, private readonly changed: () => void) {}
 
   clear() {

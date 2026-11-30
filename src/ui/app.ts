@@ -33,7 +33,8 @@ export function mount(app: AppState) {
   const attachmentDirectory = byId<HTMLInputElement>('attachment-directory')
   const endpointError = byId('endpoint-error')
   const historyDirectory = byId<HTMLInputElement>('history-directory')
-  const metadataControls = byId('history-metadata-controls')
+  const metadataControls = byId<HTMLDetailsElement>('history-metadata-controls')
+  const metadataSummary = byId('history-metadata-summary')
   const metadataStatus = byId('history-metadata-status')
   const metadataRefresh = byId<HTMLButtonElement>('refresh-metadata')
   const statuses = document.querySelectorAll<HTMLElement>('[data-connection-status]')
@@ -101,7 +102,7 @@ export function mount(app: AppState) {
   const conversationVisible = () => composerView !== 'expanded'
   const renderApprovals = mountApprovals(app, mobile, heading, selectThread)
 
-  const renderComposerSettings = mountComposerSettings(app)
+  const { render: renderComposerSettings, closePickers } = mountComposerSettings(app)
   const renderConnectionDetails = mountConnectionDetails(app, connectionDialog)
   const providers = mountProviderControls(app, dialog, renderControls)
   const renderUserInput = mountUserInput(app)
@@ -117,6 +118,7 @@ export function mount(app: AppState) {
       composerView = view
       layout.dataset.composer = view
       composerTools.open = false
+      closePickers()
       const expanded = view === 'expanded'
       const label = expanded ? 'Exit expanded input' : 'Expand message input'
       expandComposer.setAttribute('aria-expanded', String(expanded))
@@ -179,8 +181,14 @@ export function mount(app: AppState) {
 
   function renderMetadataControls() {
     metadataControls.hidden = !app.historyMetadata || !app.active?.turns.size
-    const status = app.historyMetadata?.status ?? ''
+    const loader = app.historyMetadata
+    const status = loader?.loading ? '' : loader?.status ?? ''
+    const label = loader?.loading ? 'Recovering historical metadata…'
+      : status ? 'Historical metadata unavailable' : 'Historical metadata'
+    if (metadataSummary.textContent !== label) metadataSummary.textContent = label
+    metadataStatus.hidden = !status
     if (metadataStatus.textContent !== status) metadataStatus.textContent = status
+    metadataRefresh.disabled = loader?.loading === true
   }
 
   function renderControls() {
@@ -320,6 +328,7 @@ export function mount(app: AppState) {
         if (mobile.matches && renderedThread && restoreTop === undefined) {
           historyPositions.set(renderedThread, scroll.scrollTop)
         }
+        metadataControls.open = false
         renderedThread = app.activeId ? JSON.stringify([app.connectionEndpoint, app.activeId]) : undefined
         restoreTop = mobile.matches && renderedThread ? historyPositions.get(renderedThread) : undefined
         timeline.reset()

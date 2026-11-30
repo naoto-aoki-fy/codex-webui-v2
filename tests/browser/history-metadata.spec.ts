@@ -94,9 +94,12 @@ test('shows native item times while recovery runs and keeps historical attributi
   await expect(replies.nth(1)).toContainText('Effort: none')
   await expect(replies.nth(1)).toContainText('Recorded model: <historical-model>')
   await expect(replies.nth(1)).toContainText('Inherited')
-  await expect(page.getByText('Some inherited history could not be read.')).toBeVisible()
+  const metadata = page.locator('#history-metadata-summary')
+  await expect(metadata).toHaveText('Historical metadata unavailable')
+  await expect(page.getByText('Some inherited history could not be read.')).toBeHidden()
   await expect(draft).toBeFocused()
   await expect(draft).toHaveValue('Draft while recovering')
+  await page.getByLabel('Attachments', { exact: true }).click()
   await page.getByRole('button', { name: 'Execution settings', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Execution settings' })
   await settings.getByLabel('Model', { exact: true }).selectOption(otherModel.id)
@@ -114,6 +117,8 @@ test('shows native item times while recovery runs and keeps historical attributi
 
   reject = true
   requests = []
+  await metadata.click()
+  await expect(page.getByText('Some inherited history could not be read.')).toBeVisible()
   await page.getByRole('button', { name: 'Refresh historical metadata' }).click()
   await expect(page.getByText(/App Server rejected the outside-sandbox/)).toBeVisible()
   await expect(user).toHaveAttribute('datetime', new Date(ms).toISOString())
