@@ -88,7 +88,7 @@ export function mountFilePreview(
         truncation.textContent = `Truncated preview · ${bytes.length.toLocaleString()} of ${meta.size.toLocaleString()} bytes`
         preview.append(truncation)
       }
-      preview.append(copyActions, block)
+      preview.append(block, copyActions)
     }
     result.textContent = 'Preview loaded.'
   }))

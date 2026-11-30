@@ -111,11 +111,13 @@ Live and saved timelines group consecutive native operations and visible reasoni
 
 Type checking, 196 TypeScript unit tests, 35 Python tests, all 103 mocked Chrome tests and the production and Pages builds passed. Chrome verified mixed group order and counts as summary text arrived and when an empty summary completed. It also verified individual Markdown disclosures, an open standalone summary joining a group, and the same grouping after reloading saved history. Existing regressions cover Markdown and clipboard handling, plan steps, grouping boundaries, scroll position and deferred history output.
 
-### Copy full Codex responses
+### Copy actions below their targets
 
-Each Codex response has a Copy button beneath its heading. It uses the same Markdown source as the visible response, including partial text during streaming and finalized text after completion or from saved history. The shared copy action provides clipboard fallback and feedback.
+Copy actions follow their content in DOM and reading order and align to its right edge. Each Codex response copies its full Markdown source, and individual code blocks and quotes copy their own content. Code language and output labels stay above the scrollable text. File preview and path actions share wrapping rows for each target. Thread links and connection diagnostics use their panel's bottom action row.
 
-Type checking, all 226 unit tests, all 107 mocked Chrome tests and the production build passed. Chrome verified exact clipboard payloads across streaming updates, completion and reload, with neighboring responses and operation labels excluded. It also verified individual quote and code copying, fallback copying without the Clipboard API and feedback when copying fails.
+Mocked Chrome checks copy placement at 1440 px and 360 px, including wrapping panel actions, copying after horizontal code scrolling, and exact clipboard payloads for nested quotes, code and the full response. Clipboard coverage also includes streaming, completion, saved history, fallback copying and failure feedback.
+
+Type checking, all 226 unit tests, all 111 mocked Chrome tests and the production build passed.
 
 ## Remaining Phase 9 and 9B work
 

@@ -99,7 +99,7 @@ function renderToken(token: MarkedToken, signal: AbortSignal, depth: number, fil
     case 'paragraph': return block('p')
     case 'blockquote': {
       const quote = element('div', 'quote-block')
-      quote.append(copyAction('Copy quote', () => quoteContent(token.raw), signal), container('blockquote'))
+      quote.append(container('blockquote'), copyAction('Copy quote', () => quoteContent(token.raw), signal))
       return quote
     }
     case 'list': {
