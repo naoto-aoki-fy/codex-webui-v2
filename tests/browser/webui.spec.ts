@@ -23,6 +23,13 @@ const pin = { id: pinId, name: 'Pinned', appearance: null }
 const gamma = { ...beta, id: 'gamma', name: 'Gamma', cwd: '/workspace/gamma' }
 const pageOf = <T>(data: T[], nextCursor: string | null = null) => ({ data, nextCursor })
 
+async function setVisibility(page: Page, state: DocumentVisibilityState) {
+  await page.evaluate(state => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, state)
+}
+
 async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/ws', remote = false, manage = false, projectsEnabled = false) {
   const commands = mockWorkspaceCommands()
   let workspaceFixtures = false
@@ -32,6 +39,7 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
   const pendingResumes = new Map<string, () => void>()
   const responses = new Map<string, unknown>()
   let deferAlpha = false
+  let rejectNextInitialize = false
   let rejectNextCatalog = false
   let deferSteering = false
   let rejectSteering: (() => void) | undefined
@@ -88,7 +96,12 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
       const projectIndex = projects.findIndex(project => project.id === params.projectId)
       const projectEvent = (projectId: string, changeType: string) => notify('project/changed', { projectId, changeType })
       switch (frame.method) {
-        case 'initialize': reply({ userAgent: 'fixture/0.171.0', platformOs: 'linux', codexHome: '/codex-home' }); break
+        case 'initialize':
+          if (rejectNextInitialize) {
+            rejectNextInitialize = false
+            rejected(-32603)
+          } else reply({ userAgent: 'fixture/0.171.0', platformOs: 'linux', codexHome: '/codex-home' })
+          break
         case 'project/list': {
           const ordered = params.sortKey === 'recencyAt'
             ? [...projects].sort((a, b) => (b.recencyAt ?? -Infinity) - (a.recencyAt ?? -Infinity))
@@ -388,6 +401,7 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
     releaseDirectory() { deferredDirectory?.() },
     failProjectList() { projectListFailure = true },
     deferAlpha() { deferAlpha = true },
+    failNextInitialize() { rejectNextInitialize = true },
     failNextCatalog() { rejectNextCatalog = true },
     deferSteering() { deferSteering = true },
     rejectSteering() { rejectSteering?.() },
@@ -647,6 +661,100 @@ test('keeps a failed submission draft and reconnects without replay on mobile', 
   await expect(page.getByRole('button', { name: 'Send' })).toBeEnabled()
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+})
+
+test('keeps a healthy socket and in-progress response across a tab return', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/#/thread/alpha')
+  await expect(page.locator('#status')).toHaveText('Connected')
+  await page.getByRole('textbox', { name: 'Message' }).fill('Stream while switching tabs')
+  await page.getByRole('button', { name: 'Send' }).click()
+  const response = page.locator('[data-turn-id=live] [data-type=agentMessage] .markdown')
+  await expect(response).toHaveText('Streamed')
+
+  await setVisibility(page, 'hidden')
+  fixture.notify('item/agentMessage/delta', {
+    threadId: 'alpha', turnId: 'live', itemId: 'response', delta: 'while hidden ',
+  })
+  await setVisibility(page, 'visible')
+  fixture.notify('item/agentMessage/delta', {
+    threadId: 'alpha', turnId: 'live', itemId: 'response', delta: 'and after returning.',
+  })
+  await expect(response).toHaveText('Streamed while hidden and after returning.')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeEnabled()
+  expect(fixture.sockets).toHaveLength(1)
+})
+
+test('reconnects after a tab return and restores history and approvals without replaying the uncertain send', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', true)
+  fixture.disconnectSubmit()
+  await page.goto('/#/thread/alpha')
+  const status = page.locator('#status')
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  const send = page.getByRole('button', { name: 'Send' })
+  const approvals = page.getByRole('region', { name: 'Pending approvals' })
+  const text = 'Keep this unconfirmed draft'
+  await expect(status).toHaveText('Connected')
+  await expect(approvals).toContainText('remote pending command')
+  await draft.fill(text)
+  await send.click()
+  await expect(status).toHaveText('Disconnected')
+  await expect(approvals).toBeHidden()
+  fixture.setRecentItems([{ id: 'accepted-prompt', type: 'userMessage', content: [{ type: 'text', text }] },
+    agent('Restored response to the unconfirmed send')])
+  await setVisibility(page, 'hidden')
+  await setVisibility(page, 'visible')
+
+  await expect(status).toHaveText('Connected')
+  await expect(page.getByText('Restored response to the unconfirmed send')).toBeVisible()
+  await expect(approvals).toContainText('remote pending command')
+  await expect(draft).toHaveValue(text)
+  await expect(page.getByRole('button', { name: 'I reviewed the history' })).toBeVisible()
+  await expect(send).toBeDisabled()
+  expect(fixture.sockets).toHaveLength(2)
+  expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
+  expect(fixture.responses.size).toBe(0)
+})
+
+test('coalesces cached page restoration and visibility return in either event order', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/')
+  const status = page.locator('#status')
+  await expect(status).toHaveText('Connected')
+
+  for (const [index, visibilityFirst] of [true, false].entries()) {
+    await setVisibility(page, 'hidden')
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })))
+    await fixture.sockets.at(-1)!.close({ code: 1011 })
+    await expect(status).toHaveText('Disconnected')
+    await page.evaluate(visibilityFirst => {
+      const show = () => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+      if (!visibilityFirst) show()
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+      document.dispatchEvent(new Event('visibilitychange'))
+      if (visibilityFirst) show()
+    }, visibilityFirst)
+    await expect(status).toHaveText('Connected')
+    expect(fixture.sockets).toHaveLength(index + 2)
+  }
+})
+
+test('offers manual reconnect after a failed automatic attempt for a late disconnect', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/')
+  const status = page.locator('#status')
+  await expect(status).toHaveText('Connected')
+  await setVisibility(page, 'hidden')
+  await setVisibility(page, 'visible')
+  fixture.failNextInitialize()
+  await fixture.sockets.at(-1)!.close({ code: 1011 })
+
+  await expect(page.locator('#error')).toContainText('App Server initialization failed.')
+  await expect(status).toHaveText('Disconnected')
+  expect(fixture.sockets).toHaveLength(2)
+  await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
+  await expect(status).toHaveText('Connected')
+  expect(fixture.sockets).toHaveLength(3)
 })
 
 test('coalesces streaming DOM updates and preserves the composer selection', async ({ page }) => {

@@ -1,3 +1,4 @@
+import { reconnectOnPageReturn } from './page-connection.ts'
 import { AppState } from './state/app.ts'
 import { defaultWebSocketEndpoint, WebSocketTransport } from './transport/websocket.ts'
 import { mount } from './ui/app.ts'
@@ -10,6 +11,4 @@ const app = new AppState(
 )
 mount(app)
 void app.connect()
-window.addEventListener('pageshow', event => {
-  if (event.persisted) void app.connect()
-})
+reconnectOnPageReturn(app, document, window)
