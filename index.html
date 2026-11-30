@@ -17,46 +17,51 @@
           </div>
           <h2 id="threads-heading" tabindex="-1">Threads</h2>
           <p id="list-error" class="error mobile-only" role="alert" hidden></p>
-          <div class="thread-search">
-            <input id="thread-search" type="search" aria-label="Search threads" placeholder="Search threads">
-            <select id="thread-search-scope" aria-label="Search scope">
-              <option value="titles">Titles</option>
-              <option value="messages">Messages</option>
-            </select>
-          </div>
-          <select id="thread-search-project" aria-label="Title search project" hidden></select>
-          <select id="provider-filter" aria-label="Filter threads by provider" aria-describedby="provider-filter-help" hidden></select>
-          <p id="provider-filter-help" role="status" hidden></p>
-          <button id="archived-view" type="button">Archived conversations</button>
+          <details id="history-options">
+            <summary>Search and filters</summary>
+            <div class="history-option-fields">
+              <div class="thread-search">
+                <input id="thread-search" type="search" aria-label="Search threads" placeholder="Search threads">
+                <select id="thread-search-scope" aria-label="Search scope">
+                  <option value="titles">Titles</option>
+                  <option value="messages">Messages</option>
+                </select>
+              </div>
+              <select id="thread-search-project" aria-label="Title search project" hidden></select>
+              <select id="provider-filter" aria-label="Filter threads by provider" aria-describedby="provider-filter-help" hidden></select>
+              <p id="provider-filter-help" role="status" hidden></p>
+              <button id="archived-view" type="button">Archived conversations</button>
+              <div id="regular-thread-controls">
+                <div class="sidebar-views" role="radiogroup" aria-label="Sidebar view">
+                  <label><input type="radio" name="sidebar-view" value="projects" checked> Projects</label>
+                  <label><input type="radio" name="sidebar-view" value="threads"> Threads</label>
+                  <label><input type="radio" name="sidebar-view" value="cwd"> Working directories</label>
+                </div>
+                <div id="thread-order-field" class="sidebar-sort" hidden>
+                  <label for="thread-order">Thread sort order</label>
+                  <select id="thread-order">
+                    <option value="updated-desc">Updated date · newest first</option>
+                    <option value="updated-asc">Updated date · oldest first</option>
+                    <option value="created-desc">Created date · newest first</option>
+                    <option value="created-asc">Created date · oldest first</option>
+                    <option value="title-asc">Title A–Z</option>
+                    <option value="title-desc">Title Z–A</option>
+                  </select>
+                </div>
+                <div id="cwd-order-field" class="sidebar-sort" hidden>
+                  <label for="cwd-order">Working directory sort order</label>
+                  <select id="cwd-order">
+                    <option value="recent">Latest thread update</option>
+                    <option value="path-asc">Full path · ascending</option>
+                    <option value="path-desc">Full path · descending</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </details>
           <div class="sidebar-requests mobile-only">
             <button id="sidebar-approvals" type="button" aria-haspopup="dialog" hidden>Pending approvals</button>
             <button id="sidebar-questions" type="button" aria-haspopup="dialog" hidden>Pending questions</button>
-          </div>
-          <div id="regular-thread-controls">
-            <div class="sidebar-views" role="radiogroup" aria-label="Sidebar view">
-              <label><input type="radio" name="sidebar-view" value="projects" checked> Projects</label>
-              <label><input type="radio" name="sidebar-view" value="threads"> Threads</label>
-              <label><input type="radio" name="sidebar-view" value="cwd"> Working directories</label>
-            </div>
-            <div id="thread-order-field" class="sidebar-sort" hidden>
-              <label for="thread-order">Thread sort order</label>
-              <select id="thread-order">
-                <option value="updated-desc">Updated date · newest first</option>
-                <option value="updated-asc">Updated date · oldest first</option>
-                <option value="created-desc">Created date · newest first</option>
-                <option value="created-asc">Created date · oldest first</option>
-                <option value="title-asc">Title A–Z</option>
-                <option value="title-desc">Title Z–A</option>
-              </select>
-            </div>
-            <div id="cwd-order-field" class="sidebar-sort" hidden>
-              <label for="cwd-order">Working directory sort order</label>
-              <select id="cwd-order">
-                <option value="recent">Latest thread update</option>
-                <option value="path-asc">Full path · ascending</option>
-                <option value="path-desc">Full path · descending</option>
-              </select>
-            </div>
           </div>
           <p id="thread-list-feedback" role="status" hidden></p>
           <div class="fork-feedback" hidden><p role="status"></p><a hidden>Open fork</a></div>
@@ -118,7 +123,7 @@
                 <button id="dismiss-attachment-error" type="button" hidden>Dismiss attachment warning</button>
               </section>
               <label class="visually-hidden" for="draft">Message</label>
-              <textarea id="draft" rows="1" placeholder="Write a prompt"></textarea>
+              <textarea id="draft" rows="1" placeholder="Type a message… (@ for files)"></textarea>
             </div>
             <section id="file-completion" class="file-completion" aria-label="Workspace path completion" hidden>
               <p id="completion-status" role="status"></p>
