@@ -45,7 +45,7 @@ export function mountThreadGoal(app: AppState) {
     const goal = state?.value
     const ready = state?.read === 'ready'
     const editable = app.canEditGoal(id)
-    const current = JSON.stringify([goal?.objective, goal?.tokenBudget, goal?.status])
+    const current = JSON.stringify([goal?.createdAt, goal?.objective, goal?.tokenBudget, goal?.status])
     if (current !== signature) {
       signature = current
       objective.value = goal?.objective ?? ''
@@ -61,7 +61,10 @@ export function mountThreadGoal(app: AppState) {
               : `${statuses[goal.status]} · ${goal.tokensUsed.toLocaleString()} tokens used · ${goal.timeUsedSeconds.toLocaleString()} s elapsed`
     setText(byId('thread-goal-status'), status)
     const feedback = byId('thread-goal-feedback')
-    const message = state?.mutation === 'pending' ? 'Saving goal change…' : state?.feedback
+    const activationIssue = app.uncertainSubmission ? 'Review the previous submission before activating a goal.'
+      : app.activeProviderIssue
+    const message = state?.mutation === 'pending' ? 'Saving goal change…'
+      : state?.feedback || (editable && goal?.status !== 'complete' ? activationIssue : '')
     feedback.hidden = !message
     setText(feedback, message ?? '')
     refresh.disabled = state?.read === 'loading' || state?.mutation === 'pending'
@@ -71,16 +74,20 @@ export function mountThreadGoal(app: AppState) {
     const dirty = !!text && (text !== goal?.objective || nextBudget !== (goal?.tokenBudget ?? null))
     save.disabled = objective.disabled || !dirty || !budget.validity.valid
       || (nextBudget !== null && !Number.isSafeInteger(nextBudget))
+      || (!!activationIssue && (!goal || goal.status === 'active'))
     toggle.hidden = !goal || goal.status === 'complete'
     toggle.textContent = goal?.status === 'active' ? 'Pause goal' : 'Resume goal'
-    toggle.disabled = !editable || !confirmation.hidden
+    toggle.disabled = !editable || !confirmation.hidden || (!!activationIssue && goal?.status !== 'active')
     clear.hidden = !goal
     clear.disabled = !editable || !confirmation.hidden
     apply.disabled = !editable || !goal || confirmation.hidden
   }
 
   objective.oninput = budget.oninput = render
-  refresh.onclick = () => { if (id) void app.readGoal(id) }
+  refresh.onclick = () => {
+    confirmation.hidden = true
+    if (id) void app.readGoal(id)
+  }
   form.onsubmit = event => {
     event.preventDefault()
     if (!id || save.disabled) return

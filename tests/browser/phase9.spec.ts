@@ -187,6 +187,13 @@ test('shows configuration and usage and operates on goals, Compact and Review on
   await goal.getByRole('button', { name: 'Cancel', exact: true }).click()
   expect(server.frames.filter(frame => frame.method === 'thread/goal/clear')).toHaveLength(0)
   await goal.getByRole('button', { name: 'Clear goal…' }).click()
+  server.emit('thread/goal/updated', { threadId: 'alpha', turnId: null, goal: {
+    threadId: 'alpha', objective: 'Complete the mobile fixture', status: 'active', tokenBudget: 1000,
+    tokensUsed: 1, timeUsedSeconds: 0, createdAt: 1, updatedAt: 1,
+  } })
+  await expect(goal.getByText('Active · 1 tokens used')).toBeVisible()
+  await expect(goal.getByRole('button', { name: 'Clear goal', exact: true })).toBeHidden()
+  await goal.getByRole('button', { name: 'Clear goal…' }).click()
   await goal.getByRole('button', { name: 'Clear goal', exact: true }).click()
   await expect(goal.getByText('No goal saved.')).toBeVisible()
   await page.keyboard.press('Escape')
