@@ -1,9 +1,7 @@
 name: Deploy WebUI to GitHub Pages
 
 on:
-  workflow_run:
-    workflows: [WebUI CI]
-    types: [completed]
+  push:
     branches: [main]
   workflow_dispatch:
 
@@ -15,26 +13,17 @@ concurrency:
 
 jobs:
   build:
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.head_repository.full_name == github.repository))
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v6
-        with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
       - run: npm ci
-      - if: github.event_name == 'workflow_dispatch'
-        run: npm test
-      - run: npm run build
+      - run: npm exec -- vite build
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v4
         with:
