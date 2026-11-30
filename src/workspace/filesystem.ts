@@ -25,7 +25,8 @@ function crc32(bytes: Uint8Array, previous: number) {
 type Bytes = Uint8Array<ArrayBuffer>
 type Progress = (received: number, total?: number) => void
 type Metadata = { kind: 'file' | 'directory' | 'symlink' | 'other'; size: number; modifiedMs: number }
-type Capabilities = { read: boolean; upload: boolean; message: string }
+type RuntimeEnvironment = { python: string; sqlite?: string | null; zstd?: boolean }
+type Capabilities = { read: boolean; upload: boolean; message: string; runtime?: RuntimeEnvironment }
 const program = (script: string, ...args: string[]) => ['python3', '-I', '-c', script, ...args]
 const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value)
 export const absoluteCommandPath = (value: string) => value.length <= 4096 && !/[\0\uD800-\uDFFF]/u.test(value)
@@ -79,9 +80,12 @@ function failure(code: number, stderr: string, uploading = false): never {
 export class WorkspaceFilesystem {
   readonly session = {}
   private capability?: Promise<Capabilities>
+  private checkPending = false
   capabilities?: Capabilities
 
   constructor(private readonly commands: CommandExecution, private readonly changed: () => void = () => {}) {}
+
+  get checking() { return this.checkPending }
 
   check(refresh = false) {
     if (!this.capability || refresh) {
@@ -90,8 +94,10 @@ export class WorkspaceFilesystem {
         message: 'Python operations unavailable. Check that Python 3.8+ and sandboxed command execution work on the App Server, then recheck.',
       }))
       this.capability = pending
+      this.checkPending = true
       void pending.then(result => {
         if (pending !== this.capability) return
+        this.checkPending = false
         this.capabilities = result
         this.changed()
       })
@@ -108,13 +114,18 @@ export class WorkspaceFilesystem {
     })
     const info = json(stdout)
     if (exit !== 0 || !Array.isArray(info.version) || info.version.length !== 3
-      || !info.version.every(integer) || typeof info.platform !== 'string'
+      || !info.version.every(part => integer(part) && part >= 0 && part <= 9999) || typeof info.platform !== 'string'
       || !/^[a-z0-9_-]{1,24}$/.test(info.platform) || typeof info.read !== 'boolean'
       || typeof info.upload !== 'boolean') throw new Error('Invalid Python probe.')
-    const label = `Python ${info.version.join('.')} on ${info.platform}`
+    const python = info.version.join('.')
+    const sqlite = info.sqlite === null || (typeof info.sqlite === 'string' && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(info.sqlite))
+      ? info.sqlite : undefined
+    const zstd = typeof info.zstd === 'boolean' ? info.zstd : undefined
+    const label = `Python ${python} on ${info.platform}`
     return {
       read: info.read,
       upload: info.read && info.upload,
+      runtime: { python, sqlite, zstd },
       message: info.read ? `${label} · ${info.upload ? 'File operations available' : 'Reads available. Upload primitives unavailable.'}`
         : `${label} · File operations require Linux, Python 3.8+ and descriptor support.`,
     }

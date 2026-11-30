@@ -69,6 +69,7 @@ const history = { limit: 25, sortDirection: 'desc' } as const
 export class CodexClient {
   private readonly rpc: RpcClient
   private itemsUnsupported = false
+  private version?: string
   readonly commands = new CommandExecution((method, params, signal, responseTimeoutMs) =>
     this.call(method, params, signal, responseTimeoutMs))
 
@@ -113,6 +114,7 @@ export class CodexClient {
 
   get latestResponseTime() { return this.rpc.latestResponseTime }
   get socketInfo() { return this.rpc.socketInfo }
+  get appServerVersion() { return this.version }
 
   async connect(onOpen: () => void) {
     await this.rpc.connect()
@@ -122,6 +124,8 @@ export class CodexClient {
       capabilities: { experimentalApi: true, requestAttestation: false },
     })
     this.rpc.notify('initialized')
+    // The native user agent starts with originator/build_version. Retain the numeric version only.
+    this.version = /^[\w.-]{1,64}\/(\d{1,4}\.\d{1,4}\.\d{1,4})(?:[-+][\w.+-]{1,64})?(?=\s|$)/.exec(result.userAgent)?.[1]
     return result
   }
 

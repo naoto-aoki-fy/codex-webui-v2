@@ -5,14 +5,15 @@ import { SqliteSidebar } from '../../src/codex/sqlite-thread-list.ts'
 import { RpcTimeout } from '../../src/rpc/client.ts'
 import { WorkspaceFilesystem, transferLimit } from '../../src/workspace/filesystem.ts'
 import { MockTransport } from './mock-transport.ts'
+import { diagnosticsText } from '../../src/ui/connection-diagnostics.ts'
 
-async function fixture() {
+async function fixture(userAgent = 'fixture') {
   const transport = new MockTransport()
   const notification = vi.fn()
   const client = new CodexClient(transport, { notification, request() {}, warning() {}, disconnected() {} })
   const initialized = client.connect(() => {})
   await vi.waitFor(() => expect(transport.sent[0]?.method).toBe('initialize'))
-  transport.reply('initialize', { userAgent: 'fixture' })
+  transport.reply('initialize', { userAgent, codexHome: '/home-secret', account: 'account-secret' })
   await initialized
   const last = (method: string) => transport.sent.findLast(frame => frame.method === method)!
   const id = () => (last('command/exec').params as { processId: string }).processId
@@ -22,6 +23,38 @@ async function fixture() {
   const done = (exitCode = 0) => transport.reply('command/exec', { exitCode, stdout: '', stderr: '' })
   return { client, transport, output, done, last, id, notification }
 }
+
+test.each([
+  { sqlite: null, zstd: false, expected: ['SQLite version used by Python: Unavailable', 'Server zstd CLI for history: Unavailable'] },
+  { sqlite: '3.40.1\npath-secret', zstd: '/program-secret', expected: [] },
+])('preserves file capabilities after partial probe results and copies only verified fields', async ({ sqlite, zstd, expected }) => {
+  const { client, transport, last, output, done } = await fixture('originator-secret/0.171.0-build-secret (agent-secret)')
+  const fs = new WorkspaceFilesystem(client.commands)
+  const pending = fs.check()
+  expect(fs.check()).toBe(pending)
+  output('stdout', JSON.stringify({
+    version: [3, 11, 8], platform: 'linux', read: true, upload: true,
+    sqlite, zstd, host: 'wss://url-secret.example', id: 'process-id-secret',
+  }))
+  output('stderr', 'error-body-secret')
+  await vi.waitFor(() => expect(last('command/exec/write')?.params).toMatchObject({ deltaBase64: 'AP8=' }))
+  transport.reply('command/exec/write', {})
+  await vi.waitFor(() => expect(last('command/exec/write')?.params).toMatchObject({ closeStdin: true }))
+  transport.reply('command/exec/write', {})
+  done()
+  await expect(pending).resolves.toMatchObject({ read: true, upload: true })
+  expect(fs.check()).toBe(pending)
+  expect(transport.sent.filter(frame => frame.method === 'command/exec')).toHaveLength(1)
+  const text = diagnosticsText({
+    status: 'connected', socket: { scheme: 'wss', protocol: 'codex-json' }, responseTime: 12.6,
+    appServerVersion: client.appServerVersion, runtime: fs.capabilities?.runtime,
+  })
+  expect(text.split('\n')).toEqual([
+    'Connection status: Connected', 'WebSocket scheme: wss', 'Communication method: codex-json',
+    'Latest RPC response time: 13 ms', 'App Server version: 0.171.0', 'Python version: 3.11.8', ...expected,
+  ])
+  expect(text).not.toContain('secret')
+})
 
 test('routes early binary streams in order and finishes only on the command response', async () => {
   const { client, output, done, last, notification } = await fixture()

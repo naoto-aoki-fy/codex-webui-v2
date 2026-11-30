@@ -7,10 +7,10 @@ Codex WebUI is a static vanilla TypeScript application. The browser speaks direc
 | `src/transport/websocket.ts` | Endpoint parsing, WebSocket subprotocol negotiation, socket opening deadline and handler cleanup. |
 | `src/transport/zstd.ts` | Per-connection WebSocket compression streams, UTF-8 conversion and decompressed message limits. |
 | `src/transport/zstd-binding.ts` | Lazy CDN download, integrity verification and initialization of the patched WASM binding. |
-| `src/rpc/client.ts` | Per-connection request IDs, response correlation, timeouts, frame validation and retirement. |
+| `src/rpc/client.ts` | Per-connection request IDs, response correlation and timing, timeouts, frame validation and retirement. |
 | `src/codex/` | Native operation shapes, handshake, thread subscriptions and capability discovery and server request responses. |
 | `src/state/` | Connection and selection, pending requests, composer settings, thread metadata and list cursors, and native Thread → Turn → Item reconciliation. |
-| `src/storage/preferences.ts` | Browser-local endpoint, selection, composer preferences, drafts, unconfirmed-send and unconfirmed-fork markers, the last selected workspace, and collapsed project groups. It falls back to page memory when storage fails. |
+| `src/storage/preferences.ts` | Browser-local endpoint, selection, composer and notification preferences, drafts, unconfirmed-send and unconfirmed-fork markers, the last selected workspace, and collapsed project groups. It falls back to page memory when storage fails. |
 | `src/ui/` | Structured item rendering, safe text output, and explicit user actions. The timeline uses native turn and item IDs. |
 
 Only Codex persists conversation history. The current connection owns in-memory conversations for opened threads. Opened threads remain subscribed until disconnect so execution and approvals stay actionable while browsing another thread. A new connection retires these subscriptions, then refreshes the list and saved thread. The client also scans loaded threads for approval and user-input flags. Lifecycle events and completed items take precedence over overlapping history. Older pages fill gaps by ID. Saved history first renders the summary body. The timeline reports visible turns to the state layer, which merges canonical item order by native ID and tracks deferred output independently. Late lists preserve live item state. The timeline anchors the visible reading block when saved items are inserted. Targeted output reads and retry state stay in memory for the open conversation, including across a reconnect to the same endpoint. Command output renders the latest 64 Ki UTF-16 code units with an omission indicator when needed. Native history retains server-provided data.
@@ -18,6 +18,16 @@ Only Codex persists conversation history. The current connection owns in-memory 
 A normal page load or back/forward cache restore creates a fresh connection. After a network failure the user can use **Reconnect**. Manual recovery avoids a retry loop against an invalid endpoint or an unavailable proxy. A browser can suspend a healthy connection or delay reporting that it has died. If updates stall after waking the device, reconnect and inspect the refreshed thread. On mobile, use **Connection Settings → Save and Connect** while the socket still appears connected. Mutations always require user action.
 
 A custom endpoint scopes selection, composer preferences, drafts and unconfirmed-send state. The same-origin endpoint retains its original browser keys. Local storage is readable by scripts on the same browser origin. In a shared browser profile, use a dedicated trusted origin and avoid storing credentials in endpoint URLs or drafts.
+
+## Browser notifications and connection diagnostics
+
+Browser notifications are off by default. Connection Settings applies the toggle immediately to the current destination. Only the Enable button can prompt for browser permission. An asynchronous permission result can update the preference only if the destination has stayed the same. The browser manages permission at the page origin.
+
+The app sends notifications while the document is hidden and permission is granted. It uses fixed text for the first live terminal completion for each turn on the connection and for validated, newly registered approvals and questions. History snapshots never dispatch notifications. During resume, the app suppresses requests received before the reply and those matching its pending approval or question status until that status clears. The request queue still displays those requests. Unsupported or blocked notifications and delivery failures leave in-page controls available.
+
+The diagnostics panel reads the current socket and latest matched RPC duration from the connection. Timing updates affect the open diagnostics panel and add no RPCs. Runtime information shares the workspace capability cache for that connection. Opening the panel and copying are read-only. **Check runtime environment** starts the existing workspace probe if a usable result is missing. Workspace file operations can populate the same cache.
+
+The copy includes connection status, WebSocket scheme, communication method, latest RPC response time and verified App Server, Python, SQLite and zstd CLI information. It excludes endpoint URLs, paths, IDs, account data, raw user-agent strings and error payloads. Clipboard failure leaves the exact copy text selected for manual copying. A retired connection discards its diagnostics and manual-copy text.
 
 ## Thread management and navigation
 
