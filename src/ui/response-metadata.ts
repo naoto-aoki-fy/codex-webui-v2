@@ -68,7 +68,7 @@ export class ResponseMetadata {
     this.inherited.hidden = !inherited
     this.node.hidden = timestamp === undefined && !showAttribution && !inherited
     if (assistant && live) {
-      setText(this.model, `Turn model: ${conflict ? 'conflicting evidence' : label(live.model)}`)
+      setText(this.model, `Turn model: ${label(live.model)}`)
       setText(this.effort, `Turn effort: ${label(live.effort)}`)
     } else if (showAttribution) {
       setText(this.model, `Recorded model: ${conflict ? 'conflicting evidence' : label(recovered?.model)}`)

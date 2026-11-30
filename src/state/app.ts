@@ -288,9 +288,14 @@ export class AppState {
 
   inProgressMetadata(turnId: string) {
     if (!this.activeId || !this.initialized) return
-    return this.historyMetadata
+    const metadata = this.historyMetadata
       ? this.historyMetadata.inProgress(this.activeId, turnId)
       : unavailableInProgressMetadata(turnId)
+    if (metadata && (this.active?.turns.get(turnId)?.modelRerouted
+      || this.reroutes.has(JSON.stringify([this.activeId, turnId])))) {
+      return { ...metadata, model: { status: 'conflict' as const } }
+    }
+    return metadata
   }
 
   historicalModelConflict(ownerId: string, turnId: string) {
@@ -2696,8 +2701,15 @@ export class AppState {
       }
       case 'model/rerouted': {
         const { threadId, turnId } = event.params
-        if (this.reroutes.size < 1024) this.reroutes.add(JSON.stringify([threadId, turnId]))
-        else this.reroutesOverflowed = true
+        const turn = this.conversations.get(threadId)?.turns.get(turnId)
+        if (turn?.status === 'inProgress') turn.modelRerouted = true
+        const key = JSON.stringify([threadId, turnId])
+        this.reroutes.delete(key)
+        if (this.reroutes.size === 1024) {
+          this.reroutes.delete(this.reroutes.values().next().value!)
+          this.reroutesOverflowed = true
+        }
+        this.reroutes.add(key)
         this.emit({ type: 'metadata' })
         break
       }

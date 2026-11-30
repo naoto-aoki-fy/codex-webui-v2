@@ -251,7 +251,7 @@ export class Timeline {
     const active = turn.status === 'inProgress' && !turn.failed
     const live = active ? this.inProgressMetadata(turn.id) ?? null : undefined
     const metadata = active ? undefined : this.snapshot?.turns.get(turn.id)
-    view.updateMetadata(turn, metadata, this.modelConflict(metadata?.ownerId, turn.id), live)
+    view.updateMetadata(turn, metadata, !active && this.modelConflict(metadata?.ownerId, turn.id), live)
   }
 
   setForkAvailable(available: boolean) {
