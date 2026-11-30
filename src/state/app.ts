@@ -1973,10 +1973,10 @@ export class AppState {
       const catalog = this.newThreadCatalog(provider)
       if (catalog?.providerError) throw new Error(providerErrorMessage(catalog.providerError))
       const model = catalog?.models.find(model => model.id === modelId)
-      const effortModel = model ?? catalog?.models.find(model => model.isDefault)
       if (modelId && !model) throw new Error('The selected model is unavailable for this provider.')
-      const selectedEffort = effort ?? (effort === null ? effortModel?.defaultReasoningEffort : undefined)
-      if (selectedEffort && !effortModel?.supportedReasoningEfforts?.some(option => option.reasoningEffort === selectedEffort)) {
+      if (effort !== undefined && !model) throw new Error('Choose a model before setting its reasoning effort.')
+      const selectedEffort = effort ?? (effort === null ? model?.defaultReasoningEffort : undefined)
+      if (selectedEffort && !model?.supportedReasoningEfforts?.some(option => option.reasoningEffort === selectedEffort)) {
         throw new Error('The selected reasoning effort is unavailable for this model.')
       }
       sent = true
