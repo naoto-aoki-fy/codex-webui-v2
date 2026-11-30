@@ -148,9 +148,8 @@ class TurnElement {
       if (run.length >= 2 && run.some(({ node }) => node.dataset.type !== 'reasoning')) {
         const group = run.find(entry => entry.group && !used.has(entry.group))?.group ?? new OperationGroup()
         // Keep expanded runs and visible individual details open when history changes a run.
-        group.node.open = run.some(entry => entry.group
-          ? expanded.has(entry.group)
-          : !!entry.node.querySelector(':scope > details[open]'))
+        group.node.open = run.some(({ node, group }) => node.querySelector(':scope > .conversation-file:not([hidden])')
+          || (group ? expanded.has(group) : node.querySelector(':scope > details[open]')))
         used.add(group)
         for (const { id } of run) next.set(id, group)
         group.update(run.map(entry => entry.node))

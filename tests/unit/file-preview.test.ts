@@ -30,6 +30,12 @@ describe('conversation file references', () => {
     for (const cwd of ['', 'relative', 'C:\\work']) expect(resolveFilePath('app.ts', cwd)).toBeUndefined()
     expect(resolveFilePath('/out/image:42#.png', '')).toBe('/out/image:42#.png')
   })
+
+  test('keeps directory-only destinations from resolving to regular files', () => {
+    for (const path of ['image.png/', '/out/image.png/.', '/out/image.png/child/..', '../', '.']) {
+      expect(resolveFilePath(path, '/out')).toBeUndefined()
+    }
+  })
 })
 
 const lossy = 'UklGRjwAAABXRUJQVlA4IDAAAADQAQCdASoDAAIAAUAmJaACdLoB+AADsAD+8ut//NgVzXPv9//S4P0uD9Lg/9KQAAA='

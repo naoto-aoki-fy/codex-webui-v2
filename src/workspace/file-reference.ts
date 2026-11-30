@@ -21,7 +21,8 @@ export function localFileReference(href: string): FileReference | undefined {
 }
 
 export function resolveFilePath(path: string, cwd: string) {
-  if (!path || path.startsWith('//') || /[\u0000-\u001f\u007f]/u.test(path)) return
+  if (!path || path.startsWith('//') || /[\u0000-\u001f\u007f]/u.test(path)
+    || /(?:\/|(?:^|\/)\.{1,2})$/.test(path)) return
   if (!path.startsWith('/') && (!cwd.startsWith('/') || cwd.startsWith('//'))) return
   const parts: string[] = []
   for (const part of (path.startsWith('/') ? path : `${cwd}/${path}`).split('/')) {
