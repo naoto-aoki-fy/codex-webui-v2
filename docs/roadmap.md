@@ -80,7 +80,7 @@ Recaptured the mocked Project Atlas conversation at 1440 × 900 and 390 × 760 i
 
 Chrome measured the empty composer at 138 px on desktop and 132 px on mobile. The attachment, model, reasoning effort and Send controls fit on one row. The project and conversation headings and both fixture thread titles fit at 390 px. The short shell block used its content width. An extended fixture line scrolled inside its block, with the command summary and long block bounded by the 720 px desktop column and 374 px mobile column in both themes.
 
-Type checking, 192 unit tests, 97 mocked Chrome tests and the production build passed. Mocked Chrome exercised search focus and scope, list sorting, mobile Fork, model and effort persistence, unsaved settings across categories, Save and Connect, and approval selection, dismissal, confirmation and expiration. It also covered draft persistence, history reading position, response-level Fork and recorded response metadata. Verification for this pass used mocked App Server responses.
+Type checking, 193 unit tests, 98 mocked Chrome tests and the production build passed. Mocked Chrome exercised search focus and scope, list sorting, mobile Fork, model and effort persistence, unsaved settings across categories, Save and Connect, and approval selection, dismissal, confirmation and expiration. It also covered draft persistence, history reading position, response-level Fork and recorded response metadata. Review added regressions for approvals whose details arrive through deferred history, aborted metadata recovery and Stop placement with the composer collapsed. Verification for this pass used mocked App Server responses.
 
 ## Remaining Phase 9 and 9B work
 
