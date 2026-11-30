@@ -78,10 +78,13 @@ export function mountComposerSettings(app: AppState) {
   const model = byId<HTMLSelectElement>('composer-model')
   const effort = byId<HTMLSelectElement>('composer-effort')
   const mode = byId<HTMLSelectElement>('composer-mode')
+  const planMode = byId<HTMLButtonElement>('composer-plan-mode')
+  const planCheck = planMode.querySelector('span')!
   const tier = byId<HTMLSelectElement>('composer-tier')
   const retry = byId<HTMLButtonElement>('retry-models')
 
   const tools = byId<HTMLDetailsElement>('composer-tools')
+  const toolsTrigger = tools.querySelector('summary')!
   const modelPicker = mountPicker('pick-model', 'Model', model, tools)
   const effortPicker = mountPicker('pick-effort', 'Reasoning effort', effort, tools)
   trigger.onclick = () => {
@@ -91,7 +94,7 @@ export function mountComposerSettings(app: AppState) {
   dialog.addEventListener('close', () => {
     if (!dialog.open && tools.open) {
       tools.open = false
-      tools.querySelector('summary')?.focus({ preventScroll: true })
+      toolsTrigger.focus({ preventScroll: true })
     }
   })
   retry.onclick = () => { void app.retryModels() }
@@ -158,6 +161,18 @@ export function mountComposerSettings(app: AppState) {
       ...current.choices.map(choice => ({ label: choice.name, value: choice.mode! })),
     ], current.preset?.mode ?? '')
     mode.disabled = !enabled || !current.choices.length || !(current.model?.model ?? effective?.model)
+    const planEnabled = (current.settings.collaborationMode?.mode ?? effective?.mode) === 'plan'
+    const targetMode = planEnabled ? 'default' : 'plan'
+    planMode.setAttribute('aria-pressed', String(planEnabled))
+    planCheck.hidden = !planEnabled
+    planMode.disabled = !enabled || app.modesStatus !== 'ready'
+      || !current.choices.some(choice => choice.mode === targetMode)
+    planMode.onclick = () => {
+      if (planMode.disabled || !tools.open) return
+      app.updateComposer({ mode: targetMode })
+      tools.open = false
+      toolsTrigger.focus({ preventScroll: true })
+    }
     byId('composer-mode-info').textContent = app.modesStatus === 'loading' ? 'Loading collaboration modes…'
       : current.choices.some(mode => mode.mode === 'plan') && !mode.disabled ? ''
         : 'Plan Mode is unavailable for this conversation.'

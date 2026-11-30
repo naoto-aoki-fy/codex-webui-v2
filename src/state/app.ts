@@ -2421,7 +2421,10 @@ export class AppState {
         const conversation = this.conversation(id)
         conversation.providerError = providerError(error)
         if (conversation.providerError) this.preferences.set(marker, '')
-        else conversation.ready = false
+        else {
+          conversation.ready = false
+          if (this.activeId === id) this.emit({ type: 'composer' })
+        }
         if (this.activeId === id && !conversation.providerError) this.report(error)
       }
     } finally {
