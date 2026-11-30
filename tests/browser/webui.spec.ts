@@ -4063,6 +4063,32 @@ test('opens explicit conversation file references and saves original bytes on de
   expect(reads().at(-1)?.[0]).toBe('/artifacts/moving.webp')
 })
 
+test('highlights and scrolls to the linked text line in both themes', async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.enableWorkspaceCommands()
+  fixture.commands.contents.set('highlight.txt', Buffer.from(
+    Array.from({ length: 150 }, (_, index) => `Line ${index + 1}`).join('\n'),
+  ))
+  fixture.setRecentItems([agent('Open [the target line](highlight.txt:90).')])
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.goto('/#/thread/alpha')
+  await page.getByRole('button', { name: 'the target line' }).click()
+  const preview = page.locator('.conversation-file pre')
+  const line = preview.locator('mark')
+  await expect(line).toHaveCount(1)
+  await expect(line).toHaveAttribute('data-line', '90')
+  await expect(line).toHaveText('Line 90')
+  for (const [colorScheme, background] of [
+    ['light', 'rgb(255, 240, 179)'],
+    ['dark', 'rgb(105, 88, 44)'],
+  ] as const) {
+    await page.emulateMedia({ colorScheme })
+    await expect(line).toHaveCSS('background-color', background)
+    await expect(line).toHaveCSS('color', await page.locator('body').evaluate(body => getComputedStyle(body).color))
+    expect(await preview.evaluate(pre => Math.abs(pre.scrollTop - pre.querySelector('mark')!.offsetTop))).toBeLessThanOrEqual(1)
+  }
+})
+
 test('coalesces repeated file clicks and cancels at preview, operation group and thread boundaries', async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.enableWorkspaceCommands()

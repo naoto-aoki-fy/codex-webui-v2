@@ -24,6 +24,7 @@
   --diff-add: #146036;
   --diff-add-bg: #e4f5e9;
   --diff-remove-bg: #fce9e6;
+  --file-line-highlight: #fff0b3;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -46,6 +47,7 @@
     --diff-add: #99e3b1;
     --diff-add-bg: #21372d;
     --diff-remove-bg: #442a2f;
+    --file-line-highlight: #69582c;
   }
 }
 * { box-sizing: border-box; }
@@ -1012,7 +1014,12 @@ dialog :is(select, summary):focus-visible {
 .conversation-file-content pre { position: relative; max-height: 18rem; }
 .conversation-file-content:not(:empty) { margin-block-end: .5rem; }
 .conversation-file p:empty { display: none; }
-.conversation-file mark { display: inline-block; min-width: 1ch; }
+.conversation-file mark {
+  display: inline-block;
+  min-width: 1ch;
+  background-color: var(--file-line-highlight);
+  color: inherit;
+}
 
 #history-metadata-controls {
   padding-bottom: .45rem;
