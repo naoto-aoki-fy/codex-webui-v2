@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { validNotification, validResult } from '../../src/codex/wire.ts'
 import type { Thread } from '../../src/protocol/generated/v2/Thread.ts'
 import { pinnedSectionId, ThreadLists } from '../../src/state/thread-lists.ts'
-import { parseThreadRoute, threadHash } from '../../src/state/thread-route.ts'
+import { newThreadHash, parseNewThreadRoute, parseThreadRoute, threadHash } from '../../src/state/thread-route.ts'
 
 const pin = { id: pinnedSectionId, name: 'Pinned', appearance: null }
 const thread = (id: string, overrides: Partial<Thread> = {}) => ({
@@ -60,6 +60,19 @@ test('handles deep links, explicit home and malformed route values', () => {
   expect(parseThreadRoute('#/thread/%61')).toBe('a')
   for (const invalid of ['#/thread/', '#/thread/%2F', '#/thread/%', '#/thread/a?secret=x', '#/other/a']) {
     expect(() => parseThreadRoute(invalid)).toThrow()
+  }
+})
+
+test('round-trips new thread targets with spaces, Japanese characters and fragment delimiters', () => {
+  const cwd = { cwd: '/work/日本 #1/plus+ space/' }
+  const project = { project: '日本 #1+&' }
+  expect(newThreadHash(cwd)).toBe('#/new?cwd=%2Fwork%2F%E6%97%A5%E6%9C%AC%20%231%2Fplus%2B%20space%2F')
+  expect(parseNewThreadRoute(new URL(newThreadHash(cwd), 'https://webui.example/').hash)).toEqual(cwd)
+  expect(parseNewThreadRoute(newThreadHash(project))).toEqual(project)
+  expect(parseNewThreadRoute(newThreadHash(null))).toBeNull()
+  expect(parseNewThreadRoute('#/thread/native-id')).toBeUndefined()
+  for (const invalid of ['#/new?cwd=', '#/new?cwd=%', '#/new?cwd=/app#1', '#/new?project=a&cwd=b']) {
+    expect(() => parseNewThreadRoute(invalid)).toThrow()
   }
 })
 

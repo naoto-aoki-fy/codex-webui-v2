@@ -1,5 +1,5 @@
 import type { AppState } from '../state/app.ts'
-import { parseThreadRoute, threadHash } from '../state/thread-route.ts'
+import { newThreadHash, parseNewThreadRoute, parseThreadRoute, threadHash, type NewThreadTarget } from '../state/thread-route.ts'
 
 const scopeKey = 'codex-webui.v2.navigation-scope'
 
@@ -15,11 +15,17 @@ function scopeFor(endpoint: string, reuse: boolean): string {
   return token
 }
 
-export function mountThreadNavigation(app: AppState, display: (id: string | null, error: string) => void) {
+export type NewThreadRoute = { hash: string; target: NewThreadTarget }
+
+export function mountThreadNavigation(app: AppState,
+  display: (id: string | null, error: string, newThread?: NewThreadRoute) => void,
+) {
   let endpoint = app.connectionEndpoint
   let scope = scopeFor(endpoint, true)
   let reading = false
   let invalid = false
+  let newThread: NewThreadRoute | undefined
+  const invalidMessage = () => invalid ? 'Invalid navigation link. Select a conversation from the thread list.' : ''
 
   function write(replace: boolean) {
     const hash = threadHash(app.activeId)
@@ -30,7 +36,10 @@ export function mountThreadNavigation(app: AppState, display: (id: string | null
   }
 
   function read(initial = false) {
-    if (!initial && history.state?.scope && history.state.scope !== scope) {
+    const state = history.state
+    if (!initial && state?.scope && state.scope !== scope) {
+      newThread = undefined
+      invalid = false
       write(true)
       display(app.activeId, '')
       return
@@ -38,17 +47,27 @@ export function mountThreadNavigation(app: AppState, display: (id: string | null
     let id: string | null
     invalid = false
     try {
-      const route = parseThreadRoute(location.hash)
-      id = route === undefined && initial ? app.activeId : route ?? null
+      const hash = location.hash
+      const target = parseNewThreadRoute(hash)
+      if (target !== undefined) {
+        if (newThread?.hash !== hash) newThread = { hash, target }
+        id = state?.scope === scope && typeof state.from === 'string' ? state.from : null
+        history.replaceState({ scope, from: state?.scope === scope ? state.from : undefined }, '', hash)
+      } else {
+        newThread = undefined
+        const route = parseThreadRoute(hash)
+        id = route === undefined && initial ? app.activeId : route ?? null
+      }
     } catch {
       invalid = true
+      newThread = undefined
       id = null
     }
     reading = true
     if (id !== app.activeId) void app.select(id)
     reading = false
-    if (!invalid) write(true)
-    display(id, invalid ? 'Invalid thread link. Select a conversation from the thread list.' : '')
+    if (!invalid && !newThread) write(true)
+    display(id, invalidMessage(), newThread)
   }
 
   app.subscribe(change => {
@@ -57,17 +76,37 @@ export function mountThreadNavigation(app: AppState, display: (id: string | null
       endpoint = app.connectionEndpoint
       scope = scopeFor(endpoint, false)
       invalid = false
+      newThread = undefined
       write(true)
     } else if (app.connection === 'connecting') {
-      if (!invalid) write(true)
+      if (!invalid && !newThread) write(true)
     } else {
       invalid = false
-      write(false)
+      const replace = !!newThread
+      newThread = undefined
+      write(replace)
     }
-    display(app.activeId, invalid ? 'Invalid thread link. Select a conversation from the thread list.' : '')
+    display(app.activeId, invalidMessage(), newThread)
   })
 
   window.addEventListener('popstate', () => read())
   window.addEventListener('hashchange', () => read())
-  return { initialize: () => read(true) }
+  return {
+    initialize: () => read(true),
+    openNew: (target: NewThreadTarget) => {
+      if (newThread) return
+      // Give a dialog opened in this tab a route to return to.
+      if (invalid || location.hash !== threadHash(app.activeId)) write(true)
+      history.pushState({ scope, from: app.activeId }, '', newThreadHash(target))
+      read()
+    },
+    cancelNew: () => {
+      if (!newThread || location.hash !== newThread.hash) return
+      if (history.state?.from !== undefined) history.back()
+      else {
+        history.replaceState({ scope }, '', threadHash(null))
+        read()
+      }
+    },
+  }
 }

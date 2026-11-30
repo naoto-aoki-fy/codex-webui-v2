@@ -2313,7 +2313,7 @@ export class AppState {
     }
   }
 
-  async create(cwd: string, projectId?: string, choice: NewThreadChoice = {}) {
+  async create(cwd: string, projectId?: string, choice: NewThreadChoice = {}, current = () => true) {
     if (this.creating || this.threadStartUnconfirmed) return
     let client: CodexClient
     try {
@@ -2336,7 +2336,7 @@ export class AppState {
     const expectedCatalog = this.newThreadCatalog(provider)
     try {
       await client.validateDirectory(cwd)
-      if (this.client !== client) return
+      if (this.client !== client || !current()) return
       if (projectId && !this.projects.records.has(projectId)) throw new Error('The selected project is no longer available.')
       if (!this.canUseNewThreadProvider(provider) || this.newThreadProviderId(provider) !== expectedProvider) {
         throw new Error('Provider configuration changed. Review the provider choice before creating the thread.')
@@ -2373,7 +2373,7 @@ export class AppState {
       conversation.ready = true
       this.emit({ type: 'threads' })
       this.preferences.set(this.preferenceKey('workspace'), thread.cwd || cwd)
-      if (this.activeId === originalSelection) this.setSelection(thread.id)
+      if (this.activeId === originalSelection && current()) this.setSelection(thread.id)
       const actualProvider = thread.modelProvider || result.modelProvider
       this.preferences.set(this.preferenceKey('new-thread-provider'), provider ?? '')
       if (expectedProvider && actualProvider === expectedProvider && (!model || model.model === result.model)) {

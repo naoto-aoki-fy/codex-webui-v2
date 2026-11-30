@@ -77,7 +77,7 @@ test('shows native item times while recovery runs and keeps historical attributi
 
   await page.setViewportSize({ width: 400, height: 800 })
   await page.goto('/')
-  await page.getByRole('button', { name: /^Metadata fixture/ }).click()
+  await page.getByRole('link', { name: /^Metadata fixture/ }).click()
   await expect(page.getByText('Recovering historical metadata…')).toBeVisible()
   const draft = page.getByRole('textbox', { name: 'Message' })
   await draft.fill('Draft while recovering')
@@ -197,7 +197,7 @@ test('shares live turn evidence across streaming responses and retires it on nav
   })
 
   await page.goto('/')
-  await page.getByRole('button', { name: /^Live conversation/ }).click()
+  await page.getByRole('link', { name: /^Live conversation/ }).click()
   await page.getByRole('textbox', { name: 'Message' }).fill('Local draft')
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
   turns.set(ids[0]!, { ...inProgress, items: [first, second] })
@@ -234,13 +234,13 @@ test('shares live turn evidence across streaming responses and retires it on nav
   await expect.poll(() => !!held).toBe(true)
   await expect(replies.first()).not.toContainText('Turn model:')
   turns.set(ids[1]!, { ...inProgress, items: [{ ...first, text: 'Other conversation reply' }] })
-  await page.getByRole('button', { name: /^Other conversation/ }).click()
+  await page.getByRole('link', { name: /^Other conversation/ }).click()
   await expect(replies.first()).toContainText('Turn model: other-thread-model')
   held!()
   await expect(replies.first()).not.toContainText('gpt-6.2-astra')
 
   hold = false
-  await page.getByRole('button', { name: /^Live conversation/ }).click()
+  await page.getByRole('link', { name: /^Live conversation/ }).click()
   await expect(replies.nth(1)).toContainText('Turn model: conflicting evidence')
   await page.reload()
   await expect(replies.nth(1)).toContainText('Turn model: gpt-6.2-astra')

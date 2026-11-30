@@ -3,7 +3,7 @@ import { mountCodeReview } from './code-review.ts'
 import { renderUsage } from './usage.ts'
 import type { AppState, ThreadAction } from '../state/app.ts'
 import type { CwdOrder, ListKind, SearchScope, SidebarView, ThreadOrder } from '../state/thread-lists.ts'
-import { threadHash } from '../state/thread-route.ts'
+import { newThreadHash, threadHash, type NewThreadTarget } from '../state/thread-route.ts'
 import { byId, options } from './elements.ts'
 import { copyText, element, setText } from './text-block.ts'
 import { mountProjectDialog, projectOptions } from './projects.ts'
@@ -18,6 +18,17 @@ function button(label: string, click: () => void) {
   node.type = 'button'
   node.textContent = label
   node.onclick = click
+  return node
+}
+
+function link(href: string, click: (source: HTMLAnchorElement) => void) {
+  const node = element('a')
+  node.href = href
+  node.onclick = event => {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    click(node)
+  }
   return node
 }
 
@@ -36,7 +47,7 @@ function threadTime(timestamp: number) {
 }
 
 export function mountThreadSidebar(
-  app: AppState, select: (id: string) => void, newThread: (projectId: string, source: HTMLElement) => void,
+  app: AppState, select: (id: string) => void, newThread: (target: NewThreadTarget, source: HTMLElement) => void,
   mobile: MediaQueryList, fork: (source: HTMLButtonElement) => void, openGoal: (id: string) => void,
 ) {
   const projectDialog = mountProjectDialog(app)
@@ -318,7 +329,7 @@ export function mountThreadSidebar(
     const thread = app.threadLists.displayThread(id)!
     const { title } = thread
     const row = element('div', 'thread-row')
-    const openThread = button('', () => select(id))
+    const openThread = link(threadHash(id), () => select(id))
     openThread.className = 'thread'
     openThread.dataset.threadId = id
     if (id === app.activeId) {
@@ -446,17 +457,22 @@ export function mountThreadSidebar(
       }
       const header = element('div', 'project-header')
       const projectTitle = element('h4')
-      const toggle = control(project.name, 'toggle', () => app.toggleProject(project.id))
+      const target = { project: project.id }
+      const nameLink = link(newThreadHash(target), source => newThread(target, source))
+      nameLink.className = 'project-name'
+      nameLink.textContent = nameLink.title = project.name
+      nameLink.dataset.projectControl = JSON.stringify([project.id, 'name'])
+      projectTitle.append(nameLink)
+      const toggle = control('', 'toggle', () => app.toggleProject(project.id))
       toggle.className = 'project-toggle'
       toggle.setAttribute('aria-expanded', String(!collapsed))
-      toggle.setAttribute('aria-label', project.name)
-      toggle.title = project.name
-      projectTitle.append(toggle)
-      header.append(projectTitle)
+      toggle.setAttribute('aria-label', `Toggle ${project.name}`)
+      toggle.title = `${collapsed ? 'Expand' : 'Collapse'} ${project.name}`
+      header.append(toggle, projectTitle)
       group.append(header)
       if (!collapsed) {
         const actions = element('div', 'project-actions')
-        const create = control('＋', 'new', () => newThread(project.id, create))
+        const create = control('＋', 'new', () => newThread(target, create))
         create.setAttribute('aria-label', `New thread in ${project.name}`)
         create.disabled = !canManage || app.creating || app.threadStartUnconfirmed
         const edit = control('✎', 'edit', () => projectDialog.open('edit', edit, project))
@@ -599,7 +615,12 @@ export function mountThreadSidebar(
         for (const { cwd, ids } of store.groupByCwd(sorted, app.cwdOrder)) {
           const group = element('section', 'cwd-group')
           const title = element('h3')
-          title.textContent = cwd || 'Working directory unavailable'
+          if (cwd) {
+            const target = { cwd }
+            const folder = link(newThreadHash(target), source => newThread(target, source))
+            folder.textContent = cwd
+            title.append(folder)
+          } else title.textContent = 'Working directory unavailable'
           group.setAttribute('aria-label', title.textContent)
           group.append(title, ...ids.map(id => renderRow(id, { showCwdAndProvider: false })))
           nodes.push(group)
@@ -610,10 +631,12 @@ export function mountThreadSidebar(
     if (status) nodes.push(status)
     threads.replaceChildren(...nodes)
     const { threadId, actionThread, projectControl } = focus.dataset
-    if (threadId || actionThread || projectControl) {
-      const buttons = Array.from(threads.querySelectorAll('button'))
-      buttons.find(node => threadId ? node.dataset.threadId === threadId
-        : actionThread ? node.dataset.actionThread === actionThread : node.dataset.projectControl === projectControl)
+    const folderLink = focus.matches('.cwd-group h3 a') ? focus.getAttribute('href') : null
+    if (threadId || actionThread || projectControl || folderLink) {
+      const controls = [...threads.querySelectorAll<HTMLElement>('a, button')]
+      controls.find(node => threadId ? node.dataset.threadId === threadId
+        : actionThread ? node.dataset.actionThread === actionThread
+          : projectControl ? node.dataset.projectControl === projectControl : node.getAttribute('href') === folderLink)
         ?.focus({ preventScroll: true })
     }
     more.hidden = page.cursor === null && !page.loading
