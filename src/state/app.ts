@@ -1,3 +1,4 @@
+import type { ReviewTarget } from '../protocol/generated/v2/ReviewTarget.ts'
 import { ConnectionDetails } from './connection-details.ts'
 import { runConfiguration } from '../codex/run-configuration.ts'
 import { defaultWriteError, providerError, providerErrorMessage, providerLabel, type ProviderError, type ProviderList } from '../codex/providers.ts'
@@ -486,9 +487,49 @@ export class AppState {
     return this.connection === 'connected' ? this.conversations.get(id)?.compaction : undefined
   }
 
+  private canStartIdleOperation(id: string) {
+    return id === this.activeId && this.idleThread && !this.active?.loading && !this.activeProviderIssue
+      && !this.uncertainSubmission && ![...this.requests.values()].some(request => request.params.threadId === id)
+  }
+
   canCompact(id: string) {
-    return id === this.activeId && this.idleThread && !this.activeProviderIssue
-      && !this.uncertainSubmission && !this.archiveUnsafe(id) && this.active?.compaction?.status !== 'unsupported'
+    return this.canStartIdleOperation(id) && this.active?.compaction?.status !== 'unsupported'
+  }
+
+  canReview(id: string) {
+    return this.canStartIdleOperation(id) && this.active?.reviewStatus !== 'unsupported'
+  }
+
+  async review(id: string, target: ReviewTarget) {
+    const client = this.client
+    const conversation = this.active
+    if (!client || !conversation || !this.canReview(id)) return false
+    if ((target.type === 'baseBranch' && !target.branch.trim())
+      || (target.type === 'commit' && !target.sha.trim())
+      || (target.type === 'custom' && !target.instructions.trim())) return false
+    this.submitting.add(id)
+    conversation.reviewStatus = 'submitting'
+    this.emit({ type: 'controls' })
+    try {
+      const turn = await client.startReview(id, target)
+      if (this.client !== client || this.threadLists.isDeleted(id)) return false
+      conversation.updateTurn(turn)
+      conversation.reviewStatus = undefined
+      this.emit({ type: 'turn', threadId: id, turnId: turn.id })
+      return true
+    } catch (error) {
+      if (this.client === client) {
+        conversation.reviewStatus = error instanceof RpcRemoteError && error.methodNotFound ? 'unsupported'
+          : error instanceof RpcRemoteError && (error.code === -32600 || error.code === -32602)
+            ? 'rejected' : 'unconfirmed'
+      }
+      return false
+    } finally {
+      if (this.client === client) {
+        this.submitting.delete(id)
+        this.emit({ type: 'controls' })
+      }
+    }
   }
 
   async compact(id: string) {
@@ -1374,7 +1415,8 @@ export class AppState {
 
   private inputLocked(id: string) {
     const live = this.conversations.get(id)
-    if (this.threadLists.archiveState(id) || this.forking === id || live?.compacting || live?.goal.mutation) return true
+    if (this.threadLists.archiveState(id) || this.forking === id || live?.compacting || live?.goal.mutation
+      || live?.reviewStatus === 'unconfirmed') return true
     for (const ancestor of this.threadAncestry(id)) {
       if (this.pendingThreadActions.get(ancestor) === 'archive'
         || this.blockedThreadActions.get(ancestor) === 'archive') return true
@@ -1395,6 +1437,7 @@ export class AppState {
     for (const candidate of affected) {
       const live = this.conversations.get(candidate)
       if (live?.running || live?.serverActive || live?.loading || live?.compacting || live?.goal.mutation
+        || live?.reviewStatus === 'unconfirmed'
         || this.threadLists.displayThread(candidate)?.status.type === 'active'
         || this.submitting.has(candidate) || this.steering.has(candidate) || this.forking === candidate) return true
     }
@@ -2485,6 +2528,10 @@ export class AppState {
         const { item, threadId, turnId } = event.params
         const conversation = this.conversation(threadId)
         conversation.updateItem(turnId, item, event.method === 'item/completed')
+        if (item.type === 'enteredReviewMode') {
+          const turn = conversation.turns.get(turnId)!
+          turn.started = true
+        }
         if (item.type === 'contextCompaction' && conversation.compacting) {
           const compact = conversation.compaction!
           compact.turnId ??= turnId

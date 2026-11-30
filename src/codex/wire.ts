@@ -61,6 +61,7 @@ function item(value: unknown) {
     case 'userMessage':
       return Array.isArray(value.content) && value.content.every(input => isRecord(input) && id(input.type)
         && (input.type !== 'text' || typeof input.text === 'string'))
+    case 'enteredReviewMode': return typeof value.review === 'string'
     case 'agentMessage': return typeof value.text === 'string' && optionalText(value.phase)
     case 'plan': return typeof value.text === 'string'
     case 'reasoning': return Array.isArray(value.summary) && value.summary.every(part => typeof part === 'string')
@@ -251,6 +252,7 @@ export function validResult(method: string, value: unknown) {
       isRecord(mode) && id(mode.name) && optionalText(mode.mode) && optionalText(mode.model)
       && optionalText(mode.reasoning_effort))
     case 'turn/steer': return id(value.turnId)
+    case 'review/start': return isThreadId(value.reviewThreadId) && turn(value.turn)
     case 'turn/start': return turn(value.turn)
     default: return true
   }

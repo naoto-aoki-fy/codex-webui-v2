@@ -1577,3 +1577,49 @@ test('requires an explicit reread after a goal write receives a malformed acknow
   await checking
   expect(app.canEditGoal('a')).toBe(true)
 })
+
+test('starts one inline review, reconciles its turn and interrupts the native turn ID', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const opening = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await opening
+  app.draft = 'Keep the prompt'
+  const review = app.review('a', { type: 'commit', sha: 'abc123', title: null })
+  await app.review('a', { type: 'uncommittedChanges' })
+  expect(socket.sent.filter(frame => frame.method === 'review/start').map(frame => frame.params)).toEqual([
+    { threadId: 'a', target: { type: 'commit', sha: 'abc123', title: null }, delivery: 'inline' },
+  ])
+  const turn = { id: 'review-turn', status: 'inProgress', items: [] }
+  socket.receive({ method: 'item/started', params: { threadId: 'a', turnId: turn.id,
+    item: { id: 'review', type: 'enteredReviewMode', review: 'Review commit abc123' } } })
+  socket.reply('review/start', { reviewThreadId: 'a', turn })
+  expect(await review).toBe(true)
+  expect(app.draft).toBe('Keep the prompt')
+  expect(app.canStop).toBe(true)
+  const stopping = app.stop()
+  expect(socket.sent.at(-1)?.params).toEqual({ threadId: 'a', turnId: turn.id })
+  socket.receive({ method: 'turn/completed', params: { threadId: 'a', turn: { ...turn, status: 'interrupted' } } })
+  socket.reply('turn/interrupt', {})
+  await stopping
+  expect(app.canStop).toBe(false)
+  expect(app.canReview('a')).toBe(true)
+})
+
+test('does not trust a review acknowledgment for a different thread or repeat it after reconnect', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const opening = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await opening
+  const review = app.review('a', { type: 'baseBranch', branch: 'main' })
+  socket.reply('review/start', { reviewThreadId: 'b', turn: { id: 'wrong', status: 'inProgress', items: [] } })
+  expect(await review).toBe(false)
+  expect(app.active?.reviewStatus).toBe('unconfirmed')
+  expect(app.canReview('a')).toBe(false)
+  expect(app.active?.turns.has('wrong')).toBe(false)
+  socket.disconnect()
+  const replacement = await initialize()
+  expect(app.canReview('a')).toBe(true)
+  expect(replacement.sent.some(frame => frame.method === 'review/start')).toBe(false)
+})

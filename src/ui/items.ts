@@ -370,6 +370,18 @@ export class ItemElement {
       this.metadata = undefined
       const { signal } = this.events
       switch (type) {
+        case 'contextCompaction':
+          titled(this.node, view.completed ? 'Context compacted' : 'Compacting context')
+          this.renderer = current => {
+            const heading = this.node.firstElementChild as HTMLElement
+            setText(heading, current.completed ? 'Context compacted' : 'Compacting context')
+          }
+          break
+        case 'enteredReviewMode':
+        case 'exitedReviewMode':
+          titled(this.node, type === 'enteredReviewMode' ? 'Code review' : 'Review ended')
+          this.renderer = () => {}
+          break
         case 'userMessage': this.renderer = userMessage(this.node, this.inspectFile); break
         case 'agentMessage': this.renderer = agentMessage(this.node, signal); break
         case 'plan': this.renderer = proposedPlan(this.node); break

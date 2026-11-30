@@ -43,6 +43,7 @@ import type { ModelProviderDefaultSetParams } from "./v2/ModelProviderDefaultSet
 import type { ModelListParams } from "./v2/ModelListParams"
 import type { CollaborationModeListParams } from "./v2/CollaborationModeListParams"
 import type { ExperimentalFeatureListParams } from "./v2/ExperimentalFeatureListParams"
+import type { ReviewStartParams } from "./v2/ReviewStartParams"
 import type { TurnSteerParams } from "./v2/TurnSteerParams"
 import type { TurnStartParams } from "./v2/TurnStartParams"
 import type { TurnInterruptParams } from "./v2/TurnInterruptParams"
@@ -126,6 +127,7 @@ import type { ConfigWriteResponse } from "./v2/ConfigWriteResponse"
 import type { ModelListResponse } from "./v2/ModelListResponse"
 import type { CollaborationModeListResponse } from "./v2/CollaborationModeListResponse"
 import type { ExperimentalFeatureListResponse } from "./v2/ExperimentalFeatureListResponse"
+import type { ReviewStartResponse } from "./v2/ReviewStartResponse"
 import type { TurnSteerResponse } from "./v2/TurnSteerResponse"
 import type { TurnStartResponse } from "./v2/TurnStartResponse"
 import type { TurnInterruptResponse } from "./v2/TurnInterruptResponse"
@@ -181,6 +183,7 @@ export type ClientRequest =
   | { "method": "model/list", id: RequestId, params: ModelListParams, }
   | { "method": "collaborationMode/list", id: RequestId, params: CollaborationModeListParams, }
   | { "method": "experimentalFeature/list", id: RequestId, params: ExperimentalFeatureListParams, }
+  | { "method": "review/start", id: RequestId, params: ReviewStartParams, }
   | { "method": "turn/steer", id: RequestId, params: TurnSteerParams, }
   | { "method": "turn/start", id: RequestId, params: TurnStartParams, }
   | { "method": "turn/interrupt", id: RequestId, params: TurnInterruptParams, }
@@ -267,6 +270,7 @@ export type Results = {
   "model/list": ModelListResponse
   "collaborationMode/list": CollaborationModeListResponse
   "experimentalFeature/list": ExperimentalFeatureListResponse
+  "review/start": ReviewStartResponse
   "turn/steer": TurnSteerResponse
   "turn/start": TurnStartResponse
   "turn/interrupt": TurnInterruptResponse

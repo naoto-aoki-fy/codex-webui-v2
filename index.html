@@ -195,6 +195,7 @@
           <div id="thread-usage-counts" class="usage-counts"></div>
         </details>
         <p id="thread-compact-status" role="status" hidden></p>
+        <button id="open-code-review" type="button">Code review</button>
         <button id="open-thread-goal" type="button">Thread goal</button>
         <button id="compact-thread" type="button">Compact context</button>
         <div id="thread-action-buttons"></div>
@@ -232,6 +233,29 @@
           </div>
         </div>
         <div class="dialog-actions"><button id="close-thread-goal" type="button">Close</button></div>
+      </form>
+    </dialog>
+    <dialog id="code-review-dialog" aria-labelledby="code-review-heading">
+      <form id="code-review-form">
+        <h2 id="code-review-heading" tabindex="-1" autofocus>Code review</h2>
+        <label for="review-target">Review target</label>
+        <select id="review-target">
+          <option value="uncommittedChanges">Uncommitted changes</option>
+          <option value="baseBranch">Base branch</option>
+          <option value="commit">Commit SHA</option>
+          <option value="custom">Free-form description</option>
+        </select>
+        <label for="review-branch" hidden>Base branch</label>
+        <input id="review-branch" type="text" spellcheck="false" autocapitalize="off" hidden>
+        <label for="review-sha" hidden>Commit SHA</label>
+        <input id="review-sha" type="text" spellcheck="false" autocapitalize="off" hidden>
+        <label for="review-instructions" hidden>Review description</label>
+        <textarea id="review-instructions" rows="4" hidden></textarea>
+        <p id="review-feedback" role="status" hidden></p>
+        <div class="dialog-actions">
+          <button id="close-code-review" type="button">Close</button>
+          <button id="start-code-review" type="submit" class="primary">Start review</button>
+        </div>
       </form>
     </dialog>
     <dialog id="composer-dialog" aria-labelledby="composer-heading">
