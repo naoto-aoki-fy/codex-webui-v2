@@ -1428,3 +1428,39 @@ test('requires model review if discovery replaces a catalog during directory val
   expect(app.error).toContain('The model catalog changed')
   expect(socket.sent.some(frame => frame.method === 'thread/start')).toBe(false)
 })
+
+test('tracks thread-scoped usage and compact completion ahead of its acknowledgment', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const opening = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await opening
+  const counts = { totalTokens: 12, inputTokens: 9, cachedInputTokens: 5, cacheWriteInputTokens: 0,
+    outputTokens: 3, reasoningOutputTokens: 1 }
+  const tokenUsage = { last: counts, total: counts, modelContextWindow: null }
+  const usage = { method: 'thread/tokenUsage/updated', params: { threadId: 'b', turnId: 'one', tokenUsage } }
+  socket.receive(usage)
+  expect(app.threadUsage('a')).toBeUndefined()
+  expect(app.threadUsage('b')).toEqual(tokenUsage)
+  socket.receive({ ...usage, params: { ...usage.params, tokenUsage: { ...tokenUsage, last: { ...counts, totalTokens: -1 } } } })
+  expect(app.threadUsage('b')).toEqual(tokenUsage)
+
+  const compacting = app.compact('a')
+  await app.compact('a')
+  expect(socket.sent.filter(frame => frame.method === 'thread/compact/start')).toHaveLength(1)
+  const turn = { id: 'one', status: 'inProgress', items: [] }
+  socket.receive({ method: 'turn/started', params: { threadId: 'a', turn } })
+  socket.receive({ method: 'item/completed', params: { threadId: 'a', turnId: 'one',
+    item: { id: 'summary', type: 'contextCompaction' } } })
+  expect(app.threadCompaction('a')?.status).toBe('completed')
+  expect(app.canCompact('a')).toBe(false)
+  socket.reply('thread/compact/start', {})
+  await compacting
+  expect(app.threadCompaction('a')?.status).toBe('completed')
+  socket.receive({ method: 'turn/completed', params: { threadId: 'a', turn: { ...turn, status: 'completed' } } })
+  expect(app.canCompact('a')).toBe(true)
+  socket.disconnect()
+  const replacement = await initialize()
+  expect(app.threadUsage('b')).toBeUndefined()
+  expect(replacement.sent.some(frame => frame.method === 'thread/compact/start')).toBe(false)
+})

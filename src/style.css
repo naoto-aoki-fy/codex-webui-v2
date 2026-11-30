@@ -578,3 +578,24 @@ dialog :is(select, summary):focus-visible {
   margin: 0;
   padding-inline-start: 1.25rem;
 }
+
+#thread-run-configuration, .usage-counts dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: .25rem .6rem;
+  margin: 0;
+}
+
+#thread-run-configuration dd, .usage-counts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.usage-counts {
+  display: grid;
+  gap: .6rem;
+}
+
+@media (min-width: 601px) {
+  .usage-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

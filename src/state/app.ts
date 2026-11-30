@@ -19,7 +19,7 @@ import {
   cwdOrders, pinnedSectionId, sidebarViews, threadListSort, threadOrders, ThreadLists, ThreadPage,
   type CwdOrder, type ListKind, type SearchScope, type SidebarView, type ThreadOrder,
 } from './thread-lists.ts'
-import { Conversation, finalForkResponse, type HistoryPage, type TurnView } from './conversation.ts'
+import { Conversation, finalForkResponse, type Compaction, type HistoryPage, type TurnView } from './conversation.ts'
 import { absoluteCommandPath, WorkspaceFilesystem } from '../workspace/filesystem.ts'
 import { uploadedPathReference } from '../codex/workspace-path.ts'
 import { Attachments } from './attachments.ts'
@@ -474,6 +474,41 @@ export class AppState {
     return this.connection === 'connected' ? this.conversations.get(id)?.runConfiguration : undefined
   }
 
+  threadUsage(id: string) {
+    return this.connection === 'connected' ? this.conversations.get(id)?.tokenUsage : undefined
+  }
+
+  threadCompaction(id: string) {
+    return this.connection === 'connected' ? this.conversations.get(id)?.compaction : undefined
+  }
+
+  canCompact(id: string) {
+    return id === this.activeId && this.idleThread && !this.activeProviderIssue
+      && !this.uncertainSubmission && !this.archiveUnsafe(id) && this.active?.compaction?.status !== 'unsupported'
+  }
+
+  async compact(id: string) {
+    const client = this.client
+    const conversation = this.active
+    if (!client || !conversation || !this.canCompact(id)) return
+    const compact: Compaction = { status: 'submitting', awaitingReply: true }
+    conversation.compaction = compact
+    this.emit({ type: 'controls' })
+    try {
+      await client.compactThread(id)
+      if (compact.status === 'submitting') compact.status = 'accepted'
+    } catch (error) {
+      if (compact.status === 'submitting') {
+        compact.status = error instanceof RpcRemoteError && error.methodNotFound ? 'unsupported'
+          : error instanceof RpcRemoteError && (error.code === -32600 || error.code === -32602)
+            ? 'rejected' : 'unconfirmed'
+      }
+    } finally {
+      compact.awaitingReply = false
+      if (this.client === client) this.emit({ type: 'controls' })
+    }
+  }
+
   private setExecution(id: string, settings: EffectiveSettings) {
     const conversation = this.conversation(id)
     conversation.execution = settings
@@ -720,7 +755,7 @@ export class AppState {
         this.historyMetadata = undefined
         this.emit({ type: 'metadata' })
         this.connection = 'disconnected'
-        const executing = this.submitting.size || this.steering.size || this.active?.serverActive || this.active?.running
+        const executing = [...this.conversations.values()].some(thread => thread.compacting) || this.submitting.size || this.steering.size || this.active?.serverActive || this.active?.running
         const projectChange = this.projects.pending || [...this.pendingThreadActions.values()].includes('project')
         this.error = initializing
           ? 'Connection closed during App Server initialization. Check the proxy and Codex version.'
@@ -1249,7 +1284,7 @@ export class AppState {
   }
 
   private inputLocked(id: string) {
-    if (this.threadLists.archiveState(id) || this.forking === id) return true
+    if (this.threadLists.archiveState(id) || this.forking === id || this.conversations.get(id)?.compacting) return true
     for (const ancestor of this.threadAncestry(id)) {
       if (this.pendingThreadActions.get(ancestor) === 'archive'
         || this.blockedThreadActions.get(ancestor) === 'archive') return true
@@ -1269,7 +1304,7 @@ export class AppState {
     }
     for (const candidate of affected) {
       const live = this.conversations.get(candidate)
-      if (live?.running || live?.serverActive || live?.loading
+      if (live?.running || live?.serverActive || live?.loading || live?.compacting
         || this.threadLists.displayThread(candidate)?.status.type === 'active'
         || this.submitting.has(candidate) || this.steering.has(candidate) || this.forking === candidate) return true
     }
@@ -2282,6 +2317,10 @@ export class AppState {
         this.threadLists.setReadState(event.params.threadId, event.params.readState)
         this.emit({ type: 'threads' })
         break
+      case 'thread/tokenUsage/updated':
+        this.conversation(event.params.threadId).tokenUsage = event.params.tokenUsage
+        this.emit({ type: 'controls' })
+        break
       case 'thread/settings/updated': {
         const { threadId, threadSettings } = event.params
         this.conversation(threadId).executionRevision++
@@ -2315,6 +2354,13 @@ export class AppState {
         const { threadId, turn } = event.params
         const conversation = this.conversation(threadId)
         const updated = conversation.updateTurn(turn, 'event')
+        const compact = conversation.compaction
+        if (compact && conversation.compacting) {
+          if (event.method === 'turn/started') compact.turnId ??= turn.id
+          if (event.method === 'turn/completed' && compact.turnId === turn.id && compact.status !== 'completed') {
+            compact.status = 'ended'
+          }
+        }
         if (event.method === 'turn/completed' && updated.savedHistory && !updated.itemOrderConfirmed) {
           updated.savedHistory = { ...updated.savedHistory, status: updated.status }
           if (updated.itemsRead === 'loaded') updated.itemsRead = undefined
@@ -2334,7 +2380,16 @@ export class AppState {
       case 'item/started':
       case 'item/completed': {
         const { item, threadId, turnId } = event.params
-        this.conversation(threadId).updateItem(turnId, item, event.method === 'item/completed')
+        const conversation = this.conversation(threadId)
+        conversation.updateItem(turnId, item, event.method === 'item/completed')
+        if (item.type === 'contextCompaction' && conversation.compacting) {
+          const compact = conversation.compaction!
+          compact.turnId ??= turnId
+          if (compact.turnId === turnId && event.method === 'item/completed') {
+            compact.status = 'completed'
+            this.emit({ type: 'controls' })
+          }
+        }
         const thread = this.threads.get(threadId)
         if (thread && !thread.preview && item.type === 'userMessage') {
           const preview = item.content.find(input => input.type === 'text')?.text

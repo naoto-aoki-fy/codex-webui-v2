@@ -1,3 +1,4 @@
+import type { ThreadTokenUsage } from '../protocol/generated/v2/ThreadTokenUsage.ts'
 import type { runConfiguration } from '../codex/run-configuration.ts'
 import type { ProviderError } from '../codex/providers.ts'
 import type { EffectiveSettings } from './composer.ts'
@@ -56,6 +57,12 @@ export function finalForkResponse(turn: TurnView) {
   }
 }
 
+export type Compaction = {
+  status: 'submitting' | 'accepted' | 'completed' | 'ended' | 'unsupported' | 'rejected' | 'unconfirmed'
+  awaitingReply: boolean
+  turnId?: string
+}
+
 export class Conversation {
   readonly turns = new Map<string, TurnView>()
   private readonly failedReads = new Set<string>()
@@ -67,6 +74,13 @@ export class Conversation {
   serverActive = false
   acceptsInput = true
   statusRevision = 0
+  tokenUsage?: ThreadTokenUsage
+  compaction?: Compaction
+  get compacting() {
+    const compact = this.compaction
+    return !!compact && (compact.awaitingReply || ['accepted', 'unconfirmed'].includes(compact.status))
+  }
+
   runConfiguration?: ReturnType<typeof runConfiguration>
   executionRevision = 0
   execution: EffectiveSettings = {}

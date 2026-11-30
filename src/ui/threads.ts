@@ -1,3 +1,4 @@
+import { renderUsage } from './usage.ts'
 import type { AppState, ThreadAction } from '../state/app.ts'
 import type { CwdOrder, ListKind, SearchScope, SidebarView, ThreadOrder } from '../state/thread-lists.ts'
 import { threadHash } from '../state/thread-route.ts'
@@ -48,6 +49,7 @@ export function mountThreadSidebar(
   const heading = byId('thread-actions-heading')
   const notice = byId('thread-action-notice')
   const form = byId<HTMLFormElement>('thread-action-form')
+  const compact = byId<HTMLButtonElement>('compact-thread')
   const choices = byId('thread-action-buttons')
   const name = byId<HTMLInputElement>('thread-name')
   const nameLabel = byId('thread-name-label')
@@ -85,8 +87,11 @@ export function mountThreadSidebar(
   more.onclick = () => { void app.listThreads(mainList()) }
   activeActions.onclick = () => { if (app.activeId) open(app.activeId, activeActions) }
 
+  compact.onclick = () => { if (dialogId) void app.compact(dialogId) }
+
   function open(id: string, source: HTMLElement) {
     dialogId = id
+    byId<HTMLDetailsElement>('thread-usage').open = false
     trigger = source
     confirmation = undefined
     message = ''
@@ -157,6 +162,7 @@ export function mountThreadSidebar(
     byId('thread-sandbox').textContent = configuration?.sandbox ?? 'Not reported'
     byId('thread-approval-policy').textContent = configuration?.approvalPolicy ?? 'Not reported'
     byId('thread-permission-profile').textContent = configuration?.profile ?? 'Not reported'
+    renderUsage(app, id, !!confirmation, compact)
     choices.hidden = !!confirmation
     name.hidden = nameLabel.hidden = confirmation !== 'rename'
     name.disabled = name.hidden || !canConfirm || !!pending

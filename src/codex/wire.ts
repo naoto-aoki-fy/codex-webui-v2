@@ -123,6 +123,18 @@ function executionSettings(value: unknown) {
       && id(value.collaborationMode.mode)))
 }
 
+function tokenBreakdown(value: unknown) {
+  return isRecord(value) && [
+    'totalTokens', 'inputTokens', 'cachedInputTokens', 'cacheWriteInputTokens',
+    'outputTokens', 'reasoningOutputTokens',
+  ].every(key => index(value[key]))
+}
+
+function tokenUsage(value: unknown) {
+  return isRecord(value) && tokenBreakdown(value.last) && tokenBreakdown(value.total)
+    && (value.modelContextWindow === null || index(value.modelContextWindow))
+}
+
 // Check fields consumed by the application. Generated types define the full wire contract.
 export function validResult(method: string, value: unknown) {
   if (!isRecord(value)) return false
@@ -153,6 +165,7 @@ export function validResult(method: string, value: unknown) {
     case 'thread/search': return page(value, entry =>
       isRecord(entry) && thread(entry.thread) && typeof entry.snippet === 'string')
     case 'thread/name/set':
+    case 'thread/compact/start':
     case 'thread/archive':
     case 'project/delete':
     case 'project/move':
@@ -221,6 +234,7 @@ export function validNotification(method: string, value: unknown): boolean | und
       && (params.changeType === 'created' || params.changeType === 'updated' || params.changeType === 'deleted')
     case 'thread/readState/changed': return hasThread && readState(params.readState)
     case 'thread/settings/updated': return hasThread && executionSettings(params.threadSettings)
+    case 'thread/tokenUsage/updated': return turnId && tokenUsage(params.tokenUsage)
     case 'thread/status/changed': return hasThread && status(params.status)
     case 'turn/started':
     case 'turn/completed': return hasThread && turn(params.turn)
