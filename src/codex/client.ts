@@ -2,6 +2,7 @@ import { CommandExecution, type ClientParams } from './command-exec.ts'
 import type {
   ServerRequestResults, ClientRequest, Results, ServerNotification, ServerRequest,
 } from '../protocol/generated/mvp.ts'
+import type { ThreadStartParams } from '../protocol/generated/v2/ThreadStartParams.ts'
 import type { ThreadListParams } from '../protocol/generated/v2/ThreadListParams.ts'
 import type { TurnStartParams } from '../protocol/generated/v2/TurnStartParams.ts'
 import type { ProjectUpdateParams } from '../protocol/generated/v2/ProjectUpdateParams.ts'
@@ -23,6 +24,7 @@ export type ApprovalDecision = 'accept' | 'decline' | 'cancel'
 export type UserInputRequest = Extract<ServerRequest, { method: 'item/tool/requestUserInput' }>
 export type Approval = Exclude<ServerRequest, UserInputRequest>
 export type UserInputAnswers = ReadonlyMap<string, { option?: number; text?: string }>
+export type NewThreadSettings = Pick<ThreadStartParams, 'modelProvider' | 'model'> & { effort?: string }
 export type TurnSettings = Pick<TurnStartParams, 'model' | 'effort' | 'collaborationMode' | 'serviceTierForTurn'>
 
 type NativeAnswers = ServerRequestResults[UserInputRequest['method']]['answers']
@@ -225,8 +227,11 @@ export class CodexClient {
     if (!metadata.isDirectory) throw new Error('Working directory must be a directory on the App Server host.')
   }
 
-  createThread(cwd: string, projectId?: string) {
-    return this.call('thread/start', { cwd, projectId, historyMode: 'paginated' })
+  createThread(cwd: string, projectId?: string, { modelProvider, model, effort }: NewThreadSettings = {}) {
+    return this.call('thread/start', {
+      cwd, projectId, historyMode: 'paginated', modelProvider, model,
+      config: effort === undefined ? undefined : { model_reasoning_effort: effort },
+    })
   }
 
   async forkThread(threadId: string, modelProvider: string, lastTurnId?: string) {
@@ -293,6 +298,19 @@ export class CodexClient {
       if (error instanceof RpcRemoteError && error.methodNotFound) this.itemsUnsupported = true
       throw error
     }
+  }
+
+  async listProviders() {
+    const { data, defaultProviderId, canChangeDefault } = await this.call('modelProvider/list', {})
+    return {
+      defaultProviderId, canChangeDefault,
+      data: data.map(({ id, name, canEdit, settings }) => ({ id, name, canEdit, type: settings.type })),
+    }
+  }
+
+  async setDefaultProvider(providerId: string) {
+    const { status } = await this.call('modelProvider/default/set', { providerId })
+    return status
   }
 
   async listModels(modelProvider?: string) {

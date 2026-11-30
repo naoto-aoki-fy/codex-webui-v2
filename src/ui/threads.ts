@@ -1,7 +1,7 @@
 import type { AppState, ThreadAction } from '../state/app.ts'
 import type { CwdOrder, ListKind, SearchScope, SidebarView, ThreadOrder } from '../state/thread-lists.ts'
 import { threadHash } from '../state/thread-route.ts'
-import { byId } from './elements.ts'
+import { byId, options } from './elements.ts'
 import { copyText, element } from './text-block.ts'
 import { mountProjectDialog, projectOptions } from './projects.ts'
 
@@ -35,6 +35,8 @@ export function mountThreadSidebar(
   const search = byId<HTMLInputElement>('thread-search')
   const scope = byId<HTMLSelectElement>('thread-search-scope')
   const searchProject = byId<HTMLSelectElement>('thread-search-project')
+  const providerFilter = byId<HTMLSelectElement>('provider-filter')
+  providerFilter.onchange = () => app.setProviderFilter(providerFilter.value)
   const moveProject = byId<HTMLSelectElement>('move-project')
   const moveLabel = byId('move-project-label')
   let projectMessage = ''
@@ -244,6 +246,12 @@ export function mountThreadSidebar(
     const path = element('small')
     path.textContent = thread.cwd
     openThread.append(label, path)
+    if (thread.modelProvider) {
+      const provider = element('small', 'thread-provider')
+      provider.textContent = app.providerLabel(thread.modelProvider)
+      provider.title = provider.textContent
+      openThread.append(provider)
+    }
     if (showProject && thread.projectId) {
       const project = element('small')
       project.textContent = app.projects.records.get(thread.projectId)?.name ?? 'Project unavailable'
@@ -421,6 +429,18 @@ export function mountThreadSidebar(
     const store = app.threadLists
     const focus = document.activeElement as HTMLElement
     const kind = mainList()
+    const messageSearch = kind === 'search' && app.search.scope === 'messages'
+    const configured = app.providers.list?.data.map(provider => provider.id) ?? []
+    const recorded = Array.from(store.providerIds())
+    const available = new Set([...configured, ...recorded, app.providers.list?.defaultProviderId, app.providerFilter])
+    options(providerFilter, [{ value: '', label: 'All providers' },
+      ...[...available].flatMap(id => id ? [{ value: id, label: app.providerLabel(id) }] : [])],
+    app.providerFilter)
+    providerFilter.hidden = providerFilter.options.length === 1
+    providerFilter.disabled = messageSearch || app.connection !== 'connected'
+    const filterHelp = byId('provider-filter-help')
+    filterHelp.hidden = !messageSearch || !app.providerFilter
+    filterHelp.textContent = filterHelp.hidden ? '' : 'Message search includes all providers.'
     const view = app.sidebarView
     regularControls.hidden = kind !== 'ordinary'
     for (const input of views) input.checked = input.value === view
@@ -434,7 +454,7 @@ export function mountThreadSidebar(
       nodes.push(button('Retry loading Pinned', () => { void app.retryPinned() }))
     }
     if (kind === 'ordinary' && app.pinnedAvailable) {
-      const pinned = store.ids('pinned', false)
+      const pinned = store.ids('pinned', false).filter(id => app.matchesProvider(id))
       const pinnedPage = store.pages.pinned
       const title = element('h3')
       title.textContent = 'Pinned'
@@ -450,7 +470,7 @@ export function mountThreadSidebar(
     }
     const ids = kind === 'ordinary'
       ? app.ordinaryThreadIds()
-      : store.ids(kind, app.archivedView, app.pinnedAvailable)
+      : store.ids(kind, app.archivedView, app.pinnedAvailable).filter(id => messageSearch || app.matchesProvider(id))
     if (kind === 'ordinary' && view === 'projects') {
       nodes.push(...renderProjects(ids))
       const unassigned = []

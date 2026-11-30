@@ -1,3 +1,4 @@
+import { mountProviderControls } from './providers.ts'
 import type { AppState } from '../state/app.ts'
 import { mountApprovals } from './approvals.ts'
 import { mountComposerSettings } from './composer.ts'
@@ -58,6 +59,7 @@ export function mount(app: AppState) {
   const retry = byId<HTMLButtonElement>('retry-thread')
   const confirmHistory = byId<HTMLButtonElement>('confirm-history')
   const threadStatus = byId('thread-status')
+  const refreshThreadProviders = byId<HTMLButtonElement>('refresh-thread-providers')
   const dialog = byId<HTMLDialogElement>('new-thread-dialog')
   const directory = byId<HTMLInputElement>('directory')
   const newThreadProject = byId<HTMLSelectElement>('new-thread-project')
@@ -91,6 +93,7 @@ export function mount(app: AppState) {
   const renderApprovals = mountApprovals(app, mobile, heading, selectThread)
 
   const renderComposerSettings = mountComposerSettings(app)
+  const providers = mountProviderControls(app, dialog, renderControls)
   const renderUserInput = mountUserInput(app)
   const renderThreads = mountThreadSidebar(app, selectThread, openNewThread)
 
@@ -169,10 +172,14 @@ export function mount(app: AppState) {
       button.hidden = button.id !== 'reconnect' && app.connection !== 'disconnected'
     }
     create.disabled = !connected || app.creating || app.threadStartUnconfirmed
-    createButton.disabled = create.disabled
-      || !!(newThreadProject.value && (app.projects.status !== 'ready' || !app.projects.records.has(newThreadProject.value)))
     if (dialog.open && createOwner !== app.projects) dialog.close()
-    if (dialog.open) renderProjectOptions(newThreadProject.value)
+    if (dialog.open) {
+      renderProjectOptions(newThreadProject.value)
+      providers.renderNew()
+    }
+    createButton.disabled = create.disabled || !providers.validNew()
+      || !!(newThreadProject.value && (app.projects.status !== 'ready' || !app.projects.records.has(newThreadProject.value)))
+    if (connectionDialog.open) providers.renderServer()
     const message = routeError || app.error || app.threadActionError
     for (const alert of [error, listError]) {
       if (alert.textContent !== message) alert.textContent = message
@@ -182,6 +189,11 @@ export function mount(app: AppState) {
     if (heading.textContent !== name) heading.textContent = name
     heading.title = name
     cwd.textContent = thread?.cwd ?? ''
+    const provider = app.activeProvider
+    const providerHeading = byId('conversation-provider')
+    providerHeading.textContent = provider ? app.providerLabel(provider) : ''
+    providerHeading.title = providerHeading.textContent
+    providerHeading.hidden = !provider
     projectLabel.textContent = thread?.projectId ? app.projects.records.get(thread.projectId)?.name ?? 'Project unavailable' : ''
     projectLabel.title = projectLabel.textContent
     projectLabel.hidden = !projectLabel.textContent
@@ -227,16 +239,20 @@ export function mount(app: AppState) {
     stop.disabled = !app.canStop
     const archived = !!id && app.threadLists.archiveState(id) === true
     retry.hidden = !connected || !id || (archived && !!active?.historyLoaded) || !!active?.ready || !!active?.loading
+    const providerIssue = app.activeProviderIssue
+    refreshThreadProviders.hidden = !connected || archived || !providerIssue
+    refreshThreadProviders.disabled = app.providers.status === 'loading' || app.changingDefaultProvider || !!active?.loading
     confirmHistory.hidden = !app.canConfirmHistoryReview
     threadStatus.textContent = archived ? 'Archived conversation. Restore to send messages.'
       : id && app.steering.has(id) ? 'Steering…'
       : id && app.submitting.has(id) ? 'Submitting…'
       : connected && active?.running && !active.running.started ? 'Turn queued'
       : connected && (active?.running || active?.serverActive) ? 'Turn running'
+      : providerIssue ? providerIssue
       : app.uncertainSubmission ? 'Previous message unconfirmed. Review the refreshed history before sending again.'
       : app.checkingComposerSettings ? 'Checking saved execution settings…'
       : connected && active?.ready && !active.acceptsInput ? 'Direct input is unavailable' : ''
-    threadStatus.parentElement!.hidden = retry.hidden && confirmHistory.hidden && !threadStatus.textContent
+    threadStatus.parentElement!.hidden = retry.hidden && refreshThreadProviders.hidden && confirmHistory.hidden && !threadStatus.textContent
     if (mobile.matches && (draftChanged || draftWidthChanged)) preserveBottom(resizeComposer)
   }
 
@@ -412,6 +428,7 @@ export function mount(app: AppState) {
       historyDirectory.value = app.historyDirectory
       clearEndpointError()
       connectionDialog.showModal()
+      providers.renderServer()
       if (!mobile.matches) endpoint.focus()
     }
   }
@@ -440,6 +457,7 @@ export function mount(app: AppState) {
   older.onclick = () => { void app.loadOlder() }
   retry.onclick = () => { if (app.activeId) void app.select(app.activeId) }
   confirmHistory.onclick = () => app.confirmHistoryReview()
+  refreshThreadProviders.onclick = () => { void app.refreshProviders() }
   stop.onclick = () => { void app.stop() }
   draft.oninput = () => {
     preserveBottom(resizeComposer)
@@ -467,8 +485,9 @@ export function mount(app: AppState) {
     directory.value = app.projects.records.get(projectId)?.roots[0]?.path ?? app.lastWorkspace
     workspace.reset(workspaceStarts(app, projectId), true)
     createError.hidden = true
-    renderControls()
+    providers.openNew()
     dialog.showModal()
+    renderControls()
     if (!mobile.matches) directory.focus()
   }
 
@@ -496,7 +515,7 @@ export function mount(app: AppState) {
     if (!dialog.open || createOwner !== app.projects || createButton.disabled) return
     const owner = createOwner
     createError.hidden = true
-    const created = await app.create(directory.value, newThreadProject.value || undefined)
+    const created = await app.create(directory.value, newThreadProject.value || undefined, providers.choice())
     if (!dialog.open || owner !== app.projects) return
     if (!created) {
       createError.textContent = app.error || 'Enter a working directory.'

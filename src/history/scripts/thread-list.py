@@ -80,6 +80,9 @@ def thread_page(conn, request):
         required.add("section_position")
     if "projectId" in request:
         required.add("project_id")
+    providers = request.get("modelProviders")
+    if providers:
+        required.add("model_provider")
     if not required <= available:
         raise UnsupportedListSchema
     direction = request["sortDirection"]
@@ -92,6 +95,11 @@ def thread_page(conn, request):
     params = [int(request["archived"])]
     if not request["archived"] and section is None:
         where.append("preview <> ''")
+    if providers:
+        if len(providers) != 1 or not isinstance(providers[0], str):
+            raise Unavailable("invalid")
+        where.append("model_provider = ?")
+        params.append(providers[0])
     if section is not None:
         where.append("thread_section_id = ?")
         params.append(section)
@@ -124,9 +132,10 @@ def thread_page(conn, request):
     has_receipts = "thread_source" in available and (
         {"thread_id", "first_unread_turn", "revision"} <= columns(conn, "thread_read_receipts"))
     receipt_target = "(thread_source IS NULL OR thread_source = 'user')" if has_receipts else "0"
+    provider = ", model_provider" if "model_provider" in available else ""
     rows = conn.execute(f"""
         SELECT id, {DISPLAY_NAME}, cwd,
-               updated_at_ms, created_at_ms, {project}, {section_id}, {receipt_target}, {sort}
+               updated_at_ms, created_at_ms, {project}, {section_id}{provider}, {receipt_target}, {sort}
         FROM threads WHERE {" AND ".join(where)}
         ORDER BY {sort} {direction}, id {direction} LIMIT ?
     """, (*params, PAGE_SIZE + 1)).fetchall()

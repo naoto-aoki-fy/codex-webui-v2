@@ -1,3 +1,4 @@
+import { defaultWriteError, providerError, providerErrorMessage, providerLabel, type ProviderError, type ProviderList } from '../codex/providers.ts'
 import {
   CodexClient, userInputAnswers, type Approval, type ApprovalDecision, type UserInputAnswers, type UserInputRequest,
 } from '../codex/client.ts'
@@ -35,7 +36,9 @@ type Change =
 
 export type ThreadAction = 'rename' | 'archive' | 'restore' | 'pin' | 'unpin' | 'read' | 'unread' | 'project'
 
-type Catalog = { status: 'loading' | 'ready' | 'error'; models: Model[] }
+type Catalog = { status: 'loading' | 'ready' | 'error'; models: Model[]; providerError?: ProviderError }
+type ProviderDiscovery = { status: 'loading' | 'ready' | 'error' | 'unavailable'; list?: ProviderList }
+type NewThreadChoice = Pick<ComposerPreferences, 'modelId' | 'effort'> & { provider?: string }
 type ForkCutoff = { turnId: string; itemId: string }
 type ForkHistoryCheck = { subscribed: boolean; cutoff?: ForkCutoff; newestId?: string }
 const uncertainForkMessage = 'App Server may have created the fork. Review the thread list before explicitly forking again.'
@@ -69,6 +72,11 @@ export class AppState {
   readonly blockedThreadActions = new Map<string, ThreadAction>()
   get threads() { return this.threadLists.metadata }
   readonly requests = new Map<RequestId, ServerRequest>()
+  providers: ProviderDiscovery = { status: 'unavailable' }
+  changingDefaultProvider = false
+  defaultProviderFeedback = ''
+  providerFilter = ''
+  private readonly removedProviders = new Set<string>()
   private readonly catalogs = new Map<string | undefined, Catalog>()
   private modes: CollaborationModeMask[] = []
   modesStatus: 'unavailable' | 'loading' | 'ready' = 'unavailable'
@@ -143,6 +151,7 @@ export class AppState {
       this.activeId = this.savedSelection()
       this.archivedView = false
       this.search = { term: '', scope: 'titles' }
+      this.providerFilter = ''
     }
     if (directory !== undefined) this.preferences.set(this.preferenceKey('attachment-directory'), directory)
     if (historyDirectory !== undefined) this.preferences.set(this.preferenceKey('history-directory'), historyDirectory)
@@ -205,7 +214,7 @@ export class AppState {
         for (const id of page.ids) ids.add(id)
       }
     }
-    return this.threadLists.ordinaryIds(ids, this.pinnedAvailable)
+    return this.threadLists.ordinaryIds(ids, this.pinnedAvailable).filter(id => this.matchesProvider(id))
   }
 
   private preferenceKey(key: string, endpoint = this.connectionEndpoint) {
@@ -261,48 +270,181 @@ export class AppState {
       entry[1].method !== 'item/tool/requestUserInput'))
   }
 
-  get catalog() { return this.catalogs.get(this.active?.execution.modelProvider) }
+  get activeProvider() {
+    return this.active?.execution.modelProvider
+      ?? (this.activeId ? this.threadLists.displayThread(this.activeId)?.modelProvider : undefined)
+  }
+
+  providerLabel(id: string) { return providerLabel(this.providers.list, id) }
+
+  get catalog() { return this.activeId ? this.catalogs.get(this.activeProvider) : undefined }
+
+  get activeProviderIssue() {
+    const error = this.active?.providerError ?? this.catalog?.providerError
+      ?? (this.activeProvider && this.removedProviders.has(this.activeProvider) ? 'modelProviderNotConfigured' : undefined)
+    return error ? providerErrorMessage(error) : ''
+  }
+
+  async refreshProviders() {
+    if (this.changingDefaultProvider) return
+    const client = this.client
+    if (!client || !this.server) return
+    await this.discoverProviders(client)
+    if (this.client === client && this.activeId && this.active?.providerError) {
+      void this.resume(this.activeId)
+    }
+  }
+
+  private async discoverProviders(client: CodexClient, invalidate = true) {
+    const snapshot: ProviderDiscovery = { status: 'loading', list: this.providers.list }
+    this.providers = snapshot
+    this.emit({ type: 'threads' })
+    try {
+      const list = await client.listProviders()
+      if (this.client !== client || this.providers !== snapshot) return
+      this.providers = { status: 'ready', list }
+      const marker = this.preferenceKey('default-provider-unconfirmed')
+      if (this.preferences.get(marker)) {
+        this.preferences.set(marker, '')
+        if (!this.changingDefaultProvider) {
+          this.defaultProviderFeedback = `Effective default confirmed as ${this.providerLabel(list.defaultProviderId)}.`
+        }
+      }
+      for (const provider of snapshot.list?.data ?? []) {
+        if (provider.id !== list.defaultProviderId && !list.data.some(entry => entry.id === provider.id)) {
+          this.removedProviders.add(provider.id)
+        }
+      }
+      for (const { id } of list.data) this.removedProviders.delete(id)
+      this.removedProviders.delete(list.defaultProviderId)
+      if (invalidate) {
+        const active = this.activeProvider
+        const previous = this.catalogs.get(active)
+        this.catalogs.clear()
+        if (active && previous?.providerError) {
+          this.catalogs.set(active, { status: 'error', models: [], providerError: previous.providerError })
+        }
+        if (this.activeId && active) void this.refreshModels(active, true)
+      }
+      return list
+    } catch (error) {
+      if (this.client !== client || this.providers !== snapshot) return
+      this.providers = {
+        status: error instanceof RpcRemoteError && error.methodNotFound ? 'unavailable' : 'error',
+        list: snapshot.list,
+      }
+    } finally {
+      if (this.client === client) this.emit({ type: 'threads' })
+    }
+  }
+
+  get canSetDefaultProvider() {
+    return this.connection === 'connected' && this.providers.status === 'ready'
+      && !!this.providers.list?.canChangeDefault && !this.changingDefaultProvider
+      && !this.preferences.get(this.preferenceKey('default-provider-unconfirmed'))
+  }
+
+  async setDefaultProvider(id: string, expected: ProviderList) {
+    const client = this.client
+    if (!client || !this.canSetDefaultProvider || this.providers.list !== expected
+      || expected.defaultProviderId === id || !expected.data.some(provider => provider.id === id)) return
+    const uncertain = this.preferenceKey('default-provider-unconfirmed')
+    this.changingDefaultProvider = true
+    this.defaultProviderFeedback = 'Updating the App Server default…'
+    this.preferences.set(uncertain, 'true')
+    this.emit({ type: 'controls' })
+    let feedback = ''
+    try {
+      if (await client.setDefaultProvider(id) === 'okOverridden') {
+        feedback = 'The saved setting is overridden by higher-precedence configuration.'
+      }
+    } catch (error) {
+      feedback = defaultWriteError(error)
+    }
+    if (this.client !== client) return
+    const list = await this.discoverProviders(client)
+    if (this.client !== client) return
+    this.changingDefaultProvider = false
+    this.defaultProviderFeedback = [
+      feedback || (list && list.defaultProviderId !== id ? 'App Server resolved a different default provider.' : ''),
+      list ? `Effective default is ${this.providerLabel(list.defaultProviderId)}.`
+        : 'Refresh providers to check the effective default before trying again.',
+    ].filter(Boolean).join(' ')
+    this.emit({ type: 'controls' })
+  }
+
+  get preferredProvider() { return this.preferences.get(this.preferenceKey('new-thread-provider')) || undefined }
+
+  newThreadProviderId(provider?: string) {
+    return provider ?? this.providers.list?.defaultProviderId
+  }
+
+  canUseNewThreadProvider(provider?: string) {
+    return !this.changingDefaultProvider && (!provider || (this.providers.status === 'ready'
+      && !!this.providers.list?.data.some(entry => entry.id === provider)))
+  }
+
+  newThreadCatalog(provider?: string) {
+    const id = this.newThreadProviderId(provider)
+    return id && this.providers.status === 'ready' ? this.catalogs.get(id) : undefined
+  }
+
+  loadNewThreadCatalog(provider?: string, retry = false) {
+    const id = this.newThreadProviderId(provider)
+    if (id && this.providers.status === 'ready' && this.canUseNewThreadProvider(provider)) {
+      return this.refreshModels(id, retry)
+    }
+  }
+
+  newThreadPreferences(provider?: string) {
+    const id = this.newThreadProviderId(provider)
+    return id ? readComposerPreferences(this.preferences.get(this.preferenceKey(`new-thread-composer.${id}`))) : {}
+  }
+
+  private get composerPreferences() {
+    if (!this.activeId) return {}
+    const saved = readComposerPreferences(this.preferences.get(this.preferenceKey(`composer.${this.activeId}`)))
+    return saved.modelProvider && saved.modelProvider !== this.activeProvider ? {} : saved
+  }
 
   get composerSettings() {
     return resolveComposer(this.composerPreferences, this.active?.execution ?? {},
       this.catalog?.models ?? [], this.modes, this.active?.fastModeEnabled ?? false)
   }
 
-  private get composerPreferences() {
-    return this.activeId
-      ? readComposerPreferences(this.preferences.get(this.preferenceKey(`composer.${this.activeId}`)))
-      : {}
-  }
-
   updateComposer(values: Partial<ComposerPreferences>) {
     if (!this.activeId || this.connection !== 'connected') return
-    const saved = { ...this.composerPreferences, ...values }
+    const saved = { ...this.composerPreferences, ...values, modelProvider: this.activeProvider }
     if ('modelId' in values) {
       const current = resolveComposer(saved, this.active?.execution ?? {},
         this.catalog?.models ?? [], this.modes, this.active?.fastModeEnabled ?? false)
       saved.effort = current.effort
-      if (!current.advertisedFastTier) saved.serviceTier = undefined
+      if (saved.serviceTier !== 'priority' || !current.advertisedFastTier) saved.serviceTier = current.serviceTier
     }
     this.preferences.set(this.preferenceKey(`composer.${this.activeId}`), JSON.stringify(saved))
     this.emit({ type: 'composer' })
   }
 
-  retryModels() { return this.refreshModels(this.active?.execution.modelProvider, true) }
+  retryModels() { return this.refreshModels(this.activeProvider, true) }
 
   private async refreshModels(provider?: string, retry = false) {
     const client = this.client
     if (!client || !this.server) return
-    const current = this.catalogs.get(provider)
-    if (current && !(retry && current.status === 'error')) return
-    this.catalogs.set(provider, { status: 'loading', models: [] })
+    const existing = this.catalogs.get(provider)
+    if (existing && !(retry && existing.status === 'error')) return
+    const pending: Catalog = { status: 'loading', models: [], providerError: existing?.providerError }
+    this.catalogs.set(provider, pending)
+    const current = () => this.client === client && this.catalogs.get(provider) === pending
     this.emit({ type: 'composer' })
     try {
       const models = await client.listModels(provider)
-      if (this.client === client) this.catalogs.set(provider, { status: 'ready', models })
-    } catch {
-      if (this.client === client) this.catalogs.set(provider, { status: 'error', models: [] })
+      if (!current()) return
+      this.catalogs.set(provider, { status: 'ready', models })
+    } catch (error) {
+      if (!current()) return
+      this.catalogs.set(provider, { status: 'error', models: [], providerError: providerError(error) ?? pending.providerError })
     }
-    if (this.client === client) this.emit({ type: 'composer' })
+    this.emit({ type: 'composer' })
   }
 
   private async refreshModes(client: CodexClient) {
@@ -330,8 +472,16 @@ export class AppState {
   private setExecution(id: string, settings: EffectiveSettings) {
     const conversation = this.conversation(id)
     conversation.execution = settings
+    if (settings.modelProvider) {
+      const key = this.preferenceKey(`composer.${id}`)
+      const stored = this.preferences.get(key)
+      const saved = readComposerPreferences(stored)
+      if (stored && !saved.modelProvider) {
+        this.preferences.set(key, JSON.stringify({ ...saved, modelProvider: settings.modelProvider }))
+      }
+    }
     if (this.activeId === id) {
-      void this.refreshModels(settings.modelProvider)
+      void this.refreshModels(this.activeProvider)
       this.emit({ type: 'composer' })
     }
   }
@@ -446,17 +596,18 @@ export class AppState {
     const { modelId, effort, mode, serviceTier } = this.composerPreferences
     return !!((mode && this.modesStatus === 'loading')
       || ((modelId || effort !== undefined || serviceTier) && this.catalog?.status === 'loading')
-      || (serviceTier && this.active?.fastModeEnabled === undefined && this.composerSettings.advertisedFastTier))
+      || ((serviceTier === 'priority' || serviceTier === 'default')
+        && this.active?.fastModeEnabled === undefined && this.composerSettings.advertisedFastTier))
   }
 
   get canSend() {
-    return this.idleThread && !this.uncertainSubmission && !this.checkingComposerSettings && this.preparedInput
+    return this.idleThread && !this.activeProviderIssue && !this.uncertainSubmission && !this.checkingComposerSettings && this.preparedInput
   }
 
   get canSteer() {
     const id = this.activeId
     const active = this.active
-    return !!id && this.connection === 'connected' && !!active?.ready && !this.inputLocked(id) && active.acceptsInput
+    return !!id && this.connection === 'connected' && !!active?.ready && !this.activeProviderIssue && !this.inputLocked(id) && active.acceptsInput
       && !!active.running?.started && !this.interrupting.has(id) && !this.submitting.has(id)
       && !this.steering.has(id) && !this.uncertainSubmission && this.preparedInput
       && this.attachments.every(entry => entry.kind === 'image')
@@ -530,6 +681,11 @@ export class AppState {
     this.steering.clear()
     this.draftRevisions.clear()
     this.catalogs.clear()
+    this.removedProviders.clear()
+    this.providers = { status: 'unavailable' }
+    this.changingDefaultProvider = false
+    this.defaultProviderFeedback = this.preferences.get(this.preferenceKey('default-provider-unconfirmed'))
+      ? 'The previous default change was unconfirmed. Check the effective default after providers load.' : ''
     this.modes = []
     this.modesStatus = 'unavailable'
     this.interrupting.clear()
@@ -575,6 +731,11 @@ export class AppState {
         this.submitting.clear()
         this.steering.clear()
         this.catalogs.clear()
+        this.providers = { status: 'unavailable' }
+        if (this.changingDefaultProvider) {
+          this.changingDefaultProvider = false
+          this.defaultProviderFeedback = 'Connection lost during the default change. Reconnect to check the effective default.'
+        }
         this.modes = []
         this.modesStatus = 'unavailable'
         this.interrupting.clear()
@@ -618,7 +779,7 @@ export class AppState {
     const selected = this.activeId
     const synchronization = selected ? this.resume(selected) : undefined
     const requests = this.restoreRequests(client)
-    void this.refreshModels()
+    void this.discoverProviders(client, false)
     void this.refreshModes(client)
     await synchronization
     if (this.client === client) {
@@ -918,6 +1079,7 @@ export class AppState {
         : this.sqliteSidebar ? threadOrders[this.threadOrder] : this.regularThreadSort
       const filters: SqliteThreadFilters = {
         archived, ...sort,
+        ...(this.providerFilter && { modelProviders: [this.providerFilter] }),
         ...(kind === 'pinned' && { sectionId: pinnedSectionId }),
         ...(kind === 'search' && { searchTerm: term, projectId: searchProject }),
         ...(projectId && { projectId }),
@@ -942,7 +1104,7 @@ export class AppState {
       if (page.sqlite) throw new Error('The SQLite list schema changed. Refresh this list.')
       const result = messages
         ? await client.searchMessages(term, archived, page.cursor)
-        : await client.listThreads(page.cursor, { ...filters, modelProviders: [],
+        : await client.listThreads(page.cursor, { ...filters, modelProviders: filters.modelProviders ?? [],
           ...(filters.sortKey === 'title' ? this.regularThreadSort : {
             sortKey: filters.sortKey, sortDirection: filters.sortDirection,
           }),
@@ -981,6 +1143,25 @@ export class AppState {
     return this.listThreads(kind)
   }
 
+  matchesProvider(id: string) {
+    return !this.providerFilter || this.threadLists.displayThread(id)?.modelProvider === this.providerFilter
+  }
+
+  setProviderFilter(provider: string) {
+    if (this.providerFilter === provider) return
+    this.providerFilter = provider
+    const projects = [...this.projects.pages.keys()]
+    this.projects.pages.clear()
+    for (const kind of ['ordinary', 'pinned', 'archived', 'search'] as const) {
+      if (kind === 'ordinary' || (kind === 'pinned' && this.pinnedAvailable)
+        || (kind === 'archived' && this.archivedView) || (kind === 'search' && this.search.term)) {
+        void this.refreshThreadList(kind)
+      } else this.threadLists.pages[kind] = new ThreadPage()
+    }
+    for (const id of projects) if (!this.projectCollapsed(id)) void this.listProjectThreads(id)
+    this.emit({ type: 'threads' })
+  }
+
   setArchivedView(value: boolean) {
     if (value === this.archivedView) return
     this.archivedView = value
@@ -1011,7 +1192,7 @@ export class AppState {
     if (!id || this.threadLists.has(id)) this.preferences.set(this.preferenceKey('selected'), id ?? '')
     this.error = ''
     this.emit({ type: 'selection' })
-    void this.refreshModels(this.active?.execution.modelProvider)
+    if (this.activeProvider) void this.refreshModels(this.activeProvider)
   }
 
   async select(id: string | null) {
@@ -1329,7 +1510,7 @@ export class AppState {
   private async resume(id: string) {
     const client = this.client
     const conversation = this.conversation(id)
-    if (!client || !this.server || conversation.ready || conversation.loading
+    if (!client || !this.server || (conversation.ready && !conversation.providerError) || conversation.loading
       || this.threadLists.isDeleted(id)) return
     const revision = this.threadLists.begin()
     const statusRevision = conversation.statusRevision
@@ -1355,10 +1536,12 @@ export class AppState {
           result = await client.resumeThread(id)
         } catch (error) {
           resumeError = error
+          if (this.client === client) conversation.providerError = providerError(error)
         }
       }
       if (this.client !== client || this.conversations.get(id) !== conversation || this.threadLists.isDeleted(id)) return
       if (result) {
+        conversation.providerError = undefined
         this.threadLists.merge(result.thread, revision)
         this.threadLists.setArchived(id, false, revision)
       }
@@ -1366,6 +1549,10 @@ export class AppState {
         // Thread has no archive field. Use a server-filtered ID lookup after a failed resume.
         await this.lookupArchive(client, id, true).catch(() => false)
         if (this.client !== client || this.conversations.get(id) !== conversation || this.threadLists.isDeleted(id)) return
+        if (conversation.providerError && !this.threads.has(id)) {
+          await this.refreshThread(client, id).catch(() => {})
+          if (this.client !== client || this.threadLists.isDeleted(id)) return
+        }
         if (this.activeId === id && !this.threadLists.archiveState(id)) {
           this.report(`Could not resume the thread. ${this.message(resumeError)}`)
         }
@@ -1377,7 +1564,7 @@ export class AppState {
       if (result && !this.threadLists.archiveState(id)) {
         if (conversation.executionRevision === executionRevision) {
           this.setExecution(id, {
-            model: result.model, modelProvider: result.modelProvider, effort: result.reasoningEffort,
+            model: result.model, modelProvider: result.thread.modelProvider || result.modelProvider, effort: result.reasoningEffort,
             mode: result.collaborationMode?.mode, serviceTier: result.serviceTier,
           })
         }
@@ -1643,7 +1830,7 @@ export class AppState {
   }
 
   get canFork() {
-    return !!this.activeId && !this.forking && this.forkSourceEligible(this.activeId)
+    return !!this.activeId && !this.forking && !this.activeProviderIssue && this.forkSourceEligible(this.activeId)
   }
 
   forkUnconfirmed(id: string) {
@@ -1717,7 +1904,7 @@ export class AppState {
       }
       if (!live.executionRevision) {
         this.setExecution(destinationId, {
-          model: result.model, modelProvider: result.modelProvider, effort: result.reasoningEffort,
+          model: result.model, modelProvider: result.thread.modelProvider || result.modelProvider, effort: result.reasoningEffort,
           serviceTier: result.serviceTier,
         })
       }
@@ -1756,7 +1943,7 @@ export class AppState {
     }
   }
 
-  async create(cwd: string, projectId?: string) {
+  async create(cwd: string, projectId?: string, choice: NewThreadChoice = {}) {
     if (this.creating || this.threadStartUnconfirmed) return
     let client: CodexClient
     try {
@@ -1774,12 +1961,28 @@ export class AppState {
     this.error = ''
     this.emit({ type: 'controls' })
     let sent = false
+    const { provider, modelId, effort } = choice
+    const expectedProvider = this.newThreadProviderId(provider)
     try {
       await client.validateDirectory(cwd)
       if (this.client !== client) return
       if (projectId && !this.projects.records.has(projectId)) throw new Error('The selected project is no longer available.')
+      if (!this.canUseNewThreadProvider(provider) || this.newThreadProviderId(provider) !== expectedProvider) {
+        throw new Error('Provider configuration changed. Review the provider choice before creating the thread.')
+      }
+      const catalog = this.newThreadCatalog(provider)
+      if (catalog?.providerError) throw new Error(providerErrorMessage(catalog.providerError))
+      const model = catalog?.models.find(model => model.id === modelId)
+      const effortModel = model ?? catalog?.models.find(model => model.isDefault)
+      if (modelId && !model) throw new Error('The selected model is unavailable for this provider.')
+      const selectedEffort = effort ?? (effort === null ? effortModel?.defaultReasoningEffort : undefined)
+      if (selectedEffort && !effortModel?.supportedReasoningEfforts?.some(option => option.reasoningEffort === selectedEffort)) {
+        throw new Error('The selected reasoning effort is unavailable for this model.')
+      }
       sent = true
-      const result = await client.createThread(cwd, projectId)
+      const result = await client.createThread(cwd, projectId, {
+        modelProvider: provider, model: model?.model, effort: selectedEffort,
+      })
       const { thread } = result
       if (this.client !== client) return
       const conversation = this.conversation(thread.id)
@@ -1789,7 +1992,7 @@ export class AppState {
       if (!conversation.statusRevision) conversation.serverActive = thread.status.type === 'active'
       if (!conversation.executionRevision) {
         this.setExecution(thread.id, {
-          model: result.model, modelProvider: result.modelProvider, effort: result.reasoningEffort,
+          model: result.model, modelProvider: result.thread.modelProvider || result.modelProvider, effort: result.reasoningEffort,
           serviceTier: result.serviceTier,
         })
       }
@@ -1798,11 +2001,27 @@ export class AppState {
       conversation.acceptsInput = thread.canAcceptDirectInput !== false && thread.canAcceptDirectInput !== null
       conversation.ready = true
       this.emit({ type: 'threads' })
-      this.preferences.set(this.preferenceKey('workspace'), cwd)
+      this.preferences.set(this.preferenceKey('workspace'), thread.cwd || cwd)
       if (this.activeId === originalSelection) this.setSelection(thread.id)
-      if (projectId && thread.projectId !== projectId) {
-        this.report('The conversation was created without the requested project. Use Move to Project from its conversation actions once its first turn is stored.')
+      const actualProvider = thread.modelProvider || result.modelProvider
+      this.preferences.set(this.preferenceKey('new-thread-provider'), provider ?? '')
+      if (expectedProvider && actualProvider === expectedProvider && (!model || model.model === result.model)) {
+        this.preferences.set(this.preferenceKey(`new-thread-composer.${expectedProvider}`), JSON.stringify({ modelId, effort }))
       }
+      const discrepancies = []
+      if ((expectedProvider && actualProvider !== expectedProvider)
+        || (thread.modelProvider && result.modelProvider !== thread.modelProvider)) {
+        discrepancies.push(`App Server reported provider ${this.providerLabel(actualProvider)}.`)
+      }
+      if (model && result.model !== model.model) discrepancies.push(`App Server selected model ${result.model}.`)
+      if (selectedEffort && result.reasoningEffort !== selectedEffort) {
+        discrepancies.push(`App Server returned reasoning effort ${result.reasoningEffort ?? 'Automatic'}.`)
+      }
+      if (projectId && thread.projectId !== projectId) {
+        discrepancies.push('The requested project was not assigned. Use Move to Project once the first turn is stored.')
+      }
+      if (thread.cwd && thread.cwd !== cwd) discrepancies.push(`App Server resolved the working directory to ${thread.cwd}.`)
+      if (discrepancies.length) this.report(`Conversation created. ${discrepancies.join(' ')}`)
       return thread
     } catch (error) {
       if (this.client === client) {
@@ -1848,8 +2067,11 @@ export class AppState {
       this.emit({ type: 'turn', threadId: id, turnId: turn.id })
     } catch (error) {
       if (this.client === client) {
-        this.conversation(id).ready = false
-        if (this.activeId === id) this.report(error)
+        const conversation = this.conversation(id)
+        conversation.providerError = providerError(error)
+        if (conversation.providerError) this.preferences.set(marker, '')
+        else conversation.ready = false
+        if (this.activeId === id && !conversation.providerError) this.report(error)
       }
     } finally {
       if (this.client === client) {
@@ -1890,7 +2112,9 @@ export class AppState {
         conversation.ready = false
         this.emit({ type: 'composer' })
       }
-      if (this.activeId === id) this.report(`Steering failed. ${this.message(error)}`)
+      const admission = providerError(error)
+      if (admission) this.conversation(id).providerError = admission
+      else if (this.activeId === id) this.report(`Steering failed. ${this.message(error)}`)
     } finally {
       if (this.client === client) {
         this.steering.delete(id)
@@ -2174,6 +2398,8 @@ export class AppState {
   }
 
   private message(error: unknown) {
+    const admission = providerError(error)
+    if (admission) return providerErrorMessage(admission)
     return error instanceof Error ? error.message : typeof error === 'string' ? error : 'Unexpected App Server error.'
   }
 }

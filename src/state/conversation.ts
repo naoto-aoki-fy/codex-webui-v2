@@ -1,3 +1,4 @@
+import type { ProviderError } from '../codex/providers.ts'
 import type { EffectiveSettings } from './composer.ts'
 import type { FileUpdateChange } from '../protocol/generated/v2/FileUpdateChange.ts'
 import type { ThreadItemEntry } from '../protocol/generated/v2/ThreadItemEntry.ts'
@@ -67,6 +68,7 @@ export class Conversation {
   statusRevision = 0
   executionRevision = 0
   execution: EffectiveSettings = {}
+  providerError?: ProviderError
   fastModeEnabled?: boolean
   steerUnconfirmed = false
   status?: ThreadStatus

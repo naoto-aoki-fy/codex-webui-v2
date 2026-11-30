@@ -50,3 +50,19 @@ test('handles malformed or outdated storage and preserves absent fields and expl
   expect(readComposerPreferences('{"modelId":["bad"],"mode":"missing","serviceTier":"unknown"}')).toEqual({})
   expect(readComposerPreferences('{"effort":null,"serviceTier":"default"}')).toEqual({ effort: null, serviceTier: 'default' })
 })
+
+test('uses only the current provider model reasoning and advertised service tiers', () => {
+  const economy = { id: 'flex', name: 'Economy', description: 'Fixture tier' }
+  const scopedModel = {
+    ...fastModel, defaultReasoningEffort: 'none',
+    supportedReasoningEfforts: [{ reasoningEffort: 'none', description: 'No reasoning' }],
+    serviceTiers: [economy],
+  }
+  const saved = { modelId: fastModel.id, effort: 'none', serviceTier: 'flex' }
+  const scoped = resolveComposer(saved, effective, [scopedModel], [], false)
+  expect(scoped.tiers).toEqual([economy])
+  expect(scoped.settings).toMatchObject({ model: fastModel.model, effort: 'none', serviceTierForTurn: 'flex' })
+  const another = resolveComposer(saved, effective, [{ ...fastModel, supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: 'Medium' }] }], [], true)
+  expect(another.settings.effort).not.toBe('none')
+  expect(another.settings).not.toHaveProperty('serviceTierForTurn')
+})

@@ -181,6 +181,7 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
           })
           else rejected(-32603)
           break
+        case 'modelProvider/list': rejected(-32601); break
         case 'model/list':
           if (rejectNextCatalog) {
             rejectNextCatalog = false

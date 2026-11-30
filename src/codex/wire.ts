@@ -3,7 +3,7 @@ import { isRecord, isRpcId } from '../rpc/client.ts'
 
 const optionalText = (value: unknown) => value == null || typeof value === 'string'
 const optionalNumber = (value: unknown) => value == null || (typeof value === 'number' && Number.isFinite(value))
-const id = (value: unknown) => typeof value === 'string' && value.length > 0
+const id = (value: unknown): value is string => typeof value === 'string' && value.length > 0
 export const isThreadId = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]+$/.test(value)
 const index = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
@@ -164,6 +164,18 @@ export function validResult(method: string, value: unknown) {
         && id(value.model) && id(value.modelProvider) && executionSettings(value)
     case 'thread/resume':
       return thread(value.thread) && executionSettings(value) && (value.initialTurnsPage == null || page(value.initialTurnsPage, turn))
+    case 'modelProvider/list': {
+      if (!id(value.defaultProviderId) || typeof value.canChangeDefault !== 'boolean' || !Array.isArray(value.data)) return false
+      const ids = new Set<string>()
+      return value.data.every(entry => {
+        if (!isRecord(entry) || !id(entry.id) || ids.has(entry.id) || typeof entry.name !== 'string'
+          || typeof entry.canEdit !== 'boolean' || !isRecord(entry.settings) || !id(entry.settings.type)) return false
+        ids.add(entry.id)
+        return true
+      })
+    }
+    case 'modelProvider/default/set':
+      return (value.status === 'ok' || value.status === 'okOverridden') && id(value.version) && id(value.filePath)
     case 'model/list': return page(value, model)
     case 'experimentalFeature/list': return page(value, entry =>
       isRecord(entry) && id(entry.name) && typeof entry.enabled === 'boolean')

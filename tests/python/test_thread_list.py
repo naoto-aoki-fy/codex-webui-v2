@@ -64,6 +64,24 @@ class ThreadListTest(unittest.TestCase):
     def ids(self, **request):
         return [row[0] for row in self.fetch(**request)["rows"]]
 
+    def test_filters_provider_before_paginating_projects_pins_and_archives(self):
+        self.writer.execute("ALTER TABLE threads ADD COLUMN model_provider TEXT")
+        for i in range(85):
+            self.insert(f"thread-{i:03}", model_provider="beta" if i % 2 else "alpha",
+                        project_id="project", thread_section_id=PIN, section_position=i)
+        self.insert("archived-alpha", model_provider="alpha", archived=1)
+        self.insert("archived-beta", model_provider="beta", archived=1)
+        self.writer.commit()
+        filters = dict(modelProviders=["alpha"], projectId="project", sectionId=PIN,
+                       sortKey="section_position", sortDirection="asc")
+        first = self.fetch(**filters)
+        second = self.fetch(**filters, cursor=first["cursor"])
+        self.assertEqual(len(first["rows"]), 40)
+        self.assertEqual([row[0] for row in second["rows"]], ["thread-080", "thread-082", "thread-084"])
+        self.assertTrue(all(row[7] == "alpha" for row in first["rows"] + second["rows"]))
+        self.assertIsNone(second["cursor"])
+        self.assertEqual(self.ids(archived=True, modelProviders=["beta"]), ["archived-beta"])
+
     def test_list_queries_run_past_the_default_sqlite_deadline(self):
         for i in range(100):
             self.insert(f"thread-{i:03}")
