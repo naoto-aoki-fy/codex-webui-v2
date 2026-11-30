@@ -33,7 +33,7 @@ import { isAbsoluteWorkspace, workspaceFromUri } from '../codex/workspace-path.t
 
 type Status = 'disconnected' | 'connecting' | 'connected'
 type Change =
-  | { type: 'controls' | 'threads' | 'selection' | 'requests' | 'composer' | 'metadata' }
+  | { type: 'controls' | 'threads' | 'selection' | 'requests' | 'composer' | 'metadata' | 'diagnostics' }
   | { type: 'browserNotification'; kind: 'completed' | 'failed' | 'interrupted' | 'approval' | 'question' }
   | { type: 'history'; threadId: string; pageTurnIds?: string[] }
   | { type: 'historyItems'; threadId: string; turnId: string; itemId?: string }
@@ -132,6 +132,9 @@ export class AppState {
 
   get customEndpoint() { return this.endpoint }
   get connectionEndpoint() { return this.endpoint || this.defaultEndpoint }
+  get connectionDiagnostics() {
+    return { status: this.connection, socket: this.client?.socketInfo, responseTime: this.client?.latestResponseTime }
+  }
   get notificationDestinationRevision() { return this.destinationRevision }
   get browserNotifications() {
     return this.preferences.get(this.preferenceKey('browser-notifications')) === 'enabled'
@@ -1047,6 +1050,7 @@ export class AppState {
         this.emit({ type: 'threads' })
       },
       warning: error => { if (this.client === client) this.report(error) },
+      responseTime: () => { if (this.client === client) this.emit({ type: 'diagnostics' }) },
     })
     this.client = client
     this.connectionDetails = new ConnectionDetails(client, () => {
@@ -1058,7 +1062,10 @@ export class AppState {
     this.emit({ type: 'threads' })
     this.emit({ type: 'selection' })
     try {
-      const info = await client.connect(() => { initializing = true })
+      const info = await client.connect(() => {
+        initializing = true
+        if (this.client === client) this.emit({ type: 'diagnostics' })
+      })
       if (this.client !== client) return
       initializing = false
       this.server = info.userAgent

@@ -18,6 +18,7 @@ type Events = {
   request(request: ServerRequest): void
   disconnected(error: Error): void
   warning(message: string): void
+  responseTime?(): void
 }
 
 export type ApprovalDecision = 'accept' | 'decline' | 'cancel'
@@ -106,8 +107,12 @@ export class CodexClient {
         events.disconnected(error)
       },
       protocolError: error => events.warning(error.message),
+      responseTime: events.responseTime,
     })
   }
+
+  get latestResponseTime() { return this.rpc.latestResponseTime }
+  get socketInfo() { return this.rpc.socketInfo }
 
   async connect(onOpen: () => void) {
     await this.rpc.connect()

@@ -3,12 +3,18 @@ import { createZstdStreams } from './zstd.ts'
 const zstdProtocol = 'codex-zstd-stream-v1'
 const jsonProtocol = 'codex-json'
 
+export type SocketInfo = {
+  scheme: 'ws' | 'wss'
+  protocol: typeof jsonProtocol | typeof zstdProtocol | ''
+}
+
 export interface TransportEvents {
   message(raw: string): void
   disconnected(error: Error): void
 }
 
 export interface Transport {
+  readonly socketInfo?: SocketInfo
   connect(events: TransportEvents): Promise<void>
   send(raw: string): void
   close(): void
@@ -50,6 +56,14 @@ export class WebSocketTransport implements Transport {
     private readonly timeoutMs = 10_000,
     private readonly useCompression = true,
   ) {}
+
+  get socketInfo(): SocketInfo | undefined {
+    const socket = this.socket
+    if (!socket || socket.readyState !== WebSocket.OPEN || (socket.protocol === zstdProtocol && !this.streams)) return
+    const protocol = socket.protocol
+    if (protocol !== jsonProtocol && protocol !== zstdProtocol && protocol !== '') return
+    return { scheme: socket.url.startsWith('wss:') ? 'wss' : 'ws', protocol }
+  }
 
   connect(events: TransportEvents): Promise<void> {
     if (this.retire) return Promise.reject(new TransportError('WebSocket already in use.'))

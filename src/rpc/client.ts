@@ -10,10 +10,13 @@ type Events = {
   request(event: RpcRequest): void
   disconnected(error: Error): void
   protocolError(error: RpcProtocolError): void
+  responseTime?(): void
 }
 
 type Pending = {
   method: string
+  sentAt: number
+  timeoutMs: number | null
   timer?: ReturnType<typeof setTimeout>
   detach?: () => void
   resolve(result: unknown): void
@@ -54,6 +57,7 @@ export class RpcClient {
   private nextId = 0
   private retired = false
   private connected = false
+  private responseTime?: number
   private readonly pending = new Map<RpcId, Pending>()
 
   constructor(
@@ -61,6 +65,9 @@ export class RpcClient {
     private readonly events: Events,
     private readonly timeoutMs = 30_000,
   ) {}
+
+  get latestResponseTime() { return this.responseTime }
+  get socketInfo() { return this.transport.socketInfo }
 
   async connect(): Promise<void> {
     if (this.retired) throw new TransportError('RPC session is closed.')
@@ -105,8 +112,12 @@ export class RpcClient {
     }
     if (!request) return
     const pending = this.finish(id, request)
+    const elapsed = performance.now() - pending.sentAt
+    const measured = pending.timeoutMs === null || elapsed < pending.timeoutMs
+    if (measured) this.responseTime = elapsed
     if (isRpcError(error)) pending.reject(new RpcRemoteError(error.code, pending.method, error.message, error.data))
     else pending.resolve(result)
+    if (measured) this.events.responseTime?.()
   }
 
   private invalid(message = 'App Server sent an invalid RPC frame.') {
@@ -130,7 +141,7 @@ export class RpcClient {
       const timer = timeoutMs === null ? undefined : setTimeout(() => {
         this.finish(id, pending).reject(new RpcTimeout(`${method} timed out. Check the server state before repeating an action.`))
       }, timeoutMs)
-      const pending: Pending = { method, timer, resolve, reject }
+      const pending: Pending = { method, timer, timeoutMs, sentAt: performance.now(), resolve, reject }
       if (signal) {
         pending.detach = () => signal.removeEventListener('abort', abort)
         signal.addEventListener('abort', abort, { once: true })
@@ -170,6 +181,7 @@ export class RpcClient {
   private retire(error: Error): void {
     if (this.retired) return
     this.retired = true
+    this.responseTime = undefined
     for (const request of this.pending.values()) {
       clearTimeout(request.timer)
       request.detach?.()

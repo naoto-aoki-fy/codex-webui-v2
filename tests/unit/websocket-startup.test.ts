@@ -58,6 +58,7 @@ test('disabled compression starts a text socket without loading the codec', asyn
 
 test('a codec startup failure retries once at the same URL before any RPC', async () => {
   const { codec, events, first, ready, sockets, transport } = setup()
+  expect(transport.socketInfo).toBeUndefined()
   codec.reject(new Error('CSP denied dynamic evaluation'))
   await Promise.resolve()
   expect(first.close).toHaveBeenCalledTimes(1)
@@ -67,11 +68,13 @@ test('a codec startup failure retries once at the same URL before any RPC', asyn
   expect(fallback.protocols).toBeUndefined()
   fallback.onopen?.()
   await ready
+  expect(transport.socketInfo).toEqual({ scheme: 'ws', protocol: '' })
   transport.send('initialize')
   expect(fallback.send).toHaveBeenCalledExactlyOnceWith('initialize')
   expect(sockets).toHaveLength(2)
   expect(events.disconnected).not.toHaveBeenCalled()
   transport.close()
+  expect(transport.socketInfo).toBeUndefined()
 })
 
 test('a codec startup failure shares the original deadline with the retry', async () => {

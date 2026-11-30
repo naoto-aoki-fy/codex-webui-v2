@@ -149,6 +149,14 @@ test('negotiates binary and text upgrades, falls back once on a legacy proxy, an
     expect(session.methods[0]).toBe('initialize')
     expect(session.methods.filter(method => method === 'initialize')).toHaveLength(1)
     expect(session.methods).toContain('thread/list')
+    await page.getByRole('button', { name: 'Connection Settings', exact: true }).click()
+    const diagnostics = page.locator('#connection-diagnostics')
+    if (await diagnostics.getAttribute('open') === null) await diagnostics.locator('summary').click()
+    await expect(diagnostics.locator('#diagnostic-status')).toHaveText('Connected')
+    await expect(diagnostics.locator('#diagnostic-scheme')).toHaveText('ws')
+    await expect(diagnostics.locator('#diagnostic-method')).toHaveText(protocol || 'JSON without subprotocol')
+    await expect(diagnostics.locator('#diagnostic-response-time')).toHaveText(/^\d+ ms$/)
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
 
     if (mode === 'compressed') {
       expect(session.window).toBe(0x48)

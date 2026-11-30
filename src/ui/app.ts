@@ -15,6 +15,7 @@ import { mountFileCompletion } from './file-search.ts'
 import { mountAttachments } from './attachments.ts'
 import { threadHash } from '../state/thread-route.ts'
 import { mountBrowserNotifications } from './browser-notifications.ts'
+import { mountConnectionDiagnostics } from './connection-diagnostics.ts'
 
 export function mount(app: AppState) {
   const layout = document.querySelector<HTMLElement>('.layout')!
@@ -26,6 +27,7 @@ export function mount(app: AppState) {
   const connectionDialog = byId<HTMLDialogElement>('connection-dialog')
   const connectionForm = byId<HTMLFormElement>('connection-form')
   const renderBrowserNotifications = mountBrowserNotifications(app)
+  const renderConnectionDiagnostics = mountConnectionDiagnostics(app, connectionDialog)
   const endpoint = byId<HTMLInputElement>('endpoint')
   const useCompression = byId<HTMLInputElement>('websocket-compression')
   const attachmentDirectory = byId<HTMLInputElement>('attachment-directory')
@@ -440,6 +442,7 @@ export function mount(app: AppState) {
       clearEndpointError()
       connectionDialog.showModal()
       renderBrowserNotifications()
+      renderConnectionDiagnostics()
       providers.renderServer()
       renderConnectionDetails()
       if (!mobile.matches) endpoint.focus()
