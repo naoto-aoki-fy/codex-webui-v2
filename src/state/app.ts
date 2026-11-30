@@ -2395,7 +2395,7 @@ export class AppState {
       if (discrepancies.length) this.report(`Conversation created. ${discrepancies.join(' ')}`)
       return thread
     } catch (error) {
-      if (this.client === client) {
+      if (this.client === client && (sent || current())) {
         if (sent && (!(error instanceof RpcRemoteError) || error.code === -32603)) {
           this.threadStartUnconfirmed = true
           void this.refreshThreadList('ordinary', true)

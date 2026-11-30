@@ -3117,9 +3117,16 @@ test('opens sidebar links in place and in new tabs, preserving history and requi
   await page.goForward()
   await expect(page).toHaveURL(url => url.hash === folderHash)
   await expect(directory).toHaveValue(cwd)
-  await cancel.click()
+  await cancel.evaluate((button: HTMLButtonElement) => {
+    button.click()
+    button.click()
+  })
   await expect(page).toHaveURL(/#\/thread\/beta$/)
   await expect(dialog).toBeHidden()
+  await page.goBack()
+  await expect(page).toHaveURL(/#\/thread\/alpha$/)
+  await page.goForward()
+  await expect(page).toHaveURL(/#\/thread\/beta$/)
   expect(starts()).toHaveLength(0)
 
   await page.locator('#history-options summary').click()

@@ -93,6 +93,7 @@ export function mount(app: AppState) {
   let createOwner = app.projects
   let createTrigger: HTMLElement | undefined
   let newThreadRoute: NewThreadRoute | undefined
+  let cancelingNewThread = false
   let pendingProject: string | undefined
   let optionsSignature = ''
   const createForm = byId<HTMLFormElement>('new-thread-form')
@@ -253,7 +254,7 @@ export function mount(app: AppState) {
       providers.renderNew()
       if (opening && !mobile.matches && !directory.disabled) directory.focus()
     }
-    createButton.disabled = create.disabled || !!pendingProject || !providers.validNew()
+    createButton.disabled = create.disabled || cancelingNewThread || !!pendingProject || !providers.validNew()
       || !!(newThreadProject.value && (app.projects.status !== 'ready' || !app.projects.records.has(newThreadProject.value)))
     if (connectionDialog.open) {
       providers.renderServer()
@@ -466,6 +467,7 @@ export function mount(app: AppState) {
   const navigation = mountThreadNavigation(app, (id, message, newThread) => {
     if (newThread !== newThreadRoute) {
       newThreadRoute = newThread
+      cancelingNewThread = false
       if (dialog.open) dialog.close()
     }
     routeError = message
@@ -629,10 +631,17 @@ export function mount(app: AppState) {
   }
   create.onclick = () => navigateNewThread(null, create)
   retryProjects.onclick = () => { void app.loadProjects() }
-  byId('cancel-thread').onclick = navigation.cancelNew
+  function cancelNewThread() {
+    if (cancelingNewThread || !newThreadRoute || location.hash !== newThreadRoute.hash) return
+    // A history traversal is asynchronous. Retire the form's intent now.
+    cancelingNewThread = true
+    createButton.disabled = true
+    navigation.cancelNew()
+  }
+  byId('cancel-thread').onclick = cancelNewThread
   dialog.oncancel = event => {
     event.preventDefault()
-    navigation.cancelNew()
+    cancelNewThread()
   }
   dialog.onclose = () => {
     if (dialog.open) return
@@ -654,7 +663,8 @@ export function mount(app: AppState) {
     const route = newThreadRoute
     if (!dialog.open || !route || createOwner !== app.projects || createButton.disabled) return
     const owner = createOwner
-    const current = () => dialog.open && owner === app.projects && route === newThreadRoute && location.hash === route.hash
+    const current = () => dialog.open && !cancelingNewThread && owner === app.projects
+      && route === newThreadRoute && location.hash === route.hash
     if (!current()) return
     createError.hidden = true
     const created = await app.create(directory.value, newThreadProject.value || undefined, providers.choice(), current)
