@@ -60,7 +60,7 @@ function awaitsRequest({ status }: Thread) {
 export class AppState {
   connection: Status = 'disconnected'
   error = ''
-  server = ''
+  private initialized = false
   private sqliteSidebar?: SqliteSidebar
   activeId: string | null
   creating = false
@@ -133,7 +133,11 @@ export class AppState {
   get customEndpoint() { return this.endpoint }
   get connectionEndpoint() { return this.endpoint || this.defaultEndpoint }
   get connectionDiagnostics() {
-    return { status: this.connection, socket: this.client?.socketInfo, responseTime: this.client?.latestResponseTime }
+    const filesystem = this.workspaceFilesystem
+    return {
+      status: this.connection, socket: this.client?.socketInfo, responseTime: this.client?.latestResponseTime,
+      appServerVersion: this.client?.appServerVersion, runtime: filesystem?.capabilities?.runtime,
+    }
   }
   get notificationDestinationRevision() { return this.destinationRevision }
   get browserNotifications() {
@@ -227,7 +231,7 @@ export class AppState {
     const sort = threadListSort(order)
     const refresh = (sort && sort !== this.regularThreadSort) || this.sqliteSidebar
     if (sort) this.regularThreadSort = sort
-    if (refresh && this.client && this.server) return this.refreshThreadList('ordinary')
+    if (refresh && this.client && this.initialized) return this.refreshThreadList('ordinary')
     this.emit({ type: 'threads' })
   }
 
@@ -318,7 +322,7 @@ export class AppState {
   async refreshProviders() {
     if (this.changingDefaultProvider) return
     const client = this.client
-    if (!client || !this.server) return
+    if (!client || !this.initialized) return
     await this.discoverProviders(client)
     if (this.client === client && this.activeId && this.active?.providerError) {
       void this.resume(this.activeId)
@@ -463,7 +467,7 @@ export class AppState {
 
   private async refreshModels(provider?: string, retry = false) {
     const client = this.client
-    if (!client || !this.server) return
+    if (!client || !this.initialized) return
     const existing = this.catalogs.get(provider)
     if (existing && !(retry && existing.status === 'error')) return
     const pending: Catalog = { status: 'loading', models: [], providerError: existing?.providerError }
@@ -927,7 +931,7 @@ export class AppState {
     previous?.close()
     this.connection = 'connecting'
     this.error = ''
-    this.server = ''
+    this.initialized = false
     this.sqliteSidebar = undefined
     this.creating = false
     this.forking = undefined
@@ -995,6 +999,7 @@ export class AppState {
       disconnected: error => {
         if (this.client !== client) return
         this.client = undefined
+        this.initialized = false
         this.connectionDetails?.providerCapabilities.reset()
         this.connectionDetails = undefined
         this.mcp?.reset()
@@ -1068,7 +1073,7 @@ export class AppState {
       })
       if (this.client !== client) return
       initializing = false
-      this.server = info.userAgent
+      this.initialized = true
       this.platformFamily = info.platformFamily ?? ''
       if (info.platformOs === 'linux' && typeof info.codexHome === 'string' && absoluteCommandPath(info.codexHome)) {
         this.sqliteSidebar = new SqliteSidebar(client, info.codexHome, this.historyDirectory)
@@ -1155,7 +1160,7 @@ export class AppState {
 
   loadProjects() {
     const client = this.client
-    if (!client || !this.server) return
+    if (!client || !this.initialized) return
     const sqlite = this.sqliteSidebar
     return this.projects.load(async (sort, current) => {
       if (sqlite) {
@@ -1370,7 +1375,7 @@ export class AppState {
   private async loadThreadPage(kind: ListKind, page: ThreadPage, projectId?: string) {
     const client = this.client
     const store = this.threadLists
-    if (!client || !this.server || page.loading || (page.loaded && page.cursor === null)) return
+    if (!client || !this.initialized || page.loading || (page.loaded && page.cursor === null)) return
     const archived = kind === 'archived' || (kind === 'search' && this.archivedView)
     const { term, scope, projectId: searchProject } = this.search
     if (kind === 'search' && !term) return
@@ -1829,7 +1834,7 @@ export class AppState {
   private async resume(id: string) {
     const client = this.client
     const conversation = this.conversation(id)
-    if (!client || !this.server || (conversation.ready && !conversation.providerError) || conversation.loading
+    if (!client || !this.initialized || (conversation.ready && !conversation.providerError) || conversation.loading
       || this.threadLists.isDeleted(id)) return
     const revision = this.threadLists.begin()
     const statusRevision = conversation.statusRevision

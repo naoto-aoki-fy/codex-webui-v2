@@ -393,8 +393,19 @@
             <dt>WebSocket scheme</dt><dd id="diagnostic-scheme"></dd>
             <dt>Communication method</dt><dd id="diagnostic-method"></dd>
             <dt>Latest RPC response time</dt><dd id="diagnostic-response-time" aria-describedby="diagnostic-time-help"></dd>
+            <dt>App Server version</dt><dd id="diagnostic-app-server"></dd>
+            <dt>Python version</dt><dd id="diagnostic-python"></dd>
+            <dt>SQLite version used by Python</dt><dd id="diagnostic-sqlite"></dd>
+            <dt>Server zstd CLI for history</dt><dd id="diagnostic-zstd"></dd>
           </dl>
           <p id="diagnostic-time-help">Includes server processing time.</p>
+          <div class="diagnostic-actions">
+            <button id="check-runtime-environment" type="button">Check runtime environment</button>
+            <button id="copy-connection-diagnostics" type="button">Copy diagnostics</button>
+          </div>
+          <p id="diagnostic-runtime-status" role="status" hidden></p>
+          <p id="diagnostic-copy-status" role="status" hidden></p>
+          <textarea id="diagnostic-copy-text" aria-label="Diagnostic text for manual copying" readonly hidden rows="8"></textarea>
         </details>
         <fieldset class="provider-settings">
           <legend>Model providers on the current connection</legend>

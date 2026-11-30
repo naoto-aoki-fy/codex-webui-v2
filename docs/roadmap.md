@@ -77,6 +77,6 @@ See [Phase 8A verification](historical-response-metadata.md#verification), [Phas
 | OS-wide process management | Requires process enumeration and permission controls beyond the native background terminal API for one thread. |
 | Git and worktrees | General status, diff and worktree browsing require bounded output and cross-environment path handling. Phase 9 supports native review target selection. |
 | Per-provider capability comparison | Wait for a native capability request that accepts a provider ID. The pinned request reports one effective connection-wide set. |
-| UI and diagnostics | Theme, fonts, general client notifications and latency measurement are independent changes. |
+| UI and diagnostics | Phase 9C adds per-destination hidden-page notifications, negotiated transport and RPC timing, a shared runtime check and redacted diagnostics copy. Verified with unit tests, Python script tests, mocked Chrome and native loopback smoke checks. Real OS notifications and deployment verification remain open. Theme, fonts and zstd CLI version retrieval are deferred. [Phase 9C protocol and verification](protocol.md#phase-9c-browser-notifications-and-connection-diagnostics) |
 
 See the [Phase 9B protocol and verification record](protocol.md#phase-9b-tool-browsing-and-background-processes).

@@ -1,29 +1,98 @@
 import type { AppState } from '../state/app.ts'
 import { byId } from './elements.ts'
+import { setText, writeClipboard } from './text-block.ts'
+
+type Diagnostics = AppState['connectionDiagnostics']
+const unavailable = 'Unavailable'
+
+function diagnosticsRows({ status, socket, responseTime, appServerVersion, runtime }: Diagnostics) {
+  return {
+    status: ['Connection status', { disconnected: 'Disconnected', connecting: 'Connecting', connected: 'Connected' }[status]],
+    scheme: ['WebSocket scheme', socket?.scheme ?? unavailable],
+    method: ['Communication method', socket ? socket.protocol || 'JSON without subprotocol' : unavailable],
+    'response-time': ['Latest RPC response time', responseTime === undefined ? unavailable : `${Math.round(responseTime)} ms`],
+    'app-server': ['App Server version', appServerVersion],
+    python: ['Python version', runtime?.python],
+    sqlite: ['SQLite version used by Python', runtime?.sqlite === null ? unavailable : runtime?.sqlite],
+    zstd: ['Server zstd CLI for history', runtime?.zstd === undefined ? undefined : runtime.zstd ? 'Available' : unavailable],
+  } as const
+}
+
+export function diagnosticsText(data: Diagnostics) {
+  return Object.values(diagnosticsRows(data)).flatMap(([label, value]) => value === undefined ? [] : [`${label}: ${value}`]).join('\n')
+}
 
 export function mountConnectionDiagnostics(app: AppState, dialog: HTMLDialogElement) {
   const details = byId<HTMLDetailsElement>('connection-diagnostics')
-  const statusValue = byId('diagnostic-status')
-  const schemeValue = byId('diagnostic-scheme')
-  const methodValue = byId('diagnostic-method')
-  const timeValue = byId('diagnostic-response-time')
+  const copy = byId<HTMLButtonElement>('copy-connection-diagnostics')
+  const manual = byId<HTMLTextAreaElement>('diagnostic-copy-text')
+  const copyStatus = byId('diagnostic-copy-status')
+  const check = byId<HTMLButtonElement>('check-runtime-environment')
+  const runtimeStatus = byId('diagnostic-runtime-status')
+  const rows = Object.keys(diagnosticsRows(app.connectionDiagnostics))
+    .map(key => [key as keyof ReturnType<typeof diagnosticsRows>, byId(`diagnostic-${key}`)] as const)
+  let owner = app.connectionDetails
+  let copyRevision = 0
 
-  function render() {
-    if (!dialog.open || !details.open) return
-    const { status, socket, responseTime } = app.connectionDiagnostics
-    setText(statusValue, { disconnected: 'Disconnected', connecting: 'Connecting', connected: 'Connected' }[status])
-    setText(schemeValue, socket?.scheme ?? 'Unavailable')
-    setText(methodValue, socket ? socket.protocol || 'JSON without subprotocol' : 'Unavailable')
-    setText(timeValue, responseTime === undefined ? 'Unavailable' : `${Math.round(responseTime)} ms`)
+  function resetCopy() {
+    copyRevision++
+    copyStatus.hidden = true
+    copyStatus.textContent = ''
+    manual.hidden = true
+    manual.value = ''
   }
 
-  details.addEventListener('toggle', render)
+  function render() {
+    if (owner !== app.connectionDetails) {
+      owner = app.connectionDetails
+      resetCopy()
+    }
+    if (!dialog.open || !details.open) return
+    const fs = app.workspaceFilesystem
+    const values = diagnosticsRows(app.connectionDiagnostics)
+    for (const [key, node] of rows) {
+      const fallback = key !== 'app-server' && fs && !fs.capabilities ? 'Not checked' : unavailable
+      setText(node, values[key][1] ?? fallback)
+    }
+    check.hidden = !!fs?.capabilities?.runtime
+    check.disabled = !fs || fs.checking
+    const checking = fs?.checking === true
+    const failed = !!fs?.capabilities && !fs.capabilities.runtime
+    runtimeStatus.hidden = !checking && !failed
+    setText(runtimeStatus, checking ? 'Checking runtime environment…' : failed ? 'Could not check the runtime environment.' : '')
+  }
+
+  check.onclick = () => {
+    const fs = app.workspaceFilesystem
+    if (!fs || fs.checking || fs.capabilities?.runtime) return
+    void fs.check(!!fs.capabilities)
+    render()
+  }
+
+  copy.onclick = async () => {
+    resetCopy()
+    const revision = copyRevision
+    const connection = app.connectionDetails
+    const text = diagnosticsText(app.connectionDiagnostics)
+    const copied = await writeClipboard(text)
+    if (revision !== copyRevision || connection !== app.connectionDetails || !dialog.open || !details.open) return
+    copyStatus.hidden = false
+    copyStatus.textContent = copied ? 'Diagnostics copied.' : 'Clipboard unavailable. Copy the selected text manually.'
+    if (!copied) {
+      manual.hidden = false
+      manual.value = text
+      manual.focus()
+      manual.select()
+    }
+  }
+
+  details.addEventListener('toggle', () => {
+    if (!details.open) resetCopy()
+    render()
+  })
+  dialog.addEventListener('close', () => { if (!dialog.open) resetCopy() })
   app.subscribe(change => {
-    if (change.type === 'diagnostics' || change.type === 'threads') render()
+    if (change.type === 'diagnostics' || change.type === 'threads' || change.type === 'controls') render()
   })
   return render
-}
-
-function setText(node: HTMLElement, value: string) {
-  if (node.textContent !== value) node.textContent = value
 }

@@ -172,7 +172,6 @@ export function mount(app: AppState) {
         status.closest('button')?.setAttribute('aria-label', `${connectionLabel} · Connection Settings`)
       }
       status.dataset.state = app.connection
-      status.title = app.server
     }
     for (const button of reconnect) {
       button.disabled = app.connection === 'connecting'

@@ -588,6 +588,11 @@ dialog :is(select, summary):focus-visible {
   margin: 0;
   overflow-wrap: anywhere;
 }
+.diagnostic-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
 
 #thread-run-configuration, .usage-counts dl {
   display: grid;

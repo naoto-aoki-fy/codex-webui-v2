@@ -15,7 +15,7 @@ export function scrollableText(label: string) {
   return node
 }
 
-export async function copyText(text: string, container?: HTMLElement) {
+export async function writeClipboard(text: string) {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text)
@@ -24,6 +24,11 @@ export async function copyText(text: string, container?: HTMLElement) {
   } catch {
     // Clipboard permission can be denied even in a secure context.
   }
+  return false
+}
+
+export async function copyText(text: string, container?: HTMLElement) {
+  if (await writeClipboard(text)) return true
 
   const field = element('textarea', 'clipboard-field')
   const focused = document.activeElement

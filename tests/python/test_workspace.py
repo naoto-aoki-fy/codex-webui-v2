@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -35,10 +36,32 @@ class WorkspaceScripts(unittest.TestCase):
         return result, json.loads(result.stderr)
 
     def test_probe_and_stdin_eof(self):
+        import sqlite3
+
         result = self.run_script("probe", payload=b"\0\xff")
         self.assertEqual(result.returncode, 0)
-        self.assertTrue(json.loads(result.stdout)["read"])
+        info = json.loads(result.stdout)
+        self.assertTrue(info["read"])
+        self.assertEqual(info["version"], list(sys.version_info[:3]))
+        self.assertEqual(info["sqlite"], sqlite3.sqlite_version)
+        self.assertEqual(info["zstd"], shutil.which("zstd", path="/usr/bin:/bin:/usr/local/bin") is not None)
         self.assertEqual(self.run_script("probe", payload=b"bad").returncode, 1)
+
+    def test_probe_without_sqlite_or_zstd_preserves_file_checks(self):
+        fixture = """
+import io
+import shutil
+import sys
+sys.modules["sqlite3"] = None
+shutil.which = lambda *args, **kwargs: None
+sys.stdin = io.TextIOWrapper(io.BytesIO(b"\\0\\xff"))
+"""
+        result = subprocess.run([sys.executable, "-I", "-c", fixture + (SCRIPTS / "probe.py").read_text()],
+                                capture_output=True, timeout=5, check=True)
+        info = json.loads(result.stdout)
+        self.assertTrue(info["read"])
+        self.assertIsNone(info["sqlite"])
+        self.assertFalse(info["zstd"])
 
     def test_binary_range_and_empty(self):
         data = b"\0\xff012345\x80"

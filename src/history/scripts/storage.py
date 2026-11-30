@@ -26,6 +26,7 @@ READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 DIRECTORY = READ | os.O_DIRECTORY
 MAX_BYTES = 64 * 1024**2
 MAX_LINE = 16 * 1024**2
+# Keep the search locations in sync with workspace/scripts/probe.py.
 ZSTD = shutil.which("zstd", path="/usr/bin:/bin:/usr/local/bin")
 
 
