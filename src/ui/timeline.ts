@@ -14,7 +14,7 @@ const statuses = {
 
 const operationTypes = new Set<ThreadItem['type'] | 'unknown'>([
   'commandExecution', 'fileChange', 'webSearch', 'mcpToolCall', 'dynamicToolCall', 'collabAgentToolCall',
-  'functionCallOutput', 'subAgentActivity', 'imageView', 'imageGeneration', 'sleep',
+  'functionCallOutput', 'subAgentActivity', 'imageView', 'imageGeneration', 'sleep', 'reasoning',
 ])
 
 class OperationGroup {
@@ -121,8 +121,9 @@ class TurnElement {
         arrange = true
       }
       const previousType = view.node.dataset.type
+      const wasHidden = view.node.hidden
       view.update(item, this.metadata, this.conflict, this.singleResponse)
-      arrange ||= previousType !== view.node.dataset.type
+      arrange ||= previousType !== view.node.dataset.type || wasHidden !== view.node.hidden
     }
     if (arrange) this.arrangeItems(turn)
   }
@@ -135,8 +136,7 @@ class TurnElement {
     const nodes: HTMLElement[] = []
     let run: { id: string; node: HTMLElement; group?: OperationGroup }[] = []
     const flush = () => {
-      if (run.length === 1) nodes.push(run[0].node)
-      if (run.length >= 2) {
+      if (run.length >= 2 && run.some(({ node }) => node.dataset.type !== 'reasoning')) {
         const group = run.find(entry => entry.group && !used.has(entry.group))?.group ?? new OperationGroup()
         // Keep expanded runs and visible individual details open when history changes a run.
         group.node.open = run.some(entry => entry.group
@@ -146,11 +146,14 @@ class TurnElement {
         for (const { id } of run) next.set(id, group)
         group.update(run.map(entry => entry.node))
         nodes.push(group.node)
+      } else {
+        for (const { node } of run) nodes.push(node)
       }
       run = []
     }
     for (const [id, item] of turn.items) {
       const view = this.items.get(id)
+      if (view?.node.hidden) continue
       if (!operationTypes.has(item.item?.type ?? item.stream ?? 'unknown')) {
         flush()
         if (view) nodes.push(view.node)
