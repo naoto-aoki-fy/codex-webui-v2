@@ -92,11 +92,11 @@ Type checking, 193 unit tests, 100 mocked Chrome tests and the production build 
 
 ## Conversation Markdown and operation groups
 
-User text, reasoning summaries, proposed plans and execution plans use the shared Markdown renderer and its safe-link and literal HTML handling. Each user text input and proposed plan has a source copy action. The execution plan copies its description and numbered steps with their progress labels. Code and quote actions copy their own ranges using the shared clipboard fallback and feedback.
+User text, reasoning summaries, proposed plans and execution plans use the shared Markdown renderer and its safe-link and literal HTML handling. Each user text input and proposed plan has a source copy action. The execution plan copies its description and numbered steps with their progress labels, keeping leading block quotes and fenced code inside the corresponding steps. Code and quote actions copy their own ranges using the shared clipboard fallback and feedback.
 
-Live and saved timelines group consecutive native operation items by turn, preserving the item order and individual disclosures as groups grow. Groups start collapsed unless they contain an already expanded operation. Opening a group shows its individual items and deferred output is fetched when its own disclosure opens.
+Live and saved timelines group consecutive native operation items by turn, preserving the item order and individual disclosures as groups grow. Groups start collapsed unless they contain an already expanded operation. Open groups show native details such as search queries, tool output text, agent activity, image paths and wait duration. Deferred output is fetched when its individual disclosure opens.
 
-Type checking, 195 unit tests, all 102 mocked Chrome tests and the production build passed. Mocked Chrome verified nested Markdown and clipboard ranges, HTML and link handling, streamed reasoning and plan updates, grouping boundaries, disclosure state, scroll position and lazy history output. The 390 × 760 sidebar layout test timed out while switching threads in an earlier run, then passed in isolation and in the final suite.
+Type checking, 196 unit tests, all 102 mocked Chrome tests and the production build passed. The regressions cover nested Markdown and clipboard ranges, block-first plan steps, HTML and link handling, streamed reasoning and plan updates, mixed operation details and grouping boundaries, disclosure state, scroll position and lazy history output. The 390 × 760 sidebar layout test timed out while switching threads in an earlier run, then passed in isolation and in the final suite.
 
 ## Remaining Phase 9 and 9B work
 

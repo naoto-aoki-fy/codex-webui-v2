@@ -1834,7 +1834,7 @@ test('copies Markdown from individual inputs, nested quotes, code and current pl
   await expect(block).toHaveAttribute('data-retained', 'yes')
   await copy(plan.getByRole('button', { name: 'Copy quote' }), '**Verified**')
   await copy(plan.getByRole('button', { name: 'Copy execution plan' }),
-    '1. [Completed] Review *change*\n\n   ```diff\n   -old\n   +new\n   ```\n2. [In progress] > **Verified**')
+    '1. [Completed] Review *change*\n\n   ```diff\n   -old\n   +new\n   ```\n2. [In progress]\n\n   > **Verified**')
   expect(await page.evaluate(() => Reflect.get(window, 'unsafe'))).toBeUndefined()
 })
 
@@ -1866,8 +1866,13 @@ test('groups consecutive mixed operations while preserving disclosures and the r
   await expect(command.getByLabel('Command output', { exact: true })).toBeVisible()
   add('search', 'webSearch', { query: 'Example query' })
   add('mcp', 'mcpToolCall', { server: 'fixture', tool: 'lookup', status: 'completed' })
-  for (const type of ['dynamicToolCall', 'collabAgentToolCall', 'functionCallOutput', 'subAgentActivity',
-    'imageView', 'imageGeneration', 'sleep']) add(type, type)
+  add('dynamic', 'dynamicToolCall', { tool: 'lookup', status: 'completed', contentItems: [{ type: 'inputText', text: '<b>Found</b>' }] })
+  add('collab', 'collabAgentToolCall', { tool: 'spawnAgent', status: 'completed' })
+  add('output', 'functionCallOutput', { name: 'fixture-function', output: 'Function result' })
+  add('subagent', 'subAgentActivity', { kind: 'interacted', agentPath: '/root/worker' })
+  add('image', 'imageView', { path: '/work/view.png' })
+  add('generation', 'imageGeneration', { status: 'completed', savedPath: '/work/generated.png' })
+  add('wait', 'sleep', { durationMs: 250 })
   await expect(heading).toHaveText('11 operations')
   const operationTypes = (locator: Locator) =>
     locator.locator('article').evaluateAll(nodes => nodes.map(node => node.dataset.type))
@@ -1877,6 +1882,12 @@ test('groups consecutive mixed operations while preserving disclosures and the r
   ])
   await expect(group).toHaveAttribute('open')
   await expect(command).toHaveAttribute('open')
+  await expect(group.locator('.operation-metadata')).toHaveText([
+    'Example query', 'lookup completed <b>Found</b>', 'spawnAgent completed', 'fixture-function Function result',
+    'interacted /root/worker', '/work/view.png', 'completed /work/generated.png', 'Duration 250 ms',
+  ])
+  await expect(group.locator('.operation-metadata').first()).toBeVisible()
+  await expect(group.locator('.operation-metadata b')).toHaveCount(0)
   await heading.click()
   add('another-wait', 'sleep')
   await expect(heading).toHaveText('12 operations')
@@ -1886,13 +1897,14 @@ test('groups consecutive mixed operations while preserving disclosures and the r
   add('search-again', 'webSearch')
   add('wait-again', 'sleep')
   add('reason', 'reasoning', { summary: ['Reasoning break'], content: [] })
-  add('view', 'imageView')
+  add('view', 'imageView', { path: '/work/standalone.png' })
   add('proposal', 'plan', { text: 'Plan break' })
   add('after-plan', 'sleep')
   await expect(mixed.locator(':scope > article, :scope > details > summary')).toHaveText([
-    '12 operations', /Between operations/, '2 operations', /Reasoning summary/, 'imageView',
+    '12 operations', /Between operations/, '2 operations', /Reasoning summary/, /imageView/,
     /Plan break/, 'sleep',
   ])
+  await expect(mixed.getByText('/work/standalone.png', { exact: true })).toBeHidden()
   fixture.notify('item/completed', { threadId: 'alpha', turnId: 'next', item: { id: 'new-wait', type: 'sleep' } })
   const next = page.locator('[data-turn-id=next] > .turn-items')
   await expect(next.locator(':scope > article[data-type=sleep]')).toBeVisible()
