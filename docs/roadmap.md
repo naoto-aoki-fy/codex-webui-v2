@@ -105,6 +105,14 @@ The light theme now uses `color-mix(in oklab, var(--text) 5%, transparent)` for 
 
 Mocked Chrome verified the bubble and its Markdown colors through light → dark → light without reloading at 1440 × 900 and 390 × 760. Screenshots in both themes confirmed readable paragraphs, links, block quotes, inline code and tables at both sizes. Type checking, 225 unit tests, all 105 mocked Chrome tests and the production build passed.
 
+### Composer and thread list menu dismissal
+
+The composer’s “+” menu and the sidebar’s “⋯” menu close when a click or tap lands outside them. The same action can focus the message input or open another thread. The triggers still toggle their menus, the description and list settings stay usable while open, and Escape returns focus to the trigger. Dialogs opened from either menu retain their existing focus behavior.
+
+Mocked Chrome covers desktop clicks at 1440 × 900 and touch input at 390 × 760, including conversation whitespace, typing after dismissal, one-action thread selection, changing the sidebar view and sort order, and focus after Escape and dialog close.
+
+Type checking, all 233 unit tests, all 123 mocked Chrome tests, and the production and GitHub Pages builds passed locally.
+
 ## Conversation Markdown and operation groups
 
 User text, reasoning summaries, proposed plans and execution plans use the shared Markdown renderer and its safe-link and literal HTML handling. Each user text input and proposed plan has a source copy action. The execution plan copies its description and numbered steps with their progress labels, keeping leading block quotes and fenced code inside the corresponding steps. Code and quote actions copy their own ranges using the shared clipboard fallback and feedback.
