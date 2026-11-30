@@ -212,7 +212,7 @@ function commandExecution(node: HTMLElement, signal: AbortSignal, load?: (id: st
   summary.append(label)
   const preview = element('code', 'command-preview')
   const status = element('span', 'execution-status')
-  summary.append(status, preview)
+  summary.append(preview, status)
   const command = scrollableText('Command')
   const metadata = element('p', 'execution-metadata')
   const output = scrollableText('Command output')
@@ -222,8 +222,7 @@ function commandExecution(node: HTMLElement, signal: AbortSignal, load?: (id: st
   output.append(rendered)
   let fullOutput = ''
   const block = copyableBlock('command output', output, () => fullOutput, signal)
-  details.append(command, omission, block)
-  node.append(metadata)
+  details.append(command, metadata, omission, block)
   const updateOutput = savedOutput(details, load)
 
   return view => {

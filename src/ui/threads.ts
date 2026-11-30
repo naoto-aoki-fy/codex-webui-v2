@@ -382,23 +382,25 @@ export function mountThreadSidebar(
         node.dataset.projectControl = JSON.stringify([project.id, key])
         return node
       }
-      const header = element('h4')
+      const header = element('div', 'project-header')
+      const projectTitle = element('h4')
       const toggle = control(project.name, 'toggle', () => app.toggleProject(project.id))
       toggle.className = 'project-toggle'
       toggle.setAttribute('aria-expanded', String(!collapsed))
       toggle.setAttribute('aria-label', project.name)
       toggle.title = project.name
-      header.append(toggle)
+      projectTitle.append(toggle)
+      header.append(projectTitle)
       group.append(header)
       if (!collapsed) {
         const actions = element('div', 'project-actions')
-        const create = control('New thread', 'new', () => newThread(project.id, create))
+        const create = control('＋', 'new', () => newThread(project.id, create))
         create.setAttribute('aria-label', `New thread in ${project.name}`)
         create.disabled = !canManage || app.creating || app.threadStartUnconfirmed
-        const edit = control('Edit', 'edit', () => projectDialog.open('edit', edit, project))
+        const edit = control('✎', 'edit', () => projectDialog.open('edit', edit, project))
         edit.setAttribute('aria-label', `Edit project ${project.name}`)
         edit.disabled = !canManage
-        const remove = control('Delete', 'delete', () => projectDialog.open('delete', remove, project))
+        const remove = control('×', 'delete', () => projectDialog.open('delete', remove, project))
         remove.setAttribute('aria-label', `Delete project ${project.name}`)
         remove.disabled = !canManage
         actions.append(create, edit)
@@ -423,6 +425,8 @@ export function mountThreadSidebar(
           actions.append(up, down)
         }
         actions.append(remove)
+        for (const button of actions.querySelectorAll('button')) button.title = button.getAttribute('aria-label') ?? ''
+        header.append(actions)
         const page = projects.pages.get(project.id)
         const visible = grouped.get(project.id) ?? []
         const members = page?.sqlite ? app.threadLists.sortOrdinary(visible, 'created-desc', false) : visible
@@ -435,7 +439,7 @@ export function mountThreadSidebar(
         if (!listStatus.textContent && !members.length && page?.loaded && page.cursor === null) {
           listStatus.textContent = 'No conversations in this project.'
         }
-        group.append(actions, ...members.map(id => renderRow(id, false)))
+        group.append(...members.map(id => renderRow(id, false)))
         if (listStatus.textContent) group.append(listStatus)
         if (!page?.loaded || page.cursor !== null || page.error || page.loading) group.append(load)
       }

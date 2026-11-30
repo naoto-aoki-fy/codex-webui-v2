@@ -150,6 +150,7 @@ test('restores the selected conversation while the initial list is pending and r
 test('loads the default Projects view, expansion, keyset pages, pins, cwd and title search without list RPCs', async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/')
+  await page.getByText('Search and filters', { exact: true }).click()
   await expect(page.getByRole('radio', { name: 'Projects', exact: true })).toBeChecked()
   await expect(page.getByRole('region', { name: 'Empty' })).toBeVisible()
   const list = page.locator('#threads')
@@ -332,6 +333,7 @@ test('retries read failures and preserves notifications that arrive during an ol
 test('keeps newly started rows in the selected date order', async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/')
+  await page.getByText('Search and filters', { exact: true }).click()
   await page.getByRole('radio', { name: 'Threads', exact: true }).check()
   await page.getByLabel('Thread sort order').selectOption('updated-asc')
   const rows = page.locator('#threads [data-thread-id^="row-"]')

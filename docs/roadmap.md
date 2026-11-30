@@ -70,9 +70,9 @@ See [Phase 8A verification](historical-response-metadata.md#verification), [Phas
 
 ## Reference layout alignment
 
-The [pinned Codex WebUI revision](https://github.com/naoto-aoki-fy/codex-webui/tree/1c5ba04569323e262a0a5d2ad0168cc00699052e) guided the sidebar and drawer layout, conversation header, timeline, composer and dialog styling. The reference source and its checked-in desktop and mobile screenshots informed this checkpoint. Side-by-side browser review of every requested screen in both color schemes remains pending.
+Reviewed the [pinned Codex WebUI revision](https://github.com/naoto-aoki-fy/codex-webui/tree/1c5ba04569323e262a0a5d2ad0168cc00699052e) side by side with v2 in Chrome at 1440 × 900 and 390 × 760 in light and dark modes. The shared fixture covered project and thread rows, the conversation and command summary, compact and expanded composers, settings, command approval, and representative confirmation dialogs (reference project rename and v2 Fork). The comparison informed the compact history controls, command disclosures, sticky settings actions, and bottom-aligned mobile approval dialog.
 
-Type checking, 182 unit tests, 88 mocked Chrome tests and the production build passed. Mocked Chrome covers keyboard and backdrop dismissal with focus restoration, thread selection from the drawer, desktop width persistence, composer expansion and draft restoration, stopping with the editor hidden, reading position after the final older page, native Fork request handling and historical response metadata. Revert remains deferred under CAP-001. Verification for this checkpoint used mocked App Server responses.
+Type checking, 192 unit tests, 93 mocked Chrome tests and the production build passed. Mocked Chrome covers keyboard and backdrop dismissal with focus restoration, thread selection from the drawer, desktop width persistence, composer expansion and draft restoration, stopping with the editor hidden, and reading position after the last older page. It also covers long titles, code and attachments in the dark mobile layout, file browsing and creation flows, native Fork request handling and historical response metadata. Revert remains deferred under CAP-001. Verification for this change used mocked App Server responses.
 
 ## Remaining Phase 9 and 9B work
 
