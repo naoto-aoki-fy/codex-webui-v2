@@ -1512,3 +1512,68 @@ test('keeps connection details lazy and discards reads superseded by a notificat
   expect(app.connectionDetails?.account.state).toBe('unread')
   expect(replacement.sent.filter(frame => names.includes(frame.method ?? ''))).toEqual([])
 })
+
+test('loads goals on demand, orders notifications ahead of reads and guards explicit mutations', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize({ listed: [thread('a'), { ...thread('b'), canAcceptDirectInput: false }] })
+  const opening = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await opening
+  expect(socket.sent.some(frame => frame.method?.startsWith('thread/goal/'))).toBe(false)
+  const serverGoal = { threadId: 'a', objective: 'Finish the fixture', status: 'paused',
+    tokenBudget: 500, tokensUsed: 23, timeUsedSeconds: 10, createdAt: 0, updatedAt: 0 }
+
+  const read = app.readGoal('a')
+  socket.receive({ method: 'thread/goal/updated', params: { threadId: 'a', turnId: null, goal: serverGoal } })
+  socket.reply('thread/goal/get', { goal: null })
+  await read
+  expect(app.threadGoal('a')?.value).toEqual(serverGoal)
+  expect(app.canEditGoal('a')).toBe(true)
+
+  const saving = app.changeGoal('a', { tokenBudget: null })
+  await app.changeGoal('a', { status: 'active' })
+  expect(socket.sent.filter(frame => frame.method === 'thread/goal/set').map(frame => frame.params))
+    .toEqual([{ threadId: 'a', origin: 'user', tokenBudget: null }])
+  socket.reply('thread/goal/set', { goal: { ...serverGoal, tokenBudget: null } })
+  await saving
+  expect(app.threadGoal('a')?.value?.tokenBudget).toBeNull()
+  const clearing = app.changeGoal('a', 'clear')
+  expect(socket.sent.at(-1)?.params).toEqual({ threadId: 'a', origin: 'user' })
+  socket.receive({ method: 'thread/goal/cleared', params: { threadId: 'a' } })
+  socket.reply('thread/goal/clear', { cleared: true })
+  await clearing
+  expect(app.threadGoal('a')?.value).toBeNull()
+
+  const staleRead = app.readGoal('a')
+  const switching = app.select('b')
+  socket.reply('thread/resume', { ...resume('b'), thread: { ...thread('b'), canAcceptDirectInput: false } })
+  socket.reply('thread/goal/get', { goal: serverGoal })
+  await Promise.all([staleRead, switching])
+  expect(app.threadGoal('a')?.value).toBeNull()
+  expect(app.threadGoal('a')?.read).toBe('unread')
+  const readOnly = app.readGoal('b')
+  socket.reply('thread/goal/get', { goal: null })
+  await readOnly
+  expect(app.canEditGoal('b')).toBe(false)
+})
+
+test('requires an explicit reread after a goal write receives a malformed acknowledgment', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const opening = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await opening
+  const read = app.readGoal('a')
+  socket.reply('thread/goal/get', { goal: null })
+  await read
+  const saving = app.changeGoal('a', { objective: 'Fixture' })
+  socket.reply('thread/goal/set', { goal: null })
+  await saving
+  expect(app.threadGoal('a')?.mutation).toBe('unconfirmed')
+  expect(app.canEditGoal('a')).toBe(false)
+  expect(socket.sent.filter(frame => frame.method === 'thread/goal/get')).toHaveLength(1)
+  const checking = app.readGoal('a')
+  socket.reply('thread/goal/get', { goal: null })
+  await checking
+  expect(app.canEditGoal('a')).toBe(true)
+})

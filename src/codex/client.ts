@@ -176,6 +176,22 @@ export class CodexClient {
     return this.call('thread/readState/update', { threadId, operation: { type }, expectedRevision })
   }
 
+  async readGoal(threadId: string) {
+    const { goal } = await this.call('thread/goal/get', { threadId })
+    if (goal && goal.threadId !== threadId) throw new RpcProtocolError('Unexpected thread in goal response.')
+    return goal
+  }
+
+  async setGoal(threadId: string, change: Pick<ClientParams['thread/goal/set'], 'objective' | 'status' | 'tokenBudget'>) {
+    const { goal } = await this.call('thread/goal/set', { ...change, threadId, origin: 'user' })
+    if (goal.threadId !== threadId) throw new RpcProtocolError('Unexpected thread in goal response.')
+    return goal
+  }
+
+  clearGoal(threadId: string) {
+    return this.call('thread/goal/clear', { threadId, origin: 'user' })
+  }
+
   compactThread(threadId: string) {
     return this.call('thread/compact/start', { threadId })
   }

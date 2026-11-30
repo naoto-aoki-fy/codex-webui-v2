@@ -614,3 +614,9 @@ dialog :is(select, summary):focus-visible {
 
 .connection-details details details { margin-top: .65rem; }
 .connection-details ul { padding-inline-start: 1.25rem; }
+
+.thread-operation-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+}

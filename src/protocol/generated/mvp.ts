@@ -23,6 +23,9 @@ import type { ThreadSearchParams } from "./v2/ThreadSearchParams"
 import type { ThreadReadStateUpdateParams } from "./v2/ThreadReadStateUpdateParams"
 import type { ThreadListParams } from "./v2/ThreadListParams"
 import type { ThreadLoadedListParams } from "./v2/ThreadLoadedListParams"
+import type { ThreadGoalGetParams } from "./v2/ThreadGoalGetParams"
+import type { ThreadGoalSetParams } from "./v2/ThreadGoalSetParams"
+import type { ThreadGoalClearParams } from "./v2/ThreadGoalClearParams"
 import type { ThreadCompactStartParams } from "./v2/ThreadCompactStartParams"
 import type { ThreadReadParams } from "./v2/ThreadReadParams"
 import type { ThreadStartParams } from "./v2/ThreadStartParams"
@@ -68,6 +71,8 @@ import type { TurnPlanUpdatedNotification } from "./v2/TurnPlanUpdatedNotificati
 import type { PlanDeltaNotification } from "./v2/PlanDeltaNotification"
 import type { ReasoningSummaryPartAddedNotification } from "./v2/ReasoningSummaryPartAddedNotification"
 import type { ReasoningSummaryTextDeltaNotification } from "./v2/ReasoningSummaryTextDeltaNotification"
+import type { ThreadGoalUpdatedNotification } from "./v2/ThreadGoalUpdatedNotification"
+import type { ThreadGoalClearedNotification } from "./v2/ThreadGoalClearedNotification"
 import type { AccountRateLimitsUpdatedNotification } from "./v2/AccountRateLimitsUpdatedNotification"
 import type { RemoteControlStatusChangedNotification } from "./v2/RemoteControlStatusChangedNotification"
 import type { ServerRequestResolvedNotification } from "./v2/ServerRequestResolvedNotification"
@@ -100,6 +105,9 @@ import type { ThreadSearchResponse } from "./v2/ThreadSearchResponse"
 import type { ThreadReadStateUpdateResponse } from "./v2/ThreadReadStateUpdateResponse"
 import type { ThreadListResponse } from "./v2/ThreadListResponse"
 import type { ThreadLoadedListResponse } from "./v2/ThreadLoadedListResponse"
+import type { ThreadGoalGetResponse } from "./v2/ThreadGoalGetResponse"
+import type { ThreadGoalSetResponse } from "./v2/ThreadGoalSetResponse"
+import type { ThreadGoalClearResponse } from "./v2/ThreadGoalClearResponse"
 import type { ThreadCompactStartResponse } from "./v2/ThreadCompactStartResponse"
 import type { ThreadReadResponse } from "./v2/ThreadReadResponse"
 import type { ThreadStartResponse } from "./v2/ThreadStartResponse"
@@ -152,6 +160,9 @@ export type ClientRequest =
   | { "method": "thread/readState/update", id: RequestId, params: ThreadReadStateUpdateParams, }
   | { "method": "thread/list", id: RequestId, params: ThreadListParams, }
   | { "method": "thread/loaded/list", id: RequestId, params: ThreadLoadedListParams, }
+  | { "method": "thread/goal/get", id: RequestId, params: ThreadGoalGetParams, }
+  | { "method": "thread/goal/set", id: RequestId, params: ThreadGoalSetParams, }
+  | { "method": "thread/goal/clear", id: RequestId, params: ThreadGoalClearParams, }
   | { "method": "thread/compact/start", id: RequestId, params: ThreadCompactStartParams, }
   | { "method": "thread/read", id: RequestId, params: ThreadReadParams, }
   | { "method": "thread/start", id: RequestId, params: ThreadStartParams, }
@@ -199,6 +210,8 @@ export type ServerNotification =
   | { "method": "item/plan/delta", "params": PlanDeltaNotification }
   | { "method": "item/reasoning/summaryPartAdded", "params": ReasoningSummaryPartAddedNotification }
   | { "method": "item/reasoning/summaryTextDelta", "params": ReasoningSummaryTextDeltaNotification }
+  | { "method": "thread/goal/updated", "params": ThreadGoalUpdatedNotification }
+  | { "method": "thread/goal/cleared", "params": ThreadGoalClearedNotification }
   | { "method": "account/rateLimits/updated", "params": AccountRateLimitsUpdatedNotification }
   | { "method": "remoteControl/status/changed", "params": RemoteControlStatusChangedNotification }
   | { "method": "serverRequest/resolved", "params": ServerRequestResolvedNotification }
@@ -233,6 +246,9 @@ export type Results = {
   "thread/readState/update": ThreadReadStateUpdateResponse
   "thread/list": ThreadListResponse
   "thread/loaded/list": ThreadLoadedListResponse
+  "thread/goal/get": ThreadGoalGetResponse
+  "thread/goal/set": ThreadGoalSetResponse
+  "thread/goal/clear": ThreadGoalClearResponse
   "thread/compact/start": ThreadCompactStartResponse
   "thread/read": ThreadReadResponse
   "thread/start": ThreadStartResponse

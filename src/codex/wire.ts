@@ -159,6 +159,13 @@ function remoteStatus(value: Record<string, unknown>) {
     && (value.environmentId === null || id(value.environmentId))
 }
 
+function threadGoal(value: unknown) {
+  return isRecord(value) && isThreadId(value.threadId) && id(value.objective)
+    && ['active', 'paused', 'blocked', 'usageLimited', 'budgetLimited', 'complete'].some(status => value.status === status)
+    && (value.tokenBudget === null || (index(value.tokenBudget) && value.tokenBudget !== 0))
+    && index(value.tokensUsed) && index(value.timeUsedSeconds)
+}
+
 // Check fields consumed by the application. Generated types define the full wire contract.
 export function validResult(method: string, value: unknown) {
   if (!isRecord(value)) return false
@@ -196,6 +203,9 @@ export function validResult(method: string, value: unknown) {
     case 'thread/section/move': return Object.keys(value).length === 0
     case 'thread/metadata/update':
     case 'thread/unarchive': return thread(value.thread)
+    case 'thread/goal/get': return value.goal === null || threadGoal(value.goal)
+    case 'thread/goal/set': return threadGoal(value.goal)
+    case 'thread/goal/clear': return typeof value.cleared === 'boolean'
     case 'thread/readState/update': return readState(value.readState)
     case 'thread/loaded/list': return page(value, isThreadId)
     case 'thread/turns/list': return page(value, turn)
@@ -268,6 +278,9 @@ export function validNotification(method: string, value: unknown): boolean | und
     case 'thread/settings/updated': return hasThread && executionSettings(params.threadSettings)
     case 'account/rateLimits/updated': return rateSnapshot(params.rateLimits)
     case 'remoteControl/status/changed': return remoteStatus(params)
+    case 'thread/goal/updated': return hasThread && isRecord(params.goal)
+      && params.goal.threadId === params.threadId && threadGoal(params.goal)
+    case 'thread/goal/cleared': return hasThread
     case 'thread/tokenUsage/updated': return turnId && tokenUsage(params.tokenUsage)
     case 'thread/status/changed': return hasThread && status(params.status)
     case 'turn/started':
