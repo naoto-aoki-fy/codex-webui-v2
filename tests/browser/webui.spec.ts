@@ -86,6 +86,8 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
   let forkHistory: ReturnType<typeof turn>[] | undefined
   const forkHistories = new Map<string, ReturnType<typeof turn>[]>()
   let forkMode: 'normal' | 'defer' | 'uncertain' = 'normal'
+  let failForkItems = false
+  let summarizeForkHistory = false
   let pendingFork: (() => void) | undefined
   let firstThread = remote
     ? { ...alpha, name: 'Remote Alpha' }
@@ -313,6 +315,8 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
             ? pageOf([awaitingApproval.id]) : pageOf([firstThread.id], 'loaded-more'))
           break
         case 'thread/read':
+          // A receipt refresh must not mask a missing composer update after history recovery.
+          if (summarizeForkHistory && forkHistories.has(threadId)) { rejected(-32603); break }
           reply(manage ? { thread: managed.get(threadId), readState: readStates[threadId] ?? null }
             : { thread: threadId === awaitingApproval.id ? awaitingApproval : firstThread })
           break
@@ -392,8 +396,22 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
             send(socket, { id: frame.id, error: { code: -32600, message: 'Fixture thread unavailable' } })
             break
           }
-          reply(pageOf(forkHistories.get(threadId) ?? [turn('old', 'completed', [agent('Older history')])]))
+          const history = forkHistories.get(threadId)
+          reply(pageOf(history && summarizeForkHistory && params.itemsView !== 'full'
+            ? history.map(turn => ({ ...turn, itemsView: 'summary' }))
+            : history ?? [turn('old', 'completed', [agent('Older history')])]))
           break
+        case 'thread/items/list': {
+          const saved = forkHistories.get(threadId)?.find(turn => turn.id === params.turnId)
+          if (!saved || !summarizeForkHistory) { rejected(-32601); break }
+          if (failForkItems) {
+            failForkItems = false
+            rejected(-32603)
+          } else {
+            reply(pageOf(saved.items.map(item => ({ item, turnId: saved.id, startedAtMs: null, completedAtMs: null }))))
+          }
+          break
+        }
         case 'turn/start':
           if (disconnectSubmit) {
             void socket.close({ code: 1011, reason: 'fixture disconnected during submit' })
@@ -460,6 +478,7 @@ async function installFixture(page: Page, endpoint: string | RegExp = '**/codex/
       ]
     },
     releaseFork() { pendingFork?.() },
+    failFirstForkItems() { summarizeForkHistory = true; failForkItems = true },
     populateSidebarViews() {
       const first = managed.get('alpha')!
       const modelProvider = 'fixture-provider'
@@ -3183,6 +3202,28 @@ test('forks full native history into its project and preserves back, forward, re
     { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true },
   ])
   expect(fixture.frames.some(frame => frame.method === 'turn/start')).toBe(false)
+})
+
+test('enables the Plan toggle after retrying a fork’s saved history', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.enableForks()
+  fixture.failFirstForkItems()
+  await page.goto('/#/thread/alpha')
+  const fork = page.getByRole('button', { name: 'Fork', exact: true })
+  await fork.click()
+  await page.getByRole('button', { name: 'Create fork' }).click()
+  await expect(page).toHaveURL(/#\/thread\/fork-1$/)
+  const retry = page.getByRole('button', { name: 'Retry saved items' })
+  await expect(retry).toBeVisible()
+  const tools = page.getByLabel('Attachments', { exact: true })
+  await tools.click()
+  const plan = page.getByRole('button', { name: 'Plan mode', exact: true })
+  await expect(plan).toBeDisabled()
+  await tools.click()
+  await retry.click()
+  await expect(retry).toBeHidden()
+  await tools.click()
+  await expect(plan).toBeEnabled()
 })
 
 test('forks through the final assistant response on mobile and excludes later history', async ({ page }) => {
