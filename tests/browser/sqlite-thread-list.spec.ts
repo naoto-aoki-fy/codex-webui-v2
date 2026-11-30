@@ -331,6 +331,31 @@ test('retries read failures and preserves notifications that arrive during an ol
   expect(fixture.fallback()).toEqual([])
 })
 
+test('ignores ephemeral thread starts in the sidebar and displays subsequent regular starts', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/')
+  await expect(members(page).first()).toHaveAttribute('data-thread-id', 'row-44')
+  const sidebar = page.locator('#threads')
+  const rows = sidebar.locator('[data-thread-id]')
+  const rowIds = () => rows.evaluateAll(elements => elements.map(element => element.getAttribute('data-thread-id')))
+  const initialIds = await rowIds()
+  const socket = fixture.sockets.at(-1)!
+  const notify = (method: string, params: object) => socket.send(JSON.stringify({ method, params }))
+  const started = { cwd: '/sqlite/main', createdAt: 3, updatedAt: 3, status: { type: 'idle' } }
+
+  notify('thread/started', { thread: { ...started, id: 'temporary', name: 'Temporary thread', ephemeral: true } })
+  // The rename confirms the browser has processed the preceding WebSocket frame.
+  notify('thread/name/updated', { threadId: 'row-44', threadName: 'Renamed thread' })
+  await expect(sidebar.locator('[data-thread-id=row-44]')).toContainText('Renamed thread')
+  expect(await rowIds()).toEqual(initialIds)
+
+  notify('thread/started', { thread: { ...started, id: 'regular', name: 'Regular thread', ephemeral: false } })
+  notify('thread/started', { thread: { ...started, id: 'unspecified', name: 'Thread without flag' } })
+  await expect(sidebar.locator('[data-thread-id=regular]')).toBeVisible()
+  await expect(sidebar.locator('[data-thread-id=unspecified]')).toBeVisible()
+  await expect(sidebar.locator('[data-thread-id=temporary]')).toHaveCount(0)
+})
+
 test('keeps newly started rows in the selected date order', async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/')

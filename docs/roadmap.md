@@ -69,6 +69,14 @@ Implementation and verification are tracked separately. Implemented indicates a 
 See [Phase 8A verification](historical-response-metadata.md#verification), [Phase 7B verification](protocol.md#phase-7b-verification), [Phase 7A verification](protocol.md#phase-7a-verification), [Phase 6 verification](protocol.md#phase-6-verification), [Phase 5 verification](protocol.md#phase-5-verification), [Phase 4 verification](protocol.md#phase-4-verification), [Phase 3 verification](protocol.md#phase-3-verification) and [protected product requirements](product-requirements.md) for acceptance criteria. Future feasibility work starts with native APIs and does not authorize an application backend.
 
 
+## Ephemeral thread start notifications
+
+The `thread/started` handler ignores threads with `ephemeral: true` before updating sidebar state. A value of `false` or an omitted flag still allows the notification to add the thread.
+
+Unit tests verify that an ephemeral start preserves the thread list, metadata and selection and emits no state change. Mocked Chrome verifies that the sidebar rows stay the same after an ephemeral start and that subsequent starts with `ephemeral: false` or no flag add rows.
+
+Type checking, all 226 unit tests, all 106 mocked Chrome tests and the production build passed locally. Browser verification used mocked App Server notifications.
+
 ## Reference layout alignment
 
 Reviewed the [pinned Codex WebUI revision](https://github.com/naoto-aoki-fy/codex-webui/tree/1c5ba04569323e262a0a5d2ad0168cc00699052e) side by side with v2 in Chrome at 1440 × 900 and 390 × 760 in light and dark modes. The shared fixture covered project and thread rows, the conversation and command summary, compact and expanded composers, settings, command approval, and representative confirmation dialogs (reference project rename and v2 Fork). The comparison informed the compact history controls, command disclosures, sticky settings actions, and bottom-aligned mobile approval dialog.

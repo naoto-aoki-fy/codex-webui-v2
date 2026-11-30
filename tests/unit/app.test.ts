@@ -1013,6 +1013,32 @@ test('restores sidebar settings from per-connection preferences and defaults inv
     .toMatchObject({ sortKey: 'created_at', sortDirection: 'asc' })
 })
 
+test('ignores ephemeral thread starts without changing the list, metadata or selection', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const opening = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await opening
+  const metadata = [...app.threads]
+  const active = app.active
+  const onChange = vi.fn()
+  app.subscribe(onChange)
+
+  socket.receive({ method: 'thread/started', params: { thread: { ...thread('temporary'), ephemeral: true } } })
+  expect(app.ordinaryThreadIds()).toEqual(['a', 'b'])
+  expect([...app.threads]).toEqual(metadata)
+  expect(app.activeId).toBe('a')
+  expect(app.active).toBe(active)
+  expect(onChange).not.toHaveBeenCalled()
+
+  socket.receive({ method: 'thread/started', params: { thread: { ...thread('regular'), ephemeral: false } } })
+  socket.receive({ method: 'thread/started', params: { thread: thread('unspecified') } })
+  expect(app.ordinaryThreadIds()).toEqual(['unspecified', 'regular', 'a', 'b'])
+  expect(app.threads.get('regular')).toMatchObject({ ephemeral: false })
+  expect(app.threads.get('unspecified')).toMatchObject({ id: 'unspecified' })
+  expect(onChange.mock.calls).toEqual([[{ type: 'threads' }], [{ type: 'threads' }]])
+})
+
 test('keeps newly started threads visible across date sorts until a regular page lists them', async () => {
   const { app, initialize } = setup()
   const socket = await initialize()
