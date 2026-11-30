@@ -9,6 +9,7 @@ import { diffText } from './diff.ts'
 import { historicalImageUrl } from '../codex/image-input.ts'
 import { markdownRenderer, parseMarkdown } from './markdown.ts'
 import { copyAction, copyableBlock, element, scrollableText, setText } from './text-block.ts'
+import { conversationFile, type ConversationFiles } from './conversation-file.ts'
 
 export { element }
 
@@ -50,20 +51,24 @@ function sameUserInput(before: UserInput, after: UserInput) {
 }
 
 function userMessage(node: HTMLElement, signal: AbortSignal,
-  inspectFile?: (path: string, trigger: HTMLButtonElement) => void): Renderer {
+  inspectFile?: (path: string, trigger: HTMLButtonElement) => void, files?: ConversationFiles): Renderer {
   titled(node, 'You')
   const content = element('div', 'user-content')
   node.append(content)
   let previous: ItemView['item']
+  let inputs: AbortController | undefined
   return ({ item }) => {
     if (item?.type !== 'userMessage' || item === previous) return
     const old = previous?.type === 'userMessage' ? previous.content : []
     previous = item
     if (old.length === item.content.length && old.every((input, index) => sameUserInput(input, item.content[index]))) return
+    inputs?.abort()
+    inputs = new AbortController()
+    const inputLifetime = AbortSignal.any([signal, inputs.signal])
     content.replaceChildren(...item.content.map(input => {
       if (input.type === 'text') {
         const text = element('div', 'markdown user-text')
-        markdownRenderer(text, signal)(input.text)
+        markdownRenderer(text, inputLifetime, files)(input.text)
         const paths = inspectFile ? uploadedPaths(input.text) : []
         const group = element('div')
         group.append(copyAction('Copy message text', () => input.text, signal), text)
@@ -129,11 +134,11 @@ function userMessage(node: HTMLElement, signal: AbortSignal,
   }
 }
 
-function agentMessage(node: HTMLElement, signal: AbortSignal): Renderer {
+function agentMessage(node: HTMLElement, signal: AbortSignal, files?: ConversationFiles): Renderer {
   titled(node, 'Codex')
   const body = element('div', 'markdown')
   node.append(body)
-  const render = markdownRenderer(body, signal)
+  const render = markdownRenderer(body, signal, files)
   return ({ item, delta }) => render((item?.type === 'agentMessage' ? item.text : '') + delta)
 }
 
@@ -212,7 +217,6 @@ function groupedOperationDetails({ item }: ItemView) {
       }
       break
     case 'subAgentActivity': fields.push(item.kind, item.agentPath, item.model); break
-    case 'imageView': fields.push(item.path); break
     case 'imageGeneration':
       fields.push(item.status, item.revisedPrompt, item.savedPath)
       if ('fileId' in item) fields.push(item.fileId)
@@ -222,6 +226,21 @@ function groupedOperationDetails({ item }: ItemView) {
       break
   }
   return fields.filter(field => typeof field === 'string' && field).join('\n')
+}
+
+function imageView(node: HTMLElement, signal: AbortSignal, files?: ConversationFiles): Renderer {
+  titled(node, 'imageView')
+  const details = element('p', 'execution-metadata operation-metadata')
+  let path: string | undefined
+  node.append(details)
+  const preview = files && conversationFile('Show current image', () => path ? { path } : undefined, files, signal)
+  if (preview) node.append(preview.trigger, preview.panel)
+  return ({ item }) => {
+    path = item?.type === 'imageView' && typeof item.path === 'string' ? item.path : undefined
+    setText(details, path ?? '')
+    details.hidden = !path
+    if (preview) preview.trigger.hidden = !path
+  }
 }
 
 export function executionPlan(node: HTMLElement, signal: AbortSignal) {
@@ -423,6 +442,7 @@ export class ItemElement {
   constructor(
     private readonly inspectFile?: (path: string, trigger: HTMLButtonElement) => void,
     private readonly loadOutput?: (id: string) => void,
+    private readonly files?: ConversationFiles,
   ) {}
 
   dispose() { this.events?.abort() }
@@ -457,8 +477,9 @@ export class ItemElement {
           titled(this.node, type === 'enteredReviewMode' ? 'Code review' : 'Review ended')
           this.renderer = () => {}
           break
-        case 'userMessage': this.renderer = userMessage(this.node, signal, this.inspectFile); break
-        case 'agentMessage': this.renderer = agentMessage(this.node, signal); break
+        case 'userMessage': this.renderer = userMessage(this.node, signal, this.inspectFile, this.files); break
+        case 'agentMessage': this.renderer = agentMessage(this.node, signal, this.files); break
+        case 'imageView': this.renderer = imageView(this.node, signal, this.files); break
         case 'plan': this.renderer = proposedPlan(this.node, signal); break
         case 'reasoning': this.renderer = reasoning(this.node, signal); break
         case 'commandExecution': this.renderer = commandExecution(this.node, signal, this.loadOutput); break

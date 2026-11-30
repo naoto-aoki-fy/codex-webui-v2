@@ -13,7 +13,7 @@ const contents = new Map<string, Buffer>([
 
 export function mockWorkspaceCommands() {
   let available = false
-  let hold = false
+  let hold: string | undefined
   const operations = new WeakMap<WebSocketRoute, Map<string, {
     id: Frame['id']; write: (bytes?: Buffer, close?: boolean) => void
   }>>()
@@ -24,7 +24,7 @@ export function mockWorkspaceCommands() {
     contents, uploaded,
     enable() { available = true },
     release() { held.shift()?.() },
-    holdDownload() { hold = true },
+    holdDownload(filename = 'binary.zip') { hold = filename },
     handle(socket: WebSocketRoute, frame: Frame) {
       const send = (value: object) => socket.send(JSON.stringify(value))
       const respond = (id: Frame['id'], result: unknown) => send({ id, result })
@@ -103,8 +103,8 @@ export function mockWorkspaceCommands() {
         return
       }
       const info = { kind: 'file', size: content.length, modifiedMs: 1_000_000 }
-      if (hold && mode === 'complete' && path.endsWith('binary.zip')) {
-        hold = false
+      if (hold && mode === 'complete' && path.endsWith('/' + hold)) {
+        hold = undefined
         running.set(processId, { id: frame.id, write() {} })
         output('stdout', content.subarray(0, 2))
         held.push(() => {

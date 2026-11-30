@@ -92,13 +92,16 @@ export function mount(app: AppState) {
   const createButton = byId<HTMLButtonElement>('create-thread')
   const createError = byId('new-thread-error')
   const scroll = byId('scroll')
+  let conversationFilesystem = app.workspaceFilesystem
+  let fileSession = new AbortController()
   const timeline = new Timeline(byId('timeline'), scroll,
     (trigger, turnId, itemId) => openFork(trigger, { turnId, itemId }),
     (path, trigger) => workspaceFiles.open(path, trigger),
     (owner, turnId) => app.historicalModelConflict(owner ?? app.activeId ?? '', turnId),
     ids => app.setVisibleHistoryTurns(ids),
     turnId => app.retryHistoryItems(turnId),
-    (turnId, itemId) => { void app.readHistoryOutput(turnId, itemId) })
+    (turnId, itemId) => { void app.readHistoryOutput(turnId, itemId) },
+    () => ({ filesystem: conversationFilesystem, cwd: app.workspaceCwd, signal: fileSession.signal }))
   const sidebar = mountSidebarLayout(layout, mobile, !app.activeId)
   const composerTools = byId<HTMLDetailsElement>('composer-tools')
   const hideComposer = byId<HTMLButtonElement>('hide-composer')
@@ -335,6 +338,11 @@ export function mount(app: AppState) {
   }
 
   app.subscribe(change => {
+    if (conversationFilesystem !== app.workspaceFilesystem) {
+      fileSession.abort()
+      fileSession = new AbortController()
+      conversationFilesystem = app.workspaceFilesystem
+    }
     switch (change.type) {
       case 'selection':
         cancelStreamingFrame()

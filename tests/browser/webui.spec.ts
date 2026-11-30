@@ -1,3 +1,4 @@
+import { animatedWebp } from '../fixtures/preview-images.ts'
 import { replySqlite, replyToThreadCandidates, type CandidateRequest } from '../fixtures/thread-candidates.ts'
 import { readFile } from 'node:fs/promises'
 import { mockWorkspaceCommands } from '../fixtures/workspace-commands.ts'
@@ -1679,7 +1680,8 @@ test('renders historical Markdown with safe links and without active HTML or emb
   await expect(safe).toHaveAttribute('href', `${remote}/help`)
   await expect(safe).toHaveAttribute('target', '_blank')
   await expect(safe).toHaveAttribute('rel', 'noopener noreferrer')
-  await expect(body.getByRole('link')).toHaveCount(2)
+  await expect(body.getByRole('link')).toHaveCount(1)
+  await expect(body.getByRole('button', { name: 'Relative' })).toBeVisible()
   await expect(body.getByText('Entity link', { exact: true })).toBeVisible()
   await expect(body.getByText('Remote image', { exact: false })).toBeVisible()
   await expect(body.getByText('<literal> ©')).toBeVisible()
@@ -3361,4 +3363,149 @@ test('requires confirmation for a permitted mobile approval decision and disarms
   await expect(dialog).toBeHidden()
   await expect.poll(() => fixture.frames.filter(frame => frame.id === 'current').map(frame => frame.result))
     .toEqual([{ decision: 'accept' }])
+})
+
+test('opens explicit conversation file references and saves original bytes on demand', async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.enableWorkspaceCommands()
+  fixture.commands.contents.set('image without extension', png)
+  fixture.commands.contents.set('moving.webp', Buffer.from(animatedWebp, 'base64'))
+  const userText = 'Look at ![Local image](./image%20without%20extension).\n\nNext paragraph.'
+  const agentText = [
+    'Open [source line](example.txt:2) or [archive](file:///artifacts/binary.zip).',
+    '',
+    '/artifacts/bare.png and `[example](./example.txt)`',
+    '',
+    '![Remote alt](https://example.invalid/image.png)',
+  ].join('\n')
+  fixture.setRecentItems([
+    { id: 'user-files', type: 'userMessage', content: [{ type: 'text', text: userText }] },
+    agent(agentText),
+    { id: 'image-op', type: 'imageView', path: '/artifacts/old.png' },
+    { id: 'other-op', type: 'sleep', durationMs: 12 },
+  ])
+  const workspaceCommands = () => fixture.frames.filter(frame => frame.method === 'command/exec'
+    && !frame.params?.sandboxPolicy)
+    .map(frame => (frame.params?.command as string[]).slice(4))
+  const reads = () => workspaceCommands().filter(args => args.length)
+  await page.goto('/')
+  await page.getByRole('button', { name: /Alpha/ }).click()
+  const group = page.locator('.operation-group')
+  await group.locator('summary').click()
+  const user = page.locator('[data-type=userMessage] .markdown')
+  const reply = page.locator('[data-type=agentMessage] .markdown')
+  const imageButton = user.getByRole('button', { name: 'Local image' })
+  const imageOperation = group.getByRole('button', { name: 'Show current image' })
+  await expect(imageButton).toBeVisible()
+  await expect(imageOperation).toBeVisible()
+  await expect(reply.getByText('Remote alt')).toBeVisible()
+  await expect(reply.getByText('/artifacts/bare.png', { exact: false })).toBeVisible()
+  await expect(reply.getByRole('button', { name: 'example', exact: true })).toHaveCount(0)
+  await expect(page.locator('.conversation-file img')).toHaveCount(0)
+  expect(workspaceCommands()).toEqual([])
+
+  await imageButton.click()
+  const imagePanel = user.locator('p:has(.conversation-file-link) + .conversation-file')
+  const image = imagePanel.getByRole('img', { name: 'image without extension' })
+  await expect(image).toBeVisible()
+  const url = (await image.getAttribute('src'))!
+  expect(url).toMatch(/^blob:/)
+  expect(await page.evaluate(async src => (await fetch(src)).headers.get('content-type'), url)).toBe('image/png')
+  expect(reads().map(([path, mode]) => [path, mode])).toEqual([['/workspace/alpha/image without extension', 'complete']])
+
+  const saveImage = page.waitForEvent('download')
+  await imagePanel.getByRole('button', { name: 'Save original file' }).click()
+  const saved = await saveImage
+  expect(saved.suggestedFilename()).toBe('image without extension')
+  expect(await readFile(await saved.path())).toEqual(png)
+  expect(reads().filter(([path]) => path.endsWith('/image without extension'))).toHaveLength(2)
+  await imagePanel.getByRole('button', { name: 'Close preview' }).click()
+  expect(await page.evaluate(async src => await fetch(src).then(() => true, () => false), url)).toBe(false)
+
+  await reply.getByRole('button', { name: 'source line' }).click()
+  const mark = reply.locator('mark[data-line="2"]')
+  await expect(mark).toHaveText('<img src="x">')
+  await expect(reply.locator('img')).toHaveCount(0)
+  const popup = page.waitForEvent('popup')
+  await reply.getByRole('button', { name: 'Open complete text' }).click()
+  const tab = await popup
+  await tab.waitForURL(/^blob:/)
+  expect(await tab.evaluate(() => window.opener === null)).toBe(true)
+  await expect(tab.locator('body')).toContainText('<img src="x">')
+  await expect(tab.locator('img')).toHaveCount(0)
+  await tab.close()
+
+  const saveBinary = page.waitForEvent('download')
+  await reply.getByRole('button', { name: 'archive' }).click()
+  const binary = await saveBinary
+  expect(binary.suggestedFilename()).toBe('binary.zip')
+  expect(await readFile(await binary.path())).toEqual(fixture.commands.contents.get('binary.zip'))
+  expect(reads()).toEqual(expect.arrayContaining([
+    ['/workspace/alpha/example.txt', 'range', '0', String(256 * 1024)],
+    ['/workspace/alpha/example.txt', 'complete', '0', String(10 * 1024 * 1024)],
+    ['/artifacts/binary.zip', 'complete', '0', String(10 * 1024 * 1024)],
+  ]))
+
+  fixture.notify('item/completed', {
+    threadId: 'alpha', turnId: 'recent', item: { id: 'image-op', type: 'imageView', path: '/artifacts/moving.webp' },
+  })
+  await expect(group.getByText('/artifacts/moving.webp')).toBeVisible()
+  await imageOperation.click()
+  const moving = group.getByRole('img', { name: 'moving.webp' })
+  await expect(moving).toBeVisible()
+  expect(await moving.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight])).toEqual([3, 2])
+  expect(reads().at(-1)?.[0]).toBe('/artifacts/moving.webp')
+})
+
+test('coalesces repeated file clicks and cancels at preview, operation group and thread boundaries', async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.enableWorkspaceCommands()
+  fixture.setRecentItems([
+    agent('[image](pixel.png)'),
+    { id: 'image-op', type: 'imageView', path: '/artifacts/pixel.png' },
+    { id: 'other-op', type: 'sleep', durationMs: 12 },
+  ])
+  const reads = () => fixture.frames.filter(frame => frame.method === 'command/exec'
+    && (frame.params?.command as string[])[4]?.endsWith('/pixel.png')).length
+  const cancellations = () => fixture.frames.filter(frame => frame.method === 'command/exec/terminate').length
+  await page.goto('/')
+  await page.getByRole('button', { name: /Alpha/ }).click()
+  const inline = page.getByRole('button', { name: 'image', exact: true })
+  fixture.commands.holdDownload('pixel.png')
+  await inline.dblclick()
+  await expect.poll(reads).toBe(1)
+  await expect(inline).toHaveAttribute('aria-expanded', 'true')
+  await page.getByRole('button', { name: 'Close preview' }).click()
+  await expect.poll(cancellations).toBe(1)
+  fixture.commands.release()
+  await expect(inline).toHaveAttribute('aria-expanded', 'false')
+
+  const group = page.locator('.operation-group')
+  await group.locator('summary').click()
+  fixture.commands.holdDownload('pixel.png')
+  await group.getByRole('button', { name: 'Show current image' }).click()
+  await expect.poll(reads).toBe(2)
+  await group.locator('summary').click()
+  await expect.poll(cancellations).toBe(2)
+  fixture.commands.release()
+  await group.locator('summary').click()
+  await expect(group.getByRole('button', { name: 'Show current image' })).toHaveAttribute('aria-expanded', 'false')
+
+  fixture.commands.holdDownload('pixel.png')
+  await inline.click()
+  await expect.poll(reads).toBe(3)
+  await page.getByRole('button', { name: /Beta/ }).click()
+  await expect.poll(cancellations).toBe(3)
+  fixture.commands.release()
+  await expect(inline).toHaveCount(0)
+
+  await page.getByRole('button', { name: /Alpha/ }).click()
+  await expect(inline).toHaveAttribute('aria-expanded', 'false')
+  fixture.commands.holdDownload('pixel.png')
+  await inline.click()
+  await expect.poll(reads).toBe(4)
+  await fixture.sockets.at(-1)!.close({ code: 1011, reason: 'fixture disconnect' })
+  await expect(inline).toHaveAttribute('aria-expanded', 'false')
+  fixture.commands.release()
+  await expect(page.locator('.conversation-file img')).toHaveCount(0)
 })

@@ -4,6 +4,7 @@ import { finalForkResponse } from '../state/conversation.ts'
 import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
 import { element, executionPlan, ItemElement } from './items.ts'
 import { setText } from './text-block.ts'
+import type { ConversationFiles } from './conversation-file.ts'
 
 const statuses = {
   inProgress: 'Running',
@@ -69,6 +70,7 @@ class TurnElement {
     onRetry: () => void,
     private readonly loadOutput: (id: string) => void,
     private readonly inspectFile?: (path: string, trigger: HTMLButtonElement) => void,
+    private readonly files?: ConversationFiles,
   ) {
     this.plan.hidden = true
     this.loading.setAttribute('role', 'status')
@@ -111,12 +113,19 @@ class TurnElement {
 
   updateItems(turn: TurnView, ids?: Iterable<string>) {
     let arrange = ids === undefined
+    if (arrange) {
+      for (const [id, view] of this.items) {
+        if (turn.items.has(id)) continue
+        view.dispose()
+        this.items.delete(id)
+      }
+    }
     for (const id of ids ?? turn.items.keys()) {
       const item = turn.items.get(id)
       if (!item) continue
       let view = this.items.get(id)
       if (!view) {
-        view = new ItemElement(this.inspectFile, this.loadOutput)
+        view = new ItemElement(this.inspectFile, this.loadOutput, this.files)
         this.items.set(id, view)
         arrange = true
       }
@@ -215,6 +224,7 @@ export class Timeline {
     onVisible: (ids: string[]) => void,
     private readonly retryItems: (turnId: string) => void,
     private readonly loadOutput: (turnId: string, itemId: string) => void,
+    private readonly files: ConversationFiles,
   ) {
     this.observer = new IntersectionObserver(entries => {
       for (const entry of entries) {
@@ -337,7 +347,7 @@ export class Timeline {
     if (!view) {
       const id = turn.id
       view = new TurnElement((trigger, itemId) => this.onFork(trigger, id, itemId),
-        () => this.retryItems(id), itemId => this.loadOutput(id, itemId), this.inspectFile)
+        () => this.retryItems(id), itemId => this.loadOutput(id, itemId), this.inspectFile, this.files)
       view.node.dataset.turnId = id
       view.updateHeader(turn)
       const metadata = this.snapshot?.turns.get(id)

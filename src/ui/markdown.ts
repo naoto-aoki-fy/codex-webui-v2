@@ -1,5 +1,7 @@
 import { lexer, type MarkedToken, type Tokens } from 'marked'
 import { copyAction, copyableBlock, element, scrollableText, setText } from './text-block.ts'
+import { localFileReference } from '../workspace/file-reference.ts'
+import { conversationFile, type ConversationFiles } from './conversation-file.ts'
 
 export function parseMarkdown(source: string) {
   return lexer(source, { gfm: true, breaks: true })
@@ -56,18 +58,34 @@ function codeBlock(language: string, signal: AbortSignal) {
   }
 }
 
-function appendTokens(parent: ParentNode, tokens: readonly MarkedToken[], signal: AbortSignal, depth: number) {
+type FileLinks = { files: ConversationFiles; panels: HTMLElement[] }
+
+function appendTokens(parent: ParentNode, tokens: readonly MarkedToken[], signal: AbortSignal, depth: number, files?: FileLinks) {
   for (const token of tokens) {
-    const node = renderToken(token, signal, depth)
+    const node = renderToken(token, signal, depth, files)
     if (node) parent.append(node)
   }
 }
 
-function renderToken(token: MarkedToken, signal: AbortSignal, depth = 0): Node | null {
+function renderToken(token: MarkedToken, signal: AbortSignal, depth: number, files?: FileLinks): Node | null {
   if (depth >= 100) return document.createTextNode(token.raw)
-  function container(tag: keyof HTMLElementTagNameMap, children = 'tokens' in token ? token.tokens : undefined) {
+  function container(tag: keyof HTMLElementTagNameMap, children = 'tokens' in token ? token.tokens : undefined,
+    links: FileLinks | null | undefined = files) {
     const node = element(tag)
-    appendTokens(node, (children ?? []) as MarkedToken[], signal, depth + 1)
+    appendTokens(node, (children ?? []) as MarkedToken[], signal, depth + 1, links ?? undefined)
+    return node
+  }
+
+  function block(tag: keyof HTMLElementTagNameMap, children?: MarkedToken[], inside = false) {
+    if (!files) return container(tag, children)
+    const panels: HTMLElement[] = []
+    const node = container(tag, children, { files: files.files, panels })
+    if (inside) node.append(...panels)
+    else if (panels.length) {
+      const fragment = document.createDocumentFragment()
+      fragment.append(node, ...panels)
+      return fragment
+    }
     return node
   }
 
@@ -76,9 +94,9 @@ function renderToken(token: MarkedToken, signal: AbortSignal, depth = 0): Node |
     case 'def': return null
     case 'heading': {
       const headings = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const
-      return container(headings[token.depth - 1] ?? 'h6')
+      return block(headings[token.depth - 1] ?? 'h6')
     }
-    case 'paragraph': return container('p')
+    case 'paragraph': return block('p')
     case 'blockquote': {
       const quote = element('div', 'quote-block')
       quote.append(copyAction('Copy quote', () => quoteContent(token.raw), signal), container('blockquote'))
@@ -87,10 +105,10 @@ function renderToken(token: MarkedToken, signal: AbortSignal, depth = 0): Node |
     case 'list': {
       const list = token.ordered ? element('ol') : element('ul')
       if (list instanceof HTMLOListElement && typeof token.start === 'number') list.start = token.start
-      appendTokens(list, token.items, signal, depth + 1)
+      appendTokens(list, token.items, signal, depth + 1, files)
       return list
     }
-    case 'list_item': return container('li')
+    case 'list_item': return block('li', undefined, true)
     case 'checkbox': return document.createTextNode(token.checked ? '☑ ' : '☐ ')
     case 'strong': return container('strong')
     case 'em': return container('em')
@@ -119,7 +137,7 @@ function renderToken(token: MarkedToken, signal: AbortSignal, depth = 0): Node |
       for (const cells of [token.header, ...token.rows]) {
         const row = (cells === token.header ? head : body).insertRow()
         for (const cell of cells) {
-          const content = container(cell.header ? 'th' : 'td', cell.tokens)
+          const content = block(cell.header ? 'th' : 'td', cell.tokens as MarkedToken[], true) as HTMLElement
           if (cell.header) content.setAttribute('scope', 'col')
           if (cell.align) content.style.textAlign = cell.align
           row.append(content)
@@ -128,9 +146,21 @@ function renderToken(token: MarkedToken, signal: AbortSignal, depth = 0): Node |
       scroll.append(table)
       return scroll
     }
-    case 'link': {
-      const href = safeLink(token.autolink ? token.href : decodeReferences(token.href), document.baseURI)
-      const label = token.autolink ? document.createTextNode(token.text) : container('span')
+    case 'link':
+    case 'image': {
+      const autolink = token.type === 'link' && token.autolink
+      const destination = autolink ? token.href : decodeReferences(token.href)
+      const reference = files && (!autolink || token.raw.startsWith('<')) ? localFileReference(destination) : undefined
+      if (reference && files) {
+        const label = element('span')
+        appendTokens(label, token.tokens as MarkedToken[], signal, depth + 1)
+        const { trigger, panel } = conversationFile(label.textContent || reference.path, () => reference, files.files, signal, true)
+        files.panels.push(panel)
+        return trigger
+      }
+      if (token.type === 'image') return document.createTextNode(token.text ? decodeReferences(token.text) : '[Image]')
+      const href = safeLink(destination, document.baseURI)
+      const label = token.autolink ? document.createTextNode(token.text) : container('span', token.tokens, null)
       if (!href) return label
       const link = element('a')
       link.href = href
@@ -139,13 +169,12 @@ function renderToken(token: MarkedToken, signal: AbortSignal, depth = 0): Node |
       link.append(label)
       return link
     }
-    case 'image': return document.createTextNode(token.text ? decodeReferences(token.text) : '[Image]')
     case 'html': return document.createTextNode(token.raw)
     case 'escape': return document.createTextNode(token.text)
     case 'text':
       if (token.tokens) {
         const fragment = document.createDocumentFragment()
-        appendTokens(fragment, token.tokens as MarkedToken[], signal, depth + 1)
+        appendTokens(fragment, token.tokens as MarkedToken[], signal, depth + 1, files)
         return fragment
       }
       return document.createTextNode(token.escaped ? token.text : decodeReferences(token.text))
@@ -153,9 +182,9 @@ function renderToken(token: MarkedToken, signal: AbortSignal, depth = 0): Node |
   }
 }
 
-type Block = { type: MarkedToken['type']; raw: string; node: Node; code?: ReturnType<typeof codeBlock> }
+type Block = { type: MarkedToken['type']; raw: string; node: Node; code?: ReturnType<typeof codeBlock>; files?: AbortController }
 
-export function markdownRenderer(root: HTMLElement, signal: AbortSignal) {
+export function markdownRenderer(root: HTMLElement, signal: AbortSignal, files?: ConversationFiles) {
   let previousSource: string | undefined
   let previousLinks = ''
   let blocks: Block[] = []
@@ -167,6 +196,7 @@ export function markdownRenderer(root: HTMLElement, signal: AbortSignal) {
       tokens = parseMarkdown(source)
     } catch {
       // Extremely deep input can exceed the lexer's stack. Keep the message readable.
+      for (const block of blocks) block.files?.abort()
       root.textContent = source
       blocks = []
       previousLinks = ''
@@ -191,11 +221,16 @@ export function markdownRenderer(root: HTMLElement, signal: AbortSignal) {
         next.push({ type: token.type, raw: token.raw, node: code.node, code })
       } else {
         const fragment = element('div')
-        appendTokens(fragment, [token], signal, 0)
-        next.push({ type: token.type, raw: token.raw, node: fragment })
+        const controller = files ? new AbortController() : undefined
+        const panels: HTMLElement[] = []
+        appendTokens(fragment, [token], controller ? AbortSignal.any([signal, controller.signal]) : signal, 0,
+          files && { files, panels })
+        fragment.append(...panels)
+        next.push({ type: token.type, raw: token.raw, node: fragment, files: controller })
       }
     }
     const retained = new Set(next.map(block => block.node))
+    for (const block of blocks) if (!retained.has(block.node)) block.files?.abort()
     for (const node of Array.from(root.childNodes)) if (!retained.has(node)) root.removeChild(node)
     let cursor = root.firstChild
     for (const { node } of next) {
