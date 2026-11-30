@@ -18,6 +18,7 @@ import { threadHash, type NewThreadTarget } from '../state/thread-route.ts'
 import { mountBrowserNotifications } from './browser-notifications.ts'
 import { mountSidebarLayout } from './sidebar-layout.ts'
 import { mountConnectionDiagnostics } from './connection-diagnostics.ts'
+import { ModelPickerLog } from './model-picker-log.ts'
 import { pageTitle } from './page-title.ts'
 
 export function mount(app: AppState) {
@@ -41,7 +42,8 @@ export function mount(app: AppState) {
   }
   for (const tab of settingsTabs) tab.onclick = () => showSettingsCategory(tab.dataset.settingsTab)
   const renderBrowserNotifications = mountBrowserNotifications(app)
-  const renderConnectionDiagnostics = mountConnectionDiagnostics(app, connectionDialog)
+  const modelLog = new ModelPickerLog()
+  const renderConnectionDiagnostics = mountConnectionDiagnostics(app, connectionDialog, modelLog)
   const endpoint = byId<HTMLInputElement>('endpoint')
   const useCompression = byId<HTMLInputElement>('websocket-compression')
   const attachmentDirectory = byId<HTMLInputElement>('attachment-directory')
@@ -145,7 +147,7 @@ export function mount(app: AppState) {
   const conversationVisible = () => composerView !== 'expanded'
   const renderApprovals = mountApprovals(app, mobile, heading, selectThread)
 
-  const { render: renderComposerSettings, closePickers } = mountComposerSettings(app)
+  const { render: renderComposerSettings, closePickers } = mountComposerSettings(app, modelLog)
   const renderConnectionDetails = mountConnectionDetails(app, connectionDialog)
   const providers = mountProviderControls(app, dialog, renderControls)
   const renderUserInput = mountUserInput(app)

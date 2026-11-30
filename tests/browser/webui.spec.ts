@@ -3986,6 +3986,162 @@ test('keeps code within the conversation column and saves choices from the mobil
   expect(fixture.frames.some(frame => frame.method === 'turn/start')).toBe(false)
 })
 
+test.describe('model picker diagnostics on a touch viewport', () => {
+  test.use({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true })
+
+  async function openDiagnostics(page: Page) {
+    await page.locator('#show-threads').tap()
+    await page.getByRole('button', { name: 'Connection Settings' }).tap()
+    const settings = page.getByRole('dialog', { name: 'Connection Settings' })
+    const diagnostics = settings.locator('#connection-diagnostics')
+    if (!await diagnostics.evaluate((node: HTMLDetailsElement) => node.open)) await diagnostics.locator('summary').tap()
+    return diagnostics
+  }
+
+  async function closeDiagnostics(page: Page) {
+    await page.getByRole('button', { name: 'Close settings' }).tap()
+    const closeThreads = page.locator('#close-sidebar')
+    if (await closeThreads.isVisible()) await closeThreads.tap()
+  }
+
+  async function downloadLog(page: Page, diagnostics: Locator) {
+    const waiting = page.waitForEvent('download')
+    await diagnostics.getByRole('button', { name: 'Download model log' }).tap()
+    const download = await waiting
+    const name = download.suggestedFilename()
+    expect(name).toMatch(/^model-picker-log-\d{8}-\d{6}\.json$/)
+    const raw = await readFile(await download.path(), 'utf8')
+    return { name, raw, data: JSON.parse(raw) }
+  }
+
+  test('downloads a normal tap and a candidate click received after focusout closed the menu', async ({ page }) => {
+    const endpoint = 'wss://model-log-secret.example.test/codex/ws'
+    const fixture = await installFixture(page, endpoint)
+    fixture.setRecentItems([agent('private conversation sentinel')])
+    await page.addInitScript(endpoint => localStorage.setItem('codex-webui.v2.endpoint', endpoint), endpoint)
+    await page.goto('/#/thread/alpha')
+    await expect(page.locator('#timeline')).toContainText('private conversation sentinel')
+
+    const picker = page.locator('#pick-model')
+    const menu = page.locator('#model-choices')
+    const detailed = menu.getByRole('button', { name: otherModel.displayName })
+    await expect(picker).toHaveAccessibleName(`Model: ${fastModel.displayName}`)
+    let diagnostics = await openDiagnostics(page)
+    await diagnostics.getByRole('button', { name: 'Start model logging' }).tap()
+    await closeDiagnostics(page)
+    await page.getByRole('textbox', { name: 'Message' }).fill('private draft sentinel')
+    await page.getByLabel('Attachments', { exact: true }).tap()
+    await page.getByRole('button', { name: 'Execution settings', exact: true }).tap()
+    await page.locator('#composer-model').selectOption(fastModel.id)
+    await page.getByRole('button', { name: 'Done' }).tap()
+    await picker.tap()
+    await detailed.tap()
+    await expect(picker).toHaveAccessibleName(`Model: ${otherModel.displayName}`)
+    diagnostics = await openDiagnostics(page)
+    const normal = await downloadLog(page, diagnostics)
+    const normalEntries = normal.data.entries
+    const selected = normalEntries.find(({ event }: { event: string }) => event === 'candidate-click')
+    expect(selected).toMatchObject({ outcome: 'proceeded', candidate: expect.any(Number), previousSelection: expect.any(Number) })
+    expect(selected.candidate).not.toBe(selected.previousSelection)
+    expect(normalEntries.filter(({ event }: { event: string }) => event === 'change')).toMatchObject([
+      { selection: selected.candidate },
+    ])
+    expect(normalEntries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ event: 'menu-open', selection: selected.previousSelection, displayedModel: selected.previousSelection }),
+      expect.objectContaining({ event: 'pointerdown', target: 'button' }),
+      expect.objectContaining({ event: 'pointerup', target: 'button' }),
+      expect.objectContaining({ event: 'pointerdown', target: 'candidate', candidate: selected.candidate }),
+      expect.objectContaining({ event: 'pointerup', target: 'candidate', candidate: selected.candidate }),
+      expect.objectContaining({ event: 'focusout', target: 'candidate', focusDestination: 'candidate' }),
+      expect.objectContaining({ event: 'focusin', target: 'candidate', focusDestination: 'candidate' }),
+      expect.objectContaining({ event: 'menu-close', reason: 'candidate-selection' }),
+      expect.objectContaining({ event: 'selection-result', savedSelection: selected.candidate, displayedModel: selected.candidate }),
+    ]))
+
+    await diagnostics.getByRole('button', { name: 'Start model logging' }).tap()
+    await closeDiagnostics(page)
+    await picker.tap()
+    const automatic = menu.getByRole('button', { name: /^Automatic/ })
+    // Deliver Chrome's touch-generated click to its original target after blur closes the menu.
+    await menu.evaluate(node => node.addEventListener('click', () => {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    }, { capture: true, once: true }))
+    await automatic.tap()
+    await expect(menu).toBeHidden()
+    await expect(picker).toHaveAccessibleName(`Model: ${otherModel.displayName}`)
+    diagnostics = await openDiagnostics(page)
+    const interrupted = await downloadLog(page, diagnostics)
+    const entries = interrupted.data.entries
+    const events = entries.map(({ event }: { event: string }) => event)
+    const focusout = entries.findLastIndex(({ event }: { event: string }) => event === 'focusout')
+    const closed = events.indexOf('menu-close')
+    const arrived = entries.findIndex(({ event, target }: { event: string; target?: string }) =>
+      event === 'click' && target === 'candidate')
+    expect(focusout).toBeGreaterThan(-1)
+    expect(entries[focusout]).toMatchObject({ focusDestination: 'no destination' })
+    expect(closed).toBeGreaterThan(focusout)
+    expect(entries[closed]).toMatchObject({ reason: 'focusout' })
+    expect(arrived).toBeGreaterThan(closed)
+    expect(entries).toContainEqual(expect.objectContaining({ event: 'pointerdown', target: 'candidate', candidate: 'automatic' }))
+    expect(entries.slice(arrived)).toMatchObject([
+      { event: 'click', candidate: 'automatic' },
+      { event: 'candidate-click', candidate: 'automatic', previousSelection: 1, outcome: 'menu-closed' },
+    ])
+    expect(events).not.toContain('change')
+    expect(events).not.toContain('selection-result')
+    for (const { raw, data } of [normal, interrupted]) {
+      expect(data.discardedEntries).toBe(0)
+      for (const [index, entry] of data.entries.entries()) {
+        expect(entry.sequence).toBe(index + 1)
+        expect(entry.elapsedMs).toBeGreaterThanOrEqual(data.entries[index - 1]?.elapsedMs ?? 0)
+      }
+      for (const secret of [endpoint, 'alpha', 'private draft sentinel', 'private conversation sentinel',
+        fastModel.model, otherModel.model, fastModel.id, otherModel.id]) {
+        expect(raw).not.toContain(secret)
+      }
+    }
+    expect(fixture.frames.some(frame => frame.method === 'turn/start')).toBe(false)
+  })
+
+  test('keeps the latest 500 events, freezes downloads, and clears on restart and reload', async ({ page }) => {
+    await installFixture(page)
+    await page.goto('/#/thread/alpha')
+    const picker = page.locator('#pick-model')
+    await expect(picker).toBeEnabled()
+    await picker.tap()
+    await page.locator('#model-choices').getByRole('button', { name: otherModel.displayName }).tap()
+    let diagnostics = await openDiagnostics(page)
+    await expect(diagnostics.getByRole('button', { name: 'Download model log' })).toBeDisabled()
+    await diagnostics.getByRole('button', { name: 'Start model logging' }).tap()
+    const empty = await downloadLog(page, diagnostics)
+    expect(empty.data).toEqual({ discardedEntries: 0, entries: [] })
+
+    await diagnostics.getByRole('button', { name: 'Start model logging' }).tap()
+    await closeDiagnostics(page)
+    await picker.evaluate(node => {
+      for (let i = 0; i < 507; i++) node.dispatchEvent(new PointerEvent('pointercancel', { pointerType: 'touch' }))
+    })
+    diagnostics = await openDiagnostics(page)
+    const full = await downloadLog(page, diagnostics)
+    expect(full.data.discardedEntries).toBe(7)
+    expect(full.data.entries).toHaveLength(500)
+    expect(full.data.entries[0]).toMatchObject({ sequence: 8, target: 'button', event: 'pointercancel' })
+    expect(full.data.entries.at(-1)).toMatchObject({ sequence: 507, target: 'button', event: 'pointercancel' })
+    await closeDiagnostics(page)
+    await picker.tap()
+    await page.locator('#model-choices').getByRole('button', { name: /^Automatic/ }).tap()
+    diagnostics = await openDiagnostics(page)
+    expect(await downloadLog(page, diagnostics)).toEqual(full)
+
+    await diagnostics.getByRole('button', { name: 'Start model logging' }).tap()
+    expect((await downloadLog(page, diagnostics)).data).toEqual(empty.data)
+    await page.reload()
+    diagnostics = await openDiagnostics(page)
+    await expect(diagnostics.getByRole('button', { name: 'Start model logging' })).toBeEnabled()
+    await expect(diagnostics.getByRole('button', { name: 'Download model log' })).toBeDisabled()
+  })
+})
+
 test('preserves unsaved mobile settings across categories until Save and Connect', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   const local = await installFixture(page)

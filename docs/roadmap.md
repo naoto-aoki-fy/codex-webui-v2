@@ -20,6 +20,7 @@ Implementation and verification are tracked separately. Implemented indicates a 
 | 3 | COMPOSE-02 | P1 | Native collaboration modes and Fast | Implemented with a Plan mode toggle in the composer’s “+” menu | Mocked Chrome covers switching modes, synchronization with Execution settings, overriding inherited Plan, explicit `turn/start` modes, draft preservation, mode restoration when switching conversations, unavailable targets, disconnect, readiness after retrying saved fork history, and keyboard operation at 320 px. Type checking, 226 unit tests, 117 mocked Chrome tests, and the production build passed for the Plan mode and Thread goal menu checks. Existing native 0.171.0 fixture checks covered Plan Mode and the advertised priority tier. Authenticated provider acceptance is pending. |
 | 3 | COMPOSE-03 | P1 | Steering during active turns | Implemented | Mocked Chrome and unit checks cover draft retention and duplicate guards. A native fixture accepted matching turn IDs and rejected stale ones. |
 | 3 | COMPOSE-04 | P1 | Native structured user-input requests | Implemented for `item/tool/requestUserInput` | Mocked Chrome covers multiple requests and approvals. A native blocking Plan Mode fixture verified response, replay after reconnect and cross-client resolution. Agent-message asynchronous questions are outside scope. |
+| 3 | COMPOSE-05 | P2 | Browser-local model picker diagnostics and JSON download | Implemented in Connection Settings | Mocked Chrome touch coverage. [Verification record](#model-picker-log-verification). |
 | 4 | THREAD-01 | P1 | Native thread naming | Implemented | Mocked Chrome and 0.171.0 fixture verified rename and cross-client notification. |
 | 4 | THREAD-02 | P1 | Archive, browse and restore | Implemented | Mocked Chrome and 0.171.0 fixture verified archive filtering, read-only history and restore. Server-side check and archive are separate operations. |
 | 4 | THREAD-03 | P1 | Native pinning | Implemented | Mocked Chrome and 0.171.0 fixture verified native discovery, persistence, ordering and unpin. |
@@ -128,6 +129,16 @@ Copy actions follow their content in DOM and reading order and align to its righ
 Mocked Chrome checks copy placement at 1440 px and 360 px, including wrapping panel actions, copying after horizontal code scrolling, and exact clipboard payloads for nested quotes, code and the full response. Clipboard coverage also includes streaming, completion, saved history, fallback copying and failure feedback.
 
 Type checking, all 226 unit tests, all 111 mocked Chrome tests and the production build passed.
+
+## Model picker log verification
+
+In Connection Settings → Connection diagnostics, tap **Start model logging**, close settings, and reproduce the issue with the model picker beside the message input. Return to diagnostics and tap **Download model log** to stop recording and save the JSON. The export retains the latest 500 entries and can be downloaded again until the next recording or page reload.
+
+Mocked Chrome touch tests read the downloaded files. A normal tap recorded the candidate click proceeding, the model field change, and matching anonymous numbers for the candidate, saved selection and redrawn button. With blur injected before the touch-generated click reached the candidate, the file recorded `focusout`, a menu close for that reason and the candidate click with outcome `menu-closed`. The previous selection remained displayed and the file contained no field change or selection result. The tests also cover recording off, overflow and discard counts, repeat download, reset and reload, and exclusion of model names and IDs, thread IDs, the connection URL, conversation text, draft text and changes from the separate Execution settings dialog.
+
+Type checking, all 233 unit tests, all 125 mocked Chrome tests and the production build passed.
+
+iPhone Safari remains unverified. A real iPhone was unavailable for the start recording → tap candidate → save log → open file flow without DevTools.
 
 ## Remaining Phase 9 and 9B work
 

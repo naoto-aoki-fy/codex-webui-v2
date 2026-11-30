@@ -457,6 +457,11 @@
               <p id="diagnostic-runtime-status" role="status" hidden></p>
               <p id="diagnostic-copy-status" role="status" hidden></p>
               <textarea id="diagnostic-copy-text" aria-label="Diagnostic text for manual copying" readonly hidden rows="8"></textarea>
+              <div class="dialog-actions">
+                <button id="start-model-logging" type="button">Start model logging</button>
+                <button id="download-model-log" type="button" disabled>Download model log</button>
+              </div>
+              <p id="model-log-status" role="status" hidden></p>
             </details>
             <fieldset class="provider-settings">
               <legend>Model providers on the current connection</legend>

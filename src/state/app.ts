@@ -487,6 +487,8 @@ export class AppState {
       this.catalog?.models ?? [], this.modes, this.active?.fastModeEnabled ?? false)
   }
 
+  get composerModelPreference() { return this.composerPreferences.modelId }
+
   updateComposer(values: Partial<ComposerPreferences>) {
     if (!this.activeId || this.connection !== 'connected') return
     const saved = { ...this.composerPreferences, ...values, modelProvider: this.activeProvider }
