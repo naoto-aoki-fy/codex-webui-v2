@@ -39,12 +39,14 @@ async function install(page: Page, { archive = false, compatibility = false, sho
   const pendingItems = new Map<string, (errorCode?: number) => void>()
   let pendingOutput: (() => void) | undefined
   let disconnect: (() => Promise<void>) | undefined
+  let sendRequest: ((request: object) => void) | undefined
   const thread = {
     id: source, name: 'Saved conversation', cwd: '/work', modelProvider: 'fixture', path: '/work/rollout.jsonl',
     ephemeral: false, projectId: null, canAcceptDirectInput: true, status: { type: 'idle' },
   }
   const child = { ...thread, id: fork, name: 'Forked conversation', forkedFromId: source }
   await page.routeWebSocket('**/codex/ws', socket => {
+    sendRequest = request => socket.send(JSON.stringify(request))
     disconnect = () => socket.close({ code: 1011, reason: 'fixture drop' })
     socket.onMessage(raw => {
       const frame = JSON.parse(String(raw))
@@ -114,6 +116,7 @@ async function install(page: Page, { archive = false, compatibility = false, sho
   })
   return {
     frames, incoming, pendingItems,
+    request(request: object) { sendRequest!(request) },
     runs: (method: string) => frames.filter(frame => frame.method === method),
     releaseItems(threadId = source, turnId = 'latest', errorCode?: number) {
       const key = `${threadId}:${turnId}`
@@ -280,4 +283,32 @@ test('hydrates an archived turn from its summary and keeps the composer read-onl
   await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled()
   expect(fixture.runs('thread/turns/list').map(frame => frame.params.itemsView)).toEqual(['summary'])
   expect(fixture.runs('thread/items/read')).toHaveLength(0)
+})
+
+
+test('enables a pending mobile approval after deferred history reveals the command', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 760 })
+  const fixture = await install(page)
+  await page.goto('/#/thread/source')
+  await expect.poll(() => fixture.pendingItems.has('source:latest')).toBe(true)
+  fixture.request({
+    id: 'deferred-approval', method: 'item/commandExecution/requestApproval',
+    params: { threadId: source, turnId: 'latest', itemId: 'saved-command', availableDecisions: ['accept'] },
+  })
+  await page.locator('#approval-summary').click()
+  const dialog = page.getByRole('dialog', { name: 'Command approval' })
+  const approve = dialog.getByRole('radio', { name: 'Approve once' })
+  const confirm = dialog.getByRole('button', { name: 'Confirm decision' })
+  await expect(approve).toBeHidden()
+  await expect(confirm).toBeDisabled()
+
+  fixture.releaseItems()
+  await expect(dialog.getByLabel('Approval details')).toContainText('echo saved-command')
+  await expect(approve).toBeVisible()
+  await expect(approve).not.toBeChecked()
+  await expect(confirm).toBeDisabled()
+  await approve.check()
+  await confirm.click()
+  await expect.poll(() => fixture.frames.filter(frame => 'id' in frame && frame.id === 'deferred-approval'))
+    .toEqual([{ id: 'deferred-approval', result: { decision: 'accept' } }])
 })

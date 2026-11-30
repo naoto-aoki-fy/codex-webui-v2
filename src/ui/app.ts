@@ -388,6 +388,8 @@ export function mount(app: AppState) {
         }
         break
       case 'historyItems': {
+        if ([...app.approvals.values()].some(({ params }) => params.threadId === change.threadId
+          && params.turnId === change.turnId && (change.itemId === undefined || params.itemId === change.itemId))) renderApprovals()
         if (change.threadId !== app.activeId) break
         const turn = app.active?.turns.get(change.turnId)
         if (turn) timeline.updateSavedItems(turn, change.itemId)
