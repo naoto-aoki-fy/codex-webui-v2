@@ -4014,7 +4014,7 @@ test.describe('model picker diagnostics on a touch viewport', () => {
     return { name, raw, data: JSON.parse(raw) }
   }
 
-  test('downloads a normal tap and a candidate click received after focusout closed the menu', async ({ page }) => {
+  test('distinguishes successful, ignored, and undelivered candidate clicks in downloads', async ({ page, context }) => {
     const endpoint = 'wss://model-log-secret.example.test/codex/ws'
     const fixture = await installFixture(page, endpoint)
     fixture.setRecentItems([agent('private conversation sentinel')])
@@ -4089,7 +4089,35 @@ test.describe('model picker diagnostics on a touch viewport', () => {
     ])
     expect(events).not.toContain('change')
     expect(events).not.toContain('selection-result')
-    for (const { raw, data } of [normal, interrupted]) {
+
+    await diagnostics.getByRole('button', { name: 'Start model logging' }).tap()
+    await closeDiagnostics(page)
+    await picker.tap()
+    const point = await automatic.evaluate(node => {
+      const bounds = node.getBoundingClientRect()
+      node.addEventListener('pointerdown', () => document.getElementById('draft')?.focus(), { once: true })
+      return { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
+    })
+    const chrome = await context.newCDPSession(page)
+    await chrome.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+    await chrome.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
+    await chrome.detach()
+    await expect(menu).toBeHidden()
+    await expect(picker).toHaveAccessibleName(`Model: ${otherModel.displayName}`)
+    diagnostics = await openDiagnostics(page)
+    const undelivered = await downloadLog(page, diagnostics)
+    expect(undelivered.data.entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ event: 'pointerdown', target: 'candidate', candidate: 'automatic' }),
+      expect.objectContaining({ event: 'focusout', target: 'candidate', focusDestination: 'external' }),
+      expect.objectContaining({ event: 'menu-close', reason: 'focusout' }),
+    ]))
+    expect(undelivered.data.entries).not.toEqual(expect.arrayContaining([
+      expect.objectContaining({ event: 'click', target: 'candidate' }),
+    ]))
+    for (const entry of undelivered.data.entries) {
+      expect(['candidate-click', 'change', 'selection-result']).not.toContain(entry.event)
+    }
+    for (const { raw, data } of [normal, interrupted, undelivered]) {
       expect(data.discardedEntries).toBe(0)
       for (const [index, entry] of data.entries.entries()) {
         expect(entry.sequence).toBe(index + 1)

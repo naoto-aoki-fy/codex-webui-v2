@@ -136,7 +136,9 @@ In Connection Settings → Connection diagnostics, tap **Start model logging**, 
 
 Mocked Chrome touch tests read the downloaded files. A normal tap recorded the candidate click proceeding, the model field change, and matching anonymous numbers for the candidate, saved selection and redrawn button. With blur injected before the touch-generated click reached the candidate, the file recorded `focusout`, a menu close for that reason and the candidate click with outcome `menu-closed`. The previous selection remained displayed and the file contained no field change or selection result. The tests also cover recording off, overflow and discard counts, repeat download, reset and reload, and exclusion of model names and IDs, thread IDs, the connection URL, conversation text, draft text and changes from the separate Execution settings dialog.
 
-Type checking, all 233 unit tests, all 125 mocked Chrome tests and the production build passed.
+A cancelled Chrome touch produced a third trace. It identified the touched candidate, focus moving outside the picker and the menu closing on `focusout`. The file contained no candidate click or selection event.
+
+Type checking, all 233 TypeScript unit tests, all 40 Python tests, all 125 mocked Chrome tests and the production build passed.
 
 iPhone Safari remains unverified. A real iPhone was unavailable for the start recording → tap candidate → save log → open file flow without DevTools.
 

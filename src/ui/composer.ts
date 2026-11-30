@@ -207,8 +207,9 @@ export function mountComposerSettings(app: AppState, modelLog: ModelPickerLog) {
         current.tiers.find(tier => tier.id === current.serviceTier)?.description ?? current.tier?.description, defaultTier ? `Automatic uses the server’s tier (${defaultTier}).` : '',
       ].filter(Boolean).join(' ')
     }
-    const displayedModel = current.model ?? inherited
-    modelPicker.render(displayedModel?.displayName ?? effective?.model, displayedModel?.id ?? effective?.model)
+    const displayedModel = current.model?.displayName != null ? current.model : inherited
+    modelPicker.render(displayedModel?.displayName ?? effective?.model,
+      displayedModel?.displayName != null ? displayedModel.id : effective?.model)
     effortPicker.render(effortValue ?? undefined)
   }
 
