@@ -7,6 +7,7 @@ import type { FileUpdateChange } from '../protocol/generated/v2/FileUpdateChange
 import type { ThreadItemEntry } from '../protocol/generated/v2/ThreadItemEntry.ts'
 import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
 import type { ThreadStatus } from '../protocol/generated/v2/ThreadStatus.ts'
+import type { ThreadActiveFlag } from '../protocol/generated/v2/ThreadActiveFlag.ts'
 import type { Turn } from '../protocol/generated/v2/Turn.ts'
 import type { TurnError } from '../protocol/generated/v2/TurnError.ts'
 import type { TurnPlanUpdatedNotification } from '../protocol/generated/v2/TurnPlanUpdatedNotification.ts'
@@ -85,6 +86,8 @@ export class Conversation {
   serverActive = false
   acceptsInput = true
   statusRevision = 0
+  resumingRequests = false
+  restoredRequestFlags?: ThreadActiveFlag[]
   readonly goal: GoalState = { read: 'unread', revision: 0 }
   tokenUsage?: ThreadTokenUsage
   reviewStatus?: 'submitting' | 'unsupported' | 'rejected' | 'unconfirmed'

@@ -381,6 +381,12 @@
           maxlength="4096" aria-describedby="history-directory-help">
         <p id="history-directory-help">Optional. Thread lists and historical metadata use this directory if Codex stores SQLite databases outside Codex home.</p>
         <fieldset class="provider-settings">
+          <legend>Browser notifications for the current connection</legend>
+          <p>Show turn results and requests for your input while this page is hidden.</p>
+          <button id="toggle-browser-notifications" type="button"></button>
+          <p id="browser-notification-status" role="status"></p>
+        </fieldset>
+        <fieldset class="provider-settings">
           <legend>Model providers on the current connection</legend>
           <p id="server-provider-status" role="status"></p>
           <ul id="server-provider-list" hidden></ul>
