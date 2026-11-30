@@ -26,6 +26,18 @@ export function mount(app: AppState) {
   const settings = document.querySelectorAll<HTMLButtonElement>('[data-settings]')
   const connectionDialog = byId<HTMLDialogElement>('connection-dialog')
   const connectionForm = byId<HTMLFormElement>('connection-form')
+  const settingsContent = byId('settings-content')
+  const settingsTabs = connectionForm.querySelectorAll<HTMLButtonElement>('[data-settings-tab]')
+  const settingsSections = settingsContent.querySelectorAll<HTMLElement>('[data-settings-category]')
+  let settingsCategory = 'connection'
+
+  function showSettingsCategory(category = settingsCategory) {
+    settingsCategory = category
+    for (const section of settingsSections) section.hidden = mobile.matches && section.dataset.settingsCategory !== category
+    for (const tab of settingsTabs) tab.setAttribute('aria-pressed', String(tab.dataset.settingsTab === category))
+    settingsContent.scrollTop = 0
+  }
+  for (const tab of settingsTabs) tab.onclick = () => showSettingsCategory(tab.dataset.settingsTab)
   const renderBrowserNotifications = mountBrowserNotifications(app)
   const renderConnectionDiagnostics = mountConnectionDiagnostics(app, connectionDialog)
   const endpoint = byId<HTMLInputElement>('endpoint')
@@ -177,6 +189,7 @@ export function mount(app: AppState) {
     resize()
     renderControls()
     renderApprovals()
+    showSettingsCategory()
   })
 
   function renderMetadataControls() {
@@ -474,7 +487,9 @@ export function mount(app: AppState) {
       attachmentDirectory.value = app.attachmentDirectory
       historyDirectory.value = app.historyDirectory
       clearEndpointError()
+      showSettingsCategory('connection')
       connectionDialog.showModal()
+      settingsContent.scrollTop = 0
       renderBrowserNotifications()
       renderConnectionDiagnostics()
       providers.renderServer()
@@ -482,7 +497,9 @@ export function mount(app: AppState) {
       if (!mobile.matches) endpoint.focus()
     }
   }
-  byId('cancel-connection').onclick = () => connectionDialog.close()
+  for (const id of ['close-connection', 'cancel-connection']) {
+    byId(id).onclick = () => connectionDialog.close()
+  }
   endpoint.oninput = () => {
     clearEndpointError()
     useCompression.checked = app.useCompressionFor(endpoint.value)
@@ -499,6 +516,7 @@ export function mount(app: AppState) {
       endpointError.textContent = error instanceof Error ? error.message : String(error)
       const field = endpointError.textContent.includes('SQLite history directory') ? historyDirectory
         : endpointError.textContent.includes('attachment directory') ? attachmentDirectory : endpoint
+      if (mobile.matches) showSettingsCategory(field === endpoint ? 'connection' : 'history')
       field.setAttribute('aria-invalid', 'true')
       field.focus()
     }
