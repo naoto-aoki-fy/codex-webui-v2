@@ -654,7 +654,7 @@ dialog h2 { font-size: 1rem; font-weight: 600; }
   #active-thread-actions:hover { background: var(--highlight); }
   .conversation-title { gap: .35rem; }
   .toolbar { gap: .25rem; min-height: 3rem; padding: .15rem .5rem; }
-  button, .icon-button { min-width: 44px; min-height: 44px; }
+  button, .icon-button, .thread { min-width: 44px; min-height: 44px; }
   #error, #list-error { max-height: 18dvh; overflow: auto; }
   #error, .scroll { padding: .45rem var(--chat-gutter); }
   #approval-summary { margin: 0 var(--chat-gutter) .35rem; text-align: start; }
