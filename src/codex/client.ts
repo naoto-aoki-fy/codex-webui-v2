@@ -412,6 +412,11 @@ export class CodexClient {
     return this.call('remoteControl/client/list', { environmentId, cursor, limit: 25 })
   }
 
+  async readProviderCapabilities() {
+    const { imageGeneration, webSearch } = await this.call('modelProvider/capabilities/read', {})
+    return { imageGeneration, webSearch }
+  }
+
   async listProviders() {
     const { data, defaultProviderId, canChangeDefault } = await this.call('modelProvider/list', {})
     return {

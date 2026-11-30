@@ -317,6 +317,9 @@ export class AppState {
       const list = await client.listProviders()
       if (this.client !== client || this.providers !== snapshot) return
       this.providers = { status: 'ready', list }
+      if (snapshot.list && list.defaultProviderId !== snapshot.list.defaultProviderId) {
+        this.connectionDetails?.providerCapabilities.reset()
+      }
       const marker = this.preferenceKey('default-provider-unconfirmed')
       if (this.preferences.get(marker)) {
         this.preferences.set(marker, '')
@@ -364,6 +367,7 @@ export class AppState {
       || expected.defaultProviderId === id || !expected.data.some(provider => provider.id === id)) return
     const uncertain = this.preferenceKey('default-provider-unconfirmed')
     this.changingDefaultProvider = true
+    this.connectionDetails?.providerCapabilities.reset()
     this.defaultProviderFeedback = 'Updating the App Server default…'
     this.preferences.set(uncertain, 'true')
     this.emit({ type: 'controls' })
@@ -891,6 +895,7 @@ export class AppState {
     const previousHistory = sameEndpoint ? this.active : undefined
     this.historyEndpoint = endpoint
     this.client = undefined
+    this.connectionDetails?.providerCapabilities.reset()
     this.filesystem = undefined
     this.historyMetadata?.clear()
     this.historyMetadata = undefined
@@ -960,6 +965,7 @@ export class AppState {
       disconnected: error => {
         if (this.client !== client) return
         this.client = undefined
+        this.connectionDetails?.providerCapabilities.reset()
         this.connectionDetails = undefined
         this.mcp?.reset()
         this.mcp = undefined

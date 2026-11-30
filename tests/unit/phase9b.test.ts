@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import { CodexClient } from '../../src/codex/client.ts'
+import { ConnectionDetails } from '../../src/state/connection-details.ts'
 import { ThreadCatalogs } from '../../src/state/thread-catalogs.ts'
 import type { AppInfo } from '../../src/protocol/generated/v2/AppInfo.ts'
 import { ThreadMcp } from '../../src/state/thread-mcp.ts'
@@ -151,4 +152,24 @@ test('cwd retirement discards plugin detail and partial Skills keep usable rows'
     description: 'Stale', skills: [], apps: [], mcpServers: [] } })
   await detail
   expect([...catalogs.pluginDetails.values()][0]?.value).toBeUndefined()
+})
+
+test('provider capabilities are projected, validated, and discarded on retirement', async () => {
+  const { client, transport } = await connect()
+  const details = new ConnectionDetails(client, () => {})
+  const method = 'modelProvider/capabilities/read'
+  const read = details.readProviderCapabilities()
+  expect(transport.sent.at(-1)?.params).toEqual({})
+  transport.reply(method, { imageGeneration: false, webSearch: true, private: 'fixture' })
+  await read
+  expect(details.providerCapabilities.value).toEqual({ imageGeneration: false, webSearch: true })
+  const stale = details.readProviderCapabilities()
+  details.providerCapabilities.reset()
+  transport.reply(method, { imageGeneration: true, webSearch: true })
+  await stale
+  expect(details.providerCapabilities.value).toBeUndefined()
+  const malformed = details.readProviderCapabilities()
+  transport.reply(method, { imageGeneration: 'true', webSearch: false })
+  await malformed
+  expect(details.providerCapabilities.state).toBe('error')
 })

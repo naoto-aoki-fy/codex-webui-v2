@@ -145,6 +145,18 @@ def verify_catalogs(server, thread_id, workspace, market, skill):
     print("Native cwd-scoped Skills and installed Plugins, exact local Plugin detail and signed-out Apps verified.", flush=True)
 
 
+def verify_provider(server, config):
+    original = config.read_text()
+    for provider, expected in (
+        ("openai", {"imageGeneration": True, "webSearch": True}),
+        ("amazon-bedrock", {"imageGeneration": False, "webSearch": True}),
+    ):
+        config.write_text(original.replace('model_provider = "fixture"', f'model_provider = "{provider}"', 1))
+        result = server.result("modelProvider/capabilities/read")
+        assert result == expected, (provider, result)
+    print("Native connection-level Provider flags verified for two effective defaults without inference.", flush=True)
+
+
 def verify(cli):
     assert subprocess.check_output([cli, "--version"], text=True).strip() == "codex-cli 0.171.0"
     with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(("127.0.0.1", 0), TerminalModel) as model:
@@ -189,6 +201,7 @@ args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--mcp"]
             verify_terminals(server, thread_id, workspace)
             verify_mcp(server, thread_id, config)
             verify_catalogs(server, thread_id, workspace, market, skill)
+            verify_provider(server, config)
 
 
 if __name__ == "__main__":

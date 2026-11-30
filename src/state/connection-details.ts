@@ -18,6 +18,7 @@ type RemoteClient = Pick<Results['remoteControl/client/list']['data'][number], '
 type Clients = { data: RemoteClient[]; nextCursor: string | null; cursors: Set<string> }
 
 export class ConnectionDetails {
+  readonly providerCapabilities = new Detail<Results['modelProvider/capabilities/read']>(() => this.changed())
   readonly account = new Detail<Pick<Results['account/read'], 'account' | 'requiresOpenaiAuth'>>(() => this.changed())
   readonly rates = new Detail<Map<string, RateBucket>>(() => this.changed())
   readonly memory = new Detail<Results['memory/status']>(() => this.changed())
@@ -25,6 +26,10 @@ export class ConnectionDetails {
   readonly clients = new Detail<Clients>(() => this.changed())
 
   constructor(private readonly client: CodexClient, private readonly changed: () => void) {}
+
+  readProviderCapabilities() {
+    return this.providerCapabilities.read(() => this.client.readProviderCapabilities())
+  }
 
   readAccount() {
     return this.account.read(async () => {
