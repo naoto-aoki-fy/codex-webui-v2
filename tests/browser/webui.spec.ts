@@ -1466,6 +1466,161 @@ test('supports the selection clipboard fallback and reports when copying is unav
   expect(await execution.getByLabel('Command output', { exact: true }).textContent()).toBe(output)
 })
 
+for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 }]) {
+  test(`follows OS palette changes at ${viewport.width}×${viewport.height}`, async ({ page }, testInfo) => {
+    await page.setViewportSize(viewport)
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
+    const fixture = await installFixture(page, '**/codex/ws', false, false, true)
+    fixture.setRecentItems([
+      { id: 'prompt', type: 'userMessage', content: [{ type: 'text', text: 'Show me how to run the checks.' }] },
+      agent([
+        'Run these commands from the project directory. See the [setup guide](https://example.org/setup) for details.',
+        '',
+        '```sh',
+        'npm run typecheck',
+        'npm test',
+        '```',
+      ].join('\n')),
+    ])
+    await page.goto('/#/thread/alpha')
+    const mobile = viewport.width < 768
+    const sidebar = page.locator('#sidebar')
+    const composer = page.locator('#composer')
+    const draft = page.locator('#draft')
+    const send = page.getByRole('button', { name: 'Send', exact: true })
+    const copy = page.getByRole('button', { name: 'Copy code (sh)' })
+    const link = page.getByRole('link', { name: 'setup guide' })
+    const selectedThread = sidebar.locator('.thread-row[data-active]')
+    const otherThread = sidebar.locator('.thread-row').filter({ hasText: 'Beta' })
+    const settings = page.getByRole('dialog', { name: 'Connection Settings' })
+    const approval = mobile ? page.locator('#approval-dialog') : page.locator('#approvals .approval')
+    const capture = async (name: string) => {
+      if (process.env.CAPTURE_THEME_SCREENSHOTS === '1') {
+        await page.screenshot({ path: testInfo.outputPath(`${name}.png`), animations: 'disabled' })
+      }
+    }
+    const light = {
+      scheme: 'light', canvas: 'rgb(252, 252, 252)', panel: 'rgb(255, 255, 255)', surface: 'rgb(249, 249, 249)',
+      text: 'rgb(13, 13, 13)', muted: 'rgb(93, 93, 93)', bubble: 'rgb(0, 0, 0)', link: 'rgb(29, 78, 216)',
+      line: 'rgba(0, 0, 0, 0.1)', divider: 'rgba(0, 0, 0, 0.05)', highlight: 'rgba(0, 0, 0, 0.05)',
+      primary: 'rgb(0, 0, 0)', primaryText: 'rgb(255, 255, 255)', primaryHover: 'rgba(0, 0, 0, 0.8)',
+    } as const
+    const dark = {
+      scheme: 'dark', canvas: 'rgb(14, 14, 14)', panel: 'rgb(33, 33, 33)', surface: 'rgb(33, 33, 33)',
+      text: 'rgb(237, 237, 237)', muted: 'rgb(205, 205, 205)', bubble: 'rgba(50, 50, 50, 0.85)', link: 'rgb(147, 197, 253)',
+      line: 'rgba(255, 255, 255, 0.15)', divider: 'rgba(255, 255, 255, 0.05)', highlight: 'rgba(255, 255, 255, 0.1)',
+      primary: 'rgb(255, 255, 255)', primaryText: 'rgb(0, 0, 0)', primaryHover: 'rgba(255, 255, 255, 0.8)',
+    } as const
+
+    await expect(copy).toBeVisible()
+    for (const palette of [light, dark]) {
+      await page.emulateMedia({ colorScheme: palette.scheme })
+      await page.mouse.move(viewport.width - 1, 0)
+      const bubble = page.locator('[data-type="userMessage"]')
+      const code = page.locator('.markdown .text-block')
+      await expect(page.locator('html')).toHaveCSS('color-scheme', palette.scheme)
+      await expect(page.locator('main')).toHaveCSS('background-color', palette.canvas)
+      await expect(page.locator('.markdown')).toHaveCSS('color', palette.text)
+      await expect(bubble).toHaveCSS('background-color', palette.bubble)
+      await expect(bubble).toHaveCSS('color', 'rgb(255, 255, 255)')
+      for (const element of [code, copy]) {
+        await expect(element).toHaveCSS('background-color', palette.surface)
+        await expect(element).toHaveCSS('color', palette.text)
+        await expect(element).toHaveCSS('border-top-color', palette.line)
+      }
+      await expect(link).toHaveCSS('color', palette.link)
+      await expect(composer).toHaveCSS('background-color', palette.panel)
+      await expect(composer).toHaveCSS('border-top-color', palette.line)
+      await expect(draft).toHaveCSS('color', palette.text)
+      await expect(send).toBeDisabled()
+      await expect(send).toHaveCSS('opacity', '0.55')
+      await send.hover()
+      await expect(send).toHaveCSS('background-color', palette.primary)
+      await draft.fill('Thanks, I will run those checks.')
+      await expect(send).toBeEnabled()
+      await expect(send).toHaveCSS('background-color', palette.primaryHover)
+      await expect(send).toHaveCSS('color', palette.primaryText)
+      await draft.clear()
+
+      await copy.hover()
+      await expect(copy).toHaveCSS('background-color', palette.highlight)
+      await link.focus()
+      await page.keyboard.press('Tab')
+      await expect(copy).toBeFocused()
+      await expect(copy).toHaveCSS('outline-color', 'rgb(58, 131, 247)')
+      await expect(copy).toHaveCSS('outline-width', '2px')
+      await capture(`${palette.scheme}-conversation`)
+
+      await composer.locator('#pick-model').click()
+      const menu = composer.locator('#model-choices')
+      await expect(menu).toBeVisible()
+      await expect(menu).toHaveCSS('background-color', palette.panel)
+      await expect(menu.locator('[aria-pressed="true"]')).toHaveCSS('background-color', palette.highlight)
+      await capture(`${palette.scheme}-menu`)
+      await page.keyboard.press('Escape')
+      await expect(menu).toBeHidden()
+
+      if (mobile) {
+        await page.locator('#show-threads').click()
+        await expect(page.locator('#sidebar-backdrop')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0.5)')
+      }
+      await expect(sidebar).toBeVisible()
+      await expect(sidebar).toHaveCSS('background-color', palette.canvas)
+      await expect(sidebar.locator('.sidebar-footer')).toHaveCSS('border-top-color', palette.divider)
+      await expect(selectedThread).toHaveCSS('background-color', palette.highlight)
+      await expect(selectedThread.locator('small').first()).toHaveCSS('color', palette.muted)
+      await otherThread.locator('.thread').hover()
+      await expect(otherThread).toHaveCSS('background-color', palette.highlight)
+      await expect(otherThread.locator('.thread')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await capture(`${palette.scheme}-sidebar`)
+
+      await page.getByRole('button', { name: 'Connection Settings' }).click()
+      await expect(settings).toHaveCSS('background-color', palette.panel)
+      await expect(settings).toHaveCSS('color', palette.text)
+      expect(await settings.evaluate(node => getComputedStyle(node, '::backdrop').backgroundColor))
+        .toBe('rgba(0, 0, 0, 0.5)')
+      await expect(settings.locator('#endpoint')).toHaveCSS('background-color', palette.panel)
+      await expect(settings.locator('#endpoint')).toHaveCSS('border-top-color', palette.line)
+      await expect(settings.locator('fieldset.provider-settings').first()).toHaveCSS('border-top-color', palette.line)
+      await expect(settings.locator('.settings-header')).toHaveCSS('border-bottom-color', palette.divider)
+      await expect(settings.getByRole('checkbox', { name: 'Use zstd compression when available' }))
+        .toHaveCSS('accent-color', palette.primary)
+      if (mobile) {
+        await expect(settings.locator('.settings-categories [aria-pressed="true"]')).toHaveCSS('background-color', palette.highlight)
+      }
+      await capture(`${palette.scheme}-settings`)
+      await settings.getByRole('button', { name: 'Close settings' }).click()
+      if (mobile && await sidebar.isVisible()) await page.locator('#close-sidebar').click()
+
+      fixture.request(`palette-${palette.scheme}`, 'item/commandExecution/requestApproval', {
+        threadId: 'alpha', turnId: 'approval-turn', itemId: 'command',
+        reason: 'Review the command before continuing.', command: 'npm test', cwd: '/workspace/alpha',
+        availableDecisions: ['accept', 'decline'],
+      })
+      if (mobile) await page.locator('#approval-summary').click()
+      await expect(approval).toBeVisible()
+      await expect(approval).toHaveCSS('background-color', palette.panel)
+      await expect(approval).toHaveCSS('border-top-color', palette.line)
+      await expect(approval.getByLabel('Approval details')).toHaveCSS('background-color', palette.surface)
+      if (mobile) {
+        const confirm = approval.getByRole('button', { name: 'Confirm decision' })
+        await expect(confirm).toBeDisabled()
+        await capture(`${palette.scheme}-approval-disabled`)
+        await approval.getByRole('radio', { name: 'Approve once' }).check()
+        await expect(approval.locator('label:has(:checked)')).toHaveCSS('background-color', palette.highlight)
+        await expect(confirm).toBeEnabled()
+      }
+      await capture(`${palette.scheme}-approval`)
+      if (mobile) await approval.getByRole('button', { name: 'Close' }).click()
+      fixture.notify('serverRequest/resolved', { requestId: `palette-${palette.scheme}`, threadId: 'alpha' })
+      await expect(approval).toBeHidden()
+    }
+    await page.emulateMedia({ colorScheme: 'light' })
+    await expect(composer).toHaveCSS('background-color', light.panel)
+    expect(fixture.frames.filter(frame => frame.method === 'initialize')).toHaveLength(1)
+  })
+}
+
 test('renders historical Markdown with safe links and without active HTML or embedded requests', async ({ page }) => {
   const fixture = await installFixture(page)
   const remote = 'https://markdown-test.invalid'
