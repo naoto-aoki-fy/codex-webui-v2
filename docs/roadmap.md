@@ -130,6 +130,14 @@ Live and saved timelines group consecutive native operations and visible reasoni
 
 Type checking, 196 TypeScript unit tests, 35 Python tests, all 103 mocked Chrome tests and the production and Pages builds passed. Chrome verified mixed group order and counts as summary text arrived and when an empty summary completed. It also verified individual Markdown disclosures, an open standalone summary joining a group, and the same grouping after reloading saved history. Existing regressions cover Markdown and clipboard handling, plan steps, grouping boundaries, scroll position and deferred history output.
 
+### Item order at turn completion
+
+Partial completion updates received items in place and appends new items in notification order. A completion snapshot marked full confirms the server's order only when it includes every known item. Retrieving all saved items also restores the server's order. “Fork from Here” uses the confirmed order to identify the turn's final response.
+
+Unit regressions cover final-answer-only, question-and-final-answer and empty completions, repeated notifications, and restoration of server order including a tool execution from full saved history. Mocked Chrome at 390 × 760 verified the DOM order “Question → Intermediate Response → Final Answer” before and after a final-answer-only completion. The response-level fork action appeared when the complete snapshot arrived. Native and deployment verification for this fix is pending.
+
+Type checking, all 247 unit tests, all 129 mocked Chrome tests and the production build passed.
+
 ### Copy actions below their targets
 
 Copy actions follow their content in DOM and reading order and align to its right edge. Each Codex response copies its full Markdown source, and individual code blocks and quotes copy their own content. Code language and output labels stay above the scrollable text. File preview and path actions share wrapping rows for each target. Thread links and connection diagnostics use their panel's bottom action row.

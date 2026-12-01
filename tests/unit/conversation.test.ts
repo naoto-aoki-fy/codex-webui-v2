@@ -14,6 +14,69 @@ function turn(id: string, status: Turn['status'], items: ThreadItem[] = []): Tur
   }
 }
 
+const question: ThreadItem = {
+  id: 'question', type: 'userMessage', content: [{ type: 'text', text: 'Question', text_elements: [] }],
+}
+const intermediate = { ...message('intermediate', 'Intermediate Response'), phase: 'commentary' as const }
+const answer = { ...message('answer', 'Final Answer'), phase: 'final_answer' as const }
+
+test.each([
+  { name: 'final answer only', items: [answer] },
+  { name: 'question and final answer', items: [question, answer] },
+  { name: 'empty', items: [] },
+])('preserves live item order and content when completion carries $name', ({ items }) => {
+  const conversation = new Conversation()
+  conversation.updateItem('turn', question, true)
+  conversation.updateItem('turn', intermediate, true)
+  conversation.updateItem('turn', answer, !items.length)
+  if (items.length) conversation.append('turn', answer.id, 'agentMessage', ' streamed draft')
+  const existing = [...conversation.running!.items.values()]
+  const completion = turn('turn', 'completed', items)
+
+  for (let i = 0; i < 2; i++) {
+    const view = conversation.updateTurn(completion, 'event')
+    expect(view.status).toBe('completed')
+    expect([...view.items.keys()]).toEqual([question.id, intermediate.id, answer.id])
+    expect([...view.items.values()].map(item => item.item)).toEqual([question, intermediate, answer])
+    for (const item of existing) expect(view.items.get(item.id)).toBe(item)
+    expect(view.items.get(answer.id)).toMatchObject({ completed: true, delta: '' })
+    expect(view.itemOrderConfirmed).toBeFalsy()
+    expect(finalForkResponse(view)).toBeUndefined()
+  }
+})
+
+test.each(['completion', 'full history page', 'saved item list'])(
+  'appends a new final answer once and takes the confirmed server order from the %s',
+  source => {
+    const conversation = new Conversation()
+    const command: ThreadItem = {
+      id: 'command', type: 'commandExecution', command: 'echo saved', cwd: '/work', processId: null,
+      source: 'agent', status: 'completed', commandActions: [], aggregatedOutput: 'saved', exitCode: 0, durationMs: 1,
+    }
+    conversation.updateItem('turn', question, true)
+    conversation.updateItem('turn', intermediate, true)
+    const partial = turn('turn', 'completed', [answer])
+    const view = conversation.updateTurn(partial, 'event')
+    const appended = view.items.get(answer.id)
+    conversation.updateTurn(partial, 'event')
+    expect([...view.items.keys()]).toEqual([question.id, intermediate.id, answer.id])
+    expect(view.items.get(answer.id)).toBe(appended)
+    expect(finalForkResponse(view)).toBeUndefined()
+
+    const items = [question, command, intermediate, answer]
+    const full = turn('turn', 'completed', items)
+    if (source === 'completion') conversation.updateTurn(full, 'event')
+    else if (source === 'full history page') conversation.refreshHistory([full], null)
+    else conversation.mergeSavedItems(view, items.map(item => ({
+      turnId: view.id, item, startedAtMs: null, completedAtMs: null,
+    })), full.status)
+
+    expect([...view.items.values()].map(({ item }) => item?.id)).toEqual(items.map(item => item.id))
+    expect(view.items.get(command.id)?.item).toMatchObject(command)
+    expect(finalForkResponse(view)).toBe(answer.id)
+  },
+)
+
 test('merges paginated history with streamed items and keeps final lifecycle states', () => {
   const conversation = new Conversation()
   conversation.append('current', 'live', 'agentMessage', 'streaming')

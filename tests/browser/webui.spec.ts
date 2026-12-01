@@ -3471,6 +3471,41 @@ test('enables the Plan toggle after retrying a fork’s saved history', async ({
   await expect(plan).toBeEnabled()
 })
 
+test('preserves question and response DOM order through partial completion on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 760 })
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.enableForks()
+  await page.goto('/#/thread/alpha')
+  await expect(page.getByText('Middle answer')).toBeVisible()
+
+  const base = { threadId: 'alpha', turnId: 'partial-completion' }
+  const question = { id: 'question', type: 'userMessage', content: [{ type: 'text', text: 'Question' }] }
+  const intermediate = { ...agent('Intermediate Response'), id: 'intermediate', phase: 'commentary' }
+  const answer = { ...agent('Final Answer'), phase: 'final_answer' }
+  fixture.notify('turn/started', { ...base, turn: turn(base.turnId, 'inProgress') })
+  for (const item of [question, intermediate]) fixture.notify('item/completed', { ...base, item })
+  fixture.notify('item/agentMessage/delta', { ...base, itemId: answer.id, delta: answer.text })
+
+  const timeline = page.locator('[data-turn-id=partial-completion]')
+  const messages = timeline.locator('.turn-items > :is([data-type=userMessage], [data-type=agentMessage]) .markdown')
+  const order = ['Question', 'Intermediate Response', 'Final Answer']
+  await expect(timeline).toHaveAttribute('data-status', 'inProgress')
+  await expect(messages).toHaveText(order)
+
+  const complete = (items: object[]) => fixture.notify('turn/completed', {
+    ...base, turn: { ...turn(base.turnId, 'completed', items), itemsView: 'full' },
+  })
+  complete([answer])
+  await expect(timeline).toHaveAttribute('data-status', 'completed')
+  await expect(messages).toHaveText(order)
+  const fork = timeline.getByRole('button', { name: 'Fork from Here' })
+  await expect(fork).toHaveCount(0)
+
+  complete([question, intermediate, answer])
+  await expect(fork).toBeVisible()
+  await expect(messages).toHaveText(order)
+})
+
 test('forks through the final assistant response on mobile and excludes later history', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 750 })
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
