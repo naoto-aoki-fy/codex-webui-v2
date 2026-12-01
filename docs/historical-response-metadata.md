@@ -1,10 +1,10 @@
 # Historical response metadata
 
-Phase 8A implements [CAP-003](product-requirements.md#cap-003--historical-response-metadata). Items show their own recorded times. The turn footer shows **Turn model** and **Effort** on one line when space permits, with **Inherited** for verified fork evidence. The footer works independently of **Fork from Here**. Use **Refresh historical metadata** to reread the selected conversation after an external change.
+Phase 8A implements [CAP-003](product-requirements.md#cap-003--historical-response-metadata). Items show their own recorded times. The turn footer shows **Turn model**, **Effort**, **Inherited** for verified fork evidence, and **Fork** when available. These elements share a row when space permits. Per-response model and effort details open below the row. Use **Refresh historical metadata** to reread the selected conversation after an external change.
 
 ## Evidence and attribution
 
-User posts show submission time. Assistant responses and Proposed plans show completion time. Operations, including inference summaries and tool calls, show **Started** while running and **Completed** once their completion time is available. Expand an operation group to see its individual times. Select a time to show the full local date, time, milliseconds and timezone. Unknown timestamps remain blank, and the progress checklist has no per-step timestamps.
+User posts show submission time. Assistant responses and Proposed plans show completion time next to **Copy** when space permits. The Proposed plan can be copied while it is still generating. Operations, including inference summaries and tool calls, show **Started** while running and **Completed** once their completion time is available. Expand an operation group to see its individual times. Select a time to show the full local date, time, milliseconds and timezone. Unknown timestamps remain blank, and the progress checklist has no per-step timestamps.
 
 Live notifications supply item lifecycle times keyed by thread, turn and item ID. Saved history uses the native item's or saved entry's `startedAtMs` and `completedAtMs`, in Unix milliseconds. The reader can also recover user and assistant times from exact `item_completed` records by source owner, turn ID, item ID and type. Migration in 0.171.0 can synthesize assistant completion from a legacy rollout line timestamp while leaving the start unset. The UI withholds those approximations.
 

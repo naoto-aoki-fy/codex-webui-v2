@@ -156,12 +156,13 @@ function agentMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSigna
   }
 }
 
-function proposedPlan(node: HTMLElement, signal: AbortSignal): Renderer {
+function proposedPlan(node: HTMLElement, footer: HTMLElement, signal: AbortSignal): Renderer {
   titled(node, 'Proposed plan')
   const body = element('div', 'markdown')
   let current: ItemView
   const source = ({ item, delta }: ItemView) => (item?.type === 'plan' ? item.text : '') + delta
-  node.append(body, copyAction('Copy proposed plan', () => source(current), signal))
+  footer.append(copyAction('Copy proposed plan', () => source(current), signal))
+  node.append(body, footer)
   const render = markdownRenderer(body, signal)
   return view => {
     current = view
@@ -474,8 +475,8 @@ export class ItemElement {
       this.node.dataset.type = type
       this.node.replaceChildren()
       this.groupDetails = undefined
-      const message = type === 'userMessage' || type === 'agentMessage'
-      const footer = element('footer', message ? 'message-footer' : 'item-time')
+      const hasCopyFooter = type === 'userMessage' || type === 'agentMessage' || type === 'plan'
+      const footer = element('footer', hasCopyFooter ? 'message-footer' : 'item-time')
       const { signal } = this.events
       switch (type) {
         case 'userMessage':
@@ -498,7 +499,7 @@ export class ItemElement {
           this.renderer = () => {}
           break
         case 'imageView': this.renderer = imageView(this.node, signal, this.files); break
-        case 'plan': this.renderer = proposedPlan(this.node, signal); break
+        case 'plan': this.renderer = proposedPlan(this.node, footer, signal); break
         case 'reasoning': this.renderer = reasoning(this.node, signal); break
         case 'commandExecution': this.renderer = commandExecution(this.node, signal, this.loadOutput); break
         case 'mcpToolCall': this.renderer = mcpToolCall(this.node, signal, this.loadOutput); break
@@ -517,7 +518,7 @@ export class ItemElement {
             }
           }
       }
-      if (!message) this.node.append(footer)
+      if (!hasCopyFooter) this.node.append(footer)
       this.timestamp = new ItemTimestamp(footer)
     }
     this.renderer(view)

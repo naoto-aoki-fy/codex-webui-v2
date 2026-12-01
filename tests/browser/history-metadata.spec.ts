@@ -2,7 +2,7 @@ import { replySqlite, replyToThreadCandidates } from '../fixtures/thread-candida
 import { expect, test, type Locator } from '@playwright/test'
 import { fastModel, modes, otherModel } from '../fixtures/composer.ts'
 
-async function expectFooterPosition(message: Locator, bodySelector: string) {
+async function expectFooterPosition(message: Locator, bodySelector: string, metadataCount = 1) {
   await expect(message.locator('.message-footer')).toBeVisible()
   const layout = await message.evaluate((node, bodySelector) => {
     const body = node.querySelector(bodySelector)!
@@ -23,7 +23,7 @@ async function expectFooterPosition(message: Locator, bodySelector: string) {
   expect(layout.leftOffset).toBeCloseTo(0)
   const [copy, ...metadata] = layout.controls
   expect(copy!.left).toBeCloseTo(0)
-  expect(metadata.length).toBeGreaterThan(0)
+  expect(metadata).toHaveLength(metadataCount)
   for (const control of layout.controls) expect(control.right).toBeGreaterThanOrEqual(-1)
   for (const [index, control] of metadata.entries()) {
     expect(control.center).toBeCloseTo(copy!.center, 0)
@@ -37,7 +37,7 @@ test('shows native item times while recovery runs and keeps historical attributi
   const ms = 1795916535492
   const longModel = 'very-long-historical-model-'.repeat(4)
   const thread = { id, name: 'Metadata fixture', cwd: '/workspace', status: { type: 'idle' },
-    path: '/history/rollout.jsonl', historyMode: 'paginated', forkedFromId: sourceId }
+    path: '/history/rollout.jsonl', historyMode: 'paginated', forkedFromId: sourceId, modelProvider: 'fixture-provider' }
   const visit = (id: string, text: string, start: number) =>
     ({ id, type: 'agentMessage', text, startedAtMs: start, completedAtMs: start + 1 })
   const turn = {
@@ -130,6 +130,25 @@ test('shows native item times while recovery runs and keeps historical attributi
   await expect(footer).toContainText('Turn model: conflicting evidence')
   await expect(footer).toContainText('Effort: none')
   await expect(footer).toContainText('Inherited')
+  const fork = footer.getByRole('button', { name: 'Fork', exact: true })
+  await expect(fork).toBeVisible()
+  const layout = () => footer.evaluate(node => {
+    const bounds = node.getBoundingClientRect()
+    const controls = [...node.querySelectorAll('.turn-attribution span, .fork-turn')].map(control => control.getBoundingClientRect())
+    return {
+      positions: controls.map(rect => ({ left: rect.left, center: (rect.top + rect.bottom) / 2 })),
+      fits: controls.every(rect => rect.left >= bounds.left && rect.right <= bounds.right),
+      detailsBelow: node.querySelector('.response-attribution')!.getBoundingClientRect().top
+        >= Math.max(...controls.map(rect => rect.bottom)),
+    }
+  })
+  const desktop = await layout()
+  expect(desktop.fits).toBe(true)
+  expect(desktop.detailsBelow).toBe(true)
+  for (const [index, control] of desktop.positions.entries()) {
+    expect(control.center).toBeCloseTo(desktop.positions[0]!.center)
+    if (index) expect(control.left).toBeGreaterThan(desktop.positions[index - 1]!.left)
+  }
   await expect(replies.filter({ hasText: 'Effort:' })).toHaveCount(0)
   await expect(breakdown).toBeVisible()
   await expect(breakdown.locator('li').first()).toBeHidden()
@@ -159,6 +178,15 @@ test('shows native item times while recovery runs and keeps historical attributi
   await expect.poll(() => requests.at(-1)).toEqual(['older'])
   await expect(page.locator('[data-type=agentMessage]').last().locator('.message-time')).toHaveAttribute('aria-pressed', 'true')
 
+  await page.setViewportSize({ width: 320, height: 800 })
+  const mobile = await layout()
+  expect(mobile.fits).toBe(true)
+  expect(mobile.detailsBelow).toBe(true)
+  expect(mobile.positions.at(-1)!.center).toBeGreaterThan(mobile.positions[0]!.center)
+  await fork.press('Enter')
+  await expect(page.getByRole('dialog', { name: 'Fork', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(fork).toBeFocused()
   await page.setViewportSize({ width: 360, height: 800 })
   const intermediate = replies.filter({ hasText: 'Intermediate reply' })
   await breakdown.getByText('Model and effort by response').click()
@@ -384,11 +412,18 @@ test('timestamps live plans and operations and restores their turn footers after
       }
     })
   })
-  await page.setViewportSize({ width: 360, height: 780 })
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: (text: string) => { document.documentElement.dataset.clipboard = text },
+    } })
+  })
+  await page.setViewportSize({ width: 1280, height: 780 })
   await page.goto(`/#/thread/${id}`)
   const oldTurn = page.locator('[data-turn-id=old-turn]')
   const proposal = page.locator('[data-turn-id=proposal-turn]')
   const operations = page.locator('[data-turn-id=operations]')
+  const planMessage = proposal.locator('[data-type=plan]')
+  const copyPlan = planMessage.getByRole('button', { name: 'Copy proposed plan' })
   const stamp = (scope: Locator, type: string) => scope.locator(`[data-type=${type}] .message-time`)
   const expectTime = (scope: Locator, type: string, offset: number) =>
     expect(stamp(scope, type).locator('time')).toHaveAttribute('datetime', new Date(ms + offset).toISOString())
@@ -404,7 +439,7 @@ test('timestamps live plans and operations and restores their turn footers after
   const proposedFooter = proposal.locator(':scope > .turn-footer')
   await expect(proposedFooter).toContainText('Turn model: live-model')
   await expect(proposedFooter).toContainText('Effort: low')
-  await expect(proposedFooter.getByRole('button', { name: 'Fork from Here' })).toBeHidden()
+  await expect(proposedFooter.getByRole('button', { name: 'Fork' })).toBeHidden()
   start('proposal-turn', user, 1)
   complete('proposal-turn', user, 2)
   await expectTime(proposal, 'userMessage', 1)
@@ -415,8 +450,15 @@ test('timestamps live plans and operations and restores their turn footers after
   start('proposal-turn', plan, 3)
   await expect(proposal.getByText('Proposed design')).toBeVisible()
   await expect(stamp(proposal, 'plan')).toBeHidden()
+  await expectFooterPosition(planMessage, ':scope > .markdown', 0)
+  await page.setViewportSize({ width: 320, height: 780 })
+  await expectFooterPosition(planMessage, ':scope > .markdown', 0)
+  await copyPlan.click()
+  await expect(page.locator('html')).toHaveAttribute('data-clipboard', plan.text)
+  await page.setViewportSize({ width: 1280, height: 780 })
   complete('proposal-turn', plan, 4)
   await expectTime(proposal, 'plan', 4)
+  await expectFooterPosition(planMessage, ':scope > .markdown')
   saved.unshift(turn('proposal-turn', 'completed', [
     { ...user, startedAtMs: ms + 1, completedAtMs: ms + 2 },
     { ...plan, startedAtMs: ms + 3, completedAtMs: ms + 4 },
@@ -426,6 +468,9 @@ test('timestamps live plans and operations and restores their turn footers after
   await expect(proposedFooter).toContainText('Turn model: saved-model')
   await expect(proposedFooter).toContainText('Effort: unspecified')
   await expect(proposal.locator('[data-type=agentMessage]')).toHaveCount(0)
+  await page.setViewportSize({ width: 320, height: 780 })
+  await expectFooterPosition(planMessage, ':scope > .markdown')
+  await page.setViewportSize({ width: 1280, height: 780 })
 
   notifyTurn('turn/started', turn('operations', 'inProgress'))
   start('operations', reasoning, 5)
@@ -458,6 +503,19 @@ test('timestamps live plans and operations and restores their turn footers after
   await page.reload()
   await expectTime(proposal, 'userMessage', 1)
   await expectTime(proposal, 'plan', 4)
+  await expectFooterPosition(planMessage, ':scope > .markdown')
+  await page.setViewportSize({ width: 320, height: 780 })
+  await expectFooterPosition(planMessage, ':scope > .markdown')
+  await copyPlan.press('Enter')
+  await expect(page.locator('html')).toHaveAttribute('data-clipboard', plan.text)
+  const planTime = stamp(proposal, 'plan')
+  const clock = await planTime.innerText()
+  await planTime.click()
+  await expect(planTime).toHaveAttribute('aria-pressed', 'true')
+  await expect(planTime).toHaveText((await planTime.getAttribute('aria-label'))!)
+  expect(await planMessage.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0)
+  await planTime.press('Enter')
+  await expect(planTime).toHaveText(clock)
   await expect(proposedFooter).toContainText('Turn model: saved-model')
   await expect(operations.locator('.turn-attribution')).toContainText('Effort: unspecified')
   await expect(stamp(operations, 'reasoning')).toBeHidden()

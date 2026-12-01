@@ -238,7 +238,6 @@ main { display: flex; flex-direction: column; min-height: 0; min-width: 0; backg
 .fork-feedback { padding: .4rem .85rem; }
 .fork-feedback a { display: inline-block; padding-block: .3rem; }
 .fork-turn {
-  margin-block-start: .2rem;
   border: 0;
   padding: .15rem .25rem;
   color: var(--muted);
@@ -1055,13 +1054,15 @@ dialog :is(select, summary):focus-visible {
 }
 .message-footer:has(> :not([hidden])) { margin-block-start: .4rem; }
 .item-time:has(> :not([hidden])) { margin-block-start: .3rem; }
-.turn-attribution {
+.turn-footer {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: .2rem .65rem;
   margin-block-start: .4rem;
 }
-.item-time, .turn-attribution {
+.turn-attribution { display: contents; }
+.item-time, .turn-footer {
   color: var(--muted);
   font-size: .75rem;
   overflow-wrap: anywhere;

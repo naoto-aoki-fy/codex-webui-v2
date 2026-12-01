@@ -156,7 +156,7 @@ test('restores ordered history around the visible mobile paragraph and reads onl
   await reading.evaluate(node => node.scrollIntoView({ block: 'center' }))
   await expect(reading).toBeInViewport({ ratio: 1 })
   const y = (await reading.boundingBox())!.y
-  const forkHere = page.locator('[data-turn-id=latest]').getByRole('button', { name: 'Fork from Here' })
+  const forkHere = page.locator('[data-turn-id=latest]').getByRole('button', { name: 'Fork' })
   await expect(forkHere).toBeVisible()
   await expect.poll(() => fixture.pendingItems.has('source:latest')).toBe(true)
   expect(fixture.incoming.some(raw => raw.includes('End of saved output') || raw.includes(mcpText.slice(-100)))).toBe(false)
