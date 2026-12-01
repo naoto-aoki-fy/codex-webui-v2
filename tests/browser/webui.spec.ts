@@ -109,6 +109,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
     alpha: { firstUnread: { type: 'threadStart' }, revision: 'alpha-r1' },
     beta: { firstUnread: null, revision: 'beta-r1' },
   }
+  let receiptRevision = 1
 
   function regularRows(archived: boolean) {
     return manage ? [...managed.values()].filter(row => archivedIds.has(row.id) === archived)
@@ -304,7 +305,8 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
           break
         case 'thread/readState/update': {
           if (frame.params?.expectedRevision !== readStates[threadId].revision) throw new Error('Stale fixture revision')
-          const readState = { firstUnread: null, revision: `${threadId}-r2` }
+          const firstUnread = (params.operation as { type: string }).type === 'unread' ? { type: 'threadStart' as const } : null
+          const readState = { firstUnread, revision: `${threadId}-r${++receiptRevision}` }
           readStates[threadId] = readState
           notify('thread/readState/changed', { threadId, readState })
           reply({ readState })
@@ -458,6 +460,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
     enableWorkspaceCommands() { workspaceFixtures = true; commands.enable() },
     releaseDirectory() { deferredDirectory?.() },
     failProjectList() { projectListFailure = true },
+    seedUnread(id: string) { readStates[id] = { firstUnread: { type: 'threadStart' }, revision: `${id}-r1` } },
     setSidebarLinkTargets(cwd: string, projectId: string) {
       managed.get('beta')!.cwd = cwd
       managed.set('no-directory', { ...managed.get('beta')!, id: 'no-directory', cwd: '' })
@@ -2771,8 +2774,6 @@ test('manages names, native pins, receipts and archived history without losing t
   await actions.getByRole('button', { name: 'Save name' }).click()
   await expect(page.locator('#title')).toHaveText('Renamed <thread>')
   await expect(page).toHaveTitle('Renamed <thread> - alpha - Codex WebUI')
-  await expect(alphaRow.getByAltText('Unread', { exact: true })).toBeVisible()
-  await actions.getByRole('button', { name: 'Mark as read' }).click()
   await expect(alphaRow.getByAltText('Unread', { exact: true })).toHaveCount(0)
   await actions.getByRole('button', { name: 'Pin', exact: true }).click()
   await expect(page.locator('#threads > h3 + .thread-row [data-thread-id=alpha]')).toBeVisible()
@@ -3421,6 +3422,88 @@ test('reports why a project link is unavailable and allows retry or cancellation
   expect(fixture.frames.filter(frame => frame.method === 'thread/start')).toHaveLength(0)
 })
 
+test('marks explicitly opened list, search, history navigation, and archived threads as read', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true)
+  fixture.seedUnread('gamma')
+  await page.goto('/')
+  const threads = page.locator('#threads')
+  const link = (id: string) => threads.locator(`[data-thread-id=${id}]`)
+  const unread = (id: string) => link(id).getByAltText('Unread', { exact: true })
+  const updates = () => fixture.frames.filter(frame => frame.method === 'thread/readState/update')
+    .map(frame => [frame.params?.threadId, frame.params?.operation])
+  const markUnread = async (id: string) => {
+    await threads.locator(`[data-action-thread=${id}]`).click()
+    const actions = page.locator('#thread-actions-dialog')
+    await actions.getByRole('button', { name: 'Mark as unread' }).click()
+    await actions.getByRole('button', { name: 'Close' }).click()
+    await expect(unread(id)).toBeVisible()
+  }
+
+  await expect(unread('alpha')).toBeVisible()
+  await link('alpha').click()
+  await expect(unread('alpha')).toHaveCount(0)
+  await markUnread('alpha')
+  await link('beta').click()
+  await markUnread('beta')
+  await page.goBack()
+  await expect(link('alpha')).toHaveAttribute('aria-current', 'true')
+  await expect(unread('alpha')).toHaveCount(0)
+  await page.goForward()
+  await expect(link('beta')).toHaveAttribute('aria-current', 'true')
+  await expect(unread('beta')).toHaveCount(0)
+
+  await markUnread('alpha')
+  const searchToggle = page.getByRole('button', { name: 'Search and filters', exact: true })
+  await searchToggle.click()
+  await page.getByRole('searchbox', { name: 'Search threads' }).fill('Alpha')
+  await expect(link('beta')).toHaveCount(0)
+  await expect(unread('alpha')).toBeVisible()
+  await link('alpha').click()
+  await expect(unread('alpha')).toHaveCount(0)
+
+  await page.goto('/?archive=1')
+  await searchToggle.click()
+  await page.getByRole('button', { name: 'Archived conversations', exact: true }).click()
+  await expect(unread('gamma')).toBeVisible()
+  await link('gamma').click()
+  await expect(page.locator('#thread-status')).toContainText('Archived conversation')
+  await expect(unread('gamma')).toHaveCount(0)
+  expect(updates()).toEqual([
+    ['alpha', { type: 'read' }], ['alpha', { type: 'unread' }], ['beta', { type: 'unread' }],
+    ['alpha', { type: 'read' }], ['beta', { type: 'read' }], ['alpha', { type: 'unread' }],
+    ['alpha', { type: 'read' }], ['gamma', { type: 'read' }],
+  ])
+})
+
+test('reads a direct link to the saved selection but leaves restoration and reconnect read-only', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true)
+  const updates = () => fixture.frames.filter(frame => frame.method === 'thread/readState/update')
+  const unread = page.locator('#threads [data-thread-id=alpha]').getByAltText('Unread', { exact: true })
+  const ready = () => expect(page.getByRole('textbox', { name: 'Message' })).toBeEditable()
+
+  await page.goto('/#/thread/alpha')
+  await expect.poll(() => updates().length).toBe(1)
+  await page.getByRole('button', { name: 'Conversation actions' }).click()
+  const actions = page.locator('#thread-actions-dialog')
+  await actions.getByRole('button', { name: 'Mark as unread' }).click()
+  await actions.getByRole('button', { name: 'Close' }).click()
+  await expect(unread).toBeVisible()
+
+  await page.goto('/')
+  await ready()
+  await expect(unread).toBeVisible()
+  await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
+  await expect.poll(() => fixture.sockets.length).toBe(3)
+  await ready()
+  await expect(unread).toBeVisible()
+  expect(updates()).toHaveLength(2)
+
+  await page.goto('/?direct=1#/thread/alpha')
+  await expect.poll(() => updates().length).toBe(3)
+  await expect(unread).toHaveCount(0)
+  expect(updates().at(-1)?.params).toMatchObject({ threadId: 'alpha', operation: { type: 'read' } })
+})
+
 test('keeps a running thread and pending requests reachable during project navigation and search', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   await page.goto('/')
@@ -3453,7 +3536,8 @@ test('keeps a running thread and pending requests reachable during project navig
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeEnabled()
   expect(fixture.frames.some(frame => frame.method === 'thread/list'
     && frame.params?.searchTerm === 'Alpha' && frame.params.projectId === 'project-a')).toBe(true)
-  expect(fixture.frames.some(frame => frame.method === 'thread/readState/update' || frame.method === 'turn/interrupt')).toBe(false)
+  expect(fixture.frames.filter(frame => frame.method === 'thread/readState/update')).toHaveLength(1)
+  expect(fixture.frames.some(frame => frame.method === 'turn/interrupt')).toBe(false)
 })
 
 test('uses endpoint-scoped project collapse preferences on a connection change', async ({ page, baseURL }) => {

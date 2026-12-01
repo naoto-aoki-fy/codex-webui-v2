@@ -675,6 +675,76 @@ test('uses the native receipt revision and preserves a newer other-client update
   expect(app.threadLists.readState('a')?.revision).toBe('fresh')
 })
 
+const unreadReceipt = { firstUnread: { type: 'threadStart' as const }, revision: 'unread-revision' }
+const readUpdates = (socket: MockTransport) => socket.sent.filter(frame => frame.method === 'thread/readState/update')
+
+test('reads an unknown receipt after opening history and uses its revision once, even on conflict', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize({ listed: [] })
+  const opening = app.select('a', true)
+  expect(socket.sent.some(frame => frame.method === 'thread/read')).toBe(false)
+  socket.reply('thread/resume', resume('a'))
+  await opening
+  socket.reply('thread/read', { thread: thread('a'), readState: unreadReceipt })
+  await vi.waitFor(() => expect(readUpdates(socket)).toHaveLength(1))
+  const [update] = readUpdates(socket)
+  expect(update.params).toEqual({
+    threadId: 'a', operation: { type: 'read' }, expectedRevision: 'unread-revision',
+  })
+  socket.receive({ id: update.id, error: { code: -32603, message: 'Revision conflict' } })
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/read'))
+  socket.reply('thread/read', { thread: thread('a'), readState: { ...unreadReceipt, revision: 'new-revision' } })
+  await vi.waitFor(() => expect(app.threadLists.readState('a')?.revision).toBe('new-revision'))
+  await app.select('a') // Retrying or re-rendering the same selection is not another explicit open.
+  expect(readUpdates(socket)).toHaveLength(1)
+})
+
+test('retires an explicit open when switching while loading history or reading its receipt', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize({ listed: [] })
+  const opening = app.select('a', true)
+  const firstResume = socket.sent.findLast(frame => frame.method === 'thread/resume')!
+  await app.select(null)
+  socket.receive({ id: firstResume.id, result: resume('a') })
+  await opening
+  expect(socket.sent.some(frame => frame.method === 'thread/read')).toBe(false)
+
+  await app.select('a', true)
+  await app.select(null)
+  socket.reply('thread/read', { thread: thread('a'), readState: unreadReceipt })
+  await vi.waitFor(() => expect(app.threadLists.readState('a')).toEqual(unreadReceipt))
+  expect(readUpdates(socket)).toHaveLength(0)
+})
+
+test('does not use an unread receipt when history failed to load', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  app.threadLists.setReadState('a', unreadReceipt)
+  const opening = app.select('a', true)
+  const request = socket.sent.findLast(frame => frame.method === 'thread/resume')!
+  socket.receive({ id: request.id, error: { code: -32603, message: 'Resume failed' } })
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/list'))
+  socket.reply('thread/list', { data: [], nextCursor: null })
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/turns/list'))
+  socket.receive({ id: socket.sent.at(-1)?.id, error: { code: -32603, message: 'History failed' } })
+  await opening
+  expect(app.active?.historyLoaded).toBe(false)
+  expect(readUpdates(socket)).toHaveLength(0)
+})
+
+test.each([null, { firstUnread: null, revision: 'already-read' }])(
+  'skips read updates for an unavailable or already-read receipt (%j)', async receipt => {
+    const { app, initialize } = setup()
+    const socket = await initialize()
+    if (receipt) app.threadLists.setReadState('a', receipt)
+    const opening = app.select('a', true)
+    socket.reply('thread/resume', resume('a'))
+    await opening
+    await app.select('a', true)
+    expect(readUpdates(socket)).toHaveLength(0)
+  },
+)
+
 test('retiring an endpoint drops pending management and search state', async () => {
   const { app, initialize } = setup()
   const socket = await initialize()

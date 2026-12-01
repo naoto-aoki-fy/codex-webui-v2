@@ -25,6 +25,8 @@ export function mountThreadNavigation(app: AppState,
   let reading = false
   let invalid = false
   let newThread: NewThreadRoute | undefined
+  let cancelingNew = false
+  let renderedHash: string
   const invalidMessage = () => invalid ? 'Invalid navigation link. Select a conversation from the thread list.' : ''
 
   function write(replace: boolean) {
@@ -33,10 +35,13 @@ export function mountThreadNavigation(app: AppState,
       if (replace) history.replaceState({ scope }, '', hash)
       else history.pushState({ scope }, '', hash)
     }
+    renderedHash = hash
   }
 
   function read(initial = false) {
     const state = history.state
+    const canceledNew = cancelingNew
+    cancelingNew = false
     if (!initial && state?.scope && state.scope !== scope) {
       newThread = undefined
       invalid = false
@@ -45,6 +50,7 @@ export function mountThreadNavigation(app: AppState,
       return
     }
     let id: string | null
+    let explicit = false
     invalid = false
     try {
       const hash = location.hash
@@ -57,14 +63,16 @@ export function mountThreadNavigation(app: AppState,
         newThread = undefined
         const route = parseThreadRoute(hash)
         id = route === undefined && initial ? app.activeId : route ?? null
+        explicit = typeof route === 'string' && !canceledNew && (!initial || state?.scope !== scope)
       }
     } catch {
       invalid = true
       newThread = undefined
       id = null
     }
+    renderedHash = location.hash
     reading = true
-    if (id !== app.activeId) void app.select(id)
+    if (explicit || id !== app.activeId) void app.select(id, explicit)
     reading = false
     if (!invalid && !newThread) write(true)
     display(id, invalidMessage(), newThread)
@@ -90,7 +98,7 @@ export function mountThreadNavigation(app: AppState,
   })
 
   window.addEventListener('popstate', () => read())
-  window.addEventListener('hashchange', () => read())
+  window.addEventListener('hashchange', () => { if (location.hash !== renderedHash) read() })
   return {
     initialize: () => read(true),
     openNew: (target: NewThreadTarget) => {
@@ -102,6 +110,7 @@ export function mountThreadNavigation(app: AppState,
     },
     cancelNew: () => {
       if (!newThread || location.hash !== newThread.hash) return
+      cancelingNew = true
       if (history.state?.from !== undefined) history.back()
       else {
         history.replaceState({ scope }, '', threadHash(null))
