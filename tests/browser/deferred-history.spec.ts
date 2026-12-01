@@ -124,6 +124,10 @@ async function install(page: Page, { archive = false, compatibility = false, sho
         case 'thread/fork':
           expect(lastTurnId).toBe('latest')
           return reply({ thread: child, model: 'fixture', modelProvider: 'fixture' })
+        case 'thread/name/set':
+          expect(threadId).toBe(fork)
+          child.name = frame.params.name
+          return reply({})
         default: return reject(-32601)
       }
     })
@@ -203,7 +207,7 @@ test('restores ordered history around the visible mobile paragraph and reads onl
   await forkHere.click()
   await page.getByRole('button', { name: 'Create fork' }).click()
   const draft = page.getByRole('textbox', { name: 'Message' })
-  await expect(page.locator('#title')).toHaveText('Forked conversation')
+  await expect(page.locator('#title')).toHaveText('Fork: Saved conversation')
   await expect(draft).toBeDisabled()
   await expect.poll(() => fixture.pendingItems.has('fork:latest')).toBe(true)
   fixture.releaseItems(fork, 'latest', -32602)

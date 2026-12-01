@@ -24,7 +24,7 @@ import { Preferences } from '../storage/preferences.ts'
 import { parseWebSocketEndpoint, type Transport } from '../transport/websocket.ts'
 import { readComposerPreferences, resolveComposer, type ComposerPreferences, type EffectiveSettings } from './composer.ts'
 import {
-  cwdOrders, pinnedSectionId, sidebarViews, threadListSort, threadOrders, ThreadLists, ThreadPage,
+  cwdOrders, forkTitle, pinnedSectionId, sidebarViews, threadListSort, threadOrders, ThreadLists, ThreadPage,
   type CwdOrder, type ListKind, type SearchScope, type SidebarView, type ThreadOrder,
 } from './thread-lists.ts'
 import { Conversation, isTerminalTurn, type Compaction, type GoalState, type HistoryPage, type TurnView } from './conversation.ts'
@@ -2396,6 +2396,30 @@ export class AppState {
     return this.preferences.get(this.preferenceKey(`fork-unconfirmed.${id}`)) === 'true'
   }
 
+  private async saveForkTitle(client: CodexClient, destinationId: string, title: string, message: string) {
+    const feedback = { message: `${message} Saving fork title…`, destinationId }
+    this.forkFeedback = feedback
+    const revision = this.threadLists.begin()
+    const publishStatus = (status: string) => {
+      if (this.forkFeedback !== feedback) return
+      feedback.message = `${message} ${status}`
+      this.emit({ type: 'controls' })
+    }
+    try {
+      await client.renameThread(destinationId, title)
+    } catch (error) {
+      publishStatus(error instanceof RpcRemoteError
+        ? 'App Server rejected the fork title save.'
+        : 'Could not confirm that the fork title was saved.')
+      return
+    }
+    publishStatus('Fork title saved.')
+    if (this.client === client && !this.threadLists.nameChangedAfter(destinationId, revision)) {
+      const thread = await this.refreshThread(client, destinationId, true).catch(() => undefined)
+      if (this.client === client && thread) this.refreshSearch(true)
+    }
+  }
+
   async fork(id: string, cutoff?: string, repeatUnconfirmed = false) {
     const client = this.client
     if (!client || id !== this.activeId || !this.forkAvailable(cutoff)
@@ -2420,6 +2444,7 @@ export class AppState {
         this.forkFeedback = { message: 'The source conversation changed. Reopen it and check its history before forking.' }
         return
       }
+      const title = forkTitle(source)
       const revision = this.threadLists.begin()
       this.preferences.set(marker, 'true')
       sent = true
@@ -2444,7 +2469,8 @@ export class AppState {
       this.refreshSearch()
       if (result.modelProvider !== source.modelProvider || thread.modelProvider !== source.modelProvider) {
         this.forkHistoryChecks.set(destinationId, { subscribed: false, cutoff })
-        this.forkFeedback = { message: 'The fork was created with a different provider. Review its settings before continuing.', destinationId }
+        void this.saveForkTitle(client, destinationId, title,
+          'The fork was created with a different provider. Review its settings before continuing.')
         this.emit({ type: 'threads' })
         return
       }
@@ -2463,13 +2489,13 @@ export class AppState {
       if (!live.ready && !live.loading && !this.threadLists.archiveState(destinationId)) {
         this.forkHistoryChecks.set(destinationId, { subscribed: true, cutoff })
       }
+      let message = 'Conversation fork created.'
       if (this.threads.get(destinationId)?.projectId !== source.projectId) {
-        this.forkFeedback = { message: 'The fork has a different project assignment. Use Move to Project in its conversation actions to change it.', destinationId }
+        message = 'The fork has a different project assignment. Use Move to Project in its conversation actions to change it.'
       } else if (thread.cwd !== source.cwd) {
-        this.forkFeedback = { message: 'App Server reported a different working directory for the fork. Review the directory before continuing.', destinationId }
-      } else if (selection !== this.selectionRevision) {
-        this.forkFeedback = { message: 'Conversation fork created.', destinationId }
+        message = 'App Server reported a different working directory for the fork. Review the directory before continuing.'
       }
+      void this.saveForkTitle(client, destinationId, title, message)
       this.emit({ type: 'threads' })
       if (selection === this.selectionRevision) void this.select(destinationId)
       else if (this.activeId === destinationId) void this.resume(destinationId)

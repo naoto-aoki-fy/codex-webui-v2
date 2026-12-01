@@ -89,6 +89,8 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
   let failForkItems = false
   let summarizeForkHistory = false
   let pendingFork: (() => void) | undefined
+  let deferForkTitle = false
+  let failForkTitle: ((failure: 'rejected' | 'malformed') => void) | undefined
   let firstThread = remote
     ? { ...alpha, name: 'Remote Alpha' }
     : alpha
@@ -277,6 +279,13 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
             ? [{ thread: managed.get('beta'), snippet: 'message needle' }] : []))
           break
         case 'thread/name/set': {
+          if (deferForkTitle && forkHistories.has(threadId)) {
+            failForkTitle = failure => {
+              if (failure === 'rejected') rejected(-32603)
+              else reply({ malformed: true })
+            }
+            break
+          }
           const thread = managed.get(threadId)!
           thread.name = String(frame.params?.name).trim()
           reply({})
@@ -481,6 +490,9 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
     releaseSearch() { releaseSearch?.() },
     disconnectSubmit() { disconnectSubmit = true },
     setRecentItems(items: object[]) { recentItems = items },
+    setForkSourceTitle(title: string) { managed.get('alpha')!.name = title },
+    deferForkTitle() { deferForkTitle = true },
+    failForkTitle(failure: 'rejected' | 'malformed') { failForkTitle!(failure) },
     enableForks(mode: typeof forkMode = 'normal', planOnly = false) {
       forkMode = mode
       Object.assign(managed.get('alpha')!, {
@@ -3743,10 +3755,14 @@ test('forks full native history into its project and preserves back, forward, re
   await fork.press('Enter')
   await dialog.getByRole('button', { name: 'Create fork' }).click()
   await expect(page).toHaveURL(/#\/thread\/fork-1$/)
+  const heading = page.locator('#title')
+  const forkRow = page.getByRole('region', { name: 'Project A' }).locator('[data-thread-id=fork-1] .thread-title')
+  await expect(heading).toHaveText('Fork: Alpha')
+  await expect(forkRow).toHaveText('Fork: Alpha')
+  await expect(page.locator('main .fork-feedback')).toContainText('Fork title saved.')
   await expect(page.getByText('Later answer', { exact: true })).toBeVisible()
   await expect(page.getByText('First answer', { exact: true })).toBeVisible()
   await expect(page.locator('#conversation-project')).toHaveText('Project A')
-  await expect(page.getByRole('region', { name: 'Project A' }).locator('[data-thread-id=fork-1]')).toHaveCount(1)
   await expect(draft).toHaveValue('')
   await expect(page.getByRole('link', { name: 'Open source conversation' })).toHaveAttribute('href', '#/thread/alpha')
   await page.getByLabel('Attachments', { exact: true }).click()
@@ -3756,6 +3772,7 @@ test('forks full native history into its project and preserves back, forward, re
 
   await page.goBack()
   await expect(page).toHaveURL(/#\/thread\/alpha$/)
+  await expect(heading).toHaveText('Alpha')
   await expect(draft).toHaveValue('Source draft')
   await page.getByLabel('Attachments', { exact: true }).click()
   await settings.click()
@@ -3765,12 +3782,76 @@ test('forks full native history into its project and preserves back, forward, re
   await expect(page).toHaveURL(/#\/thread\/fork-1$/)
   await page.reload()
   await expect(page.getByText('Later answer', { exact: true })).toBeVisible()
+  await expect(heading).toHaveText('Fork: Alpha')
+  await expect(forkRow).toHaveText('Fork: Alpha')
+  await expect(page.locator('[data-thread-id=alpha] .thread-title')).toHaveText('Alpha')
   await expect(draft).toHaveValue('')
   expect(fixture.frames.filter(frame => frame.method === 'thread/fork').map(frame => frame.params)).toEqual([
     { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true },
   ])
   expect(fixture.frames.some(frame => frame.method === 'turn/start')).toBe(false)
+  expect(fixture.frames.filter(frame => frame.method === 'thread/name/set').map(frame => frame.params)).toEqual([
+    { threadId: 'fork-1', name: 'Fork: Alpha' },
+  ])
 })
+
+test('persists the same next generation for sibling forks from a selected turn', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.enableForks()
+  await page.goto('/#/thread/alpha')
+  const heading = page.locator('#title')
+  await expect(heading).toHaveText('Alpha')
+  fixture.setForkSourceTitle('Fork[9]: Design Notes')
+  const fork = page.locator('[data-turn-id=middle]').getByRole('button', { name: 'Fork', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Fork', exact: true })
+  for (const id of ['fork-1', 'fork-2']) {
+    await fork.click()
+    await dialog.getByRole('button', { name: 'Create fork' }).click()
+    await expect(page).toHaveURL(new RegExp(`#/thread/${id}$`))
+    await expect(heading).toHaveText('Fork[10]: Design Notes')
+    if (id === 'fork-1') {
+      await page.getByRole('link', { name: 'Open source conversation' }).click()
+      await expect(heading).toHaveText('Fork[9]: Design Notes')
+    }
+  }
+  await page.reload()
+  await expect(heading).toHaveText('Fork[10]: Design Notes')
+  for (const id of ['fork-1', 'fork-2']) {
+    await expect(page.locator(`[data-thread-id=${id}] .thread-title`)).toHaveText('Fork[10]: Design Notes')
+  }
+  await expect(page.locator('[data-thread-id=alpha] .thread-title')).toHaveText('Fork[9]: Design Notes')
+  expect(fixture.frames.filter(frame => frame.method === 'thread/fork').map(frame => frame.params?.lastTurnId))
+    .toEqual(['middle', 'middle'])
+  expect(fixture.frames.filter(frame => frame.method === 'thread/name/set').map(frame => frame.params)).toEqual([
+    { threadId: 'fork-1', name: 'Fork[10]: Design Notes' },
+    { threadId: 'fork-2', name: 'Fork[10]: Design Notes' },
+  ])
+})
+
+for (const failure of ['rejected', 'malformed'] as const) {
+  test(`opens the confirmed fork when its title save is ${failure}`, async ({ page }) => {
+    const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+    fixture.enableForks()
+    fixture.deferForkTitle()
+    await page.goto('/#/thread/alpha')
+    await page.locator('#fork-thread').click()
+    await page.getByRole('button', { name: 'Create fork' }).click()
+    await expect(page).toHaveURL(/#\/thread\/fork-1$/)
+    await expect(page.getByRole('textbox', { name: 'Message' })).toBeEnabled()
+    const feedback = page.locator('main .fork-feedback')
+    await expect(feedback).toContainText('Saving fork title…')
+    await expect.poll(() => fixture.frames.filter(frame => frame.method === 'thread/name/set').length).toBe(1)
+    fixture.failForkTitle(failure)
+    await expect(feedback).toContainText(failure === 'rejected'
+      ? 'App Server rejected the fork title save.' : 'Could not confirm that the fork title was saved.')
+    await page.reload()
+    await expect(page.locator('#title')).toHaveText('Conversation fork-1')
+    await expect(page.getByText('Later answer', { exact: true })).toBeVisible()
+    await expect(page.locator('[data-thread-id=alpha] .thread-title')).toHaveText('Alpha')
+    expect(fixture.frames.filter(frame => frame.method === 'thread/fork')).toHaveLength(1)
+    expect(fixture.frames.filter(frame => frame.method === 'thread/name/set')).toHaveLength(1)
+  })
+}
 
 test('enables the Plan toggle after retrying a fork’s saved history', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
