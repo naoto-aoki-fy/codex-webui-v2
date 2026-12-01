@@ -1669,7 +1669,7 @@ export class AppState {
         const reconcile = page.reconcile && !page.error
         page.reconcile = false
         this.emit({ type: 'threads' })
-        if (reconcile) void this.loadThreadPage(kind, page, projectId, true)
+        if (reconcile) void this.refreshChangedList(kind)
       }
     }
     for (const id of awaitingRequests) void this.resume(id)
