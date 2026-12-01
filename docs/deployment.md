@@ -11,9 +11,15 @@ codex app-server --listen ws://127.0.0.1:4500
 
 Use an absolute workspace path on the App Server host in the New thread dialog. The UI checks the directory using the server's filesystem API.
 
+## Shared browser connection
+
+Tabs on the same WebUI build and in the same browser sharing context use a SharedWorker to share a WebSocket for each normalized App Server URL. **Reconnect** replaces the connection for the tabs on that URL. Reloading or switching destinations affects that tab's participation. The last tab leaving a destination closes its socket. A blocked or unsupported SharedWorker uses a WebSocket from each tab.
+
+Publish the entire `dist/` directory, including its worker JavaScript in `assets/`. The worker URL resolves under the same deployment subpath as the page. Serve the worker with the JavaScript MIME type. If a Content Security Policy restricts workers, allow the page origin in `worker-src`. If the worker response has its own CSP, allow the App Server URL and the codec CDN in its `connect-src` as applicable. The worker uses the same native WebSocket URL and browser Origin as the page connection, so the existing proxy Origin and authentication settings apply.
+
 ## WebSocket compression
 
-**Use zstd compression when available** is enabled by default in **Connection Settings**. To use text from the first connection attempt, clear the checkbox below **WebSocket URL** and select **Save and Connect**. The browser opens the WebSocket without a subprotocol offer and skips loading the compression codec. The preference is saved separately for each URL, including the default same-origin connection, and applies on reload and **Reconnect**. Select **Cancel** to keep the current connection and discard edits. To restore automatic negotiation and text fallback, select the checkbox and choose **Save and Connect** again.
+**Use zstd compression when available** is enabled by default in **Connection Settings**. To use text from the first connection attempt, clear the checkbox below **WebSocket URL** and select **Save and Connect**. The next physical connection opens without a subprotocol offer and skips loading the codec. When another tab is using the existing socket, saving keeps that socket active with its current protocol. **Connection diagnostics** reports the negotiated protocol. The preference is saved separately for each URL, including the default same-origin connection. Select **Cancel** to discard edits. To restore automatic negotiation and text fallback, select the checkbox and save.
 
 When App Server selects compression, the browser needs HTTPS access to `cdn.jsdelivr.net` to load the integrity-pinned codec. A deployment that restricts outgoing requests through CSP needs that origin in `connect-src` for compression. Browser policies that block the download or codec startup cause a text retry. Building the static site requires only the npm dependencies from the lockfile.
 
@@ -24,7 +30,7 @@ When App Server selects compression, the browser needs HTTPS access to `cdn.jsde
    ```
 
 2. Build and publish the updated WebUI. For production, rootless, or Pages Nginx, merge the three compression maps into the active `http` block and the WebSocket negotiation directives into the exact `location = /codex/ws` block. Use the matching template below and keep your existing hostname, access controls, paths, and listeners. Validate the active configuration with `nginx -t` and reload it using the commands for your deployment. For a system Nginx service, run `sudo nginx -t && sudo systemctl reload nginx`. For rootless or Pages, use the runtime prefix and config file from the corresponding startup command and pass `-s reload` after validation.
-3. In Chrome DevTools, open **Network → WS**, reload the WebUI, and select `/codex/ws`. In **Headers**, confirm HTTP 101 and response header `Sec-WebSocket-Protocol: codex-zstd-stream-v1`. In **Messages**, confirm binary frames in both directions beginning with initialization, and check that the WebUI connects and loads its thread list.
+3. In Chrome, check **Connection diagnostics** for `codex-zstd-stream-v1`. For wire inspection, open the SharedWorker inspector from `chrome://inspect/#workers`, or inspect the page for a direct connection. In **Network → WS**, confirm HTTP 101 and response header `Sec-WebSocket-Protocol: codex-zstd-stream-v1`. Confirm binary frames in both directions beginning with initialization and check that the WebUI loads its thread list.
 4. With compression disabled in App Server, the updated proxy selects `codex-json` and the Messages tab shows text. With an older proxy or a direct App Server URL, the browser may show a failed upgrade followed by a 101 with no selected subprotocol. The successful connection uses text. A CSP that blocks the codec’s JavaScript code generation produces two successful upgrades. The first selects compression and carries no RPC traffic. The second selects no subprotocol and carries text.
 
 ### Keep common Nginx response headers

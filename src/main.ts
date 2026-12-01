@@ -1,12 +1,13 @@
 import { reconnectOnPageReturn } from './page-connection.ts'
 import { AppState } from './state/app.ts'
-import { defaultWebSocketEndpoint, WebSocketTransport } from './transport/websocket.ts'
+import { browserConnection } from './transport/browser-connection.ts'
+import { defaultWebSocketEndpoint } from './transport/websocket.ts'
 import { mount } from './ui/app.ts'
 import { mountFavicon } from './ui/favicon.ts'
 import './style.css'
 
 const app = new AppState(
-  (endpoint, useCompression) => new WebSocketTransport(endpoint, undefined, useCompression),
+  browserConnection(() => { void app.connect() }),
   undefined,
   defaultWebSocketEndpoint(location),
 )

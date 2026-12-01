@@ -644,7 +644,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       target.focus({ preventScroll: true })
     })
   })
-  for (const button of reconnect) button.onclick = () => { void app.connect() }
+  for (const button of reconnect) button.onclick = () => { void app.connect('reconnect') }
   function clearEndpointError() {
     endpointError.textContent = ''
     endpoint.removeAttribute('aria-invalid')

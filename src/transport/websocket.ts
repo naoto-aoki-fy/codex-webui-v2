@@ -1,4 +1,5 @@
 import { createZstdStreams } from './zstd.ts'
+import type { RpcId } from '../rpc/client.ts'
 
 const zstdProtocol = 'codex-zstd-stream-v1'
 const jsonProtocol = 'codex-json'
@@ -9,7 +10,7 @@ export type SocketInfo = {
 }
 
 export interface TransportEvents {
-  message(raw: string): void
+  message(raw: string, restored?: true): void
   disconnected(error: Error): void
 }
 
@@ -17,6 +18,7 @@ export interface Transport {
   readonly socketInfo?: SocketInfo
   connect(events: TransportEvents): Promise<void>
   send(raw: string): void
+  forget?(id: RpcId): void
   close(): void
 }
 
