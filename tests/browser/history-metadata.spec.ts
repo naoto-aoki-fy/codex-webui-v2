@@ -2,33 +2,42 @@ import { replySqlite, replyToThreadCandidates } from '../fixtures/thread-candida
 import { expect, test, type Locator } from '../fixtures/browser.ts'
 import { fastModel, modes, otherModel } from '../fixtures/composer.ts'
 
-async function expectFooterPosition(message: Locator, bodySelector: string, metadataCount = 1) {
+async function expectFooterPosition(message: Locator, bodySelector: string, controlCount = 2, rowCount = 1) {
   await expect(message.locator('.message-footer')).toBeVisible()
   const layout = await message.evaluate((node, bodySelector) => {
     const body = node.querySelector(bodySelector)!
     const footer = node.querySelector('.message-footer')!
-    const { left, right, top } = footer.getBoundingClientRect()
     const bounds = body.getBoundingClientRect()
     const controls = [...footer.querySelectorAll('button, :scope > span')].filter(control => control.getClientRects().length)
     return {
-      outside: body.nextElementSibling === footer && top >= bounds.bottom,
-      leftOffset: left - bounds.left,
+      outside: body.nextElementSibling === footer && footer.getBoundingClientRect().top >= bounds.bottom,
+      rightAligned: node.matches('[data-type="userMessage"]'),
       controls: controls.map(control => {
         const rect = control.getBoundingClientRect()
-        return { left: rect.left - left, right: right - rect.right, center: (rect.top + rect.bottom) / 2 }
+        return { left: rect.left - bounds.left, right: bounds.right - rect.right, center: (rect.top + rect.bottom) / 2 }
       }),
     }
   }, bodySelector)
   expect(layout.outside).toBe(true)
-  expect(layout.leftOffset).toBeCloseTo(0)
-  const [copy, ...metadata] = layout.controls
-  expect(copy!.left).toBeCloseTo(0)
-  expect(metadata).toHaveLength(metadataCount)
-  for (const control of layout.controls) expect(control.right).toBeGreaterThanOrEqual(-1)
-  for (const [index, control] of metadata.entries()) {
-    expect(control.center).toBeCloseTo(copy!.center, 0)
-    expect(control.left).toBeGreaterThan(layout.controls[index]!.left)
+  expect(layout.controls).toHaveLength(controlCount)
+  let rows = 0
+  for (const [index, control] of layout.controls.entries()) {
+    const previous = layout.controls[index - 1]
+    const next = layout.controls[index + 1]
+    expect(control.left).toBeGreaterThanOrEqual(-1)
+    expect(control.right).toBeGreaterThanOrEqual(-1)
+    if (previous && Math.abs(previous.center - control.center) < 0.5) {
+      expect(control.left).toBeGreaterThan(previous.left)
+    } else {
+      if (previous) expect(control.center).toBeGreaterThan(previous.center)
+      if (!layout.rightAligned) expect(control.left).toBeCloseTo(0)
+      rows++
+    }
+    if (layout.rightAligned && (!next || Math.abs(next.center - control.center) >= 0.5)) {
+      expect(control.right).toBeCloseTo(0)
+    }
   }
+  expect(rows).toBe(rowCount)
 }
 
 test('shows native item times while recovery runs and keeps historical attribution separate', async ({ page }) => {
@@ -42,7 +51,12 @@ test('shows native item times while recovery runs and keeps historical attributi
     ({ id, type: 'agentMessage', text, startedAtMs: start, completedAtMs: start + 1 })
   const turn = {
     id: 'recent', status: 'completed', itemsView: 'full', error: null, items: [
-      { id: 'user', type: 'userMessage', startedAtMs: ms, content: [{ type: 'text', text: 'Original prompt' }] },
+      { id: 'user', type: 'userMessage', startedAtMs: ms, content: [
+        { type: 'text', text: 'Original prompt' },
+        { type: 'text', text: 'First detail' },
+        { type: 'text', text: 'Second detail' },
+        { type: 'text', text: 'Third detail' },
+      ] },
       visit('intermediate', 'Intermediate reply', ms + 1),
       visit('reply', 'Final reply', ms + 3),
     ],
@@ -163,7 +177,7 @@ test('shows native item times while recovery runs and keeps historical attributi
   await expect(replies.filter({ hasText: 'Effort:' })).toHaveCount(0)
   await expect(breakdown).toBeVisible()
   await expect(breakdown.locator('li').first()).toBeHidden()
-  await expectFooterPosition(userMessage, '.user-content')
+  await expectFooterPosition(userMessage, '.user-content', 5)
   await expectFooterPosition(replies.nth(1), ':scope > .markdown')
   const bubble = (await userMessage.locator('.user-content').boundingBox())!
   const lane = (await page.locator('.turn-items').boundingBox())!
@@ -212,7 +226,7 @@ test('shows native item times while recovery runs and keeps historical attributi
     await expect(time).toHaveText((await time.getAttribute('aria-label'))!)
     await expect(time).not.toHaveText(clock)
   }
-  await expectFooterPosition(userMessage, '.user-content')
+  await expectFooterPosition(userMessage, '.user-content', 5, 2)
   await expectFooterPosition(intermediate, ':scope > .markdown')
   expect(await page.evaluate(() => {
     const history = document.querySelector('.scroll')!
@@ -480,9 +494,9 @@ test('timestamps live plans and operations and restores their turn footers after
   start('proposal-turn', plan, 3)
   await expect(proposal.getByText('Proposed design')).toBeVisible()
   await expect(stamp(proposal, 'plan')).toBeHidden()
-  await expectFooterPosition(planMessage, ':scope > .markdown', 0)
+  await expectFooterPosition(planMessage, ':scope > .markdown', 1)
   await page.setViewportSize({ width: 320, height: 780 })
-  await expectFooterPosition(planMessage, ':scope > .markdown', 0)
+  await expectFooterPosition(planMessage, ':scope > .markdown', 1)
   await copyPlan.click()
   await expect(page.locator('html')).toHaveAttribute('data-clipboard', plan.text)
   await page.setViewportSize({ width: 1280, height: 780 })
