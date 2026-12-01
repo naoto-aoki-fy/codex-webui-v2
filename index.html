@@ -270,11 +270,17 @@
         <p id="thread-goal-status" role="status"></p>
         <p id="thread-goal-feedback" role="status" hidden></p>
         <button id="refresh-thread-goal" type="button">Refresh goal</button>
+        <div class="goal-text-picker">
+          <label for="choose-goal-text">Saved Goal text (optional)</label>
+          <select id="choose-goal-text" aria-describedby="choose-goal-text-status" disabled>
+            <option value="">Choose a saved text…</option>
+          </select>
+          <p id="choose-goal-text-status" role="status" hidden></p>
+        </div>
         <label for="goal-objective">Objective</label>
         <textarea id="goal-objective" rows="4"></textarea>
         <label for="goal-budget">Token budget (optional)</label>
         <input id="goal-budget" type="number" min="1" step="1" inputmode="numeric">
-        <button id="open-goal-texts" type="button">Saved Goal texts…</button>
         <div class="thread-goal-save-actions">
           <button id="save-thread-goal" class="primary" type="submit">Set goal</button>
           <button id="save-close-thread-goal" class="primary" type="submit">Set goal &amp; Close</button>
@@ -292,34 +298,32 @@
           </div>
         </div>
       </form>
-    </dialog>
-    <dialog id="goal-texts-dialog" aria-labelledby="goal-texts-heading">
-      <h2 id="goal-texts-heading" tabindex="-1" autofocus>Saved Goal texts</h2>
-      <p id="goal-texts-status" role="status"></p>
-      <div class="goal-text-actions">
-        <button id="reload-goal-texts" type="button">Reload saved texts</button>
-        <button id="reconnect-goal-texts" type="button" hidden>Reconnect</button>
-      </div>
-      <label for="goal-text-name">Saved text</label>
-      <select id="goal-text-name"></select>
-      <label for="goal-text-edit">Edit saved text</label>
-      <textarea id="goal-text-edit" rows="5"></textarea>
-      <div id="goal-text-review" hidden>
-        <label for="goal-text-server">Latest server text</label>
-        <textarea id="goal-text-server" rows="4" readonly></textarea>
-      </div>
-      <div class="goal-text-actions">
-        <button id="use-goal-text" type="button">Use this text</button>
-        <button id="update-goal-text" type="button">Save text changes</button>
-        <button id="delete-goal-text" type="button">Delete text…</button>
-      </div>
-      <label for="new-goal-text-name">New Markdown file name</label>
-      <input id="new-goal-text-name" autocomplete="off" spellcheck="false" placeholder="goal.md" aria-describedby="goal-text-name-help">
-      <p id="goal-text-name-help">Use a file name without a path and an Objective of up to 4,000 characters.</p>
-      <div class="goal-text-actions">
-        <button id="create-goal-text" type="button">Save Objective as new text</button>
-        <button id="close-goal-texts" type="button">Close</button>
-      </div>
+      <details id="manage-goal-texts">
+        <summary>Manage saved texts</summary>
+        <p id="goal-texts-status" role="status"></p>
+        <div class="goal-text-actions">
+          <button id="reload-goal-texts" type="button">Reload saved texts</button>
+          <button id="reconnect-goal-texts" type="button" hidden>Reconnect</button>
+        </div>
+        <label for="goal-text-name">Saved text</label>
+        <select id="goal-text-name"></select>
+        <label for="goal-text-edit">Edit saved text</label>
+        <textarea id="goal-text-edit" rows="5"></textarea>
+        <div id="goal-text-review" hidden>
+          <label for="goal-text-server">Latest server text</label>
+          <textarea id="goal-text-server" rows="4" readonly></textarea>
+        </div>
+        <div class="goal-text-actions">
+          <button id="update-goal-text" type="button">Save text changes</button>
+          <button id="delete-goal-text" type="button">Delete text…</button>
+        </div>
+        <label for="new-goal-text-name">New Markdown file name</label>
+        <input id="new-goal-text-name" autocomplete="off" spellcheck="false" placeholder="goal.md" aria-describedby="goal-text-name-help">
+        <p id="goal-text-name-help">Use a file name without a path and an Objective of up to 4,000 characters.</p>
+        <div class="goal-text-actions">
+          <button id="create-goal-text" type="button">Save Objective as new text</button>
+        </div>
+      </details>
     </dialog>
     <dialog id="code-review-dialog" aria-labelledby="code-review-heading">
       <form id="code-review-form">

@@ -1205,9 +1205,15 @@ dialog :is(select, summary):focus-visible {
 .thread-goal-management { flex-wrap: wrap; }
 .thread-goal-management:not(:has(button:not([hidden]))) { display: none; }
 
+.goal-text-picker, #manage-goal-texts > :not(summary) { min-width: 0; }
+.goal-text-picker { display: grid; gap: .3rem; }
+.goal-text-picker p, #goal-texts-status { color: var(--muted); }
+#manage-goal-texts { border-top: 1px solid var(--line); margin-top: .65rem; padding-top: .55rem; }
+#manage-goal-texts summary { cursor: pointer; }
+#manage-goal-texts > :not(summary) { margin-block-start: .45rem; }
+#manage-goal-texts :is(label, textarea, select, input) { display: block; width: 100%; }
+#thread-goal-dialog :is(select, textarea, input) { min-width: 0; max-width: 100%; }
+#thread-goal-dialog [hidden] { display: none; }
 .goal-text-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
-#goal-texts-dialog > :is(h2, p, label, select, input, textarea, div) { margin-block-end: .45rem; }
-#goal-texts-dialog :is(label, textarea, select, input) { display: block; width: 100%; }
-#goal-texts-dialog [hidden] { display: none; }
 
 .mcp-server > p { margin: .25rem .6rem; }
