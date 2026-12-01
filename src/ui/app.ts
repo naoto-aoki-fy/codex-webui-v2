@@ -154,7 +154,7 @@ export function mount(app: AppState) {
   const { renderThreads, renderActions } = mountThreadSidebar(app, selectThread, navigateNewThread, mobile, openFork, goal.open)
 
   function selectThread(id: string) {
-    void app.select(id)
+    void app.select(id, true)
     sidebar.showDrawer(false, heading)
   }
 

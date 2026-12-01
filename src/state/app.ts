@@ -117,6 +117,7 @@ export class AppState {
   private fullHistoryReads = new WeakMap<HistoryPage, Promise<void>>()
   private visibleHistoryTurns: string[] = []
   private selectionRevision = 0
+  private readOnOpen?: { id: string; displayed: boolean; checking?: boolean }
   private readonly forkHistoryChecks = new Map<string, ForkHistoryCheck>()
   private historyEndpoint?: string
   private endpoint: string
@@ -952,6 +953,7 @@ export class AppState {
     }
     const previous = this.client
     const sameEndpoint = this.historyEndpoint === endpoint
+    if (this.historyEndpoint !== undefined) this.readOnOpen = undefined
     this.responseLog.reset('reconnect', this.activeId, !sameEndpoint)
     if (sameEndpoint) this.rememberPendingTerminalStops()
     else this.unconfirmedTerminalStops.clear()
@@ -1046,6 +1048,7 @@ export class AppState {
         if (this.client !== client) return
         this.client = undefined
         this.initialized = false
+        this.readOnOpen = undefined
         this.connectionDetails?.resetAuthentication()
         this.connectionDetails?.providerCapabilities.reset()
         this.connectionDetails = undefined
@@ -1146,6 +1149,7 @@ export class AppState {
     if (this.client === client) {
       this.connection = 'connected'
       this.emit({ type: 'threads' })
+      void this.markOpenedThreadRead()
       void this.discoverPinned(client)
       if (this.archivedView) void this.listThreads('archived')
       if (this.search.term) void this.listThreads('search')
@@ -1549,6 +1553,7 @@ export class AppState {
     this.responseLog.reset('thread-switch', id)
     if (this.active?.goal.read === 'loading') this.active.goal.read = 'unread'
     this.selectionRevision++
+    this.readOnOpen = undefined
     this.mcp?.reset()
     this.mcp = undefined
     this.toolCatalogs?.reset()
@@ -1564,7 +1569,7 @@ export class AppState {
     if (this.activeProvider) void this.refreshModels(this.activeProvider)
   }
 
-  async select(id: string | null) {
+  async select(id: string | null, explicit = false) {
     if (this.activeId !== id) this.setSelection(id)
     if (!id) return
     if (this.threadLists.isDeleted(id)) {
@@ -1572,10 +1577,33 @@ export class AppState {
       return
     }
     const client = this.client
-    if (client && this.active?.ready && this.threadLists.readState(id) === undefined) {
+    if (explicit) {
+      this.readOnOpen = { id, displayed: !!this.active?.historyLoaded }
+      void this.markOpenedThreadRead()
+    } else if (client && this.active?.ready && this.threadLists.readState(id) === undefined) {
       void this.refreshThread(client, id).catch(() => {})
     }
     await this.resume(id)
+  }
+
+  private async markOpenedThreadRead() {
+    const open = this.readOnOpen
+    const client = this.client
+    if (!open?.displayed || open.checking || !client || this.connection !== 'connected'
+      || this.pendingThreadActions.has(open.id)) return
+    const { id } = open
+    open.checking = true
+    try {
+      if (this.threadLists.readState(id) === undefined) await this.refreshThread(client, id)
+    } catch {
+      if (this.readOnOpen === open) this.readOnOpen = undefined
+      return
+    }
+    if (this.readOnOpen !== open) return
+    open.checking = false
+    if (this.pendingThreadActions.has(id)) return
+    this.readOnOpen = undefined
+    if (this.threadLists.readState(id)?.firstUnread) await this.manageThread(id, 'read')
   }
 
   private async refreshThread(client: CodexClient, id: string, refreshName = false) {
@@ -1747,6 +1775,7 @@ export class AppState {
     const client = this.client
     const store = this.threadLists
     if (!client || this.pendingThreadActions.has(id) || !this.threadActions(id).includes(action)) return
+    if ((action === 'unread' || action === 'read') && this.readOnOpen?.id === id) this.readOnOpen = undefined
     if (action === 'archive' && this.archiveUnsafe(id)) return
     const receipt = store.readState(id)
     if (action === 'rename' && !/[^\p{White_Space}]/u.test(name)) {
@@ -1845,6 +1874,7 @@ export class AppState {
       if (this.client === client) {
         this.pendingThreadActions.delete(id)
         this.emit({ type: 'threads' })
+        if (this.readOnOpen?.id === id) void this.markOpenedThreadRead()
       }
     }
   }
@@ -1981,13 +2011,19 @@ export class AppState {
       if (conversation.ready) this.forkHistoryChecks.delete(id)
       if (conversation.ready) conversation.steerUnconfirmed = false
       if (this.activeId === id && this.threads.has(id)) this.preferences.set(this.preferenceKey('selected'), id)
-      if ((result || subscribed) && this.activeId === id && this.threadLists.readState(id) === undefined) {
+      if ((result || subscribed) && this.activeId === id && this.readOnOpen?.id !== id
+        && this.threadLists.readState(id) === undefined) {
         void this.refreshThread(client, id).catch(() => {})
       }
       if (!showedSummary) this.emit({ type: 'history', threadId: id })
+      if (this.readOnOpen?.id === id) {
+        this.readOnOpen.displayed = true
+        void this.markOpenedThreadRead()
+      }
       this.emit({ type: 'threads' })
     } catch (error) {
       if (this.client === client && this.conversations.get(id) === conversation && this.activeId === id) {
+        if (this.readOnOpen?.id === id && !this.readOnOpen.displayed) this.readOnOpen = undefined
         this.report(fork
           ? `The fork was created, but its history could not be verified or loaded. Use Retry conversation. ${this.message(error)}`
           : `Could not synchronize conversation history. ${this.message(error)}`)
