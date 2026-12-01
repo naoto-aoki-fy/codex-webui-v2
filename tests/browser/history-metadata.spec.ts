@@ -132,12 +132,15 @@ test('shows native item times while recovery runs and keeps historical attributi
   await expect(footer).toContainText('Inherited')
   const fork = footer.getByRole('button', { name: 'Fork', exact: true })
   await expect(fork).toBeVisible()
-  const layout = () => footer.evaluate(node => {
+  const layout = () => fork.evaluate(button => {
+    const node = button.closest('.turn-footer')!
     const bounds = node.getBoundingClientRect()
-    const controls = [...node.querySelectorAll('.turn-attribution span, .fork-turn')].map(control => control.getBoundingClientRect())
+    const controls = [button, ...node.querySelectorAll('.turn-attribution > span')]
+      .map(control => control.getBoundingClientRect())
     return {
       positions: controls.map(rect => ({ left: rect.left, center: (rect.top + rect.bottom) / 2 })),
-      fits: controls.every(rect => rect.left >= bounds.left && rect.right <= bounds.right),
+      fits: controls.every(rect => rect.left >= bounds.left && rect.right <= bounds.right
+        && rect.top >= bounds.top && rect.bottom <= bounds.bottom),
       detailsBelow: node.querySelector('.response-attribution')!.getBoundingClientRect().top
         >= Math.max(...controls.map(rect => rect.bottom)),
     }
