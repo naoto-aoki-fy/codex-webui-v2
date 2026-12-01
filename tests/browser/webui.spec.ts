@@ -25,6 +25,13 @@ const pin = { id: pinId, name: 'Pinned', appearance: null }
 const gamma = { ...beta, id: 'gamma', name: 'Gamma', cwd: '/workspace/gamma' }
 const pageOf = <T>(data: T[], nextCursor: string | null = null) => ({ data, nextCursor })
 
+async function expectTablerIcon(control: Locator, name: string) {
+  const icon = control.locator('.ui-icon[aria-hidden=true]')
+  await expect(icon).toBeVisible()
+  await expect(icon).toHaveCSS('mask-image', new RegExp('/icons/' + name + '\\.svg"\\)$'))
+  await expect(icon).toHaveCSS('background-color', await icon.evaluate(node => getComputedStyle(node).color))
+}
+
 async function setVisibility(page: Page, state: DocumentVisibilityState) {
   await page.evaluate(state => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
@@ -728,14 +735,22 @@ test('creates, streams, handles both approvals, interrupts and restores the thre
   fixture.notify('item/started', { ...base, item: command })
   fixture.notify('item/commandExecution/outputDelta', { ...base, itemId: 'cmd', delta: 'fixture output' })
   const execution = page.locator('[data-type=commandExecution]')
-  await expect(execution.locator('details')).not.toHaveAttribute('open')
-  await execution.locator('summary').click()
+  const details = execution.locator('details')
+  const summary = details.locator('summary')
+  await expect(details).not.toHaveAttribute('open')
+  await expectTablerIcon(summary.locator('.execution-status'), 'clock')
+  await expect(summary.locator('.icon-disclosure')).toHaveCSS('mask-image', /\/icons\/chevron-right\.svg/)
+  await summary.press('Enter')
+  await expect(details).toHaveAttribute('open')
+  await expect(summary.locator('.icon-disclosure')).toHaveCSS('mask-image', /\/icons\/chevron-down\.svg/)
   await expect(execution.getByLabel('Command output', { exact: true })).toHaveText('fixture output')
   fixture.notify('item/completed', {
     ...base, item: { ...command, status: 'completed', aggregatedOutput: 'fixture output', exitCode: 0 },
   })
   await expect(execution.getByText('Exit code 0', { exact: true })).toBeVisible()
-  await expect(execution.locator('details')).toHaveAttribute('open')
+  await expect(details).toHaveAttribute('open')
+  await expectTablerIcon(summary.locator('.execution-status'), 'check')
+  await expect(summary).toContainText('Completed')
 
   fixture.notify('item/started', {
     ...base, item: {
@@ -1577,6 +1592,7 @@ test('renders native historical and live reasoning, plan, command and file chang
     ...command, status: 'failed', exitCode: 1, durationMs: 42, aggregatedOutput: '  <script>fixture</script>\n',
   } })
   await expect(execution.locator('summary')).toContainText('Failed')
+  await expectTablerIcon(execution.locator('.execution-status'), 'exclamation-circle')
   await expect(execution.getByText('Duration 42 ms')).toBeVisible()
   expect(await execution.getByLabel('Command output', { exact: true }).textContent()).toBe('  <script>fixture</script>\n')
   await expect(execution.locator('script, b')).toHaveCount(0)
@@ -1725,7 +1741,7 @@ test('crossfades only the copied button after clipboard success and restarts on 
     await expect(button).toHaveAttribute('aria-label', label)
     await expect(button).toHaveText('')
     await expect(button).toHaveCSS('border-top-width', '0px')
-    await expect(button.locator('.icon-copy[aria-hidden=true]')).toHaveCSS('mask-image', /^url\("data:image\/svg\+xml/)
+    await expect(button.locator('.icon-copy[aria-hidden=true]')).toHaveCSS('mask-image', /\/icons\/copy\.svg/)
     await expect(button.locator('.icon-check[aria-hidden=true]')).toHaveCSS('mask-image', /\/icons\/check\.svg/)
   }
   expect(await page.request.get('/icons/check.svg')).toBeOK()
@@ -2802,14 +2818,14 @@ test('toggles Plan mode from the composer menu and sends the selected per-conver
 
   await tools.click()
   await expect(plan).toHaveAttribute('aria-pressed', 'true')
-  await expect(plan.getByText('✓')).toBeVisible()
+  await expectTablerIcon(plan, 'check')
   await settings.click()
   await expect(mode).toHaveValue('plan')
   await mode.selectOption('')
   await done.click()
   await tools.click()
   await expect(plan).toHaveAttribute('aria-pressed', 'false')
-  await expect(plan.getByText('✓')).toBeHidden()
+  await expect(plan.locator('.icon-check[aria-hidden=true]')).toBeHidden()
   await plan.click()
 
   await page.locator('#threads [data-thread-id=beta]').click()
@@ -3472,6 +3488,58 @@ test('switches project sort orders, restores the choice on reload and moves proj
   await expect(projects).toHaveText(['Project A', 'Project B'])
   await expect(moveUp).toHaveCount(0)
   await expect(moveDown).toHaveCount(0)
+})
+
+test('renders Tabler project actions in both themes on a narrow screen and keeps keyboard controls', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 760 })
+  await installFixture(page, '**/codex/ws', false, true, true)
+  await page.goto('/#/thread/alpha')
+  await expect(page.locator('#title')).toHaveText('Alpha')
+  await page.getByRole('button', { name: 'Threads', exact: true }).press('Enter')
+  await expectTablerIcon(page.getByRole('button', { name: 'Close threads' }), 'x')
+  const project = page.getByRole('region', { name: 'Project A' })
+  await expect(project).toBeVisible()
+  const options = page.locator('#history-options')
+  await options.locator('summary').click()
+  await expect(options).toHaveAttribute('open')
+  await page.getByLabel('Project sort order').selectOption('position')
+  await options.locator('summary').click()
+  const toggle = project.getByRole('button', { name: 'Toggle Project A' })
+  const operations = [
+    ['New thread in Project A', 'plus'],
+    ['Edit project Project A', 'pencil'],
+    ['Move Project A up', 'arrow-up'],
+    ['Move Project A down', 'arrow-down'],
+    ['Delete project Project A', 'trash'],
+  ]
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme })
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    await expectTablerIcon(toggle, 'chevron-down')
+    for (const [label, name] of operations) {
+      const button = project.getByRole('button', { name: label, exact: true })
+      await expect(button).toHaveAttribute('title', label)
+      await expect(button).toHaveAccessibleName(label)
+      if (name === 'arrow-down') await expect(button).toBeDisabled()
+      else await expect(button).toBeEnabled()
+      await expectTablerIcon(button, name)
+      const size = await button.boundingBox()
+      expect(size!.width).toBeGreaterThanOrEqual(44)
+      expect(size!.height).toBeGreaterThanOrEqual(44)
+    }
+    await toggle.press('Enter')
+    await expect(toggle).toBeFocused()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expectTablerIcon(toggle, 'chevron-right')
+    await expect(project.getByRole('button', { name: 'Edit project Project A' })).toBeHidden()
+    await toggle.press('Space')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  }
+  const edit = project.getByRole('button', { name: 'Edit project Project A' })
+  await edit.press('Enter')
+  await expect(page.locator('#project-dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(edit).toBeFocused()
 })
 
 test('creates, edits and reorders native projects with a browsable server workspace', async ({ page }) => {

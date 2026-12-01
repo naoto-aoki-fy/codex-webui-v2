@@ -94,7 +94,7 @@ export function mountComposerSettings(app: AppState, modelLog: ModelPickerLog) {
   const effort = byId<HTMLSelectElement>('composer-effort')
   const mode = byId<HTMLSelectElement>('composer-mode')
   const planMode = byId<HTMLButtonElement>('composer-plan-mode')
-  const planCheck = planMode.querySelector('span')!
+  const planCheck = planMode.querySelector<HTMLSpanElement>('.icon-check')!
   const tier = byId<HTMLSelectElement>('composer-tier')
   const retry = byId<HTMLButtonElement>('retry-models')
 
