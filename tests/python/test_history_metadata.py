@@ -83,6 +83,42 @@ class HistoricalMetadata(unittest.TestCase):
         self.assertEqual(result["turns"], [])
         return result["inProgress"]
 
+    def test_turn_attribution_without_text_responses_or_item_targets(self):
+        records = lifecycle_records("plan-model", None)
+        write(self.path, [*records[:2], records[-1]])
+        turn = self.recover(turns=[{"id": TURN, "items": {}}])["turns"][0]
+        self.assertEqual(turn["items"], [])
+        self.assertEqual(turn["attribution"], {
+            "model": {"status": "recorded", "value": "plan-model"},
+            "effort": {"status": "unspecified"},
+        })
+
+    def test_interrupted_history_requires_the_matching_terminal_record(self):
+        records = lifecycle_records("interrupted-model", "low")[:3]
+        for event_turn in (TURN, "other-turn", None):
+            write(self.path, [*records, event("turn_aborted", turn_id=event_turn)])
+            turns = self.recover()["turns"]
+            if event_turn == TURN:
+                self.assertEqual(turns[0]["attribution"]["model"], {
+                    "status": "recorded", "value": "interrupted-model",
+                })
+            else:
+                self.assertEqual(turns, [])
+
+    def test_model_switch_between_responses_keeps_independent_effort_and_response_evidence(self):
+        records = lifecycle_records("first", "none")
+        second = event("item_completed", thread_id=OWNER, turn_id=TURN, item={"type": "AgentMessage", "id": "other"},
+                       started_at_ms=MS + 3, completed_at_ms=MS + 4)
+        write(self.path, [*records[:-1], ("turn_context", {"turn_id": TURN, "model": "second", "effort": "none"}),
+                          second, records[-1]])
+        turn = self.recover()["turns"][0]
+        self.assertEqual(turn["attribution"], {
+            "model": {"status": "conflict"}, "effort": {"status": "recorded", "value": "none"},
+        })
+        responses = {item["id"]: item for item in turn["items"]}
+        self.assertEqual(responses["a"]["model"], {"status": "recorded", "value": "first"})
+        self.assertEqual(responses["other"]["model"], {"status": "recorded", "value": "second"})
+
     def test_live_turn_context_precedes_completion(self):
         for mode in ("paginated", "legacy"):
             write(self.path, lifecycle_records("gpt-6.2-astra", "high")[:2], mode=mode)

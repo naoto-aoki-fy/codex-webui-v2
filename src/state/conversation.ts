@@ -25,9 +25,16 @@ export type ItemView = {
   changes?: FileUpdateChange[]
   live: boolean
   completed: boolean
+  startedAtMs?: number
+  completedAtMs?: number
 }
 
 type ReadStatus = 'loading' | 'error'
+
+function withItemTimes(item: ThreadItem, startedAtMs = item.startedAtMs, completedAtMs = item.completedAtMs): ThreadItem {
+  if (item.startedAtMs === startedAtMs && item.completedAtMs === completedAtMs) return item
+  return { ...item, startedAtMs, completedAtMs }
+}
 
 export type HistoryPage = { cursor: string | null }
 
@@ -155,12 +162,14 @@ export class Conversation {
     const ordered = new Map<string, ItemView>()
     for (const item of snapshot.items) {
       const view = turn.items.get(item.id) ?? newItem(item.id)
+      const previous = view.item?.type === item.type ? view.item : undefined
       const preserveLive = source === 'history' && !full && view.live
       if (!preserveLive && (!view.completed || (full && view.outputDeferred)
         || (source === 'event' && terminal && !view.live))) {
         const finished = item.completedAtMs != null || (terminal && (source === 'event' || full || !view.live))
         if (finished || !view.live || !view.item || (view.stream && view.stream !== item.type)) {
           if (finished || (view.stream && view.stream !== item.type)) clearStream(view)
+          if (!previous) view.startedAtMs = view.completedAtMs = undefined
           view.item = item
           if (full) {
             view.outputDeferred = undefined
@@ -168,6 +177,10 @@ export class Conversation {
           }
         }
         if (finished) view.completed = true
+      }
+      if (view.item?.type === item.type) {
+        view.item = withItemTimes(view.item, item.startedAtMs ?? previous?.startedAtMs,
+          item.completedAtMs ?? previous?.completedAtMs)
       }
       turn.items.set(item.id, view)
       ordered.set(item.id, view)
@@ -198,11 +211,11 @@ export class Conversation {
     const ordered = new Map<string, ItemView>()
     for (const { item, outputDeferred, startedAtMs, completedAtMs } of entries) {
       const view = turn.items.get(item.id) ?? newItem(item.id)
+      const previous = view.item?.type === item.type ? view.item : undefined
       if (!view.live && (!turn.itemOrderConfirmed || !view.item || (view.outputDeferred && !outputDeferred))) {
         const retained = view.fetchedOutput ? view.item : this.retainedOutputs.get(turn.id)?.get(item.id)
-        view.item = {
-          ...item, startedAtMs: startedAtMs ?? item.startedAtMs, completedAtMs: completedAtMs ?? item.completedAtMs,
-        }
+        if (!previous) view.startedAtMs = view.completedAtMs = undefined
+        view.item = item
         view.completed ||= completedAtMs != null || item.completedAtMs != null || status !== 'inProgress'
         view.outputDeferred = outputDeferred || undefined
         if (outputDeferred && retained?.type === item.type) {
@@ -212,6 +225,10 @@ export class Conversation {
         }
         if (!view.outputDeferred) view.outputRead = undefined
         else if (retained === null) view.outputRead = 'error'
+      }
+      if (view.item?.type === item.type) {
+        view.item = withItemTimes(view.item, startedAtMs ?? item.startedAtMs ?? previous?.startedAtMs,
+          completedAtMs ?? item.completedAtMs ?? previous?.completedAtMs)
       }
       ordered.set(item.id, view)
       if (turn.itemOrderConfirmed) turn.items.set(item.id, view)
@@ -271,19 +288,25 @@ export class Conversation {
     return view
   }
 
-  updateItem(turnId: string, item: ThreadItem, completed: boolean) {
+  updateItem(turnId: string, item: ThreadItem, completed: boolean, timestamp?: number) {
     const view = this.item(turnId, item.id)
     if (item.type === 'enteredReviewMode' || item.type === 'exitedReviewMode') {
       this.getOrCreateTurn(turnId).reviewRoot = true
     }
     if (completed || !view.completed) {
+      const previous = view.item?.type === item.type ? view.item : undefined
+      if (!previous) view.startedAtMs = view.completedAtMs = undefined
       if (completed || (view.stream && view.stream !== item.type)) clearStream(view)
-      view.item = item
+      view.item = withItemTimes(item, item.startedAtMs ?? previous?.startedAtMs, item.completedAtMs ?? previous?.completedAtMs)
       view.live = true
       view.outputDeferred = undefined
       view.outputRead = undefined
       view.fetchedOutput = undefined
       view.completed = completed
+    }
+    if (view.item?.type === item.type) {
+      if (completed) view.completedAtMs ??= timestamp
+      else view.startedAtMs ??= timestamp
     }
   }
 

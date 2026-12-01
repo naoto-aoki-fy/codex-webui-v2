@@ -10,7 +10,7 @@ import {
   CodexClient, userInputAnswers, type Approval, type ApprovalDecision, type UserInputAnswers, type UserInputRequest,
 } from '../codex/client.ts'
 import { HistoryLoading } from '../history/loading.ts'
-import { unavailableInProgressMetadata } from '../history/metadata.ts'
+import { timestampMs, unavailableInProgressMetadata } from '../history/metadata.ts'
 import { isThreadId } from '../codex/wire.ts'
 import { SqliteSidebar, type SqliteThreadFilters } from '../codex/sqlite-thread-list.ts'
 import type { RequestId, ServerNotification, ServerRequest } from '../protocol/generated/mvp.ts'
@@ -18,6 +18,7 @@ import type { CollaborationModeMask } from '../protocol/generated/v2/Collaborati
 import type { Model } from '../protocol/generated/v2/Model.ts'
 import type { ProjectSortKey } from '../protocol/generated/v2/ProjectSortKey.ts'
 import type { Thread } from '../protocol/generated/v2/Thread.ts'
+import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
 import { RpcRemoteError } from '../rpc/client.ts'
 import { Preferences } from '../storage/preferences.ts'
 import { parseWebSocketEndpoint, type Transport } from '../transport/websocket.ts'
@@ -53,6 +54,10 @@ type ProviderDiscovery = { status: 'loading' | 'ready' | 'error' | 'unavailable'
 type NewThreadChoice = Pick<ComposerPreferences, 'modelId' | 'effort'> & { provider?: string }
 type ForkHistoryCheck = { subscribed: boolean; cutoff?: string; newestId?: string }
 const uncertainForkMessage = 'App Server may have created the fork. Review the thread list before explicitly forking again.'
+
+function isNewHistoryMessage(turn: TurnView, item: ThreadItem) {
+  return (item.type === 'agentMessage' || item.type === 'userMessage') && turn.items.get(item.id)?.item?.type !== item.type
+}
 
 function awaitsRequest({ status }: Thread) {
   return status.type === 'active' && status.activeFlags.some(flag =>
@@ -2121,8 +2126,7 @@ export class AppState {
           if (current()) await this.loadFullHistoryPage(client, id, conversation, history.page)
         }
         if (entries && current()) {
-          const restoredMessages = entries.some(({ item }) =>
-            (item.type === 'agentMessage' || item.type === 'userMessage') && !turn.items.has(item.id))
+          const restoredMessages = entries.some(({ item }) => isNewHistoryMessage(turn, item))
           conversation.mergeSavedItems(turn, entries, history.status)
           if (id === this.activeId && restoredMessages) this.refreshHistoricalMetadata(false, [turn.id])
           if (history.status === 'inProgress' && turn.savedHistory?.status !== 'inProgress' && !turn.itemOrderConfirmed) {
@@ -2149,18 +2153,22 @@ export class AppState {
     if (pending) return pending
     const reading = client.listTurns(id, history.cursor).then(page => {
       if (this.client !== client || this.conversations.get(id) !== conversation) return
+      const restoredTurns = []
       for (const snapshot of page.data) {
         const turn = conversation.turns.get(snapshot.id)
         if (turn?.savedHistory?.page !== history || snapshot.itemsView !== 'full') continue
         try {
+          const restoredMessages = snapshot.items.some(item => isNewHistoryMessage(turn, item))
           conversation.mergeSavedItems(turn, snapshot.items.map(item => ({
             turnId: turn.id, item, startedAtMs: null, completedAtMs: null,
           })), snapshot.status)
+          if (restoredMessages) restoredTurns.push(turn.id)
         } catch {
           turn.itemsRead = 'error'
         }
         this.emit({ type: 'historyItems', threadId: id, turnId: turn.id })
       }
+      if (id === this.activeId && restoredTurns.length) this.refreshHistoricalMetadata(false, restoredTurns)
     }).finally(() => this.fullHistoryReads.delete(history))
     this.fullHistoryReads.set(history, reading)
     return reading
@@ -2781,11 +2789,12 @@ export class AppState {
       case 'item/started':
       case 'item/completed': {
         const { item, threadId, turnId } = event.params
+        const timestamp = event.method === 'item/completed' ? event.params.completedAtMs : event.params.startedAtMs
         const conversation = this.conversation(threadId)
         const recordApplied = event.method === 'item/completed' && this.responseLog.recording
           ? this.responseLog.beforeCompletion(threadId, turnId, conversation.turns.get(turnId), item)
           : undefined
-        conversation.updateItem(turnId, item, event.method === 'item/completed')
+        conversation.updateItem(turnId, item, event.method === 'item/completed', timestampMs(timestamp) ? timestamp : undefined)
         recordApplied?.(conversation.turns.get(turnId))
         const compact = conversation.compaction
         if (compact && item.type === 'contextCompaction' && conversation.compacting) {

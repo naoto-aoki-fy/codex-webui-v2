@@ -1,4 +1,4 @@
-import type { InProgressMetadata, Snapshot, TurnMetadata } from '../history/metadata.ts'
+import type { Field, InProgressMetadata, Snapshot, TurnMetadata } from '../history/metadata.ts'
 import type { Conversation, TurnView } from '../state/conversation.ts'
 import { isTerminalTurn } from '../state/conversation.ts'
 import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
@@ -17,6 +17,20 @@ const operationTypes = new Set<ThreadItem['type'] | 'unknown'>([
   'commandExecution', 'fileChange', 'webSearch', 'mcpToolCall', 'dynamicToolCall', 'collabAgentToolCall',
   'functionCallOutput', 'subAgentActivity', 'imageView', 'imageGeneration', 'sleep', 'reasoning',
 ])
+
+function fieldLabel(field?: Field) {
+  switch (field?.status) {
+    case 'recorded': return field.value
+    case 'unspecified': return 'unspecified'
+    case 'conflict': return 'conflicting evidence'
+    default: return 'unavailable'
+  }
+}
+
+function sameField(first?: Field, second?: Field) {
+  return first?.status === second?.status
+    && (first?.status !== 'recorded' || (second?.status === 'recorded' && first.value === second.value))
+}
 
 class OperationGroup {
   readonly node = element('details', 'item operation-group')
@@ -61,11 +75,14 @@ class TurnElement {
   private readonly retry = element('button')
   private readonly fork = element('button', 'fork-turn')
   private readonly footer = element('footer', 'turn-footer')
+  private readonly attribution = element('div', 'turn-attribution')
+  private readonly model = element('span')
+  private readonly effort = element('span')
+  private readonly inherited = element('span')
+  private readonly breakdown = element('details', 'response-attribution')
+  private readonly responses = element('ol')
   private terminal = false
   private metadata?: TurnMetadata
-  private conflict = false
-  private singleResponse = false
-  private live?: InProgressMetadata | null
 
   constructor(
     onFork: (trigger: HTMLButtonElement) => void,
@@ -75,8 +92,13 @@ class TurnElement {
     private readonly files?: ConversationFiles,
   ) {
     this.plan.hidden = true
-    this.fork.hidden = this.footer.hidden = true
-    this.footer.append(this.fork)
+    this.fork.hidden = this.attribution.hidden = this.breakdown.hidden = this.footer.hidden = true
+    this.inherited.textContent = 'Inherited'
+    const summary = element('summary')
+    summary.textContent = 'Model and effort by response'
+    this.breakdown.append(summary, this.responses)
+    this.attribution.append(this.model, this.effort, this.inherited, this.breakdown)
+    this.footer.append(this.attribution, this.fork)
     this.loading.setAttribute('role', 'status')
     this.retry.type = 'button'
     this.retry.textContent = 'Retry saved items'
@@ -136,7 +158,7 @@ class TurnElement {
       }
       const previousType = view.node.dataset.type
       const wasHidden = view.node.hidden
-      view.update(item, this.metadata, this.conflict, this.singleResponse, this.live)
+      view.update(item, this.metadata)
       arrange ||= previousType !== view.node.dataset.type || wasHidden !== view.node.hidden
     }
     if (arrange) this.arrangeItems(turn)
@@ -193,20 +215,43 @@ class TurnElement {
     this.updateItems(turn)
   }
 
-  updateMetadata(turn: TurnView, metadata: TurnMetadata | undefined, conflict: boolean, live?: InProgressMetadata | null) {
+  updateMetadata(turn: TurnView, metadata: TurnMetadata | undefined, conflict: boolean, live?: InProgressMetadata) {
     this.metadata = metadata
-    this.conflict = conflict
-    this.live = live
-    this.singleResponse = !!metadata?.singleResponse && !!turn.itemOrderConfirmed
-      && [...turn.items.values()].filter(item => item.item?.type === 'agentMessage').length === 1
     for (const [id, view] of this.items) {
       const item = turn.items.get(id)
-      if (item) view.updateMetadata(item, metadata, conflict, this.singleResponse, live)
+      if (item) view.updateMetadata(item, metadata)
     }
+    const attribution = live ?? metadata?.attribution
+    const replies = this.terminal ? [...turn.items.values()].filter(item =>
+      (item.item?.type ?? item.stream) === 'agentMessage') : []
+    this.attribution.hidden = !attribution && !replies.length
+    this.inherited.hidden = !metadata?.inherited
+    const legacy = turn.itemOrderConfirmed && replies.length === 1 ? metadata?.singleResponse : undefined
+    const records = replies.map(({ id }) => {
+      const record = metadata?.items.get(id) ?? legacy
+      return conflict && record?.model ? { ...record, model: { status: 'conflict' as const } } : record
+    })
+    const models = new Set(records.flatMap(record => record?.model?.status === 'recorded' ? [record.model.value] : []))
+    const model = conflict || models.size > 1 ? { status: 'conflict' as const } : attribution?.model
+    setText(this.model, `Turn model: ${fieldLabel(model)}`)
+    setText(this.effort, `Effort: ${fieldLabel(attribution?.effort)}`)
+    this.breakdown.hidden = !metadata || !records.some(record =>
+      !sameField(record?.model, model) || !sameField(record?.effort, attribution?.effort)
+      || record?.model?.status === 'unavailable' || record?.effort?.status === 'unavailable')
+    if (this.breakdown.hidden) this.breakdown.open = false
+    else {
+      this.responses.replaceChildren(...records.map(record => {
+        const row = element('li')
+        row.textContent = `Model: ${fieldLabel(record?.model)} · Effort: ${fieldLabel(record?.effort)}`
+        return row
+      }))
+    }
+    this.footer.hidden = this.fork.hidden && this.attribution.hidden
   }
 
   updateFork(available: boolean) {
-    this.fork.hidden = this.footer.hidden = !this.terminal || !available
+    this.fork.hidden = !this.terminal || !available
+    this.footer.hidden = this.fork.hidden && this.attribution.hidden
   }
 }
 
@@ -252,7 +297,7 @@ export class Timeline {
 
   private updateMetadata(view: TurnElement, turn: TurnView) {
     const active = turn.status === 'inProgress' && !turn.failed
-    const live = active ? this.inProgressMetadata(turn.id) ?? null : undefined
+    const live = active ? this.inProgressMetadata(turn.id) : undefined
     const metadata = active ? undefined : this.snapshot?.turns.get(turn.id)
     view.updateMetadata(turn, metadata, !active && this.modelConflict(metadata?.ownerId, turn.id), live)
   }
@@ -330,7 +375,10 @@ export class Timeline {
     if (itemId === undefined) {
       view.update(turn)
       this.updateMetadata(view, turn)
-    } else view.updateItems(turn, [itemId])
+    } else {
+      view.updateItems(turn, [itemId])
+      if (isTerminalTurn(turn.status)) this.updateMetadata(view, turn)
+    }
     view.updateFork(this.forksAvailable)
     if (stickToBottom) this.scroll.scrollTop = this.scroll.scrollHeight
   }

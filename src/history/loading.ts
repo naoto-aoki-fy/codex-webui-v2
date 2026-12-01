@@ -20,16 +20,20 @@ export function metadataBatches(conversation: Conversation, priority: readonly s
   let count = 0
   for (const id of new Set([...priority, ...[...conversation.turns.keys()].reverse()])) {
     const turn = conversation.turns.get(id)
-    if (!turn || turn.status === 'inProgress') continue
-    const items: Target['items'] = Object.create(null)
+    if (!turn || turn.status === 'inProgress' || encoder.encode(turn.id).length > 256) continue
+    let items: Target['items'] = Object.create(null)
     let size = 0
     for (const [id, item] of turn.items) {
       if ((item.item?.type === 'userMessage' || item.item?.type === 'agentMessage') && encoder.encode(id).length <= 256) {
+        if (size === 160) {
+          items = Object.create(null)
+          size = 0
+          break
+        }
         items[id] = item.item.type
         size++
       }
     }
-    if (!size || size > 160 || encoder.encode(turn.id).length > 256) continue
     if (count + size > 160 || batch.length === 25) {
       batches.push(batch)
       if (batches.length === 4) return batches

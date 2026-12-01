@@ -1,5 +1,5 @@
-import { ResponseMetadata } from './response-metadata.ts'
-import type { InProgressMetadata, TurnMetadata } from '../history/metadata.ts'
+import { ItemTimestamp } from './item-timestamp.ts'
+import type { TurnMetadata } from '../history/metadata.ts'
 import { uploadedPaths } from '../codex/workspace-path.ts'
 import type { UserInput } from '../protocol/generated/v2/UserInput.ts'
 import type { TurnPlanUpdatedNotification } from '../protocol/generated/v2/TurnPlanUpdatedNotification.ts'
@@ -451,7 +451,7 @@ export class ItemElement {
   private groupDetails?: HTMLElement
   private renderer?: Renderer
   private events?: AbortController
-  private metadata?: ResponseMetadata
+  private timestamp?: ItemTimestamp
 
   constructor(
     private readonly inspectFile?: (path: string, trigger: HTMLButtonElement) => void,
@@ -461,13 +461,11 @@ export class ItemElement {
 
   dispose() { this.events?.abort() }
 
-  updateMetadata(view: ItemView, turn?: TurnMetadata, conflict?: boolean, singleResponse?: boolean, live?: InProgressMetadata | null) {
-    const item = turn?.items.get(view.id) ?? (singleResponse && view.item?.type === 'agentMessage' && turn?.singleResponse
-      ? { timestamp: null, ...turn.singleResponse } : undefined)
-    this.metadata?.update(view, item, !!item && turn?.inherited, conflict, live)
+  updateMetadata(view: ItemView, turn?: TurnMetadata) {
+    this.timestamp?.update(view, turn?.items.get(view.id))
   }
 
-  update(view: ItemView, turn?: TurnMetadata, conflict?: boolean, singleResponse?: boolean, live?: InProgressMetadata | null) {
+  update(view: ItemView, turn?: TurnMetadata) {
     const type = view.item?.type ?? view.stream ?? 'unknown'
     if (!this.renderer || type !== this.node.dataset.type) {
       this.dispose()
@@ -475,17 +473,16 @@ export class ItemElement {
       this.node.hidden = false
       this.node.dataset.type = type
       this.node.replaceChildren()
-      this.metadata = undefined
       this.groupDetails = undefined
+      const message = type === 'userMessage' || type === 'agentMessage'
+      const footer = element('footer', message ? 'message-footer' : 'item-time')
       const { signal } = this.events
       switch (type) {
         case 'userMessage':
         case 'agentMessage': {
-          const footer = element('footer', 'message-footer')
           this.renderer = type === 'userMessage'
             ? userMessage(this.node, footer, signal, this.inspectFile, this.files)
             : agentMessage(this.node, footer, signal, this.files)
-          this.metadata = new ResponseMetadata(footer)
           break
         }
         case 'contextCompaction':
@@ -520,8 +517,10 @@ export class ItemElement {
             }
           }
       }
+      if (!message) this.node.append(footer)
+      this.timestamp = new ItemTimestamp(footer)
     }
     this.renderer(view)
-    this.updateMetadata(view, turn, conflict, singleResponse, live)
+    this.updateMetadata(view, turn)
   }
 }
