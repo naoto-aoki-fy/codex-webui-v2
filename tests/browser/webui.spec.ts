@@ -3919,7 +3919,7 @@ for (const mobile of [false, true]) {
       ? { width: 390, height: 760 } : { width: 1440, height: 900 } })
 
     test('dismiss menus outside while preserving control actions and focus', async ({ page }) => {
-      await installFixture(page, '**/codex/ws', false, true, true)
+      await installFixture(page, '**/codex/ws', false, true)
       await page.goto('/#/thread/alpha')
       const press = (target: Locator, position?: { x: number; y: number }) =>
         mobile ? target.tap({ position }) : target.click({ position })
@@ -3929,6 +3929,8 @@ for (const mobile of [false, true]) {
       const description = page.locator('#attachment-memory')
       const draft = page.getByRole('textbox', { name: 'Message' })
       const execution = page.getByRole('dialog', { name: 'Execution settings' })
+      const heading = page.locator('.history-heading')
+      const refresh = heading.getByRole('button', { name: 'Refresh list' })
       const listOptions = page.getByLabel('List options', { exact: true })
       const view = page.getByRole('radiogroup', { name: 'Sidebar view' })
       const threadView = view.getByText('Threads', { exact: true })
@@ -3969,6 +3971,22 @@ for (const mobile of [false, true]) {
         await press(page.locator('#show-threads'))
         await expect(description).toBeHidden()
       }
+      await expect(refresh).toBeEnabled()
+      await expect(listOptions).toBeVisible()
+      const layout = await heading.evaluate(node => ({
+        heading: node.getBoundingClientRect().toJSON(),
+        refresh: node.querySelector('#refresh-thread-list')!.getBoundingClientRect().toJSON(),
+        options: node.querySelector('#history-options summary')!.getBoundingClientRect().toJSON(),
+      }))
+      expect(layout.refresh.right).toBeCloseTo(layout.options.left)
+      expect(layout.options.right).toBeCloseTo(layout.heading.right)
+      expect(layout.refresh.top).toBeCloseTo(layout.options.top)
+      expect(layout.refresh.height).toBe(layout.options.height)
+      expect(layout.refresh.width).toBe(layout.options.width)
+      await refresh.focus()
+      await page.keyboard.press('Tab')
+      await expect(listOptions).toBeFocused()
+
       await press(listOptions)
       await expect(view).toBeVisible()
       await press(listOptions)
@@ -4008,7 +4026,17 @@ for (const mobile of [false, true]) {
         await expect(description).toBeHidden()
         await expect(title).toHaveText('Alpha')
         await expect(alphaRow).toBeFocused()
+      } else {
+        await press(page.locator('#show-threads'))
       }
+
+      await press(page.getByRole('button', { name: 'Search and filters', exact: true }))
+      await press(page.getByRole('button', { name: 'Archived conversations', exact: true }))
+      await expect(listOptions).toBeHidden()
+      await expect(refresh).toBeVisible()
+      const rightGap = await refresh.evaluate(node =>
+        node.parentElement!.getBoundingClientRect().right - node.getBoundingClientRect().right)
+      expect(rightGap).toBeCloseTo(0)
     })
   })
 }

@@ -797,16 +797,25 @@ select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .sidebar-requests:not(:has(button:not([hidden]))) { display: none; }
 }
 
-.history-heading { position: relative; --list-action-size: 2rem; }
-.history-heading h2 { display: flex; align-items: center; min-height: var(--list-action-size); padding-inline-end: var(--list-action-size); }
-#history-options[hidden] { display: none; }
-#history-options summary {
+.history-heading { position: relative; --list-action-size: 2rem; --list-menu-size: 0px; }
+.history-heading:has(#history-options:not([hidden])) { --list-menu-size: var(--list-action-size); }
+.history-heading h2 {
+  display: flex;
+  align-items: center;
+  min-height: var(--list-action-size);
+  padding-inline-end: calc(var(--list-action-size) + var(--list-menu-size));
+}
+#refresh-thread-list, #history-options summary {
   display: grid;
   place-items: center;
   position: absolute;
-  inset: 0 0 auto auto;
+  inset-block-start: 0;
+  inset-inline-end: 0;
   width: var(--list-action-size);
-  min-height: var(--list-action-size);
+  height: var(--list-action-size);
+}
+#refresh-thread-list { inset-inline-end: var(--list-menu-size); }
+#history-options summary {
   cursor: pointer;
   border-radius: .4rem;
   color: var(--muted);

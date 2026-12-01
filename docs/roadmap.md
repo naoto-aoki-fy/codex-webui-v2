@@ -136,6 +136,8 @@ Mocked Chrome verifies that same-destination reconnects issue no sidebar list fe
 
 Mocked Chrome verifies that Pinned has no heading or empty message before the first pin or after the last pin is removed. Refresh, retry and pagination remain available when a page has no visible pinned rows.
 
+The history heading places **Refresh list** immediately to the left of **List options** and keeps it at the right edge when **List options** is hidden. Mocked Chrome at 1440 × 900 and 390 × 760 verifies that the controls share a row and a size without overlapping, that Tab moves from **Refresh list** to **List options**, and that **Refresh list** reaches the right edge in the archived view when the menu is hidden. Type checking, 305 unit tests, 219 mocked Chrome tests and the production build passed locally.
+
 ### Turn footer tooltips
 
 The Model and Effort icons have native tooltips. Mocked Chrome verifies the title attributes on the icons alongside the visible values and screen-reader labels.
