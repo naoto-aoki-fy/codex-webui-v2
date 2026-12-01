@@ -488,10 +488,10 @@ export function mountThreadSidebar(
     const page = app.threadLists.pages[kind]
     if (page.error) return !page.loaded && !page.stale ? button('Retry loading threads',
       () => { void app.refreshThreadList(kind) }) : undefined
-    if (!count && page.loaded && !page.loading && page.cursor === null) {
+    if (kind !== 'pinned' && !count && page.loaded && !page.loading && page.cursor === null) {
       const status = element('p', 'empty')
       status.textContent = kind === 'archived' ? 'No archived conversations.'
-        : kind === 'search' ? 'No matching threads.' : kind === 'ordinary' ? 'No threads.' : 'No pinned threads.'
+        : kind === 'search' ? 'No matching threads.' : 'No threads.'
       return status
     }
   }
@@ -680,11 +680,14 @@ export function mountThreadSidebar(
     if (kind === 'ordinary' && app.pinnedAvailable) {
       const pinned = store.ids('pinned', false).filter(id => app.matchesProvider(id))
       const pinnedPage = store.pages.pinned
-      const title = element('h3')
-      title.textContent = 'Pinned'
-      nodes.push(title, ...pinned.map(id => renderRow(id)))
-      const status = pageStatus('pinned', pinned.length)
-      if (status) nodes.push(status)
+      if (pinned.length) {
+        const title = element('h3')
+        title.textContent = 'Pinned'
+        nodes.push(title, ...pinned.map(id => renderRow(id)))
+      }
+      if (pinnedPage.error && !pinnedPage.stale) {
+        nodes.push(button('Retry loading pinned threads', () => { void app.refreshThreadList('pinned', true) }))
+      }
       if (pinnedPage.cursor !== null || pinnedPage.loading || pinnedPage.stale) {
         const load = button(pinnedPage.loading ? 'Loading pinned threads…' : pinnedPage.stale ? 'Refresh pinned threads' : 'More pinned threads',
           () => { void app.listThreads('pinned') })

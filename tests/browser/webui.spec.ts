@@ -611,6 +611,12 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
       managed.set('project-member', { ...first, id: 'project-member', name: 'Member', projectId: 'project-b', updatedAt: 10 })
       pinnedIds.push('pinned-sidebar')
     },
+    prependOtherProviderPin() {
+      const row = { ...alpha, id: 'first-other-pin', name: 'Other provider pin',
+        section: pin, updatedAt: 50, projectId: null, modelProvider: 'other-provider' }
+      managed.set(row.id, row)
+      pinnedIds.unshift(row.id)
+    },
     populateFolderLists() {
       for (const [prefix, cwd, count] of [
         ['A', '/workspace/a/repo', 12], ['B', '/workspace/b/repo', 6], ['Unknown', '', 6],
@@ -3638,7 +3644,10 @@ test('manages names, native pins, receipts and archived history without losing t
   const fixture = await installFixture(page, '**/codex/ws', false, true)
   await page.goto('/')
   await expect(page).toHaveTitle('Codex WebUI')
-  await expect(page.getByRole('heading', { name: 'Pinned' })).toBeVisible()
+  const pinned = page.getByRole('heading', { name: 'Pinned', exact: true })
+  await expect.poll(() => fixture.frames.some(frame => frame.method === 'thread/list' && frame.params?.sectionId === pinId)).toBe(true)
+  await expect(pinned).toHaveCount(0)
+  await expect(page.getByText('No pinned threads.', { exact: true })).toHaveCount(0)
   const alphaRow = page.locator('.thread-row').filter({ has: page.locator('[data-thread-id=alpha]') })
   await alphaRow.locator('.thread').click()
   await expect(page).toHaveTitle('Alpha - alpha - Codex WebUI')
@@ -3661,6 +3670,7 @@ test('manages names, native pins, receipts and archived history without losing t
   await expect(page).toHaveTitle('Renamed <thread> - alpha - Codex WebUI')
   await expect(alphaRow.getByAltText('Unread', { exact: true })).toHaveCount(0)
   await actions.getByRole('button', { name: 'Pin', exact: true }).click()
+  await expect(pinned).toBeVisible()
   await expect(page.locator('#threads > h3 + .thread-row [data-thread-id=alpha]')).toBeVisible()
   await actions.getByRole('button', { name: 'Close' }).click()
   await page.reload()
@@ -3670,6 +3680,8 @@ test('manages names, native pins, receipts and archived history without losing t
   await open.click()
   await actions.getByRole('button', { name: 'Unpin' }).click()
   await expect(actions.getByRole('button', { name: 'Pin', exact: true })).toBeVisible()
+  await expect(pinned).toHaveCount(0)
+  await expect(page.getByText('No pinned threads.', { exact: true })).toHaveCount(0)
   await actions.getByRole('button', { name: 'Archive', exact: true }).click()
   await expect(actions).toContainText('Their history remains available')
   await actions.getByRole('button', { name: 'Archive', exact: true }).click()
@@ -3696,6 +3708,24 @@ test('manages names, native pins, receipts and archived history without losing t
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
   await expect(draft).toHaveValue('Keep this draft through archive')
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
+})
+
+test('can load the next pinned page when the current provider has no visible pins', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.populateSidebarViews()
+  fixture.prependOtherProviderPin()
+  await page.goto('/')
+  const heading = page.getByRole('heading', { name: 'Pinned', exact: true })
+  await expect(heading).toBeVisible()
+  await page.getByRole('button', { name: 'Search and filters' }).click()
+  await page.getByLabel('Filter threads by provider').selectOption('fixture-provider')
+  const more = page.getByRole('button', { name: 'More pinned threads', exact: true })
+  await expect(more).toBeEnabled()
+  await expect(heading).toHaveCount(0)
+  await expect(page.getByText('No pinned threads.', { exact: true })).toHaveCount(0)
+  await more.click()
+  await expect(heading).toBeVisible()
+  await expect(page.locator('#threads > h3 + .thread-row [data-thread-id=pinned-sidebar]')).toBeVisible()
 })
 
 test('searches native titles and messages, then returns to the regular list', async ({ page }) => {
