@@ -337,12 +337,14 @@ export function mount(app: AppState) {
     const archived = !!id && app.threadLists.archiveState(id) === true
     retry.hidden = !connected || !id || (archived && !!active?.historyLoaded) || !!active?.ready || !!active?.loading
     const providerIssue = app.activeProviderIssue
+    const planIssue = app.composerSettings.planIssue
     refreshThreadProviders.hidden = !connected || archived || !providerIssue
     refreshThreadProviders.disabled = app.providers.status === 'loading' || app.changingDefaultProvider || !!active?.loading
     confirmHistory.hidden = !app.canConfirmHistoryReview
     threadStatus.textContent = archived ? 'Archived conversation. Restore to send messages.'
       : id && app.steering.has(id) ? 'Steering…'
       : id && app.submitting.has(id) ? 'Submitting…'
+      : connected && app.planReservedForNextTurn ? 'The Plan will be applied to the next turn'
       : connected && active?.running && !active.running.started ? 'Turn queued'
       : connected && (active?.running || active?.serverActive) ? 'Turn running'
       : active?.reviewStatus === 'unconfirmed' ? 'Review start unconfirmed. Reconnect and review the conversation.'
@@ -350,6 +352,7 @@ export function mount(app: AppState) {
       : active?.goal.mutation === 'unconfirmed' ? 'Goal change unconfirmed. Refresh the goal from Thread actions.'
       : providerIssue ? providerIssue
       : app.uncertainSubmission ? 'Previous message unconfirmed. Review the refreshed history before sending again.'
+      : planIssue ? `Plan selected. ${planIssue}`
       : app.checkingComposerSettings ? 'Checking saved execution settings…'
       : connected && active?.ready && !active.acceptsInput ? 'Direct input is unavailable' : ''
     threadStatus.parentElement!.hidden = retry.hidden && refreshThreadProviders.hidden && confirmHistory.hidden && !threadStatus.textContent

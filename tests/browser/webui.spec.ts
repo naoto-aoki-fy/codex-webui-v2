@@ -74,6 +74,9 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
   let rejectNextInitialize = false
   let nextInitialization: Promise<void> | undefined
   let rejectNextCatalog = false
+  let advertisedModels: ReturnType<typeof model>[] | undefined
+  const deferredDiscovery = new Set<string>()
+  const failDiscovery = new Map<string, () => void>()
   let advertisedModes = remote ? [] : modes
   const inheritedPlanThreads = new Set<string>()
   let deferSteering = false
@@ -134,6 +137,10 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
       const threadId = String(frame.params?.threadId)
       const params = frame.params ?? {}
       const rejected = (code: number) => send(socket, { id: frame.id, error: { code, message: 'Fixture error' } })
+      if (frame.method && deferredDiscovery.delete(frame.method)) {
+        failDiscovery.set(frame.method, () => rejected(-32603))
+        return
+      }
       const projectIndex = projects.findIndex(project => project.id === params.projectId)
       const projectEvent = (projectId: string, changeType: string) => notify('project/changed', { projectId, changeType })
       switch (frame.method) {
@@ -246,7 +253,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
             rejectNextCatalog = false
             send(socket, { id: frame.id, error: { code: -32603, message: 'Fixture failed' } })
           } else {
-            reply(remote ? pageOf([remoteModel]) : frame.params?.cursor === 'models-more'
+            reply(advertisedModels ? pageOf(advertisedModels) : remote ? pageOf([remoteModel]) : frame.params?.cursor === 'models-more'
               ? pageOf([otherModel]) : pageOf([fastModel], 'models-more'))
           }
           break
@@ -469,9 +476,9 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
           break
         case 'turn/interrupt':
           notify('item/completed', {
-            threadId, turnId: 'live', item: agent('Streamed <b>text</b>'),
+            threadId, turnId: String(params.turnId), item: agent('Streamed <b>text</b>'),
           })
-          notify('turn/completed', { threadId, turn: turn('live', 'interrupted') })
+          notify('turn/completed', { threadId, turn: turn(String(params.turnId), 'interrupted') })
           reply({})
           break
         default:
@@ -496,6 +503,9 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
     failNextInitialize() { rejectNextInitialize = true },
     delayNextInitialize(until: Promise<void>) { nextInitialization = until },
     failNextCatalog() { rejectNextCatalog = true },
+    deferDiscovery(method: string) { deferredDiscovery.add(method) },
+    failDeferredDiscovery(method: string) { failDiscovery.get(method)!() },
+    setModels(data: ReturnType<typeof model>[]) { advertisedModels = data },
     setModes(data: typeof modes) { advertisedModes = data },
     inheritPlan(threadId: string) { inheritedPlanThreads.add(threadId) },
     deferSteering() { deferSteering = true },
@@ -2810,6 +2820,144 @@ for (const inherited of [false, true]) {
     const plan = page.getByRole('button', { name: 'Plan mode', exact: true })
     await expect(plan).toHaveAttribute('aria-pressed', String(inherited))
     await expect(plan).toBeDisabled()
+  })
+}
+
+for (const { method, loading, failure } of [
+  { method: 'model/list', loading: 'Loading model catalog', failure: 'Model catalog unavailable' },
+  { method: 'collaborationMode/list', loading: 'Loading collaboration modes', failure: 'Collaboration modes could not be loaded' },
+]) {
+  test(`keeps saved Plan selected and blocks Send while ${method} is delayed or failed after reconnect`, async ({ page }) => {
+    const fixture = await installFixture(page)
+    const tools = page.getByLabel('Attachments', { exact: true })
+    const plan = page.getByRole('button', { name: 'Plan mode', exact: true })
+    const settings = page.getByRole('button', { name: 'Execution settings', exact: true })
+    const done = page.getByRole('button', { name: 'Done', exact: true })
+    const mode = page.getByLabel('Collaboration mode', { exact: true })
+    const send = page.getByRole('button', { name: 'Send', exact: true })
+    const draft = page.getByRole('textbox', { name: 'Message' })
+    const feedback = page.locator('#thread-status')
+    const starts = () => fixture.frames.filter(frame => frame.method === 'turn/start')
+    await page.goto('/')
+    await page.locator('#threads [data-thread-id=alpha]').click()
+    await tools.click()
+    await plan.click()
+    await draft.fill('Plan after reconnect')
+
+    fixture.deferDiscovery(method)
+    await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
+    await expect(feedback).toContainText(`Plan selected. ${loading}`)
+    await expect(send).toBeDisabled()
+    await tools.click()
+    await expect(plan).toHaveAttribute('aria-pressed', 'true')
+    await settings.click()
+    await expect(mode).toHaveValue('plan')
+    await expect(page.locator('#composer-mode-info')).toContainText(loading)
+    expect(starts()).toHaveLength(0)
+
+    fixture.failDeferredDiscovery(method)
+    await expect(page.locator('#composer-mode-info')).toContainText(failure)
+    await expect(mode).toHaveValue('plan')
+    await expect(send).toBeDisabled()
+    expect(starts()).toHaveLength(0)
+    if (method === 'model/list') {
+      await page.getByRole('button', { name: 'Retry model catalog' }).click()
+      await done.click()
+    } else {
+      await done.click()
+      await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
+    }
+    await expect(send).toBeEnabled()
+    await expect(draft).toHaveValue('Plan after reconnect')
+    expect(starts()).toHaveLength(0)
+    await send.click()
+    await expect.poll(() => starts().map(frame => frame.params)).toMatchObject([
+      { collaborationMode: { mode: 'plan' } },
+    ])
+  })
+}
+
+for (const recovery of ['Refetch model catalog', 'Automatic']) {
+  test(`recovers an incompatible saved Plan after reload via ${recovery}`, async ({ page }) => {
+    const fixture = await installFixture(page)
+    const tools = page.getByLabel('Attachments', { exact: true })
+    const draft = page.getByRole('textbox', { name: 'Message' })
+    const send = page.getByRole('button', { name: 'Send', exact: true })
+    await page.goto('/')
+    await page.locator('#threads [data-thread-id=alpha]').click()
+    await tools.click()
+    await page.getByRole('button', { name: 'Plan mode', exact: true }).click()
+    await draft.fill('Preserved across reload')
+    fixture.setModels([otherModel])
+    await page.reload()
+    await expect(page.locator('#thread-status')).toContainText('No compatible model for Plan')
+    await expect(send).toBeDisabled()
+    await tools.click()
+    await page.getByRole('button', { name: 'Execution settings', exact: true }).click()
+    const mode = page.getByLabel('Collaboration mode', { exact: true })
+    await expect(mode).toHaveValue('plan')
+    if (recovery === 'Automatic') {
+      // With no usable presets, the saved Plan must still be clearable.
+      await expect(mode.locator('option')).toHaveCount(2)
+      await mode.selectOption('')
+    } else {
+      fixture.setModels([fastModel])
+      await page.getByRole('button', { name: recovery }).click()
+    }
+    await page.getByRole('button', { name: 'Done', exact: true }).click()
+    await expect(draft).toHaveValue('Preserved across reload')
+    await expect(send).toBeEnabled()
+    const starts = () => fixture.frames.filter(frame => frame.method === 'turn/start')
+    expect(starts()).toHaveLength(0)
+    await send.click()
+    await expect.poll(() => starts().length).toBe(1)
+    if (recovery === 'Automatic') expect(starts()[0]?.params).not.toHaveProperty('collaborationMode')
+    else expect(starts()[0]?.params).toMatchObject({ collaborationMode: { mode: 'plan' } })
+  })
+}
+
+for (const end of ['completion', 'Stop']) {
+  test(`reserves Plan during a Default turn and sends the same draft and image after ${end}`, async ({ page }) => {
+    const fixture = await installFixture(page)
+    const draft = page.getByRole('textbox', { name: 'Message' })
+    const tools = page.getByLabel('Attachments', { exact: true })
+    const send = page.getByRole('button', { name: 'Send', exact: true })
+    const steer = page.getByRole('button', { name: 'Steer', exact: true })
+    const starts = () => fixture.frames.filter(frame => frame.method === 'turn/start')
+    const steers = () => fixture.frames.filter(frame => frame.method === 'turn/steer')
+    await page.goto('/')
+    await page.locator('#threads [data-thread-id=alpha]').click()
+    fixture.notify('turn/started', { threadId: 'alpha', turn: turn('default-turn', 'inProgress') })
+    await draft.fill('Plan the next turn')
+    await page.locator('#attachment-input').setInputFiles({ name: 'plan.png', mimeType: 'image/png', buffer: png })
+    await expect(steer).toBeEnabled()
+    await tools.click()
+    await page.getByRole('button', { name: 'Plan mode', exact: true }).click()
+    await expect(page.getByText('The Plan will be applied to the next turn', { exact: true })).toBeVisible()
+    await expect(steer).toBeDisabled()
+    await steer.evaluate(button => (button as HTMLButtonElement).click())
+    expect(steers()).toHaveLength(0)
+    if (end === 'Stop') await page.getByRole('button', { name: 'Stop', exact: true }).click()
+    else fixture.notify('turn/completed', { threadId: 'alpha', turn: turn('default-turn', 'completed') })
+    await expect(send).toBeEnabled()
+    await expect(draft).toHaveValue('Plan the next turn')
+    await expect(page.getByRole('button', { name: 'Remove plan.png' })).toBeVisible()
+    expect(starts()).toHaveLength(0)
+    expect(steers()).toHaveLength(0)
+    await send.click()
+    await expect.poll(() => starts().map(frame => frame.params)).toMatchObject([{
+      collaborationMode: { mode: 'plan' },
+      input: [{ type: 'text', text: 'Plan the next turn' }, { type: 'image', url: imageUrl }],
+    }])
+
+    await expect(draft).toHaveValue('')
+    await draft.fill('Additional input during Plan')
+    await steer.click()
+    await expect(draft).toHaveValue('')
+    expect(steers().map(frame => frame.params)).toMatchObject([{
+      expectedTurnId: 'live', input: [{ type: 'text', text: 'Additional input during Plan' }],
+    }])
+    expect(starts()).toHaveLength(1)
   })
 }
 

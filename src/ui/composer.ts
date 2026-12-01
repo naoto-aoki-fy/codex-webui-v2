@@ -146,12 +146,14 @@ export function mountComposerSettings(app: AppState, modelLog: ModelPickerLog) {
     const modelText = current.model && [current.model.description, current.model.availabilityNux?.message]
       .filter(Boolean).join(' ')
     byId('composer-model-info').textContent = app.activeProviderIssue || (status === 'loading' ? 'Loading model catalog…'
-      : status === 'error' ? 'Model catalog unavailable. You can send using the thread’s settings.'
+      : status === 'error' ? (current.selectedMode === 'plan' ? 'Model catalog unavailable.'
+        : 'Model catalog unavailable. You can send using the thread’s settings.')
         : !status ? 'Model catalog unavailable.'
           : !models.length ? 'App Server advertised no selectable models.'
             : modelText || (serverDefault ? `Server default is ${serverDefault.displayName}.` : ''))
     model.disabled = !enabled || !models.length || !!current.preset?.model
-    retry.hidden = status !== 'error'
+    retry.hidden = status !== 'error' && !current.planNeedsModel
+    retry.textContent = current.planNeedsModel ? 'Refetch model catalog' : 'Retry model catalog'
 
     byId('composer-effort-field').hidden = !current.efforts.length
     const hasDefault = !!current.defaultEffort
@@ -173,12 +175,14 @@ export function mountComposerSettings(app: AppState, modelLog: ModelPickerLog) {
       current.efforts.find(option => option.reasoningEffort === effortValue)?.description ?? ''
 
     const modeLabel = current.choices.find(preset => preset.mode === effective?.mode)?.name ?? effective?.mode
+    const selectedPlan = current.selectedMode === 'plan'
     options(mode, [
       { label: modeLabel ? `Automatic (${modeLabel})` : 'Automatic', value: '' },
       ...current.choices.map(choice => ({ label: choice.name, value: choice.mode! })),
-    ], current.preset?.mode ?? '')
-    mode.disabled = !enabled || !current.choices.length || !(current.model?.model ?? effective?.model)
-    const planEnabled = (current.settings.collaborationMode?.mode ?? effective?.mode) === 'plan'
+      ...(selectedPlan && current.preset?.mode !== 'plan' ? [{ label: 'Plan', value: 'plan' }] : []),
+    ], selectedPlan ? 'plan' : current.preset?.mode ?? '')
+    mode.disabled = !enabled || (!selectedPlan && (!current.choices.length || !(current.model?.model ?? effective?.model)))
+    const planEnabled = selectedPlan || (current.settings.collaborationMode?.mode ?? effective?.mode) === 'plan'
     const targetMode = planEnabled ? 'default' : 'plan'
     planMode.setAttribute('aria-pressed', String(planEnabled))
     planCheck.hidden = !planEnabled
@@ -190,9 +194,9 @@ export function mountComposerSettings(app: AppState, modelLog: ModelPickerLog) {
       tools.open = false
       toolsTrigger.focus({ preventScroll: true })
     }
-    byId('composer-mode-info').textContent = app.modesStatus === 'loading' ? 'Loading collaboration modes…'
+    byId('composer-mode-info').textContent = current.planIssue || (app.modesStatus === 'loading' ? 'Loading collaboration modes…'
       : current.choices.some(mode => mode.mode === 'plan') && !mode.disabled ? ''
-        : 'Plan Mode is unavailable for this conversation.'
+        : 'Plan Mode is unavailable for this conversation.')
 
     byId('composer-tier-field').hidden = !current.tiers.length
     tier.disabled = !enabled

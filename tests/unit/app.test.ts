@@ -19,10 +19,10 @@ function setup(preferences?: Preferences) {
     return socket
   }, preferences)
   async function initialize({
-    endpoint, resumed, deferCatalog = false, deferProjects = false, loaded: loadedIds = [] as string[],
+    endpoint, resumed, deferCatalog = false, deferModes = false, deferProjects = false, loaded: loadedIds = [] as string[],
     demandCatalog = true, listed = [thread('a'), { ...thread('b'), canAcceptDirectInput: null }], nextCursor = null,
   }: {
-    endpoint?: string; resumed?: object; deferCatalog?: boolean; deferProjects?: boolean; loaded?: string[];
+    endpoint?: string; resumed?: object; deferCatalog?: boolean; deferModes?: boolean; deferProjects?: boolean; loaded?: string[];
     demandCatalog?: boolean; listed?: object[]; nextCursor?: string | null
   } = {}) {
     const connecting = endpoint === undefined ? app.connect() : app.saveEndpoint(endpoint)
@@ -39,7 +39,7 @@ function setup(preferences?: Preferences) {
     })
     if (app.activeId) socket.reply('thread/resume', resumed ?? resume(app.activeId))
     socket.reply('thread/loaded/list', { data: loadedIds, nextCursor: null })
-    socket.reply('collaborationMode/list', { data: modes })
+    if (!deferModes) socket.reply('collaborationMode/list', { data: modes })
     socket.reply('modelProvider/list', { data: [], defaultProviderId: 'fixture-provider', canChangeDefault: false })
     await connecting
     if (sockets.at(-1) !== socket || app.connection !== 'connected') return socket
@@ -428,11 +428,76 @@ test('uses the resumed provider and retains newer native settings during resume'
   await submitting
 })
 
+test.each(['model/list', 'collaborationMode/list'])('blocks direct submission while %s is delayed or failed', async method => {
+  const preferences = new Preferences()
+  preferences.set('composer.a', JSON.stringify({ mode: 'plan', modelProvider: 'fixture-provider' }))
+  const { app, initialize } = setup(preferences)
+  const resumed = { ...resume('a'), model: fastModel.model }
+  const first = await initialize()
+  const selecting = app.select('a')
+  first.reply('thread/resume', resumed)
+  await selecting
+  app.draft = 'Plan this'
+
+  const socket = await initialize({
+    resumed, deferCatalog: method === 'model/list', deferModes: method === 'collaborationMode/list',
+  })
+  const count = () => socket.sent.filter(frame => frame.method === 'turn/start').length
+  expect(app.composerSettings.selectedMode).toBe('plan')
+  expect(app.canSend).toBe(false)
+  await app.submit()
+  expect(count()).toBe(0)
+  socket.receive({ id: socket.sent.findLast(frame => frame.method === method)?.id,
+    error: { code: -32603, message: 'Fixture failed' } })
+  await vi.waitFor(() => expect(app.composerSettings.planIssue).toMatch(/unavailable|could not be loaded/))
+  expect(app.canSend).toBe(false)
+  await app.submit()
+  expect(count()).toBe(0)
+  expect(app.draft).toBe('Plan this')
+
+  const recovered = method === 'model/list' ? socket : await initialize({ resumed })
+  if (recovered === socket) {
+    const retry = app.retryModels()
+    socket.reply('model/list', { data: [fastModel], nextCursor: null })
+    await retry
+  }
+  await vi.waitFor(() => expect(app.canSend).toBe(true))
+  expect(recovered.sent.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
+  const submitting = app.submit()
+  const starts = recovered.sent.filter(frame => frame.method === 'turn/start')
+  expect(starts).toHaveLength(1)
+  expect(starts[0]?.params).toMatchObject({ collaborationMode: { mode: 'plan' } })
+  recovered.reply('turn/start', { turn: { id: 'plan-turn', status: 'inProgress', items: [] } })
+  await submitting
+})
+
+test.each(['default', undefined])('reserves Plan when the live turn mode is %s', async mode => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const selecting = app.select('a')
+  socket.reply('thread/resume', { ...resume('a'), model: fastModel.model,
+    collaborationMode: mode ? { mode } : null })
+  await selecting
+  const turn = { id: 'running', status: 'inProgress', items: [] }
+  socket.receive({ method: 'turn/started', params: { threadId: 'a', turn } })
+  app.draft = 'Use Plan next'
+  app.updateComposer({ mode: 'plan' })
+  expect(app.planReservedForNextTurn).toBe(true)
+  expect(app.canSteer).toBe(false)
+  await app.steer()
+  expect(socket.sent.some(frame => frame.method === 'turn/steer')).toBe(false)
+  socket.receive({ method: 'turn/completed', params: { threadId: 'a', turn: { ...turn, status: 'completed' } } })
+  expect(app.planReservedForNextTurn).toBe(false)
+  expect(app.canSend).toBe(true)
+  expect(app.draft).toBe('Use Plan next')
+  expect(socket.sent.some(frame => frame.method === 'turn/start')).toBe(false)
+})
+
 test('guards steering and preserves newer drafts and late-turn rejections', async () => {
   const { app, initialize } = setup()
   const socket = await initialize()
   const selecting = app.select('a')
-  socket.reply('thread/resume', resume('a'))
+  socket.reply('thread/resume', { ...resume('a'), collaborationMode: { mode: 'plan' } })
   await selecting
   const turn = { id: 'live', status: 'inProgress', items: [] }
   socket.receive({ method: 'turn/started', params: { threadId: 'a', turn } })
