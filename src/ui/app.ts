@@ -23,6 +23,7 @@ import { mountConnectionDiagnostics } from './connection-diagnostics.ts'
 import { ModelPickerLog } from './model-picker-log.ts'
 import { pageTitle } from './page-title.ts'
 import { standby } from './standby.ts'
+import { mountRequestAutoDisplay } from './request-auto-display.ts'
 
 export function mount(app: AppState, clearFavicon?: () => void) {
   const layout = document.querySelector<HTMLElement>('.layout')!
@@ -163,13 +164,15 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   let streamingFrame: number | undefined
   let routeError = ''
   const conversationVisible = () => !newDraft && composerView !== 'expanded'
-  const renderApprovals = mountApprovals(app, mobile, heading, selectThread)
+  const autoDisplay = mountRequestAutoDisplay(app, () => newDraft ? undefined : app.activeId)
+  const approvals = mountApprovals(app, mobile, heading, selectThread, autoDisplay.displayed)
 
   const providers = mountProviderControls(app, () => newDraft, renderControls)
   const composerSettings = mountComposerSettings(app, modelLog, () => providers.choice().modelId, creatingThread)
   const { closePickers } = composerSettings
   const renderConnectionDetails = mountConnectionDetails(app, connectionDialog)
-  const renderUserInput = mountUserInput(app)
+  const userInput = mountUserInput(app, autoDisplay.displayed)
+  const scheduleRequestDisplay = autoDisplay.watch(userInput.open, approvals.open)
   const { renderThreads, renderActions } = mountThreadSidebar(app, selectThread, navigateNewThread, mobile, openFork, goal.open)
 
   function selectThread(id: string) {
@@ -250,7 +253,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     if (standby.active) return
     resize()
     renderControls()
-    renderApprovals()
+    approvals.render()
     showSettingsCategory()
   })
 
@@ -457,8 +460,8 @@ export function mount(app: AppState, clearFavicon?: () => void) {
         timeline.history(app.active)
         recordResponseDom()
         renderThreads()
-        renderApprovals()
-        renderUserInput()
+        approvals.render()
+        userInput.render()
         renderControls()
         if (!newDraft) composerSettings.render()
         restoreHistoryPosition()
@@ -466,8 +469,8 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       case 'threads':
         renderThreads()
         renderControls()
-        renderApprovals()
-        renderUserInput()
+        approvals.render()
+        userInput.render()
         if (!newDraft) composerSettings.render()
         break
       case 'composer':
@@ -476,8 +479,8 @@ export function mount(app: AppState, clearFavicon?: () => void) {
         break
       case 'requests':
         renderThreads()
-        renderApprovals()
-        renderUserInput()
+        approvals.render()
+        userInput.render()
         renderControls()
         break
       case 'controls':
@@ -489,7 +492,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
         renderMetadataControls()
         break
       case 'history':
-        renderApprovals()
+        approvals.render()
         if (!newDraft) composerSettings.render()
         if (change.threadId === app.activeId) {
           const keepPosition = change.pageTurnIds !== undefined
@@ -503,13 +506,13 @@ export function mount(app: AppState, clearFavicon?: () => void) {
           renderStreamingItems()
           timeline.reconcileHistory(app.active, change.itemsByTurn, followReconnect && conversationVisible())
           for (const id of change.itemsByTurn.keys()) recordResponseDom(id, undefined, true)
-          renderApprovals()
+          approvals.render()
           renderControls()
         }
         break
       case 'historyItems': {
         if ([...app.approvals.values()].some(({ params }) => params.threadId === change.threadId
-          && params.turnId === change.turnId && (change.itemId === undefined || params.itemId === change.itemId))) renderApprovals()
+          && params.turnId === change.turnId && (change.itemId === undefined || params.itemId === change.itemId))) approvals.render()
         if (change.threadId !== app.activeId) break
         const turn = app.active?.turns.get(change.turnId)
         if (turn) {
@@ -533,7 +536,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
         if (change.type === 'item' && !change.streaming && Array.from(app.approvals.values()).some(
           ({ params }) => params.threadId === change.threadId && params.turnId === change.turnId
             && params.itemId === change.itemId,
-        )) renderApprovals()
+        )) approvals.render()
         if (change.threadId !== app.activeId) break
         const turn = app.active?.turns.get(change.turnId)
         if (change.type === 'item' && change.streaming) {
@@ -600,7 +603,10 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   }
   const navigation = mountThreadNavigation(app, (id, message, newThread) => {
     displayedRoute = { id, message, newThread }
-    if (!standby.active) renderRoute(id, message, newThread)
+    if (!standby.active) {
+      renderRoute(id, message, newThread)
+      scheduleRequestDisplay()
+    }
   })
   function openFork(trigger: HTMLButtonElement, cutoff?: string) {
     const id = app.activeId
@@ -853,8 +859,8 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     renderRoute(id, message, newThread, false)
     sidebar.update()
     renderThreads()
-    renderApprovals()
-    renderUserInput()
+    approvals.render()
+    userInput.render()
     if (!newDraft) composerSettings.render()
     showSettingsCategory()
     renderBrowserNotifications()
@@ -870,6 +876,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     clearFavicon?.()
     const target = standbyTrigger?.getClientRects().length ? standbyTrigger : heading
     target.focus({ preventScroll: true })
+    scheduleRequestDisplay()
   }
   navigation.initialize()
   renderThreads()
