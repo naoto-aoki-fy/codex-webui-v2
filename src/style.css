@@ -1100,6 +1100,7 @@ dialog :is(select, summary):focus-visible {
   color: var(--muted);
   font-size: .75rem;
 }
+.item[data-type="userMessage"] > .message-footer { justify-content: flex-end; }
 .message-footer:has(> :not([hidden])) { margin-block-start: .4rem; }
 .item-time:has(> :not([hidden])) { margin-block-start: .3rem; }
 .turn-footer {
