@@ -5,7 +5,7 @@ import { renderUsage } from './usage.ts'
 import type { AppState, ThreadAction } from '../state/app.ts'
 import type { CwdOrder, ListKind, SearchScope, SidebarView, ThreadOrder } from '../state/thread-lists.ts'
 import { newThreadHash, threadHash, type NewThreadTarget } from '../state/thread-route.ts'
-import { byId, decorativeIcon, options } from './elements.ts'
+import { byId, decorativeIcon, onPrimaryLink, options } from './elements.ts'
 import { copyText, element, setText } from './text-block.ts'
 import { mountProjectDialog, projectOptions } from './projects.ts'
 
@@ -78,11 +78,7 @@ function groupPageButton(label: string, click: (event: MouseEvent) => void) {
 function link(href: string, click: (source: HTMLAnchorElement) => void) {
   const node = element('a')
   node.href = href
-  node.onclick = event => {
-    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
-    event.preventDefault()
-    click(node)
-  }
+  onPrimaryLink(node, () => click(node))
   return node
 }
 

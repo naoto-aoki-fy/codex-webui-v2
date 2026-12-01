@@ -137,7 +137,7 @@ async function fixture(page: Page) {
 test('creates and continues provider-scoped conversations and changes the default only after confirmation', async ({ page }) => {
   const server = await fixture(page)
   await page.goto('/')
-  const newThread = page.getByRole('button', { name: 'New thread', exact: true }).first()
+  const newThread = page.getByRole('link', { name: 'New thread', exact: true }).first()
   await newThread.click()
   const creation = page.getByRole('dialog', { name: 'New thread' })
   const provider = creation.getByLabel('Model provider', { exact: true })
@@ -226,7 +226,7 @@ test('recovers provider discovery and catalog failures and opens unavailable-pro
   const server = await fixture(page)
   server.failProviders(true)
   await page.goto('/')
-  const trigger = page.getByRole('button', { name: 'New thread', exact: true }).first()
+  const trigger = page.getByRole('link', { name: 'New thread', exact: true }).first()
   await trigger.click()
   await expect(page.locator('#new-thread-provider-status')).toContainText('discovery is unavailable')
   server.failProviders(false)

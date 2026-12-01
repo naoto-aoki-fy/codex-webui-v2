@@ -22,7 +22,7 @@ await verifyInChrome(nativeUrl, async (page, origin) => {
   }
   await settings.getByRole('button', { name: 'Cancel' }).click()
   const creation = page.getByRole('dialog', { name: 'New thread' })
-  const newThread = page.getByRole('button', { name: 'New thread', exact: true }).first()
+  const newThread = page.getByRole('link', { name: 'New thread', exact: true }).first()
   for (const [provider, effort] of [['alpha', 'low'], ['beta', 'high']]) {
     await newThread.click()
     await creation.getByLabel('Working directory on the App Server host').fill(workspace)

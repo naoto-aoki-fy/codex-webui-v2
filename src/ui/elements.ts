@@ -21,3 +21,11 @@ export function options(select: HTMLSelectElement, choices: Choice[], selected =
   }
   if (select.value !== selected) select.value = selected
 }
+
+export function onPrimaryLink(link: HTMLAnchorElement, activate: () => void) {
+  link.onclick = event => {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    activate()
+  }
+}
