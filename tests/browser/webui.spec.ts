@@ -3593,6 +3593,88 @@ test('browses server files and inserts safe path references using native search'
   await expect(completion.getByRole('button', { name: 'space é.txt' })).toBeVisible()
 })
 
+test.describe('file completion on a touch viewport', () => {
+  test.use({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true })
+
+  test('confirms a tap after destinationless focusout and ignores a canceled touch', async ({ page, context }) => {
+    const fixture = await installFixture(page)
+    await page.goto('/#/thread/alpha')
+    const draft = page.getByRole('textbox', { name: 'Message' })
+    const completion = page.getByRole('region', { name: 'Workspace path completion' })
+    const candidate = completion.getByRole('button', { name: 'space é.txt' })
+    await draft.fill('Review @spa')
+    await expect(candidate).toBeVisible()
+    await draft.evaluate(node => {
+      node.dataset.insertions = '0'
+      node.addEventListener('input', () => { node.dataset.insertions = String(Number(node.dataset.insertions) + 1) })
+    })
+
+    await cancelTouch(context, page, candidate)
+    await expect(candidate).toBeVisible()
+    await expect(draft).toHaveValue('Review @spa')
+    await expect(draft).toHaveAttribute('data-insertions', '0')
+
+    await tapAfterFocusout(completion, candidate)
+    await expect(draft).toHaveValue('Review "/workspace/alpha/space é.txt" ')
+    await expect(draft).toHaveAttribute('data-insertions', '1')
+    await expect(draft).toBeFocused()
+    await expect(completion).toBeHidden()
+    expect(fixture.frames.some(frame => frame.method === 'turn/start')).toBe(false)
+  })
+})
+
+test('dismisses file completion on outside press or Tab and retires a pending reply', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/#/thread/alpha')
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  const completion = page.getByRole('region', { name: 'Workspace path completion' })
+  const candidate = completion.getByRole('button', { name: 'space é.txt' })
+  const picker = page.locator('#pick-model')
+  const models = page.locator('#model-choices')
+
+  await draft.fill('@spa')
+  await expect(candidate).toBeVisible()
+  const candidatePoint = (await candidate.boundingBox())!
+  await page.mouse.move(candidatePoint.x + candidatePoint.width / 2, candidatePoint.y + candidatePoint.height / 2)
+  await page.mouse.down()
+  await expect(draft).toBeFocused()
+  await expect(draft).toHaveValue('@spa')
+  await page.mouse.up()
+  await expect(draft).toHaveValue('"/workspace/alpha/space é.txt" ')
+  await expect(draft).toBeFocused()
+
+  await draft.fill('@space')
+  await expect(candidate).toBeVisible()
+  await page.keyboard.press('Tab')
+  await expect(candidate).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(completion).toBeHidden()
+  await expect(page.locator('#hide-composer')).toBeFocused()
+
+  await draft.fill('@sp')
+  await expect(candidate).toBeVisible()
+  await draft.press('Escape')
+  await expect(completion).toBeHidden()
+  await expect(draft).toBeFocused()
+  await expect(draft).toHaveValue('@sp')
+
+  await draft.fill('@old')
+  await expect.poll(() => fixture.frames.some(frame => frame.method === 'fuzzyFileSearch' && frame.params?.query === 'old')).toBe(true)
+  await expect(completion).toContainText('Searching workspace…')
+  const pickerPoint = (await picker.boundingBox())!
+  await page.mouse.move(pickerPoint.x + pickerPoint.width / 2, pickerPoint.y + pickerPoint.height / 2)
+  await page.mouse.down()
+  await expect(completion).toBeHidden()
+  await expect(models).toBeHidden()
+  await page.mouse.up()
+  await expect(models).toBeVisible()
+  fixture.releaseSearch()
+  fixture.notify('thread/name/updated', { threadId: 'alpha', threadName: 'Search reply delivered' })
+  await expect(page).toHaveTitle(/Search reply delivered/)
+  await expect(completion).toBeHidden()
+  await expect(draft).toHaveValue('@old')
+})
+
 test('validates picker, drop and paste images and clears only the acknowledged draft inputs', async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.deferSubmit()

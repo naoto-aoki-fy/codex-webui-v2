@@ -117,6 +117,10 @@ Type checking, all 233 unit tests, all 123 mocked Chrome tests, and the producti
 
 Model and reasoning effort confirmation waits for the candidate click. Mocked Chrome at 390 × 760 verified both taps after a destinationless `focusout` between touch release and click delivery. Each choice was applied once and remained selected when reopened. The downloaded model trace recorded `candidate-click` with outcome `proceeded`, followed by `change` and `selection-result` with matching anonymous model numbers. Mocked Chrome also verified dismissal on outside pointer press and Tab, the corresponding diagnostic reasons, keyboard confirmation, Escape and focus restoration, and a canceled touch with no selection. Real-device iPhone Safari and its diagnostic trace are pending.
 
+Mocked Chrome verified that `@` completion inserts one path reference and restores draft focus after the same destinationless `focusout`. It also verified touch cancellation, mouse focus retention, outside pointer and Tab dismissal, Escape, keyboard confirmation, and ignoring a pending search reply after dismissal. Real-device iPhone Safari verification of file completion is pending.
+
+Type checking, all 233 unit tests, all 127 mocked Chrome tests and the production build passed.
+
 ## Conversation Markdown and operation groups
 
 User text, reasoning summaries, proposed plans and execution plans use the shared Markdown renderer and its safe-link and literal HTML handling. Each user text input and proposed plan has a source copy action. The execution plan copies its description and numbered steps with their progress labels, keeping leading block quotes and fenced code inside the corresponding steps. Code and quote actions copy their own ranges using the shared clipboard fallback and feedback.
