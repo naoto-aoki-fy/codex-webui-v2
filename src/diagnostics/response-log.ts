@@ -23,6 +23,10 @@ type EntryData =
 type Entry = EntryData & { sequence: number; elapsedMs: number }
 const entryLimit = 500
 
+function assistantResponse(view: ItemView | undefined) {
+  return (view?.item?.type ?? view?.stream) === 'agentMessage'
+}
+
 export class ResponseLog {
   private startedAt = 0
   private sequence = 0
@@ -70,25 +74,34 @@ export class ResponseLog {
     const response = this.response(this.turn(threadId, turnId), itemId)
     response.streamReceives++
     response.streamCharacters += length
-    const last = this.entries.at(-1)
-    if (last?.event === 'stream' && last.response === response.response) {
-      last.streamReceives = response.streamReceives
-      last.streamCharacters = response.streamCharacters
-    } else this.record({ event: 'stream', ...this.numbers(response), ...this.counts(response) })
+    for (let index = this.entries.length - 1; index >= 0; index--) {
+      const entry = this.entries[index]
+      if (entry.event !== 'stream') break
+      if (entry.response !== response.response) continue
+      entry.streamReceives = response.streamReceives
+      entry.streamCharacters = response.streamCharacters
+      return
+    }
+    this.record({ event: 'stream', ...this.numbers(response), ...this.counts(response) })
   }
 
-  beforeCompletion(event: Completion, threadId: string, turnId: string, before: TurnView | undefined, items: ThreadItem[]) {
+  beforeCompletion(threadId: string, turnId: string, before: TurnView | undefined, completed: ThreadItem | ThreadItem[]) {
     if (!this.recording) return
+    const item = Array.isArray(completed) ? undefined : completed
+    const event = item ? 'item/completed' : 'turn/completed'
+    if (item && item.type !== 'agentMessage' && !assistantResponse(before?.items.get(item.id))
+      && !this.threads.get(threadId)?.turns.get(turnId)?.responses.has(item.id)) return
     const turn = this.turn(threadId, turnId)
     const payloads = new Map<string, number>()
-    for (const item of items) {
+    for (const item of Array.isArray(completed) ? completed : [completed]) {
       if (item.type === 'agentMessage') payloads.set(item.id, item.text.length)
     }
     const targets = new Set(payloads.keys())
-    if (event === 'turn/completed') {
+    if (item) targets.add(item.id)
+    else {
       for (const id of turn.responses.keys()) targets.add(id)
       for (const [id, view] of before?.items ?? []) {
-        if ((view.item?.type ?? view.stream) === 'agentMessage') targets.add(id)
+        if (assistantResponse(view)) targets.add(id)
       }
     }
     if (!targets.size) {
@@ -121,18 +134,19 @@ export class ResponseLog {
       for (const item of items) {
         const response = turn.responses.get(item)
         if (!response) continue
-        const dom = inspect(id, item)
+        const { elementExists, bodyHasText } = inspect(id, item)
         const last = response.lastDom
-        if (changesOnly && last?.elementExists === dom.elementExists && last.bodyHasText === dom.bodyHasText) continue
-        response.lastDom = dom
-        this.record({ event: 'render', ...this.numbers(response), ...dom })
+        if (changesOnly && last?.elementExists === elementExists && last.bodyHasText === bodyHasText) continue
+        response.lastDom = { elementExists, bodyHasText }
+        this.record({ event: 'render', ...this.numbers(response), elementExists, bodyHasText })
       }
     }
   }
 
   private recordState(event: 'before-apply' | 'after-apply', turn: Turn, targets: Set<string>, state?: TurnView) {
     for (const id of targets) {
-      const view = state?.items.get(id)
+      const current = state?.items.get(id)
+      const view = assistantResponse(current) ? current : undefined
       const item = view?.item
       this.record({
         event, ...this.numbers(turn.responses.get(id)!),

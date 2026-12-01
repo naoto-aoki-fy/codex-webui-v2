@@ -441,7 +441,7 @@ export function mount(app: AppState) {
         if (change.threadId === app.activeId) {
           const keepPosition = change.pageTurnIds !== undefined
           timeline.history(app.active, keepPosition, renderControls)
-          recordResponseDom(undefined, undefined, keepPosition)
+          recordResponseDom(undefined, undefined, true)
           restoreHistoryPosition()
         }
         break
