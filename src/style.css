@@ -717,11 +717,11 @@ select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   position: absolute;
   z-index: 2;
   bottom: calc(100% + .35rem);
-  inset-inline-start: 0;
-  width: min(20rem, 100%);
-  max-height: min(16rem, 38dvh);
-  overflow: auto;
+  left: 0;
+  overflow: hidden;
   display: grid;
+  grid-template-columns: repeat(var(--picker-columns, 1), minmax(0, 1fr));
+  align-content: start;
   gap: .2rem;
   padding: .4rem;
   border: 1px solid var(--line);
@@ -729,7 +729,7 @@ select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   background: var(--panel);
   box-shadow: 0 4px 12px #0003;
 }
-.composer-picker-menu button { text-align: start; overflow-wrap: anywhere; }
+.composer-picker-menu button { min-width: 0; text-align: start; overflow-wrap: anywhere; }
 .composer-picker-menu button[aria-pressed="true"] { background: var(--highlight); }
 #pick-effort { max-width: min(9rem, 30%); }
 #steer { flex: none; }

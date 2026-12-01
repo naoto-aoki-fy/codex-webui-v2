@@ -5851,6 +5851,95 @@ test('focuses sidebar search and exposes full conversation Fork from the mobile 
   await expect(page.getByRole('button', { name: 'Search and filters' })).toBeFocused()
 })
 
+async function expectPickerChoicesInView(menu: Locator) {
+  await expect.poll(() => menu.evaluate(node => {
+    const menuBounds = node.getBoundingClientRect()
+    const viewport = window.visualViewport
+    return {
+      verticalOverflow: node.scrollHeight - node.clientHeight > 1,
+      horizontalOverflow: node.scrollWidth - node.clientWidth > 1,
+      panelInView: menuBounds.top >= (viewport?.offsetTop ?? 0) && menuBounds.right <= window.innerWidth,
+      optionsInView: [...node.querySelectorAll('button')].every(button => {
+        const bounds = button.getBoundingClientRect()
+        return bounds.top >= menuBounds.top && bounds.bottom <= menuBounds.bottom
+          && bounds.left >= menuBounds.left && bounds.right <= menuBounds.right
+          && (window.innerWidth >= 768 || (bounds.height >= 44 && bounds.width >= 44))
+      }),
+    }
+  })).toEqual({ verticalOverflow: false, horizontalOverflow: false, panelInView: true, optionsInView: true })
+}
+
+function pickerCatalog() {
+  const effort = { ...fastModel, supportedReasoningEfforts: [
+    ...fastModel.supportedReasoningEfforts,
+    ...Array.from({ length: 11 }, (_, index) => ({ reasoningEffort: `Level ${index + 1}`, description: '' })),
+  ] }
+  return [effort, ...Array.from({ length: 26 }, (_, index) => model(`Model choice ${index + 1}`))]
+}
+
+for (const [width, height] of [[1280, 820], [390, 720]]) {
+  test(`keeps every model and effort choice visible without scrolling at ${width}px`, async ({ page }) => {
+    const fixture = await installFixture(page)
+    const models = pickerCatalog()
+    fixture.setModels(models)
+    await page.setViewportSize({ width, height })
+    await page.goto('/#/thread/alpha')
+
+    const effort = page.locator('#pick-effort')
+    const efforts = page.getByRole('group', { name: 'Reasoning effort choices' })
+    await effort.click()
+    await expect(efforts.getByRole('button')).toHaveCount(15)
+    await expectPickerChoicesInView(efforts)
+    if (width >= 768) await expect(efforts).toHaveCSS('grid-template-columns', /^\d+(?:\.\d+)?px$/)
+    await efforts.getByRole('button', { name: 'Level 11', exact: true }).click()
+    await expect(effort).toHaveAttribute('title', 'Reasoning effort: Level 11')
+    await expect(effort).toBeFocused()
+
+    const picker = page.locator('#pick-model')
+    const choices = page.getByRole('group', { name: 'Model choices' })
+    await picker.click()
+    const buttons = choices.getByRole('button')
+    await expect(buttons).toHaveText(['Automatic (Quick fixture)', 'Quick fixture (server default)',
+      ...models.slice(1).map(model => model.displayName)])
+    await expectPickerChoicesInView(choices)
+    await expect(choices).toHaveCSS('grid-template-columns', /px .*px/)
+    await buttons.last().click()
+    await expect(picker).toHaveAttribute('title', 'Model: Model choice 26')
+    await expect(picker).toBeFocused()
+  })
+}
+
+test('resizes an open picker and scrolls vertically only when the choices cannot fit', async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.setModels(pickerCatalog())
+  await page.setViewportSize({ width: 1280, height: 820 })
+  await page.goto('/#/thread/alpha')
+  const picker = page.locator('#pick-model')
+  const menu = page.getByRole('group', { name: 'Model choices' })
+  const choices = menu.getByRole('button')
+  await picker.click()
+  await expectPickerChoicesInView(menu)
+  await expect(choices.first()).toBeFocused()
+  await choices.first().press('Tab')
+  await expect(choices.nth(1)).toBeFocused()
+  await page.setViewportSize({ width: 320, height: 280 })
+  await expect.poll(() => menu.evaluate(node => node.scrollHeight > node.clientHeight && node.scrollWidth <= node.clientWidth + 1))
+    .toBe(true)
+  await expect(choices.nth(1)).toBeFocused()
+  await page.setViewportSize({ width: 1280, height: 820 })
+  await expectPickerChoicesInView(menu)
+  await choices.nth(1).press('Escape')
+  await expect(menu).toBeHidden()
+  await expect(picker).toBeFocused()
+
+  await page.setViewportSize({ width: 320, height: 280 })
+  await picker.click()
+  await choices.last().scrollIntoViewIfNeeded()
+  await expect.poll(() => menu.evaluate(node => node.scrollTop)).toBeGreaterThan(0)
+  await choices.last().click()
+  await expect(picker).toHaveAttribute('title', 'Model: Model choice 26')
+})
+
 test('keeps code within the conversation column and saves choices from the mobile composer menus', async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.setRecentItems([agent(`\`\`\`sh\nprintf hello\n\`\`\`\n\n\`\`\`sh\n${'long-line-'.repeat(100)}\n\`\`\``)])

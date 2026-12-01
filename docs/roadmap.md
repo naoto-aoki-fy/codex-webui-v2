@@ -140,6 +140,10 @@ Mocked Chrome verifies that Pinned has no heading or empty message before the fi
 
 The Model and Effort icons have native tooltips. Mocked Chrome verifies the title attributes on the icons alongside the visible values and screen-reader labels.
 
+### Composer picker layout
+
+The Model and Reasoning effort pickers size to the visible space above the composer. Mocked Chrome at 1280 px and 390 px verifies that large menus show every choice and that the last option can be selected without scrolling. It also verifies that resizing an open picker preserves keyboard focus, that Escape restores focus to the trigger, and that the last option remains reachable by vertical scrolling at 320 × 280.
+
 ### Sending from expanded input
 
 Send and Steer return the composer to its normal view immediately and reveal the conversation history.
