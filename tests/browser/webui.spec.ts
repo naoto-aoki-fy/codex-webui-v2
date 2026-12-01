@@ -75,7 +75,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
   let advertisedModes = remote ? [] : modes
   const inheritedPlanThreads = new Set<string>()
   let deferSteering = false
-  let rejectSteering: (() => void) | undefined
+  let finishSteering: ((reject: boolean) => void) | undefined
   const remoteModel = model('Remote fixture', { isDefault: true })
   let disconnectSubmit = false
   let deferSubmit = false
@@ -412,25 +412,32 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
           }
           break
         }
-        case 'turn/start':
+        case 'turn/start': {
           if (disconnectSubmit) {
             void socket.close({ code: 1011, reason: 'fixture disconnected during submit' })
             break
           }
-          notify('turn/started', { threadId, turn: turn('live', 'inProgress') })
-          notify('item/started', {
-            threadId, turnId: 'live', item: { id: 'prompt', type: 'userMessage', content: frame.params?.input },
-          })
-          notify('item/started', { threadId, turnId: 'live', item: agent('') })
-          notify('item/agentMessage/delta', {
-            threadId, turnId: 'live', itemId: 'response', delta: 'Streamed ',
-          })
-          if (deferSubmit) releaseSubmit = () => reply({ turn: turn('live', 'inProgress') })
-          else reply({ turn: turn('live', 'inProgress') })
+          const start = () => {
+            notify('turn/started', { threadId, turn: turn('live', 'inProgress') })
+            notify('item/started', {
+              threadId, turnId: 'live', item: { id: 'prompt', type: 'userMessage', content: frame.params?.input },
+            })
+            notify('item/started', { threadId, turnId: 'live', item: agent('') })
+            notify('item/agentMessage/delta', {
+              threadId, turnId: 'live', itemId: 'response', delta: 'Streamed ',
+            })
+            reply({ turn: turn('live', 'inProgress') })
+          }
+          if (deferSubmit) releaseSubmit = start
+          else start()
           break
+        }
         case 'turn/steer':
           if (deferSteering) {
-            rejectSteering = () => send(socket, { id: frame.id, error: { code: -32600, message: 'Turn finished' } })
+            finishSteering = reject => {
+              if (reject) send(socket, { id: frame.id, error: { code: -32600, message: 'Turn finished' } })
+              else reply({ turnId: frame.params?.expectedTurnId })
+            }
           } else reply({ turnId: frame.params?.expectedTurnId })
           break
         case 'turn/interrupt':
@@ -463,7 +470,8 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
     setModes(data: typeof modes) { advertisedModes = data },
     inheritPlan(threadId: string) { inheritedPlanThreads.add(threadId) },
     deferSteering() { deferSteering = true },
-    rejectSteering() { rejectSteering?.() },
+    releaseSteering() { finishSteering?.(false) },
+    rejectSteering() { finishSteering?.(true) },
     releaseAlpha() { pendingResumes.get('alpha')?.() },
     deferSubmit() { deferSubmit = true },
     releaseSubmit() { releaseSubmit?.() },
@@ -1082,6 +1090,46 @@ test('preserves the draft through composer views and can stop with the editor hi
   await expect(draft).toBeFocused()
   await expect(draft).toHaveValue('Follow-up draft')
 })
+
+for (const action of ['Send', 'Steer'] as const) {
+  test(`restores history before the server acknowledges ${action} from expanded input`, async ({ page }) => {
+    const fixture = await installFixture(page)
+    await page.goto('/#/thread/alpha')
+    const history = page.getByLabel('Conversation history')
+    const previousMessage = history.getByText('Recent history', { exact: true })
+    await expect(previousMessage).toBeVisible()
+
+    if (action === 'Send') fixture.deferSubmit()
+    else {
+      fixture.deferSteering()
+      fixture.notify('turn/started', { threadId: 'alpha', turn: turn('live', 'inProgress') })
+    }
+    const method = action === 'Send' ? 'turn/start' : 'turn/steer'
+    const requests = () => fixture.frames.filter(frame => frame.method === method)
+    const draft = page.getByRole('textbox', { name: 'Message' })
+    const attachment = page.getByRole('region', { name: 'Draft attachments' }).getByRole('img')
+    const expand = page.locator('#expand-composer')
+    await draft.fill('Keep this draft until acknowledgment')
+    await page.locator('#attachment-input').setInputFiles({ name: 'pixel.png', mimeType: 'image/png', buffer: png })
+    await expect(attachment).toBeVisible()
+    await expand.click()
+    await expect(expand).toHaveAttribute('aria-expanded', 'true')
+    await expect(history).toBeHidden()
+
+    await page.getByRole('button', { name: action, exact: true }).click()
+    await expect.poll(() => requests().length).toBe(1)
+    await expect(previousMessage).toBeVisible()
+    await expect(expand).toHaveAttribute('aria-expanded', 'false')
+    await expect(draft).toHaveValue('Keep this draft until acknowledgment')
+    await expect(attachment).toBeVisible()
+
+    if (action === 'Send') fixture.releaseSubmit()
+    else fixture.releaseSteering()
+    await expect(draft).toHaveValue('')
+    await expect(attachment).toHaveCount(0)
+    expect(requests()).toHaveLength(1)
+  })
+}
 
 test('keeps the visible paragraph in place when the final older page removes the pagination button', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 760 })
