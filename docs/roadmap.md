@@ -134,6 +134,8 @@ Mocked Chrome verifies that explicit Default and Plan selections synchronize bet
 
 Mocked Chrome verifies that same-destination reconnects issue no sidebar list fetches for already loaded native API and SQLite lists. A relevant notification refreshes the native range, and the header button refreshes the SQLite range, project headers and loaded expanded members. Browser checks cover a two-page reorder, retained DOM nodes, focus and scroll, rename and deletion during refresh, second-page failure, retired responses after a filter or connection change, and preservation of the open conversation and draft.
 
+Mocked Chrome verifies that Pinned has no heading or empty message before the first pin or after the last pin is removed. Refresh, retry and pagination remain available when a page has no visible pinned rows.
+
 ### Sending from expanded input
 
 Send and Steer return the composer to its normal view immediately and reveal the conversation history.
