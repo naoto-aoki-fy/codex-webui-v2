@@ -1,4 +1,4 @@
-import { expect, test, type Page, type WebSocketRoute } from '@playwright/test'
+import { expect, test, type Page, type WebSocketRoute } from '../fixtures/browser.ts'
 
 const remote = 'wss://destination-secret.example/codex/ws?token=url-secret'
 const thread = { id: 'thread-secret', name: 'Fixture thread', cwd: '/path-secret', createdAt: 1, status: { type: 'idle' } }

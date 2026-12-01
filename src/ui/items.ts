@@ -7,7 +7,8 @@ import type { FileUpdateChange } from '../protocol/generated/v2/FileUpdateChange
 import { commandOutputLimit, type ItemView } from '../state/conversation.ts'
 import { diffText } from './diff.ts'
 import { historicalImageUrl } from '../codex/image-input.ts'
-import { markdownRenderer, parseMarkdown } from './markdown.ts'
+import { parseMarkdown, type MarkdownView } from './markdown.ts'
+import type { MarkdownLexer } from './markdown-loader.ts'
 import { copyAction, copyableBlock, element, scrollableText, setText } from './text-block.ts'
 import { conversationFile, type ConversationFiles } from './conversation-file.ts'
 import { decorativeIcon } from './elements.ts'
@@ -51,7 +52,7 @@ function sameUserInput(before: UserInput, after: UserInput) {
   return fields.every(field => old[field] === next[field])
 }
 
-function userMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal,
+function userMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal, markdown: MarkdownView,
   inspectFile?: (path: string, trigger: HTMLButtonElement) => void, files?: ConversationFiles): Renderer {
   titled(node, 'You')
   const content = element('div', 'user-content')
@@ -78,7 +79,7 @@ function userMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal
     content.replaceChildren(...item.content.map(input => {
       if (input.type === 'text') {
         const text = element('div', 'markdown user-text')
-        markdownRenderer(text, inputLifetime, files)(input.text)
+        markdown.renderBody(text, inputLifetime, files)(input.text)
         const paths = inspectFile ? uploadedPaths(input.text) : []
         const group = element('div')
         group.append(text)
@@ -144,27 +145,27 @@ function userMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal
   }
 }
 
-function agentMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal, files?: ConversationFiles): Renderer {
+function agentMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal, markdown: MarkdownView, files?: ConversationFiles): Renderer {
   titled(node, 'Codex')
   const body = element('div', 'markdown')
   let source = ''
   footer.append(copyAction('Copy response', () => source, signal))
   node.append(body, footer)
-  const render = markdownRenderer(body, signal, files)
+  const render = markdown.renderBody(body, signal, files)
   return ({ item, delta }) => {
     source = (item?.type === 'agentMessage' ? item.text : '') + delta
     render(source)
   }
 }
 
-function proposedPlan(node: HTMLElement, footer: HTMLElement, signal: AbortSignal): Renderer {
+function proposedPlan(node: HTMLElement, footer: HTMLElement, signal: AbortSignal, markdown: MarkdownView): Renderer {
   titled(node, 'Proposed plan')
   const body = element('div', 'markdown')
   let current: ItemView
   const source = ({ item, delta }: ItemView) => (item?.type === 'plan' ? item.text : '') + delta
   footer.append(copyAction('Copy proposed plan', () => source(current), signal))
   node.append(body, footer)
-  const render = markdownRenderer(body, signal)
+  const render = markdown.renderBody(body, signal)
   return view => {
     current = view
     render(source(view))
@@ -177,10 +178,10 @@ export function reasoningParts({ item, summaryDeltas }: ItemView) {
   return Array.from(parts).sort(([a], [b]) => a - b).map(([, text]) => text).filter(Boolean)
 }
 
-function reasoning(node: HTMLElement, signal: AbortSignal): Renderer {
+function reasoning(node: HTMLElement, signal: AbortSignal, markdown: MarkdownView): Renderer {
   const { details } = disclosure(node, 'Reasoning summary')
   const body = element('div', 'markdown')
-  const render = markdownRenderer(body, signal)
+  const render = markdown.renderBody(body, signal)
   details.append(body)
   const unavailable = element('p', 'execution-metadata')
   unavailable.textContent = 'Reasoning summary unavailable.'
@@ -196,7 +197,7 @@ function reasoning(node: HTMLElement, signal: AbortSignal): Renderer {
 
 const planStatuses = { pending: 'Pending', inProgress: 'In progress', completed: 'Completed' }
 
-export function executionPlanMarkdown({ explanation, plan }: TurnPlanUpdatedNotification) {
+export function executionPlanMarkdown({ explanation, plan }: TurnPlanUpdatedNotification, lexer?: MarkdownLexer) {
   const steps = plan.map(({ step, status }, index) => {
     const marker = `${index + 1}. `
     const indent = ' '.repeat(marker.length)
@@ -204,7 +205,7 @@ export function executionPlanMarkdown({ explanation, plan }: TurnPlanUpdatedNoti
     const label = `${marker}[${planStatuses[status]}]`
     let firstType
     try {
-      firstType = parseMarkdown(step)[0]?.type
+      if (lexer) firstType = parseMarkdown(step, lexer)[0]?.type
     } catch {
       // Preserve the source even when the lexer cannot parse deeply nested content.
     }
@@ -259,14 +260,14 @@ function imageView(node: HTMLElement, signal: AbortSignal, files?: ConversationF
   }
 }
 
-export function executionPlan(node: HTMLElement, signal: AbortSignal) {
+export function executionPlan(node: HTMLElement, signal: AbortSignal, markdown: MarkdownView) {
   titled(node, 'Execution plan')
   const description = element('div', 'markdown')
-  const renderDescription = markdownRenderer(description, signal)
+  const renderDescription = markdown.renderBody(description, signal)
   const steps = element('ol', 'plan-steps')
   const rows: ReturnType<typeof planRow>[] = []
   let current: TurnPlanUpdatedNotification
-  node.append(description, steps, copyAction('Copy execution plan', () => executionPlanMarkdown(current), signal))
+  node.append(description, steps, copyAction('Copy execution plan', () => executionPlanMarkdown(current, markdown.lexer()), signal))
 
   function planRow() {
     const row = element('li')
@@ -274,7 +275,7 @@ export function executionPlan(node: HTMLElement, signal: AbortSignal) {
     const status = element('span', 'plan-status')
     row.append(body, ' ', status)
     steps.append(row)
-    return { row, render: markdownRenderer(body, signal), status }
+    return { row, render: markdown.renderBody(body, signal), status }
   }
 
   return (update: TurnPlanUpdatedNotification) => {
@@ -459,6 +460,7 @@ export class ItemElement {
   private timestamp?: ItemTimestamp
 
   constructor(
+    private readonly markdown: MarkdownView,
     private readonly inspectFile?: (path: string, trigger: HTMLButtonElement) => void,
     private readonly loadOutput?: (id: string) => void,
     private readonly files?: ConversationFiles,
@@ -486,8 +488,8 @@ export class ItemElement {
         case 'userMessage':
         case 'agentMessage': {
           this.renderer = type === 'userMessage'
-            ? userMessage(this.node, footer, signal, this.inspectFile, this.files)
-            : agentMessage(this.node, footer, signal, this.files)
+            ? userMessage(this.node, footer, signal, this.markdown, this.inspectFile, this.files)
+            : agentMessage(this.node, footer, signal, this.markdown, this.files)
           break
         }
         case 'contextCompaction':
@@ -503,8 +505,8 @@ export class ItemElement {
           this.renderer = () => {}
           break
         case 'imageView': this.renderer = imageView(this.node, signal, this.files); break
-        case 'plan': this.renderer = proposedPlan(this.node, footer, signal); break
-        case 'reasoning': this.renderer = reasoning(this.node, signal); break
+        case 'plan': this.renderer = proposedPlan(this.node, footer, signal, this.markdown); break
+        case 'reasoning': this.renderer = reasoning(this.node, signal, this.markdown); break
         case 'commandExecution': this.renderer = commandExecution(this.node, signal, this.loadOutput); break
         case 'mcpToolCall': this.renderer = mcpToolCall(this.node, signal, this.loadOutput); break
         case 'fileChange': this.renderer = fileChanges(this.node, signal); break

@@ -1,9 +1,10 @@
-import { lexer, type MarkedToken, type Tokens } from 'marked'
+import type { MarkedToken, Tokens } from 'marked'
+import { loadMarkdown, type MarkdownLexer } from './markdown-loader.ts'
 import { copyAction, copyableBlock, element, scrollableText, setText } from './text-block.ts'
 import { localFileReference } from '../workspace/file-reference.ts'
 import { conversationFile, type ConversationFiles } from './conversation-file.ts'
 
-export function parseMarkdown(source: string) {
+export function parseMarkdown(source: string, lexer: MarkdownLexer) {
   return lexer(source, { gfm: true, breaks: true })
 }
 
@@ -184,24 +185,71 @@ function renderToken(token: MarkedToken, signal: AbortSignal, depth: number, fil
 
 type Block = { type: MarkedToken['type']; raw: string; node: Node; code?: ReturnType<typeof codeBlock>; files?: AbortController }
 
-export function markdownRenderer(root: HTMLElement, signal: AbortSignal, files?: ConversationFiles) {
+export function createMarkdownView(timeline: HTMLElement, upgrade: (render: () => void) => void) {
+  let lexer: MarkdownLexer | undefined
+  let requested = false
+  const pending = new WeakMap<HTMLElement, () => void>()
+
+  function renderBody(root: HTMLElement, signal: AbortSignal, files?: ConversationFiles) {
+    const render = markdownRenderer(root, signal, files)
+    let latest = ''
+    return (source: string) => {
+      latest = source
+      render(source, lexer)
+      if (!source || lexer) return
+      pending.set(root, () => {
+        if (!signal.aborted) render(latest, lexer)
+      })
+      if (requested) return
+      requested = true
+      void loadMarkdown().then(ready => {
+        if (!ready) return
+        lexer = ready
+        upgrade(() => {
+          for (const body of timeline.querySelectorAll<HTMLElement>('.markdown-plain')) {
+            pending.get(body)?.()
+            pending.delete(body)
+          }
+        })
+      })
+    }
+  }
+
+  return { renderBody, lexer: () => lexer }
+}
+
+export type MarkdownView = ReturnType<typeof createMarkdownView>
+
+function markdownRenderer(root: HTMLElement, signal: AbortSignal, files?: ConversationFiles) {
   let previousSource: string | undefined
   let previousLinks = ''
   let blocks: Block[] = []
-  return (source: string) => {
-    if (source === previousSource) return
+  let previousLexer: MarkdownLexer | undefined
+  function showPlain(source: string) {
+    for (const block of blocks) block.files?.abort()
+    root.classList.toggle('markdown-plain', !!source)
+    root.textContent = source
+    blocks = []
+    previousLinks = ''
+  }
+
+  return (source: string, lexer: MarkdownLexer | undefined) => {
+    if (source === previousSource && lexer === previousLexer) return
     previousSource = source
-    let tokens
-    try {
-      tokens = parseMarkdown(source)
-    } catch {
-      // Extremely deep input can exceed the lexer's stack. Keep the message readable.
-      for (const block of blocks) block.files?.abort()
-      root.textContent = source
-      blocks = []
-      previousLinks = ''
+    previousLexer = lexer
+    if (!lexer) {
+      showPlain(source)
       return
     }
+    let tokens
+    try {
+      tokens = parseMarkdown(source, lexer)
+    } catch {
+      // Extremely deep input can exceed the lexer's stack. Keep the message readable.
+      showPlain(source)
+      return
+    }
+    root.classList.remove('markdown-plain')
     const links = JSON.stringify(tokens.links)
     const next: Block[] = []
     // A new reference definition can change links in previously settled blocks.

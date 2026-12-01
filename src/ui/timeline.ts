@@ -3,6 +3,7 @@ import type { Conversation, TurnView } from '../state/conversation.ts'
 import { isTerminalTurn } from '../state/conversation.ts'
 import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
 import { element, executionPlan, ItemElement } from './items.ts'
+import { createMarkdownView, type MarkdownView } from './markdown.ts'
 import { setText } from './text-block.ts'
 import type { ConversationFiles } from './conversation-file.ts'
 
@@ -88,6 +89,7 @@ class TurnElement {
     onFork: (trigger: HTMLButtonElement) => void,
     onRetry: () => void,
     private readonly loadOutput: (id: string) => void,
+    private readonly markdown: MarkdownView,
     private readonly inspectFile?: (path: string, trigger: HTMLButtonElement) => void,
     private readonly files?: ConversationFiles,
   ) {
@@ -138,7 +140,7 @@ class TurnElement {
     this.plan.hidden = !turn.plan
     if (!turn.plan) return
     this.planEvents ??= new AbortController()
-    this.renderPlan ??= executionPlan(this.plan, this.planEvents.signal)
+    this.renderPlan ??= executionPlan(this.plan, this.planEvents.signal, this.markdown)
     this.renderPlan(turn.plan)
   }
 
@@ -156,7 +158,7 @@ class TurnElement {
       if (!item) continue
       let view = this.items.get(id)
       if (!view) {
-        view = new ItemElement(this.inspectFile, this.loadOutput, this.files)
+        view = new ItemElement(this.markdown, this.inspectFile, this.loadOutput, this.files)
         this.items.set(id, view)
         arrange = true
       }
@@ -264,6 +266,7 @@ export class Timeline {
 
   private readonly visible = new Set<Element>()
   private readonly observer: IntersectionObserver
+  private readonly markdown: MarkdownView
 
   private forksAvailable = false
   private snapshot?: Snapshot
@@ -280,6 +283,7 @@ export class Timeline {
     private readonly loadOutput: (turnId: string, itemId: string) => void,
     private readonly files: ConversationFiles,
   ) {
+    this.markdown = createMarkdownView(root, render => this.preserveReadingPosition(render, true, '.markdown'))
     this.observer = new IntersectionObserver(entries => {
       for (const entry of entries) {
         if (!this.root.contains(entry.target)) continue
@@ -372,7 +376,7 @@ export class Timeline {
     }, follow)
   }
 
-  private preserveReadingPosition(update: () => void, follow = false) {
+  private preserveReadingPosition(update: () => void, follow = false, markdownAnchors = '.markdown-plain, .markdown > *') {
     if (follow && this.nearBottom()) {
       update()
       this.scroll.scrollTop = this.scroll.scrollHeight
@@ -380,7 +384,7 @@ export class Timeline {
     }
     const { top, bottom } = this.scroll.getBoundingClientRect()
     const reading = this.root.querySelectorAll(
-      '.markdown > *, .user-content > *, .operation-group > summary,'
+      markdownAnchors + ', .user-content > *, .operation-group > summary,'
       + ' .turn-items > article:not([data-type="agentMessage"], [data-type="userMessage"])',
     )
     const anchor = Array.from(reading).find(node => {
@@ -444,7 +448,7 @@ export class Timeline {
     if (!view) {
       const id = turn.id
       view = new TurnElement(trigger => this.onFork(trigger, id),
-        () => this.retryItems(id), itemId => this.loadOutput(id, itemId), this.inspectFile, this.files)
+        () => this.retryItems(id), itemId => this.loadOutput(id, itemId), this.markdown, this.inspectFile, this.files)
       view.node.dataset.turnId = id
       view.updateHeader(turn)
       this.updateMetadata(view, turn)

@@ -1,5 +1,5 @@
 import { replySqlite, replyToThreadCandidates } from '../fixtures/thread-candidates.ts'
-import { expect, test, type Locator } from '@playwright/test'
+import { expect, test, type Locator } from '../fixtures/browser.ts'
 import { fastModel, modes, otherModel } from '../fixtures/composer.ts'
 
 async function expectFooterPosition(message: Locator, bodySelector: string, metadataCount = 1) {

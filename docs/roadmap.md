@@ -218,3 +218,9 @@ Mocked Chrome verified the three buttons' masks, alignment, borders and labels, 
 The sidebar reuses visible thread rows, project groups and working directory groups. Chrome verified that the same running indicator and its ancestors stay connected through selection, read-state and title changes in the flat list, projects, working directories and Pinned. Existing coverage also checks rotation, reduced motion, input and approval waiting states, completion, selection, keyboard focus and sidebar scroll position.
 
 Type checking, all 284 unit tests, all 176 mocked Chrome tests and the production build passed.
+
+## On-demand conversation Markdown
+
+The list makes zero Marked requests. Mocked Chrome exercised a single request on the first non-empty body, streaming and thread switching during the download, reading-position restoration, the documented CSP hash, and plain-text copying through network, CSP and integrity failures. The CDN file matched the pinned npm distribution byte for byte.
+
+Type checking, all 285 unit tests, all 181 mocked Chrome tests and the production build passed. The production JavaScript saves 50.9 KiB raw and 15.0 KiB with gzip and contains zero Marked parser code. [Bundle measurements](architecture.md#conversation-rendering)

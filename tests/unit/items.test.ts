@@ -1,3 +1,4 @@
+import { lexer } from 'marked'
 import { afterEach, expect, test, vi } from 'vitest'
 import { validNotification } from '../../src/codex/wire.ts'
 import { diffParts } from '../../src/ui/diff.ts'
@@ -26,7 +27,7 @@ test('copies the execution plan with ordered statuses and indented Markdown cont
     { step: 'Check **output**\n\n```txt\n  exact  \n```', status: 'inProgress' },
     { step: 'Review\n- Follow-up', status: 'pending' },
     { step: '[Report](https://example.org)', status: 'completed' },
-  ] })).toBe('**Why**\n\n1. [In progress] Check **output**\n\n   ```txt\n     exact  \n   ```\n2. [Pending] Review\n   - Follow-up\n3. [Completed] [Report](https://example.org)')
+  ] }, lexer)).toBe('**Why**\n\n1. [In progress] Check **output**\n\n   ```txt\n     exact  \n   ```\n2. [Pending] Review\n   - Follow-up\n3. [Completed] [Report](https://example.org)')
 })
 
 test('keeps a leading block quote or fence inside its copied plan step', () => {
@@ -34,13 +35,29 @@ test('keeps a leading block quote or fence inside its copied plan step', () => {
     { step: '> **Review**', status: 'pending' },
     { step: '```txt\n  exact  \n```', status: 'inProgress' },
     { step: 'Finish', status: 'completed' },
-  ] })
-  const [list, ...remaining] = parseMarkdown(source)
+  ] }, lexer)
+  const [list, ...remaining] = parseMarkdown(source, lexer)
   expect(remaining).toEqual([])
   expect(list).toMatchObject({ type: 'list', items: [
     { tokens: [{ raw: '[Pending]' }, { type: 'space' }, { type: 'blockquote', text: '**Review**' }] },
     { tokens: [{ raw: '[In progress]' }, { type: 'space' }, { type: 'code', lang: 'txt', text: '  exact  ' }] },
     { tokens: [{ raw: '[Completed] Finish' }] },
+  ] })
+})
+
+test('copies a valid ordered plan while the Markdown lexer is unavailable', () => {
+  const source = executionPlanMarkdown({ threadId: 'thread', turnId: 'turn', explanation: null, plan: [
+    { step: '> Review', status: 'pending' },
+    { step: '~~~txt\n  exact  \n~~~', status: 'inProgress' },
+    { step: 'Finish', status: 'completed' },
+  ] })
+  expect(source).toBe('1. [Pending]\n\n   > Review\n2. [In progress]\n\n   ~~~txt\n     exact  \n   ~~~\n3. [Completed]\n\n   Finish')
+  const [list, ...remaining] = parseMarkdown(source, lexer)
+  expect(remaining).toEqual([])
+  expect(list).toMatchObject({ type: 'list', items: [
+    { tokens: [{ raw: '[Pending]' }, { type: 'space' }, { type: 'blockquote' }] },
+    { tokens: [{ raw: '[In progress]' }, { type: 'space' }, { type: 'code', text: '  exact  ' }] },
+    { tokens: [{ raw: '[Completed]' }, { type: 'space' }, { raw: 'Finish' }] },
   ] })
 })
 
