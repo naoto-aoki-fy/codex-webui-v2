@@ -1,3 +1,4 @@
+import { standby } from './standby.ts'
 import type { AppState } from '../state/app.ts'
 import type { Detail } from '../state/detail.ts'
 import { pluginKey } from '../state/thread-catalogs.ts'
@@ -76,12 +77,12 @@ export function mountToolCatalogs(app: AppState, host: HTMLElement, parentVisibl
   const catalogs = mountThreadCatalogs(app, tools, () => parentVisible() && tools.open)
   host.append(tools)
 
-  tools.ontoggle = () => {
+  tools.ontoggle = () => standby.render(() => {
     if (!tools.open) {
       mcp.open = false
       catalogs.collapse()
     }
-  }
+  })
   mcp.ontoggle = () => {
     if (visible() && owner?.list.state === 'unread') void owner.read()
   }

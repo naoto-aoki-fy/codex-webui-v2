@@ -1,4 +1,5 @@
 import type { AppState } from '../state/app.ts'
+import { standby } from './standby.ts'
 
 export function mountFavicon(app: AppState) {
   const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
@@ -14,20 +15,24 @@ export function mountFavicon(app: AppState) {
   }
 
   darkTheme.addEventListener('change', render)
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden || !lit) return
+  function clear() {
+    if (!lit) return
     lit = false
     render()
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !standby.active) clear()
   })
   app.subscribe(change => {
     if (change.type === 'selection' && destination !== app.notificationDestinationRevision) {
       destination = app.notificationDestinationRevision
       lit = false
       render()
-    } else if (change.type === 'notification' && document.hidden && !lit) {
+    } else if (change.type === 'notification' && (document.hidden || standby.active) && !lit) {
       lit = true
       render()
     }
   })
   render()
+  return clear
 }

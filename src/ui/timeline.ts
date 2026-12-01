@@ -7,6 +7,7 @@ import { element, executionPlan, ItemElement } from './items.ts'
 import { createMarkdownView, type MarkdownView } from './markdown.ts'
 import { setText } from './text-block.ts'
 import type { ConversationFiles } from './conversation-file.ts'
+import { standby } from './standby.ts'
 
 const statuses = {
   inProgress: 'Running',
@@ -295,8 +296,11 @@ export class Timeline {
     private readonly loadOutput: (turnId: string, itemId: string) => void,
     private readonly files: ConversationFiles,
   ) {
-    this.markdown = createMarkdownView(root, render => this.preserveReadingPosition(render, true, '.markdown'))
+    this.markdown = createMarkdownView(root, render => {
+      standby.render(() => this.preserveReadingPosition(render, true, '.markdown'))
+    })
     this.observer = new IntersectionObserver(entries => {
+      if (standby.active) return
       for (const entry of entries) {
         if (!this.root.contains(entry.target)) continue
         if (entry.isIntersecting && entry.intersectionRect.height > 0) this.visible.add(entry.target)
@@ -347,6 +351,21 @@ export class Timeline {
     this.scroll.scrollTop = keepPosition
       ? previousTop + this.scroll.scrollHeight - previousHeight
       : this.scroll.scrollHeight
+  }
+
+  refresh(conversation: Conversation | undefined, snapshot: Snapshot | undefined,
+    position: { top: number; follow: boolean } | undefined, updateControls: () => void,
+  ) {
+    this.snapshot = snapshot
+    if (!position || position.follow) {
+      this.history(conversation, false, updateControls)
+    } else {
+      this.scroll.scrollTop = position.top
+      this.preserveReadingPosition(() => {
+        this.renderHistory(conversation)
+        updateControls()
+      })
+    }
   }
 
   reconcileHistory(conversation: Conversation | undefined, changed: ReadonlyMap<string, readonly string[]>, follow: boolean) {

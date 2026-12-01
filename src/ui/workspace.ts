@@ -1,3 +1,4 @@
+import { standby } from './standby.ts'
 import { mountFilePreview } from './file-preview.ts'
 import type { AppState } from '../state/app.ts'
 import { workspaceChild, workspaceParent, workspaceRelative } from '../codex/workspace-path.ts'
@@ -53,19 +54,24 @@ export function mountWorkspace(app: AppState, target: HTMLElement, input: HTMLIn
     status.textContent = 'Validating directory…'
     try {
       await app.selectWorkspace(path)
-      if (!owns(request)) return
-      if (inputRevision !== originalInput) {
-        status.textContent = 'The directory is available. Your edited path was kept.'
-        return
-      }
-      input.value = path
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-      input.focus()
-      panel.hidden = true
+      standby.render(() => {
+        if (!owns(request)) return
+        select.disabled = false
+        if (inputRevision !== originalInput) {
+          status.textContent = 'The directory is available. Your edited path was kept.'
+          return
+        }
+        input.value = path
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+        input.focus()
+        panel.hidden = true
+      })
     } catch (error) {
-      if (owns(request)) status.textContent = error instanceof Error ? error.message : 'Could not validate the directory.'
-    } finally {
-      if (owns(request)) select.disabled = false
+      standby.render(() => {
+        if (!owns(request)) return
+        status.textContent = error instanceof Error ? error.message : 'Could not validate the directory.'
+        select.disabled = false
+      })
     }
   })
   known.onchange = () => {
@@ -111,14 +117,19 @@ export function mountWorkspace(app: AppState, target: HTMLElement, input: HTMLIn
           : children.length ? '' : 'No child directories.'
         if (focus) directories.querySelector('button')?.focus()
       }
-      showPage(0)
-      select.disabled = false
-      restoreFocus(select)
+      standby.render(() => {
+        if (!owns(request)) return
+        showPage(0)
+        select.disabled = false
+        restoreFocus(select)
+      })
     } catch (error) {
-      if (!owns(request)) return
-      status.textContent = `${error instanceof Error ? error.message : 'Could not browse this directory.'} You can still enter an absolute path.`
-      retry.hidden = false
-      restoreFocus(retry)
+      standby.render(() => {
+        if (!owns(request)) return
+        status.textContent = `${error instanceof Error ? error.message : 'Could not browse this directory.'} You can still enter an absolute path.`
+        retry.hidden = false
+        restoreFocus(retry)
+      })
     }
   }
 
@@ -134,7 +145,9 @@ export function mountWorkspace(app: AppState, target: HTMLElement, input: HTMLIn
     known.hidden = !choices.length
     if (discover && !choices.length && !input.value) {
       void app.initialWorkspace().then(path => {
-        if (path && owns(request) && inputRevision === originalInput && !input.value) useDefault(path)
+        standby.render(() => {
+          if (path && owns(request) && inputRevision === originalInput && !input.value) useDefault(path)
+        })
       })
     }
   }
@@ -352,7 +365,7 @@ export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement) {
     void load(pathInput.value)
   }
   query.oninput = () => search.search(query.value.trim())
-  dialog.onclose = () => {
+  dialog.onclose = () => standby.render(() => {
     if (dialog.open) return
     search.retire()
     fileOperation?.abort()
@@ -366,7 +379,7 @@ export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement) {
       focus.focus()
     }
     inserted = false
-  }
+  })
 
   function render(newThread = false) {
     opener.disabled = newThread || !app.activeId || app.connection !== 'connected'

@@ -1,3 +1,4 @@
+import { standby } from './standby.ts'
 import type { AppState } from '../state/app.ts'
 import type { Project } from '../protocol/generated/v2/Project.ts'
 import { isRecord } from '../rpc/client.ts'
@@ -98,7 +99,8 @@ export function mountProjectDialog(app: AppState) {
 
   create.onclick = () => open('create', create)
   close.onclick = () => dialog.close()
-  dialog.onclose = () => {
+  dialog.onclose = () => standby.render(() => {
+    if (dialog.open) return
     invocation++
     workspace.reset([])
     const key = trigger?.dataset.projectControl
@@ -107,7 +109,7 @@ export function mountProjectDialog(app: AppState) {
         .find(node => node.dataset.projectControl === key)
     if (destination && !destination.hidden) destination.focus({ preventScroll: true })
     else byId('threads-heading').focus({ preventScroll: true })
-  }
+  })
   add.onclick = () => {
     if (!root.value) {
       root.focus()

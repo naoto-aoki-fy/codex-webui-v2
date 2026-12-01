@@ -1,3 +1,4 @@
+import { standby } from './standby.ts'
 import type { AppState } from '../state/app.ts'
 import type { BackgroundTerminals } from '../state/background-terminals.ts'
 import { byId } from './elements.ts'
@@ -32,12 +33,12 @@ export function mountThreadInspections(app: AppState, dialog: HTMLDialogElement)
   refresh.onclick = () => { if (visible()) void owner?.read() }
   more.onclick = () => { if (visible()) void owner?.read(true) }
   section.ontoggle = loadVisible
-  dialog.addEventListener('close', () => {
+  dialog.addEventListener('close', () => standby.render(() => {
     if (!dialog.open) {
       section.open = false
       renderTools(false)
     }
-  })
+  }))
 
   return (active: boolean) => {
     host.hidden = !active

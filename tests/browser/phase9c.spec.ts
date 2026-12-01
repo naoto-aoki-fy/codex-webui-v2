@@ -626,3 +626,35 @@ test('clears diagnostics on a destination switch during a runtime check and star
 declare global {
   interface Window { clipboardWrites: string[] }
 }
+
+test('uses standby as a notification condition and retains the badge on tab return', async ({ page }) => {
+  await mockNotifications(page, { permission: 'granted' })
+  const server = await fixture(page)
+  await page.goto(`/#/thread/${thread.id}`)
+  await expect(page.getByRole('heading', { name: thread.name })).toBeVisible()
+  await settings(page)
+  await notifications(page).click()
+  await closeSettings(page)
+  await page.getByRole('button', { name: 'Standby', exact: true }).click()
+  server.complete('standby-other', 'failed', otherThread.id)
+  await expect(favicon(page)).toHaveAttribute('href', './favicon-light-notification.svg')
+  expect((await page.evaluate(mock)).messages).toEqual([])
+  server.complete('standby-selected')
+  await setHidden(page, true)
+  server.send(question('standby-question'))
+  await expect.poll(async () => (await page.evaluate(mock)).messages).toEqual([
+    'Codex WebUI A turn completed.', 'Codex WebUI A question needs your answer.',
+  ])
+  await setHidden(page, false)
+  await expect(favicon(page)).toHaveAttribute('href', './favicon-light-notification.svg')
+  await page.getByRole('button', { name: 'Resume' }).click()
+  await expect(favicon(page)).toHaveAttribute('href', './favicon-light.svg')
+
+  await settings(page)
+  await notifications(page).click()
+  await closeSettings(page)
+  await page.getByRole('button', { name: 'Standby', exact: true }).click()
+  server.complete('standby-disabled')
+  await expect(favicon(page)).toHaveAttribute('href', './favicon-light-notification.svg')
+  expect((await page.evaluate(mock)).messages).toHaveLength(2)
+})
