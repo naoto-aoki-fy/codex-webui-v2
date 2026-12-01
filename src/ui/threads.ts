@@ -108,6 +108,7 @@ export function mountThreadSidebar(
   const sidebar = document.querySelector<HTMLElement>('.sidebar-scroll')!
   const threads = byId('threads')
   const more = byId<HTMLButtonElement>('more-threads')
+  const refreshList = byId<HTMLButtonElement>('refresh-thread-list')
   const moreIcon = decorativeIcon('chevrons-down')
   const archived = byId<HTMLButtonElement>('archived-view')
   const regularControls = byId('regular-thread-controls')
@@ -203,6 +204,7 @@ export function mountThreadSidebar(
   cwdOrder.onchange = () => app.setCwdOrder(cwdOrder.value as CwdOrder)
   const mainList = () => app.search.term ? 'search' : app.archivedView ? 'archived' : 'ordinary'
   more.onclick = () => { void app.listThreads(mainList()) }
+  refreshList.onclick = () => { void app.refreshSidebar() }
   activeActions.onclick = () => { if (app.activeId) open(app.activeId, activeActions) }
 
   forkMenu.onclick = () => {
@@ -488,8 +490,8 @@ export function mountThreadSidebar(
 
   function pageStatus(kind: ListKind, count: number) {
     const page = app.threadLists.pages[kind]
-    if (page.error) return button(page.loaded ? 'Refresh list' : 'Retry loading threads',
-      () => { void app.refreshThreadList(kind) })
+    if (page.error) return !page.loaded && !page.stale ? button('Retry loading threads',
+      () => { void app.refreshThreadList(kind) }) : undefined
     if (!count && page.loaded && !page.loading && page.cursor === null) {
       const status = element('p', 'empty')
       status.textContent = kind === 'archived' ? 'No archived conversations.'
@@ -530,7 +532,7 @@ export function mountThreadSidebar(
       nodes.push(groupPageButton('Retry loading projects', () => { void app.loadProjects() }))
     }
     const ordered = [...projects.records.values()]
-    const canManage = app.connection === 'connected' && projects.status === 'ready' && !projects.pending
+    const canManage = app.connection === 'connected' && projects.status === 'ready' && !projects.pending && !projects.stale
     ordered.forEach((project, index) => {
       const group = projectGroups.get(project.id) ?? element('section', 'project-group')
       visibleGroups.set(project.id, group)
@@ -594,7 +596,7 @@ export function mountThreadSidebar(
         const page = projects.pages.get(project.id)
         const visible = grouped.get(project.id) ?? []
         const members = page?.sqlite ? app.threadLists.sortOrdinary(visible, 'created-desc', false) : visible
-        const load = groupPageButton(page?.loading ? 'Loading project threads…' : page?.error ? 'Retry project threads'
+        const load = groupPageButton(page?.loading ? 'Loading project threads…' : page?.stale ? 'Refresh project threads' : page?.error ? 'Retry project threads'
           : page?.loaded ? 'More project threads' : 'Load project threads',
         () => { void app.listProjectThreads(project.id, !!page?.error) })
         load.dataset.projectControl = controlKey('load')
@@ -606,7 +608,7 @@ export function mountThreadSidebar(
         }
         children.push(...members.map(id => renderRow(id, { showProject: false })))
         if (listStatus.textContent) children.push(listStatus)
-        if (!page?.loaded || page.cursor !== null || page.error || page.loading) children.push(load)
+        if (!page?.loaded || page.cursor !== null || page.error || page.loading || page.stale) children.push(load)
       }
       updateChildren(group, children)
       nodes.push(group)
@@ -616,6 +618,12 @@ export function mountThreadSidebar(
 
   function renderThreads() {
     const scrollTop = sidebar.scrollTop
+    const sidebarBounds = sidebar.getBoundingClientRect()
+    const anchors = scrollTop > 0 && currentLists === app.threadLists
+      ? [...rows.values()].flatMap(({ row }) => {
+        const box = row.getBoundingClientRect()
+        return box.bottom > sidebarBounds.top && box.top < sidebarBounds.bottom ? [{ row, top: box.top }] : []
+      }) : []
     if (endpoint !== app.connectionEndpoint) {
       endpoint = app.connectionEndpoint
       folderThreadLimits.clear()
@@ -630,6 +638,7 @@ export function mountThreadSidebar(
       projectMessage = ''
       if (dialog.open) dialog.close()
     }
+    if (app.connection === 'connecting' && dialog.open) dialog.close()
     projectDialog.refresh()
     searchProjectSignature = updateOptions(searchProject, 'All projects', app.search.projectId ?? '', searchProjectSignature)
     searchProject.hidden = app.search.scope !== 'titles' || !app.projects.records.size
@@ -680,8 +689,8 @@ export function mountThreadSidebar(
       nodes.push(title, ...pinned.map(id => renderRow(id)))
       const status = pageStatus('pinned', pinned.length)
       if (status) nodes.push(status)
-      if (pinnedPage.cursor !== null || pinnedPage.loading) {
-        const load = button(pinnedPage.loading ? 'Loading pinned threads…' : 'More pinned threads',
+      if (pinnedPage.cursor !== null || pinnedPage.loading || pinnedPage.stale) {
+        const load = button(pinnedPage.loading ? 'Loading pinned threads…' : pinnedPage.stale ? 'Refresh pinned threads' : 'More pinned threads',
           () => { void app.listThreads('pinned') })
         load.disabled = pinnedPage.loading || app.connection !== 'connected'
         nodes.push(load)
@@ -766,9 +775,9 @@ export function mountThreadSidebar(
             : expandCwd !== undefined ? node.dataset.expandCwd === expandCwd : node.getAttribute('href') === folderLink)
         ?.focus({ preventScroll: true })
     }
-    more.hidden = page.cursor === null && !page.loading
+    more.hidden = page.cursor === null && !page.loading && !page.stale
     more.disabled = page.loading || app.connection !== 'connected'
-    const moreLabel = page.loading ? 'Loading threads…'
+    const moreLabel = page.loading ? 'Loading threads…' : page.stale ? 'Update list'
       : kind === 'search' ? 'More results' : kind === 'archived' ? 'More archived conversations' : 'More threads'
     more.classList.toggle('icon-button', kind === 'ordinary')
     if (kind === 'ordinary') {
@@ -781,12 +790,16 @@ export function mountThreadSidebar(
     }
     archived.textContent = app.archivedView ? 'Back to threads' : 'Archived conversations'
     archived.disabled = app.connection !== 'connected'
+    refreshList.disabled = app.connection !== 'connected'
     const pendingSearch = kind === 'search' && !page.loaded && !page.error && app.connection === 'connected'
     feedback.textContent = page.error || (kind === 'ordinary'
       ? app.pinnedError || store.pages.pinned.error : '') || (pendingSearch ? 'Searching…' : '')
+      || (app.sidebarUpdatePending ? 'The thread list may have changed during the disconnection.' : '')
     feedback.hidden = !feedback.textContent
     threads.setAttribute('aria-busy', String(page.loading))
     sidebar.scrollTop = scrollTop
+    const anchor = anchors.find(({ row }) => threads.contains(row))
+    if (anchor) sidebar.scrollTop += anchor.row.getBoundingClientRect().top - anchor.top
     activeActions.hidden = !app.activeId || !store.has(app.activeId)
   }
   return { renderThreads, renderActions: () => {

@@ -66,14 +66,36 @@ export class ThreadPage {
   ids = new Set<string>()
   private readonly cursors = new Set<string>()
   cursor: string | null = null
-  loaded = false
+  pageCount = 0
+  get loaded() { return this.pageCount > 0 }
   loading = false
   error = ''
   sqlite = false
+  stale?: 'waiting' | 'failed'
+  replacing = false
+  reconcile = false
+
+  retain() {
+    this.loading = this.replacing = this.reconcile = false
+    if (this.loaded) {
+      this.stale = 'waiting'
+      this.error = ''
+    }
+  }
+
+  replace(replacement: ThreadPage) {
+    this.ids = replacement.ids
+    this.cursor = replacement.cursor
+    this.cursors.clear()
+    for (const cursor of replacement.cursors) this.cursors.add(cursor)
+    this.sqlite = replacement.sqlite
+    this.pageCount = replacement.pageCount
+    this.stale = undefined
+  }
 
   append(ids: string[], cursor: string | null) {
     for (const id of ids) this.ids.add(id)
-    this.loaded = true
+    this.pageCount++
     this.cursor = cursor ?? null
     if (this.cursor !== null) {
       if (this.cursors.has(this.cursor)) {
@@ -103,11 +125,27 @@ export class ThreadLists {
   private readonly receipts = new Map<string, Change<ThreadReadState | null>>()
   private readonly deleted = new Set<string>()
   private readonly unlistedStarts = new Set<string>()
+  private retainedRevision?: number
   revision = 0
 
   begin() { return ++this.revision }
 
   has(id: string) { return this.listRows.has(id) || this.metadata.has(id) }
+
+  retain() {
+    this.retainedRevision = this.revision
+    for (const page of Object.values(this.pages)) page.retain()
+  }
+
+  isFresh(id: string) {
+    return this.retainedRevision === undefined || Math.max(this.snapshots.get(id) ?? 0,
+      this.listRows.get(id)?.revision ?? 0) > this.retainedRevision && this.liveArchiveState(id) !== undefined
+  }
+
+  liveArchiveState(id: string) {
+    const archive = this.archives.get(id)
+    if (archive && (this.retainedRevision === undefined || archive.revision > this.retainedRevision)) return archive.value
+  }
 
   mergeRow(row: ThreadListRow, revision: number, receipt?: ThreadReadState | null) {
     if (this.deleted.has(row.id)) return
@@ -129,6 +167,9 @@ export class ThreadLists {
     const renamed = this.names.get(id)
     const name = row ? renamed && renamed.revision > row.revision ? renamed.value : row.value.name : thread!.name
     const status = this.statuses.get(id)
+    const snapshot = this.snapshots.get(id) ?? 0
+    const outdatedStatus = this.retainedRevision !== undefined && snapshot <= this.retainedRevision
+      && (row?.revision ?? 0) > this.retainedRevision
     return {
       id,
       name,
@@ -138,8 +179,8 @@ export class ThreadLists {
       createdAt: row?.value.createdAt ?? thread!.createdAt,
       projectId: this.projectId(id),
       modelProvider: thread?.modelProvider || row?.value.modelProvider,
-      status: status && status.revision > (this.snapshots.get(id) ?? 0)
-        ? status.value : thread?.status ?? { type: 'notLoaded' as const },
+      status: status && status.revision > Math.max(snapshot, outdatedStatus ? this.retainedRevision ?? 0 : 0)
+        ? status.value : (outdatedStatus ? undefined : thread?.status) ?? { type: 'notLoaded' as const },
       ephemeral: thread?.ephemeral ?? false,
     }
   }
@@ -254,6 +295,10 @@ export class ThreadLists {
   }
 
   readState(id: string) { return this.receipts.get(id)?.value }
+  hasCurrentReceipt(id: string) {
+    const receipt = this.receipts.get(id)
+    return !!receipt && (this.retainedRevision === undefined || receipt.revision > this.retainedRevision)
+  }
   setReadState(id: string, value: ThreadReadState, revision = this.begin()) {
     if (!this.deleted.has(id) && (this.receipts.get(id)?.revision ?? 0) <= revision) {
       this.receipts.set(id, { value, revision })

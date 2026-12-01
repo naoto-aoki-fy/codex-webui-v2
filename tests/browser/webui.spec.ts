@@ -117,6 +117,8 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
   let releaseSubmit: (() => void) | undefined
   let releaseSearch: (() => void) | undefined
   let longThreads: typeof alpha[] | undefined
+  let sidebarPages: Map<string | null, ReturnType<typeof pageOf<typeof alpha>>> | undefined
+  let nativeSidebar = false
   let folderListTail: string | undefined
   let recentItems: object[] | undefined
   let nextThreadPage: { match: (params: Record<string, unknown>) => boolean; release: Promise<boolean> } | undefined
@@ -248,7 +250,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
           if (command[0] === 'python3' && command[3]?.includes('def sidebar_list(')) {
             const request = JSON.parse(command[4]) as CandidateRequest
             const commandFrame = { id: frame.id!, processId: String(params.processId) }
-            if (!folderListTail && (request.feature === 'ordinary' || request.feature === 'archived')) {
+            if (!nativeSidebar && !folderListTail && (request.feature === 'ordinary' || request.feature === 'archived')) {
               replyToThreadCandidates(socket, commandFrame, request, regularRows(request.archived), readStates)
             } else replySqlite(socket, commandFrame, { status: 'unsupported' })
           } else commands.handle(socket, frame)
@@ -302,7 +304,9 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
             reply({ ...pageOf(regularRows(!!params.archived).filter(row => ids.includes(row.id))), readStates })
             break
           }
-          if (manage) {
+          if (sidebarPages && !params.archived && !params.sectionId && !params.searchTerm) {
+            reply(sidebarPages.get(typeof params.cursor === 'string' ? params.cursor : null) ?? pageOf([]))
+          } else if (manage) {
             const params = frame.params ?? {}
             const ids = params.ancestorThreadId ? [] : params.sectionId === pinId ? pinnedIds : [...managed.keys()]
             const data = ids.map(id => managed.get(id)!).filter(row =>
@@ -525,6 +529,8 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
 
   return {
     frames, sockets, closed, responses, notify, commands,
+    useNativeSidebar() { nativeSidebar = true },
+    setSidebarPages(pages: [string | null, ReturnType<typeof pageOf<typeof alpha>>][]) { sidebarPages = new Map(pages) },
     enableWorkspaceCommands() { workspaceFixtures = true; commands.enable() },
     releaseDirectory() { deferredDirectory?.() },
     failProjectList() { projectListFailure = true },
@@ -820,6 +826,139 @@ test('paginates native history and ignores a delayed resume after switching thre
   await expect(page.getByText('Recent history')).toBeVisible()
   await page.getByRole('button', { name: 'Load older turns' }).click()
   await expect(page.locator('[data-type=agentMessage] .markdown')).toHaveText(['Older history', 'Recent history'])
+})
+
+test('retains two native sidebar pages on reconnect and updates them on the first list notification', async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.useNativeSidebar()
+  const oldRows = Array.from({ length: 16 }, (_, index) => ({ ...alpha, id: `range-${index}`,
+    name: `Range ${index}`, createdAt: 40 - index }))
+  fixture.setSidebarPages([[null, pageOf(oldRows, 'older')], ['older', pageOf([alpha, beta], 'old-tail')]])
+  const lists = () => fixture.frames.filter(frame => frame.method === 'thread/list' && !frame.params?.includedThreadIds)
+  await page.setViewportSize({ width: 1200, height: 480 })
+  await page.goto('/#/thread/alpha')
+  const rows = page.locator('#threads .thread-row')
+  const more = page.getByRole('button', { name: 'More threads', exact: true })
+  await more.click()
+  await expect(rows).toHaveCount(18)
+  const link = page.locator('[data-thread-id=range-6]')
+  const original = (await link.elementHandle())!
+  const originalRow = (await link.locator('..').elementHandle())!
+  await page.getByRole('textbox', { name: 'Message' }).fill('Open thread draft')
+  const sidebar = page.locator('.sidebar-scroll')
+  await link.evaluate(node => node.scrollIntoView({ block: 'start' }))
+  const initialOffset = await link.evaluate(node => node.getBoundingClientRect().top)
+  const count = lists().length
+  await page.getByRole('button', { name: 'Reconnect', exact: true }).evaluate((node: HTMLButtonElement) => node.click())
+  await link.evaluate((node: HTMLElement) => node.focus({ preventScroll: true }))
+  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(page.locator('#thread-list-feedback')).toContainText('may have changed')
+  await expect(rows).toHaveCount(18)
+  expect(lists()).toHaveLength(count)
+  expect(await sidebar.evaluate(node => node.scrollTop)).toBeGreaterThan(0)
+
+  const added = { ...alpha, id: 'new-range', name: 'New top row', createdAt: 100 }
+  const bumped = { ...oldRows[2], createdAt: 80 }
+  fixture.setSidebarPages([[null, pageOf([added, bumped, ...oldRows.filter(row => row.id !== bumped.id)], 'newer')],
+    ['newer', pageOf([beta], 'new-tail')], ['new-tail', pageOf([gamma])]])
+  const releaseSecond = fixture.holdThreadPage(params => params.cursor === 'newer')
+  fixture.notify('item/started', { threadId: 'alpha', turnId: 'stream', item: { ...agent(''), id: 'reply' } })
+  fixture.notify('item/agentMessage/delta', { threadId: 'alpha', turnId: 'stream', itemId: 'reply', delta: 'Streaming' })
+  await expect(page.getByText('Streaming', { exact: true })).toBeVisible()
+  expect(lists()).toHaveLength(count)
+  fixture.notify('thread/status/changed', { threadId: 'range-6', status: { type: 'active', activeFlags: [] } })
+  await expect.poll(() => lists().slice(count).map(frame => frame.params?.cursor)).toEqual([null, 'newer'])
+  await expect(page.getByText('New top row', { exact: true })).toHaveCount(0)
+  fixture.notify('thread/name/updated', { threadId: 'range-6', threadName: 'Renamed during update' })
+  fixture.notify('thread/deleted', { threadId: 'range-8' })
+  await expect(link).toContainText('Renamed during update')
+  releaseSecond()
+  await expect(page.getByText('New top row', { exact: true })).toBeVisible()
+  await expect(rows.nth(1)).toContainText('Range 2')
+  await expect(page.locator('[data-thread-id=range-8], [data-thread-id=alpha]')).toHaveCount(0)
+  await expect(page).toHaveURL(/#\/thread\/alpha$/)
+  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('Open thread draft')
+  await expect(link).toBeFocused()
+  expect(await link.evaluate((node, saved) => node === saved, original)).toBe(true)
+  expect(await link.locator('..').evaluate((node, saved) => node === saved, originalRow)).toBe(true)
+  expect(Math.abs(await link.evaluate(node => node.getBoundingClientRect().top) - initialOffset)).toBeLessThan(3)
+  expect(lists()).toHaveLength(count + 2)
+  await more.click()
+  await expect.poll(() => lists().at(-1)?.params?.cursor).toBe('new-tail')
+})
+
+test('keeps both native sidebar pages on refresh failure and retires a pending refresh on destination change', async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.useNativeSidebar()
+  const remoteEndpoint = 'wss://sidebar-refresh.example.test/codex/ws'
+  await installFixture(page, remoteEndpoint, true)
+  const refresh = page.getByRole('button', { name: 'Refresh list', exact: true })
+  const lists = () => fixture.frames.filter(frame => frame.method === 'thread/list' && !frame.params?.includedThreadIds)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'More threads', exact: true }).click()
+  await expect(page.locator('[data-thread-id=beta]')).toBeVisible()
+  await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
+  await expect(page.locator('#thread-list-feedback')).toContainText('may have changed')
+  await expect(refresh).toBeEnabled()
+  await page.locator('[data-action-thread=beta]').click()
+  await expect(page.getByRole('button', { name: 'Rename', exact: true })).toHaveCount(0)
+  await page.locator('#thread-actions-dialog').getByRole('button', { name: 'Close', exact: true }).click()
+  const newRow = { ...alpha, id: 'new-local', name: 'New local row' }
+  fixture.setSidebarPages([[null, pageOf([newRow], 'next')], ['next', pageOf([beta])]])
+  const failSecond = fixture.holdThreadPage(params => params.cursor === 'next')
+  const before = lists().length
+  await refresh.click()
+  await expect.poll(() => lists().length).toBe(before + 2)
+  fixture.notify('thread/name/updated', { threadId: 'beta', threadName: 'Renamed Beta' })
+  failSecond(true)
+  await expect(page.locator('#thread-list-feedback')).toContainText('Could not load threads')
+  await expect(page.locator('[data-thread-id=alpha]')).toBeVisible()
+  await expect(page.locator('[data-thread-id=beta]')).toContainText('Renamed Beta')
+  await expect(page.locator('[data-thread-id=new-local]')).toHaveCount(0)
+  fixture.notify('thread/name/updated', { threadId: 'beta', threadName: 'Still renamed' })
+  await expect(page.locator('[data-thread-id=beta]')).toContainText('Still renamed')
+  expect(lists()).toHaveLength(before + 2)
+
+  const release = fixture.holdThreadPage(params => params.cursor === 'next')
+  await page.getByRole('button', { name: 'Update list', exact: true }).click()
+  await expect.poll(() => lists().length).toBe(before + 4)
+  await fixture.sockets.at(-1)!.close({ code: 1011 })
+  await expect(page.locator('#status')).toHaveText('Disconnected')
+  release()
+  await expect(page.locator('[data-thread-id=new-local]')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Connection Settings' }).click()
+  await page.getByLabel('WebSocket URL').fill(remoteEndpoint)
+  await page.getByRole('button', { name: 'Save and Connect' }).click()
+  await expect(page.getByRole('link', { name: /Remote Alpha/ })).toBeVisible()
+  await expect(page.getByText('Still renamed', { exact: true })).toHaveCount(0)
+  await expect(page.locator('#thread-list-feedback')).toBeHidden()
+})
+
+test('refreshes only the visible search and discards an old query when the filter changes', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.useNativeSidebar()
+  await page.goto('/')
+  await expect(page.locator('[data-thread-id=alpha]')).toBeVisible()
+  await page.getByRole('button', { name: 'Search and filters' }).click()
+  const search = page.getByRole('searchbox', { name: 'Search threads' })
+  await search.fill('Alpha')
+  await expect(page.locator('[data-thread-id=alpha]')).toBeVisible()
+  await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
+  await expect(page.locator('#thread-list-feedback')).toContainText('may have changed')
+  const before = fixture.frames.length
+  const release = fixture.holdThreadPage(params => params.searchTerm === 'Alpha')
+  await page.getByRole('button', { name: 'Refresh list', exact: true }).click()
+  await expect.poll(() => fixture.frames.slice(before).filter(frame => frame.method === 'thread/list')
+    .map(frame => frame.params?.searchTerm)).toEqual(['Alpha'])
+  await search.fill('Beta')
+  await expect(page.locator('[data-thread-id=beta]')).toBeVisible()
+  release()
+  await expect(page.locator('[data-thread-id=alpha]')).toHaveCount(0)
+  await search.fill('')
+  await expect(page.locator('#thread-list-feedback')).toContainText('may have changed')
+  await expect(page.locator('[data-thread-id=alpha]')).toBeVisible()
+  expect(fixture.frames.slice(before).filter(frame => frame.method === 'thread/list').map(frame => frame.params?.searchTerm))
+    .toEqual(['Alpha', 'Beta'])
 })
 
 test('keeps a failed submission draft and reconnects without replay on mobile', async ({ page }) => {

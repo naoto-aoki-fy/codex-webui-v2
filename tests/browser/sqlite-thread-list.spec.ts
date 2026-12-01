@@ -127,6 +127,36 @@ async function expand(page: Page) {
   await toggle.click()
 }
 
+test('keeps loaded SQLite pages on reconnect until a manual sidebar refresh', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/')
+  await expect(workspace(page)).toBeVisible()
+  await expand(page)
+  await expect(workspace(page).getByRole('button', { name: 'More project threads' })).toBeVisible()
+  await page.getByRole('button', { name: 'More threads', exact: true }).click()
+  await expect(page.locator('[data-thread-id=row-00]')).toBeVisible()
+  const pinned = page.locator('[data-thread-id=pin]')
+  await expect(pinned).toBeVisible()
+  const original = await pinned.elementHandle()
+  const before = fixture.requests.length
+  await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
+  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(page.locator('#thread-list-feedback')).toContainText('may have changed')
+  expect(fixture.requests).toHaveLength(before)
+  expect(fixture.fallback()).toEqual([])
+
+  await page.getByRole('button', { name: 'Refresh list', exact: true }).click()
+  await expect(page.locator('#thread-list-feedback')).toBeHidden()
+  const requests = fixture.requests.slice(before)
+  expect(requests.filter(request => request.feature === 'ordinary').map(request => request.cursor))
+    .toEqual([null, [2000, 'row-05']])
+  expect(requests.filter(request => request.feature === 'projectMembers').map(request => request.projectId)).toEqual([project.id])
+  expect(requests.filter(request => request.feature === 'pinnedMembers')).toHaveLength(1)
+  expect(requests.filter(request => request.feature === 'projects')).toHaveLength(1)
+  expect(fixture.fallback()).toEqual([])
+  expect(await pinned.evaluate((node, saved) => node === saved, original)).toBe(true)
+})
+
 test('restores the selected conversation while the initial list is pending and retires that list on reconnect', async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.delay('ordinary')
