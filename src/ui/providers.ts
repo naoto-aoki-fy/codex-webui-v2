@@ -71,7 +71,8 @@ export function mountProviderControls(app: AppState, newDraft: () => NewThreadDr
     const listed = list?.data ?? []
     const defaultId = list?.defaultProviderId
     const pickerName = (id: string) => id === 'openai' ? 'OpenAI' : app.providerLabel(id)
-    const defaultName = defaultId === 'openai' || (defaultId && listed.some(({ id }) => id === defaultId))
+    const reportedName = listed.find(({ id }) => id === defaultId)?.name.trim()
+    const defaultName = status === 'ready' && defaultId && (defaultId === 'openai' || reportedName)
       ? pickerName(defaultId) : undefined
     const defaultLabel = defaultName ? `${defaultName} (default)` : 'Server default'
     const choices = [

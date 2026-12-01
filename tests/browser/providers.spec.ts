@@ -37,6 +37,7 @@ async function fixture(page: Page, defaultProvider = 'alpha') {
   add('archived', 'beta')
   let releaseAlpha: (() => void) | undefined
   let holdAlpha = true
+  let alphaName = 'Same gateway'
   let failProviders = false
   let failBetaCatalog = false
   let close: () => void
@@ -72,7 +73,7 @@ async function fixture(page: Page, defaultProvider = 'alpha') {
           return reply({ defaultProviderId: defaultProvider, canChangeDefault: true,
             data: [...(defaultProvider === 'openai' ? [{ id: 'openai', name: 'OpenAI', canEdit: false,
               settings: { type: 'openai' } }] : []), ...['alpha', 'beta'].filter(id => !removed.has(id)).map(id => ({
-              id, name: 'Same gateway', canEdit: id === 'alpha',
+              id, name: id === 'alpha' ? alphaName : 'Same gateway', canEdit: id === 'alpha',
               baseUrl: id === 'alpha' ? 'https://gateway.example.test:8443/private-path?q=query-secret#fragment-secret'
                 : 'https://user:credential-secret@private-host.test',
               settings: { type: 'customGateway', auth: id === 'alpha'
@@ -142,6 +143,7 @@ async function fixture(page: Page, defaultProvider = 'alpha') {
     setRate(value: number) { rate = value },
     failAccount(value: boolean) { failAccount = value },
     releaseAlpha() { holdAlpha = false; releaseAlpha?.() },
+    setAlphaName(value: string) { alphaName = value },
     failProviders(value: boolean) { failProviders = value },
     failBetaCatalog(value: boolean) { failBetaCatalog = value },
   }
@@ -416,6 +418,31 @@ test('recovers provider discovery and catalog failures and opens unavailable-pro
   await expect(page.locator('#conversation-provider')).toContainText('beta')
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+})
+
+test('uses Server default when the current provider name cannot be confirmed', async ({ page }) => {
+  const server = await fixture(page)
+  await page.goto('/#/new?cwd=%2Fteam')
+  const provider = page.locator('#pick-provider')
+  await expect(provider).toHaveText('Same gateway (alpha) (default)')
+  await page.getByRole('button', { name: 'Connection Settings', exact: true }).first().click()
+  server.failProviders(true)
+  await page.locator('#refresh-providers').click()
+  await expect(page.locator('#server-provider-status')).toContainText('Provider discovery failed.')
+  await page.locator('#cancel-connection').click()
+  await expect(provider).toHaveText('Server default')
+  await expect(provider).toHaveAttribute('title', 'Model Provider: Server default')
+
+  server.failProviders(false)
+  server.setAlphaName('')
+  const retry = page.locator('#new-thread-refresh-providers')
+  await retry.click()
+  await expect(retry).toBeHidden()
+  await expect(provider).toHaveText('Server default')
+  await provider.click()
+  const choices = page.getByRole('group', { name: 'Model Provider choices' })
+  await expect(choices.getByRole('button', { name: 'Server default', exact: true })).toBeFocused()
+  await expect(choices.getByRole('button', { name: 'alpha', exact: true })).toBeVisible()
 })
 
 test('invalidates default confirmation when discovery changes or the connection drops at mobile width', async ({ page }) => {
