@@ -1064,6 +1064,21 @@ dialog :is(select, summary):focus-visible {
   font-size: .75rem;
 }
 .message-footer:has(> :not([hidden])) { margin-block-start: .4rem; }
+.item-time:has(> :not([hidden])) { margin-block-start: .3rem; }
+.turn-attribution {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .2rem .65rem;
+  margin-block-start: .4rem;
+}
+.item-time, .turn-attribution {
+  color: var(--muted);
+  font-size: .75rem;
+  overflow-wrap: anywhere;
+}
+.response-attribution { flex-basis: 100%; }
+.response-attribution summary { cursor: pointer; }
+.response-attribution ol { padding-inline-start: 1.25rem; margin-block: .25rem 0; }
 .message-copy-actions { display: contents; }
 .message-footer .text-block-bar {
   justify-content: flex-start;

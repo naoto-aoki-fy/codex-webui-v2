@@ -1,7 +1,7 @@
 import { expect, test, vi } from 'vitest'
 import { CodexClient } from '../../src/codex/client.ts'
 import { parseInProgressMetadata, parseMetadata, recoverMetadata, type Target } from '../../src/history/metadata.ts'
-import { historicalTimestamp } from '../../src/ui/response-metadata.ts'
+import { itemTimestamp } from '../../src/ui/item-timestamp.ts'
 import { HistoryLoading, metadataBatches } from '../../src/history/loading.ts'
 import { Conversation, type ItemView } from '../../src/state/conversation.ts'
 import { MockTransport } from './mock-transport.ts'
@@ -46,10 +46,28 @@ test('keeps native item timestamps independent and suppresses migrated completio
   const view = (type: string, startedAtMs?: number, completedAtMs?: number) => ({
     item: { type, startedAtMs, completedAtMs },
   }) as ItemView
-  expect(historicalTimestamp(view('userMessage', ms, ms + 1), { timestamp: ms + 2 })).toBe(ms)
-  expect(historicalTimestamp(view('agentMessage', ms + 2, ms + 3), { timestamp: ms })).toBe(ms + 3)
-  expect(historicalTimestamp(view('agentMessage', undefined, ms))).toBeUndefined()
-  expect(historicalTimestamp(view('agentMessage', ms, NaN), { timestamp: ms + 4 })).toBe(ms + 4)
+  expect(itemTimestamp(view('userMessage', ms, ms + 1), { timestamp: ms + 2 })).toBe(ms)
+  expect(itemTimestamp(view('agentMessage', ms + 2, ms + 3), { timestamp: ms })).toBe(ms + 3)
+  expect(itemTimestamp(view('agentMessage', undefined, ms))).toBeUndefined()
+  expect(itemTimestamp(view('agentMessage', ms, NaN), { timestamp: ms + 4 })).toBe(ms + 4)
+  expect(itemTimestamp({ ...view('agentMessage'), completedAtMs: ms })).toBe(ms)
+  expect(itemTimestamp(view('plan', ms, ms + 1))).toBe(ms + 1)
+  expect(itemTimestamp(view('plan'), { timestamp: ms })).toBeUndefined()
+  expect(itemTimestamp({ ...view('reasoning', ms, ms + 1), completed: false })).toBe(ms)
+  expect(itemTimestamp({ ...view('reasoning', ms, ms + 1), completed: true })).toBe(ms + 1)
+  expect(itemTimestamp({ ...view('commandExecution', ms), completed: true })).toBeUndefined()
+})
+
+test('validates turn attribution for a completed turn without message targets', () => {
+  const attribution = { model: { status: 'conflict' }, effort: { status: 'unspecified' } }
+  const turns = [{ id: 'turn', ownerId: id, inherited: false, items: [], attribution }]
+  const request: Target[] = [{ id: 'turn', items: {} }]
+  expect(parseMetadata({ ...reply, turns }, id, request).turns.get('turn')?.attribution).toEqual(attribution)
+  const invalid = { ...turns[0], attribution: { ...attribution, effort: { status: 'recorded', value: 'impossible' } } }
+  expect(() => parseMetadata({ ...reply, turns: [invalid] }, id, request)).toThrow('invalid historical metadata')
+  const conversation = new Conversation()
+  conversation.getOrCreateTurn('turn').status = 'interrupted'
+  expect(metadataBatches(conversation)).toEqual([request])
 })
 
 async function prepared() {

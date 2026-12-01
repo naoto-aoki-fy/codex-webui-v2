@@ -18,6 +18,13 @@ POLICY = {"sandboxPolicy": {"type": "dangerFullAccess"}}
 
 
 class HistoryModel(Model):
+    def do_POST(self):
+        try:
+            super().do_POST()
+        except (BrokenPipeError, ConnectionResetError):
+            # An interrupted turn closes its Responses stream.
+            pass
+
     def events_for(self, body):
         contents = {part.get("text") for record in body["input"] for part in record.get("content", [])
                     if isinstance(part, dict)}
@@ -35,6 +42,10 @@ class HistoryModel(Model):
         item = events[0][1]["item"]
         if "Steering history fixture" in contents:
             item.update(id="fixture-steered", phase="final_answer")
+        elif "Proposed plan history fixture" in contents:
+            text = "<proposed_plan>\n# Fixture plan\n\nComplete the fixture.\n</proposed_plan>"
+            item["content"][0]["text"] = text
+            item["phase"] = "final_answer"
         elif "Two replies history fixture" in contents:
             item.update(id="fixture-intermediate", phase="commentary")
             final = dict(item, id="fixture-final", phase="final_answer")
@@ -64,6 +75,46 @@ def steer_turn(server, thread):
 
 def read(server, thread):
     return server.result("thread/read", threadId=thread, includeTurns=False)["thread"]
+
+
+def proposed_plan_times(server, thread):
+    Model.respond.clear()
+    try:
+        turn = server.result("turn/start", threadId=thread, collaborationMode={
+            "mode": "plan", "settings": {
+                "model": "gpt-5.4", "reasoning_effort": "low", "developer_instructions": None,
+            },
+        }, input=[{"type": "text", "text": "Proposed plan history fixture", "text_elements": []}])["turn"]["id"]
+        Model.requests.get(timeout=5)
+    finally:
+        Model.respond.set()
+
+    def plan(frame, method):
+        params = frame.get("params", {})
+        return (frame.get("method") == method and params["threadId"] == thread
+                and params["turnId"] == turn and params["item"]["type"] == "plan")
+
+    started = server.until(lambda frame: plan(frame, "item/started"))["params"]
+    completed = server.until(lambda frame: plan(frame, "item/completed"))["params"]
+    assert started["item"]["id"] == completed["item"]["id"]
+    assert 0 < started["startedAtMs"] <= completed["completedAtMs"]
+    server.until(lambda frame: frame.get("method") == "turn/completed" and frame["params"]["turn"]["id"] == turn)
+    return turn, started["item"]["id"], started["startedAtMs"], completed["completedAtMs"]
+
+
+def interrupt_turn(server, thread):
+    Model.respond.clear()
+    try:
+        turn = server.result("turn/start", threadId=thread, model="gpt-5.4", effort="low",
+                             input=[{"type": "text", "text": "Interrupt history fixture", "text_elements": []}])["turn"]["id"]
+        Model.requests.get(timeout=5)
+        server.result("turn/interrupt", threadId=thread, turnId=turn)
+        terminal = server.until(lambda frame: frame.get("method") == "turn/completed"
+                                and frame["params"]["turn"]["id"] == turn)
+        assert terminal["params"]["turn"]["status"] == "interrupted"
+        return turn
+    finally:
+        Model.respond.set()
 
 
 def send_turn(server, thread, model, effort, text="Fixture"):
@@ -238,6 +289,29 @@ trust_level = "trusted"
             assert_turn(native, first, paged, "gpt-5.4", "low")
             assert_turn(native, second, paged, "gpt-5.2", "high")
 
+            plan_thread = server.result("thread/start", cwd=str(work), historyMode="paginated")["thread"]["id"]
+            plan_turn, plan_id, plan_started, plan_completed = proposed_plan_times(server, plan_thread)
+            with Server(cli, work, home, url=server.url) as fresh:
+                evidence, history = recover(fresh, Commands(fresh, work), checked, home, db, plan_thread)
+                saved = next(item for turn in history if turn["id"] == plan_turn
+                             for item in turn["items"] if item["id"] == plan_id)
+                assert saved["startedAtMs"] == plan_started and saved["completedAtMs"] == plan_completed, saved
+                attribution = next(turn["attribution"] for turn in evidence["turns"] if turn["id"] == plan_turn)
+                assert attribution == {
+                    "model": {"status": "recorded", "value": "gpt-5.4"},
+                    "effort": {"status": "recorded", "value": "low"},
+                }, attribution
+                print("Native Proposed plan start and completion match persisted history after reopening.")
+
+            stopped_thread = server.result("thread/start", cwd=str(work), historyMode="paginated")["thread"]["id"]
+            stopped_turn = interrupt_turn(server, stopped_thread)
+            evidence, _ = recover(server, commands, checked, home, db, stopped_thread)
+            attribution = next(turn["attribution"] for turn in evidence["turns"] if turn["id"] == stopped_turn)
+            assert attribution == {
+                "model": {"status": "recorded", "value": "gpt-5.4"},
+                "effort": {"status": "recorded", "value": "low"},
+            }, attribution
+
             historic = fork(server, paged, first)
             full = fork(server, paged)
             newer = send_turn(server, historic, "gpt-5.2", "medium")
@@ -392,7 +466,8 @@ trust_level = "trusted"
             assert evidence["indexUsed"], evidence
             assert_turn(evidence, multiple_turn, multiple, "gpt-5.4", "low")
             if browser:
-                subprocess.run(["node", str(Path(__file__).with_name("phase8a-browser.mjs")), server.url, nested],
+                subprocess.run(["node", str(Path(__file__).with_name("phase8a-browser.mjs")), server.url, nested,
+                                plan_thread, plan_turn, str(plan_completed)],
                                check=True, timeout=55)
                 assert Model.requests.empty(), "Native browser history recovery must not call the model."
             stuck = commands.start("import time; print('R', flush=True); time.sleep(20)\n" + script,

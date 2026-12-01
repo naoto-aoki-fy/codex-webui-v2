@@ -294,7 +294,7 @@ class Reader:
                     return None
                 if number < ordinal and position > start:
                     return None
-                if number == terminal and not lifecycle(record, "task_complete", turn):
+                if number == terminal and not terminal_lifecycle(record, turn):
                     return None
                 if number >= ordinal and record["type"] == "turn_context" and payload.get("turn_id") != turn:
                     return None
@@ -354,7 +354,7 @@ class Reader:
                 evidence.observe(record, turn, self.requested[turn], owner)
                 if self.mode == "paginated" and lifecycle(record, "task_started", turn):
                     evidence.start_position = (start, record["ordinal"])
-                elif self.mode == "paginated" and evidence.start_position and lifecycle(record, "task_complete", turn):
+                elif self.mode == "paginated" and evidence.start_position and terminal_lifecycle(record, turn):
                     evidence.span = (*evidence.start_position, offset, record["ordinal"])
                 if legacy_owner:
                     evidence.copied = True
@@ -376,6 +376,10 @@ def lifecycle(record, kind, turn):
             and record["payload"].get("turn_id") == turn)
 
 
+def terminal_lifecycle(record, turn):
+    return lifecycle(record, "task_complete", turn) or lifecycle(record, "turn_aborted", turn)
+
+
 def field(values, effort=False):
     known = values - {MISSING}
     if len(known) > 1:
@@ -392,6 +396,8 @@ class Evidence:
     def __init__(self):
         self.model = set()
         self.effort = set()
+        self.current_context = None
+        self.response_contexts = set()
         self.items = {}
         self.owners = set()
         self.started = self.complete = self.context = self.copied = False
@@ -407,9 +413,13 @@ class Evidence:
             self.context |= exact
             model = payload.get("model")
             effort = payload.get("effort", MISSING)
-            self.model.add(model if exact and bounded_id(model, 128) else MISSING)
             valid_effort = effort is None or (isinstance(effort, str) and effort in EFFORTS)
-            self.effort.add(effort if exact and valid_effort else MISSING)
+            model = model if exact and bounded_id(model, 128) else MISSING
+            effort = effort if exact and valid_effort else MISSING
+            self.model.add(model)
+            self.effort.add(effort)
+            self.current_context = (model, effort) if exact else None
+            self.response_contexts.add(self.current_context)
         elif kind == "token_usage_record" and exact:
             owner = payload.get("thread_id")
             if isinstance(owner, str) and UUID_RE.fullmatch(owner):
@@ -419,7 +429,7 @@ class Evidence:
             if event == "task_started" and exact:
                 self.ambiguous |= self.started or self.complete
                 self.started = True
-            elif event == "task_complete" and exact:
+            elif event in ("task_complete", "turn_aborted") and exact:
                 self.ambiguous |= not self.started or self.complete
                 self.complete = True
             elif event == "model_reroute":
@@ -433,6 +443,10 @@ class Evidence:
                 item = payload.get("item")
                 if not isinstance(item, dict) or not bounded_id(item.get("id")):
                     return
+                response_contexts = None
+                if item.get("type") == "AgentMessage":
+                    response_contexts = self.response_contexts or {self.current_context}
+                    self.response_contexts = set()
                 item_id = item["id"]
                 item_type = requested.get(item_id)
                 if {"UserMessage": "userMessage", "AgentMessage": "agentMessage"}.get(item.get("type")) != item_type or not item_type:
@@ -444,7 +458,8 @@ class Evidence:
                 value = payload.get("started_at_ms" if item_type == "userMessage" else "completed_at_ms") if started else None
                 times, contexts = self.items.setdefault(item_id, (set(), set()))
                 times.add(value if positive(value) and value <= 8640000000000000 else None)
-                contexts.add(self.context and self.started and not self.complete)
+                if item_type == "agentMessage":
+                    contexts.update(response_contexts if self.started and not self.complete else {None})
 
     def model_field(self):
         return {"status": "conflict"} if self.rerouted else field(self.model)
@@ -471,15 +486,19 @@ class Evidence:
         for item_id, kind in requested.items():
             times, contexts = self.items.get(item_id, (set(), set()))
             timestamp = next(iter(times)) if len(times) == 1 else None
-            attributed = kind == "agentMessage" and contexts == {True}
+            attributed = kind == "agentMessage" and bool(contexts) and None not in contexts
             if timestamp is not None or attributed:
                 item = {"id": item_id, "timestamp": timestamp}
                 if attributed:
-                    item.update(model=model, effort=effort)
+                    item_model = model if self.rerouted else field({entry[0] for entry in contexts})
+                    item_effort = field({entry[1] for entry in contexts}, effort=True)
+                    item.update(model=item_model, effort=item_effort)
                 items.append(item)
         result = {"id": turn, "ownerId": owner, "inherited": owner != thread, "items": items}
+        if self.context:
+            result["attribution"] = {"model": model, "effort": effort}
         if mode == "legacy" and self.responses == 1 and self.context:
-            result["singleResponse"] = {"model": model, "effort": effort}
+            result["singleResponse"] = result["attribution"]
         return result
 
 

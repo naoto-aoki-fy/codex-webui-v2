@@ -12,13 +12,15 @@ const outputLimit = 128 * 1024
 
 export type MessageKind = 'userMessage' | 'agentMessage'
 export type Field = { status: 'recorded'; value: string } | { status: 'conflict' | 'unspecified' | 'unavailable' }
-export type InProgressMetadata = { id: string; model: Field; effort: Field }
+export type Attribution = { model: Field; effort: Field }
+export type InProgressMetadata = Attribution & { id: string }
 export type ItemMetadata = { timestamp: number | null; model?: Field; effort?: Field }
 export type TurnMetadata = {
   ownerId: string
   inherited: boolean
   items: Map<string, ItemMetadata>
-  singleResponse?: { model: Field; effort: Field }
+  attribution?: Attribution
+  singleResponse?: Attribution
 }
 export type Target = { id: string; items: Record<string, MessageKind> }
 export type Snapshot = { source: string; incompleteLineage?: boolean; turns: Map<string, TurnMetadata> }
@@ -57,6 +59,14 @@ function field(value: unknown, effort: boolean): Field | undefined {
     && !('value' in value)) return { status }
 }
 
+function attribution(value: unknown): Attribution {
+  if (!isRecord(value)) throw new Error(invalid)
+  const model = field(value.model, false)
+  const effort = field(value.effort, true)
+  if (!model || !effort) throw new Error(invalid)
+  return { model, effort }
+}
+
 function metadataReply(value: unknown, threadId: string) {
   if (!isRecord(value) || value.version !== 1 || value.threadId !== threadId) throw new Error(invalid)
   if (value.status === 'changed') throw new HistoryChanged()
@@ -75,10 +85,7 @@ export function parseInProgressMetadata(raw: unknown, threadId: string, turnId: 
   const entry = value.payload.inProgress
   if (entry === null) return
   if (!isRecord(entry) || entry.id !== turnId) throw new Error(invalid)
-  const model = field(entry.model, false)
-  const effort = field(entry.effort, true)
-  if (!model || !effort) throw new Error(invalid)
-  return { id: turnId, model, effort }
+  return { id: turnId, ...attribution(entry) }
 }
 
 export function parseMetadata(raw: unknown, threadId: string, targets: Target[], legacy = false): Snapshot {
@@ -105,15 +112,12 @@ export function parseMetadata(raw: unknown, threadId: string, targets: Target[],
       }
       items.set(item.id, { timestamp: item.timestamp, model, effort })
     }
-    let singleResponse: TurnMetadata['singleResponse']
-    if ('singleResponse' in turn) {
-      if (!legacy || !isRecord(turn.singleResponse)) throw new Error(invalid)
-      const model = field(turn.singleResponse.model, false)
-      const effort = field(turn.singleResponse.effort, true)
-      if (!model || !effort) throw new Error(invalid)
-      singleResponse = { model, effort }
-    }
-    turns.set(turn.id, { ownerId: turn.ownerId, inherited: turn.inherited, items, singleResponse })
+    if (!legacy && 'singleResponse' in turn) throw new Error(invalid)
+    turns.set(turn.id, {
+      ownerId: turn.ownerId, inherited: turn.inherited, items,
+      attribution: 'attribution' in turn ? attribution(turn.attribution) : undefined,
+      singleResponse: 'singleResponse' in turn ? attribution(turn.singleResponse) : undefined,
+    })
   }
   return { source: value.source, incompleteLineage: value.incompleteLineage, turns }
 }

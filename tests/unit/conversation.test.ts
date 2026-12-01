@@ -20,6 +20,23 @@ const question: ThreadItem = {
 const intermediate = { ...message('intermediate', 'Intermediate Response'), phase: 'commentary' as const }
 const answer = { ...message('answer', 'Final Answer'), phase: 'final_answer' as const }
 
+test('keeps notification timestamps scoped to an item and supplements them from saved entries', () => {
+  const conversation = new Conversation()
+  conversation.updateItem('one', answer, false, 100)
+  conversation.updateItem('one', answer, true, 120)
+  conversation.updateItem('two', answer, false, 200)
+  const first = conversation.updateTurn(turn('one', 'completed', [answer]), 'event')
+  expect(first.items.get(answer.id)).toMatchObject({ startedAtMs: 100, completedAtMs: 120 })
+  expect(conversation.turns.get('two')?.items.get(answer.id)).toMatchObject({ startedAtMs: 200 })
+  expect(conversation.turns.get('two')?.items.get(answer.id)?.completedAtMs).toBeUndefined()
+
+  const second = conversation.updateTurn(turn('two', 'completed', [answer]), 'event')
+  conversation.mergeSavedItems(second, [{
+    turnId: second.id, item: answer, startedAtMs: 200, completedAtMs: 250,
+  }], second.status)
+  expect(second.items.get(answer.id)?.item).toMatchObject({ startedAtMs: 200, completedAtMs: 250 })
+})
+
 test.each([
   { name: 'final answer only', items: [answer] },
   { name: 'question and final answer', items: [question, answer] },

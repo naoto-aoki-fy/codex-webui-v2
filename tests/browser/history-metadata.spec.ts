@@ -2,7 +2,7 @@ import { replySqlite, replyToThreadCandidates } from '../fixtures/thread-candida
 import { expect, test, type Locator } from '@playwright/test'
 import { fastModel, modes, otherModel } from '../fixtures/composer.ts'
 
-async function expectFooterPosition(message: Locator, bodySelector: string, singleLine: boolean) {
+async function expectFooterPosition(message: Locator, bodySelector: string) {
   await expect(message.locator('.message-footer')).toBeVisible()
   const layout = await message.evaluate((node, bodySelector) => {
     const body = node.querySelector(bodySelector)!
@@ -25,13 +25,9 @@ async function expectFooterPosition(message: Locator, bodySelector: string, sing
   expect(copy!.left).toBeCloseTo(0)
   expect(metadata.length).toBeGreaterThan(0)
   for (const control of layout.controls) expect(control.right).toBeGreaterThanOrEqual(-1)
-  if (singleLine) {
-    for (const [index, control] of metadata.entries()) {
-      expect(control.center).toBeCloseTo(copy!.center, 0)
-      expect(control.left).toBeGreaterThan(layout.controls[index]!.left)
-    }
-  } else {
-    expect(metadata.some(control => control.center > copy!.center + 10)).toBe(true)
+  for (const [index, control] of metadata.entries()) {
+    expect(control.center).toBeCloseTo(copy!.center, 0)
+    expect(control.left).toBeGreaterThan(layout.controls[index]!.left)
   }
 }
 
@@ -89,9 +85,13 @@ test('shows native item times while recovery runs and keeps historical attributi
               incompleteLineage: true,
               turns: args.turns.map((turn: { id: string; items: Record<string, string> }) => ({
                 id: turn.id, ownerId: sourceId, inherited: true,
+                attribution: {
+                  model: turn.id === 'recent' ? { status: 'conflict' } : { status: 'recorded', value: '<historical-model>' },
+                  effort: { status: 'recorded', value: 'none' },
+                },
                 items: Object.keys(turn.items).filter(id => id !== 'user').map(id => ({
                   id, timestamp: null, model: { status: 'recorded', value: id === 'intermediate' ? longModel : '<historical-model>' },
-                  effort: id === 'reply' ? { status: 'recorded', value: 'none' } : { status: 'unavailable' },
+                  effort: id !== 'intermediate' ? { status: 'recorded', value: 'none' } : { status: 'unavailable' },
                 })),
               })) }
             socket.send(JSON.stringify({ method: 'command/exec/outputDelta', params: {
@@ -125,12 +125,16 @@ test('shows native item times while recovery runs and keeps historical attributi
   await expect.poll(() => !!release).toBe(true)
   hold = false
   release!()
-  await expect(replies.nth(0)).toContainText('Effort: unavailable')
-  await expect(replies.nth(1)).toContainText('Effort: none')
-  await expect(replies.nth(1)).toContainText('Recorded model: <historical-model>')
-  await expect(replies.nth(1)).toContainText('Inherited')
-  await expectFooterPosition(userMessage, '.user-content', true)
-  await expectFooterPosition(replies.nth(1), ':scope > .markdown', true)
+  const footer = page.locator('[data-turn-id=recent] > .turn-footer')
+  const breakdown = footer.locator('.response-attribution')
+  await expect(footer).toContainText('Turn model: conflicting evidence')
+  await expect(footer).toContainText('Effort: none')
+  await expect(footer).toContainText('Inherited')
+  await expect(replies.filter({ hasText: 'Effort:' })).toHaveCount(0)
+  await expect(breakdown).toBeVisible()
+  await expect(breakdown.locator('li').first()).toBeHidden()
+  await expectFooterPosition(userMessage, '.user-content')
+  await expectFooterPosition(replies.nth(1), ':scope > .markdown')
   const bubble = (await userMessage.locator('.user-content').boundingBox())!
   const lane = (await page.locator('.turn-items').boundingBox())!
   expect(lane.x + lane.width - (bubble.x + bubble.width)).toBeCloseTo(8)
@@ -145,8 +149,8 @@ test('shows native item times while recovery runs and keeps historical attributi
   await settings.getByLabel('Model', { exact: true }).selectOption(otherModel.id)
   await settings.getByLabel('Reasoning effort', { exact: true }).selectOption('high')
   await settings.getByRole('button', { name: 'Done' }).click()
-  await expect(replies.nth(1)).toContainText('Recorded model: <historical-model>')
-  await expect(replies.nth(1)).toContainText('Effort: none')
+  await expect(footer).toContainText('Turn model: conflicting evidence')
+  await expect(footer).toContainText('Effort: none')
   const timeButton = replies.nth(1).locator('.message-time')
   await timeButton.click()
   await expect(timeButton).toHaveAttribute('aria-pressed', 'true')
@@ -157,7 +161,11 @@ test('shows native item times while recovery runs and keeps historical attributi
 
   await page.setViewportSize({ width: 360, height: 800 })
   const intermediate = replies.filter({ hasText: 'Intermediate reply' })
-  await expect(intermediate).toContainText(longModel)
+  await breakdown.getByText('Model and effort by response').click()
+  await expect(breakdown.locator('li')).toHaveText([
+    `Model: ${longModel} · Effort: unavailable`, 'Model: <historical-model> · Effort: none',
+  ])
+  await expect(page.locator('[data-turn-id=older] .response-attribution')).toBeHidden()
   for (const message of [userMessage, intermediate]) {
     const time = message.locator('.message-time')
     const clock = await time.innerText()
@@ -166,8 +174,8 @@ test('shows native item times while recovery runs and keeps historical attributi
     await expect(time).toHaveText((await time.getAttribute('aria-label'))!)
     await expect(time).not.toHaveText(clock)
   }
-  await expectFooterPosition(userMessage, '.user-content', true)
-  await expectFooterPosition(intermediate, ':scope > .markdown', false)
+  await expectFooterPosition(userMessage, '.user-content')
+  await expectFooterPosition(intermediate, ':scope > .markdown')
   expect(await page.evaluate(() => {
     const history = document.querySelector('.scroll')!
     return [document.documentElement, history].map(node => node.scrollWidth - node.clientWidth)
@@ -180,14 +188,15 @@ test('shows native item times while recovery runs and keeps historical attributi
   await page.getByRole('button', { name: 'Refresh historical metadata' }).click()
   await expect(page.getByText(/App Server rejected the outside-sandbox/)).toBeVisible()
   await expect(user).toHaveAttribute('datetime', new Date(ms).toISOString())
-  await expect(page.locator('[data-type=agentMessage]').last()).toContainText('Recorded model: unavailable')
+  await expect(footer).toContainText('Turn model: unavailable')
   expect(requests).toHaveLength(1)
 
   reject = false
   await page.reload()
   await expect(draft).toHaveValue('Draft while recovering')
-  await expect(page.locator('[data-type=agentMessage]').last()).toContainText('Effort: none')
-  await expect(page.locator('[data-type=agentMessage]').last()).toContainText('Recorded model: <historical-model>')
+  await expect(footer).toContainText('Effort: none')
+  await expect(footer).toContainText('Turn model: conflicting evidence')
+  await expect(footer).toContainText('Inherited')
 })
 
 test('shares live turn evidence across streaming responses and retires it on navigation and completion', async ({ page }) => {
@@ -238,6 +247,7 @@ test('shares live turn evidence across streaming responses and retires it on nav
               model: recorded(args.threadId === ids[0] ? 'gpt-6.2-astra' : 'other-thread-model'), effort: recorded('high') }
           } else {
             value.turns.push({ id: turnId, ownerId: args.threadId, inherited: false,
+              attribution: { model: recorded('completed-model'), effort: recorded('low') },
               items: [{ id: 'first', timestamp: null, model: recorded('completed-model'), effort: recorded('low') }] })
           }
           const send = () => {
@@ -262,47 +272,48 @@ test('shares live turn evidence across streaming responses and retires it on nav
   notify!('turn/started', { threadId: ids[0], turn: inProgress })
   await expect.poll(() => attempts.get(ids[0]!)).toBe(1)
   const replies = page.locator('[data-type=agentMessage]')
+  const footer = page.locator('.turn-footer')
   await expect(replies).toHaveCount(0)
   notify!('item/agentMessage/delta', { threadId: ids[0], turnId, itemId: first.id, delta: first.text })
   await expect(replies.first()).toContainText(first.text)
-  await expect(replies.first()).not.toContainText('Turn model:')
+  await expect(footer.locator('.turn-attribution')).toBeHidden()
   hold = false
   held!()
   held = undefined
-  await expect(replies.first()).toContainText('Turn model: gpt-6.2-astra')
-  await expect(replies.first()).toContainText('Turn effort: high')
+  await expect(footer).toContainText('Turn model: gpt-6.2-astra')
+  await expect(footer).toContainText('Effort: high')
   notify!('item/agentMessage/delta', { threadId: ids[0], turnId, itemId: second.id, delta: second.text })
-  await expect(replies.nth(1)).toContainText('Turn model: gpt-6.2-astra')
-  await expect(replies.nth(1)).toContainText('Turn effort: high')
+  await expect(replies.nth(1)).toContainText(second.text)
+  await expect(footer.getByText('Turn model: gpt-6.2-astra', { exact: true })).toHaveCount(1)
   await expect(replies.nth(1).locator('time')).not.toBeVisible()
   expect(attempts.get(ids[0]!)).toBe(2)
 
   const completedFirst = { ...first, completedAtMs: first.startedAtMs + 1 }
-  notify!('item/completed', { threadId: ids[0], turnId, item: completedFirst })
-  await expect(replies.first().locator('time')).toBeVisible()
-  await expect(replies.first()).toContainText('Turn effort: high')
+  notify!('item/completed', { threadId: ids[0], turnId, item: first, completedAtMs: completedFirst.completedAtMs })
+  await expect(replies.first().locator('time')).toHaveAttribute('datetime', new Date(completedFirst.completedAtMs).toISOString())
+  await expect(footer).toContainText('Effort: high')
 
   notify!('model/rerouted', { threadId: ids[0], turnId, fromModel: 'gpt-6.2-astra', toModel: 'reroute' })
-  await expect(replies.nth(1)).toContainText('Turn model: conflicting evidence')
-  await expect(replies.nth(1)).toContainText('Turn effort: high')
+  await expect(footer).toContainText('Turn model: conflicting evidence')
+  await expect(footer).toContainText('Effort: high')
 
   hold = true
   await page.locator('#history-metadata-summary').click()
   await page.getByRole('button', { name: 'Refresh historical metadata' }).click()
   await expect.poll(() => !!held).toBe(true)
-  await expect(replies.first()).not.toContainText('Turn model:')
+  await expect(footer.locator('.turn-attribution')).toBeHidden()
   turns.set(ids[1]!, { ...inProgress, items: [{ ...first, text: 'Other conversation reply' }] })
   await page.getByRole('link', { name: /^Other conversation/ }).click()
-  await expect(replies.first()).toContainText('Turn model: other-thread-model')
+  await expect(footer).toContainText('Turn model: other-thread-model')
   held!()
-  await expect(replies.first()).not.toContainText('gpt-6.2-astra')
+  await expect(footer).not.toContainText('gpt-6.2-astra')
 
   hold = false
   await page.getByRole('link', { name: /^Running Live conversation/ }).click()
-  await expect(replies.nth(1)).toContainText('Turn model: conflicting evidence')
+  await expect(footer).toContainText('Turn model: conflicting evidence')
   await page.reload()
-  await expect(replies.nth(1)).toContainText('Turn model: gpt-6.2-astra')
-  await expect(replies.nth(1)).toContainText('Turn effort: high')
+  await expect(footer).toContainText('Turn model: gpt-6.2-astra')
+  await expect(footer).toContainText('Effort: high')
 
   hold = true
   held = undefined
@@ -312,13 +323,147 @@ test('shares live turn evidence across streaming responses and retires it on nav
   const finished = { ...inProgress, status: 'completed', items: [completedFirst, second] }
   turns.set(ids[0]!, finished)
   notify!('turn/completed', { threadId: ids[0], turn: finished })
-  await expect(replies.first()).toContainText('Recorded model: completed-model')
+  await expect(footer).toContainText('Turn model: completed-model')
   held!()
-  await expect(replies.first()).toContainText('Effort: low')
+  await expect(footer).toContainText('Effort: low')
   await expect(replies.first().locator('time')).toHaveAttribute('datetime', new Date(first.startedAtMs + 1).toISOString())
-  await expect(replies.nth(1)).toContainText('Recorded model: unavailable')
+  await footer.getByText('Model and effort by response').click()
+  await expect(footer.locator('li').nth(1)).toHaveText('Model: unavailable · Effort: unavailable')
   await expect(replies.nth(1).locator('time')).not.toBeVisible()
-  for (const label of ['Turn model:', 'Turn effort:', 'gpt-6.2-astra']) {
+  for (const label of ['Turn model:', 'Effort:', 'gpt-6.2-astra']) {
     await expect(replies.filter({ hasText: label })).toHaveCount(0)
   }
+})
+
+test('timestamps live plans and operations and restores their turn footers after interruption and reload', async ({ page }) => {
+  const id = '00000000-0000-4000-a000-000000000005'
+  const thread = { id, name: 'Plan and operations', cwd: '/workspace', status: { type: 'idle' },
+    path: '/history/plan.jsonl', historyMode: 'paginated' }
+  const ms = 1795916535492
+  const user = { id: 'prompt', type: 'userMessage', content: [{ type: 'text', text: 'Plan the change' }] }
+  const plan = { id: 'proposal', type: 'plan', text: '# Proposed design' }
+  const reasoning = { id: 'inference', type: 'reasoning', summary: ['Checking context'], content: [] }
+  const command = { id: 'command', type: 'commandExecution', command: 'pwd', status: 'inProgress', aggregatedOutput: null }
+  const old = { ...command, id: 'old', status: 'completed' }
+  const turn = (id: string, status: string, items: object[] = []) => ({ id, status, error: null, itemsView: 'full', items })
+  const saved = [turn('old-turn', 'completed', [old])]
+  const field = (value: string) => ({ status: 'recorded', value })
+  let notify: (method: string, params: object) => void
+  await page.routeWebSocket('**/codex/ws', socket => {
+    notify = (method, params) => socket.send(JSON.stringify({ method, params }))
+    socket.onMessage(raw => {
+      const frame = JSON.parse(String(raw))
+      if (frame.id === undefined) return
+      const reply = (result: unknown) => socket.send(JSON.stringify({ id: frame.id, result }))
+      switch (frame.method) {
+        case 'initialize': return reply({ userAgent: 'fixture', codexHome: '/history', platformOs: 'linux' })
+        case 'thread/list': return reply({ data: [thread], nextCursor: null })
+        case 'thread/read': return reply({ thread })
+        case 'thread/resume': return reply({ thread, initialTurnsPage: { data: saved, nextCursor: null } })
+        case 'command/exec/terminate': return reply({})
+        case 'command/exec': {
+          const args = JSON.parse(frame.params.command[4])
+          const command = { id: frame.id, processId: frame.params.processId }
+          if (typeof args.archived === 'boolean') return replyToThreadCandidates(socket, command, args, [thread])
+          if (args.feature) return replySqlite(socket, command, { status: 'unsupported' })
+          const value = { version: 1, threadId: id, status: 'ok', indexUsed: false, source: 'f'.repeat(64),
+            turns: args.turns.filter((turn: { id: string }) => turn.id !== 'old-turn')
+              .map((turn: { id: string; items: object }) => {
+                if (turn.id === 'operations') expect(turn.items).toEqual({})
+                return { id: turn.id, ownerId: id, inherited: false, items: [],
+                  attribution: { model: field('saved-model'), effort: { status: 'unspecified' } } }
+              }),
+            inProgress: args.inProgressTurnId
+              ? { id: args.inProgressTurnId, model: field('live-model'), effort: field('low') } : undefined,
+          }
+          notify('command/exec/outputDelta', { processId: command.processId, stream: 'stdout',
+            capReached: false, deltaBase64: Buffer.from(JSON.stringify(value)).toString('base64') })
+          return reply({ exitCode: 0, stdout: '', stderr: '' })
+        }
+        default: return socket.send(JSON.stringify({ id: frame.id, error: { code: -32601, message: 'fixture' } }))
+      }
+    })
+  })
+  await page.setViewportSize({ width: 360, height: 780 })
+  await page.goto(`/#/thread/${id}`)
+  const oldTurn = page.locator('[data-turn-id=old-turn]')
+  const proposal = page.locator('[data-turn-id=proposal-turn]')
+  const operations = page.locator('[data-turn-id=operations]')
+  const stamp = (scope: Locator, type: string) => scope.locator(`[data-type=${type}] .message-time`)
+  const expectTime = (scope: Locator, type: string, offset: number) =>
+    expect(stamp(scope, type).locator('time')).toHaveAttribute('datetime', new Date(ms + offset).toISOString())
+  const notifyTurn = (method: string, snapshot: object) => notify(method, { threadId: id, turn: snapshot })
+  await expect(oldTurn.locator('[data-type=commandExecution]')).toBeVisible()
+  await expect(stamp(oldTurn, 'commandExecution')).toBeHidden()
+
+  notifyTurn('turn/started', turn('proposal-turn', 'inProgress'))
+  const start = (turnId: string, item: object, offset: number) =>
+    notify('item/started', { threadId: id, turnId, item, startedAtMs: ms + offset })
+  const complete = (turnId: string, item: object, offset: number) =>
+    notify('item/completed', { threadId: id, turnId, item, completedAtMs: ms + offset })
+  const proposedFooter = proposal.locator(':scope > .turn-footer')
+  await expect(proposedFooter).toContainText('Turn model: live-model')
+  await expect(proposedFooter).toContainText('Effort: low')
+  await expect(proposedFooter.getByRole('button', { name: 'Fork from Here' })).toBeHidden()
+  start('proposal-turn', user, 1)
+  complete('proposal-turn', user, 2)
+  await expectTime(proposal, 'userMessage', 1)
+  notify('turn/plan/updated', { threadId: id, turnId: 'proposal-turn', explanation: null,
+    plan: [{ step: 'Progress step', status: 'inProgress' }] })
+  await expect(proposal.getByText('Progress step')).toBeVisible()
+  await expect(proposal.locator('.execution-plan time')).toHaveCount(0)
+  start('proposal-turn', plan, 3)
+  await expect(proposal.getByText('Proposed design')).toBeVisible()
+  await expect(stamp(proposal, 'plan')).toBeHidden()
+  complete('proposal-turn', plan, 4)
+  await expectTime(proposal, 'plan', 4)
+  saved.unshift(turn('proposal-turn', 'completed', [
+    { ...user, startedAtMs: ms + 1, completedAtMs: ms + 2 },
+    { ...plan, startedAtMs: ms + 3, completedAtMs: ms + 4 },
+  ]))
+  notifyTurn('turn/completed', turn('proposal-turn', 'completed', [user, plan]))
+  await expectTime(proposal, 'plan', 4)
+  await expect(proposedFooter).toContainText('Turn model: saved-model')
+  await expect(proposedFooter).toContainText('Effort: unspecified')
+  await expect(proposal.locator('[data-type=agentMessage]')).toHaveCount(0)
+
+  notifyTurn('turn/started', turn('operations', 'inProgress'))
+  start('operations', reasoning, 5)
+  start('operations', command, 6)
+  const group = operations.locator('.operation-group')
+  const summary = group.locator('summary').first()
+  await expect(group).toBeVisible()
+  await expect(stamp(operations, 'reasoning')).toBeHidden()
+  await summary.click()
+  await expect(stamp(operations, 'reasoning')).toContainText('Started')
+  await expect(stamp(operations, 'commandExecution')).toContainText('Started')
+  await expectTime(operations, 'reasoning', 5)
+  await expectTime(operations, 'commandExecution', 6)
+  complete('operations', reasoning, 7)
+  await expect(stamp(operations, 'reasoning')).toContainText('Completed')
+  await expectTime(operations, 'reasoning', 7)
+  await stamp(operations, 'reasoning').click()
+  await expect(stamp(operations, 'reasoning')).toHaveAttribute('aria-pressed', 'true')
+
+  saved.unshift(turn('operations', 'interrupted', [
+    { ...reasoning, startedAtMs: ms + 5, completedAtMs: ms + 7 },
+    { ...command, startedAtMs: ms + 6, status: 'failed' },
+  ]))
+  notifyTurn('turn/completed', turn('operations', 'interrupted', [reasoning, { ...command, status: 'failed' }]))
+  await expect(operations.getByRole('heading', { name: 'Interrupted' })).toBeVisible()
+  await expect(stamp(operations, 'commandExecution')).toBeHidden()
+  await expect(operations.locator('.turn-attribution')).toContainText('Turn model: saved-model')
+  await expect(group).toHaveAttribute('open', '')
+
+  await page.reload()
+  await expectTime(proposal, 'userMessage', 1)
+  await expectTime(proposal, 'plan', 4)
+  await expect(proposedFooter).toContainText('Turn model: saved-model')
+  await expect(operations.locator('.turn-attribution')).toContainText('Effort: unspecified')
+  await expect(stamp(operations, 'reasoning')).toBeHidden()
+  await summary.click()
+  await expect(stamp(operations, 'reasoning')).toContainText('Completed')
+  await expectTime(operations, 'reasoning', 7)
+  await expect(stamp(operations, 'commandExecution')).toBeHidden()
+  await expect(stamp(oldTurn, 'commandExecution')).toBeHidden()
 })
