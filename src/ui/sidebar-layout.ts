@@ -19,6 +19,7 @@ export function mountSidebarLayout(layout: HTMLElement, mobile: MediaQueryList, 
   let width: number
 
   function setWidth(value: number, save = false) {
+    if (standby.active) return
     width = Math.round(Math.min(maximumWidth, Math.max(minimumWidth, value)))
     layout.style.setProperty('--sidebar-width', `${width}px`)
     separator.setAttribute('aria-valuenow', String(width))

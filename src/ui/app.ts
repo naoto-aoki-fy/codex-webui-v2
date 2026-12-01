@@ -11,7 +11,7 @@ import { byId, onPrimaryLink } from './elements.ts'
 import { mountThreadSidebar } from './threads.ts'
 import { mountThreadGoal } from './thread-goal.ts'
 import { mountThreadNavigation, type NewThreadRoute } from './thread-navigation.ts'
-import { Timeline } from './timeline.ts'
+import { Timeline, type ReadingPosition } from './timeline.ts'
 import { projectOptions, workspaceStarts } from './projects.ts'
 import { mountWorkspace, mountWorkspaceFiles } from './workspace.ts'
 import { mountFileCompletion } from './file-search.ts'
@@ -29,7 +29,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const layout = document.querySelector<HTMLElement>('.layout')!
   const standbyScreen = byId('standby-screen')
   const resume = byId<HTMLButtonElement>('resume')
-  let standbyPosition: { top: number; follow: boolean } | undefined
+  let standbyPosition: ReadingPosition | undefined
   let standbyTrigger: HTMLButtonElement | undefined
   const mobile = matchMedia('(max-width: 767px)')
   const create = byId<HTMLAnchorElement>('new-thread')
@@ -829,7 +829,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   for (const button of document.querySelectorAll<HTMLButtonElement>('[data-standby]')) {
     button.onclick = () => {
       if (standby.active || document.querySelector('dialog[open]')) return
-      standbyPosition = { top: scroll.scrollTop, follow: conversationVisible() && timeline.nearBottom() }
+      standbyPosition = timeline.readingPosition(conversationVisible())
       standbyTrigger = button
       cancelStreamingFrame()
       completion.clear()
@@ -865,10 +865,10 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     showSettingsCategory()
     renderBrowserNotifications()
     renderConnectionDiagnostics()
-    standby.flush()
     timeline.refresh(app.active, app.historyMetadata?.snapshot, standbyPosition, () => {
       renderControls()
       updateViewport()
+      standby.flush()
     })
     restoreHistoryPosition()
     recordResponseDom(undefined, undefined, true)

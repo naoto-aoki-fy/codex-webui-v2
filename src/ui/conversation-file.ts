@@ -222,6 +222,7 @@ export function conversationFile(
         collapse()
         return
       }
+      standby.render(() => { if (!signal.aborted) actions.prepend(saveOriginal) })
       const preview = element('img', 'historical-image')
       preview.alt = name
       imageUrl = URL.createObjectURL(new Blob([bytes], { type: image.mime }))
@@ -234,11 +235,7 @@ export function conversationFile(
         if (!signal.aborted) releaseImage()
         throw error instanceof DOMException ? new Error('Could not decode the image.') : error
       }
-      standby.render(() => {
-        if (signal.aborted) return
-        actions.prepend(saveOriginal)
-        content.append(preview)
-      })
+      standby.render(() => { if (!signal.aborted) content.append(preview) })
     })
   }
 

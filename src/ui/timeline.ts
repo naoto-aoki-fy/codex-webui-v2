@@ -274,6 +274,12 @@ class TurnElement {
   }
 }
 
+export type ReadingPosition = {
+  top: number
+  follow: boolean
+  anchor?: { node: Element; offset: number }
+}
+
 export class Timeline {
   private readonly turns = new Map<string, TurnElement>()
 
@@ -353,18 +359,28 @@ export class Timeline {
       : this.scroll.scrollHeight
   }
 
+  readingPosition(follow: boolean): ReadingPosition {
+    const position: ReadingPosition = { top: this.scroll.scrollTop, follow: follow && this.nearBottom() }
+    const node = position.follow ? undefined : this.readingAnchor()
+    if (node) position.anchor = { node, offset: node.getBoundingClientRect().top - this.scroll.getBoundingClientRect().top }
+    return position
+  }
+
   refresh(conversation: Conversation | undefined, snapshot: Snapshot | undefined,
-    position: { top: number; follow: boolean } | undefined, updateControls: () => void,
+    position: ReadingPosition | undefined, updateControls: () => void,
   ) {
     this.snapshot = snapshot
     if (!position || position.follow) {
       this.history(conversation, false, updateControls)
-    } else {
-      this.scroll.scrollTop = position.top
-      this.preserveReadingPosition(() => {
-        this.renderHistory(conversation)
-        updateControls()
-      })
+      return
+    }
+    this.renderHistory(conversation)
+    updateControls()
+    this.scroll.scrollTop = position.top
+    if (position.anchor && this.root.contains(position.anchor.node)) {
+      const { node, offset } = position.anchor
+      const visible = node.closest('.operation-group:not([open])')?.querySelector(':scope > summary') ?? node
+      this.scroll.scrollTop += visible.getBoundingClientRect().top - this.scroll.getBoundingClientRect().top - offset
     }
   }
 
@@ -407,22 +423,26 @@ export class Timeline {
     }, follow)
   }
 
-  private preserveReadingPosition(update: () => void, follow = false, markdownAnchors = '.markdown-plain, .markdown > *') {
-    if (follow && this.nearBottom()) {
-      update()
-      this.scroll.scrollTop = this.scroll.scrollHeight
-      return
-    }
+  private readingAnchor(markdownAnchors = '.markdown-plain, .markdown > *') {
     const { top, bottom } = this.scroll.getBoundingClientRect()
     const reading = this.root.querySelectorAll(
       markdownAnchors + ', .user-content > *, .operation-group > summary,'
       + ' .turn-items > article:not([data-type="agentMessage"], [data-type="userMessage"])',
     )
-    const anchor = Array.from(reading).find(node => {
+    return Array.from(reading).find(node => {
       if (node.closest('.operation-group:not([open]) > .turn-items')) return false
       const rect = node.getBoundingClientRect()
       return rect.bottom > top && rect.top < bottom && rect.height > 0
     })
+  }
+
+  private preserveReadingPosition(update: () => void, follow = false, markdownAnchors?: string) {
+    if (follow && this.nearBottom()) {
+      update()
+      this.scroll.scrollTop = this.scroll.scrollHeight
+      return
+    }
+    const anchor = this.readingAnchor(markdownAnchors)
     const offset = anchor?.getBoundingClientRect().top
     update()
     if (anchor?.isConnected && offset !== undefined) {
