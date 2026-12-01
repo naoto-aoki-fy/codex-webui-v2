@@ -32,6 +32,25 @@ async function expectTablerIcon(control: Locator, name: string) {
   await expect(icon).toHaveCSS('background-color', await icon.evaluate(node => getComputedStyle(node).color))
 }
 
+async function expectThreadPageButton(button: Locator, label: string, centered = false) {
+  await expect(button).toHaveAttribute('title', label)
+  await expect(button).toHaveAccessibleName(label)
+  await expect(button).toHaveText('')
+  await expect(button).toHaveCSS('border-top-width', '0px')
+  await expect(button).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expectTablerIcon(button, centered ? 'chevrons-down' : 'chevron-down')
+  const alignment = await button.evaluate((node, centered) => {
+    const container = node.parentElement!
+    const containerBox = container.getBoundingClientRect()
+    const buttonBox = node.getBoundingClientRect()
+    const style = getComputedStyle(container)
+    const left = containerBox.left + container.clientLeft + parseFloat(style.paddingLeft)
+    const right = containerBox.left + container.clientLeft + container.clientWidth - parseFloat(style.paddingRight)
+    return centered ? (buttonBox.left + buttonBox.right - left - right) / 2 : buttonBox.right - right
+  }, centered)
+  expect(Math.abs(alignment)).toBeLessThanOrEqual(1)
+}
+
 async function setVisibility(page: Page, state: DocumentVisibilityState) {
   await page.evaluate(state => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
@@ -96,6 +115,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
   let longThreads: typeof alpha[] | undefined
   let folderListTail: string | undefined
   let recentItems: object[] | undefined
+  let nextThreadPage: { match: (params: Record<string, unknown>) => boolean; release: Promise<boolean> } | undefined
   let forkHistory: ReturnType<typeof turn>[] | undefined
   const forkHistories = new Map<string, ReturnType<typeof turn>[]>()
   let forkMode: 'normal' | 'defer' | 'uncertain' = 'normal'
@@ -140,10 +160,15 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
     socket.onMessage(raw => {
       const frame = JSON.parse(String(raw)) as Frame
       frames.push(frame)
-      const reply = (result: unknown) => send(socket, { id: frame.id, result })
       const threadId = String(frame.params?.threadId)
       const params = frame.params ?? {}
       const rejected = (code: number) => send(socket, { id: frame.id, error: { code, message: 'Fixture error' } })
+      const held = frame.method === 'thread/list' && nextThreadPage?.match(params) ? nextThreadPage : undefined
+      if (held) nextThreadPage = undefined
+      const reply = (result: unknown) => {
+        if (held) void held.release.then(fail => fail ? rejected(-32603) : send(socket, { id: frame.id, result }))
+        else send(socket, { id: frame.id, result })
+      }
       if (frame.method && deferredDiscovery.delete(frame.method)) {
         failDiscovery.set(frame.method, () => rejected(-32603))
         return
@@ -499,6 +524,11 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
     enableWorkspaceCommands() { workspaceFixtures = true; commands.enable() },
     releaseDirectory() { deferredDirectory?.() },
     failProjectList() { projectListFailure = true },
+    holdThreadPage(match: (params: Record<string, unknown>) => boolean) {
+      const { promise, resolve } = Promise.withResolvers<boolean>()
+      nextThreadPage = { match, release: promise }
+      return (fail = false) => resolve(fail)
+    },
     seedUnread(id: string) { readStates[id] = { firstUnread: { type: 'threadStart' }, revision: `${id}-r1` } },
     setSidebarLinkTargets(cwd: string, projectId: string) {
       managed.get('beta')!.cwd = cwd
@@ -3222,6 +3252,8 @@ test('manages names, native pins, receipts and archived history without losing t
   await page.getByRole('button', { name: 'Archived conversations', exact: true }).click()
   await expect(alphaRow).toBeVisible()
   await expect(page.locator('[data-thread-id=gamma]')).toBeVisible()
+  await expect(page.locator('#more-threads')).toHaveText('More archived conversations')
+  await expect(page.locator('#more-threads .ui-icon')).toHaveCount(0)
   await page.reload()
   await expect(page.locator('#thread-status')).toContainText('Archived conversation')
   await expect(page.getByLabel('Conversation history')).toContainText('Older history')
@@ -3243,8 +3275,11 @@ test('searches native titles and messages, then returns to the regular list', as
   await expect(page.locator('[data-thread-id=beta]')).toBeVisible()
   await expect(page.locator('[data-thread-id=alpha]')).toHaveCount(0)
   await search.fill('a')
-  await expect(page.getByRole('button', { name: 'More results' })).toBeEnabled()
-  await page.getByRole('button', { name: 'More results' }).click()
+  const more = page.getByRole('button', { name: 'More results' })
+  await expect(more).toBeEnabled()
+  await expect(more).toHaveText('More results')
+  await expect(more.locator('.ui-icon')).toHaveCount(0)
+  await more.click()
   await expect(page.locator('[data-thread-id=beta]')).toBeVisible()
   await search.fill('missing query')
   await expect(page.getByText('No matching threads.')).toBeVisible()
@@ -3542,12 +3577,52 @@ test('renders Tabler project actions in both themes on a narrow screen and keeps
   await expect(edit).toBeFocused()
 })
 
+test('uses a right-aligned project pagination icon through loading, more and retry states', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 760 })
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.populateSidebarViews()
+  await page.goto('/')
+  const project = page.getByRole('region', { name: 'Project A' })
+  const button = (label: string) => project.getByRole('button', { name: label, exact: true })
+  const releaseFirst = fixture.holdThreadPage(params => params.projectId === 'project-a' && !params.cursor)
+  const load = button('Load project threads')
+  await expectThreadPageButton(load, 'Load project threads')
+  const size = await load.boundingBox()
+  expect(size!.width).toBeGreaterThanOrEqual(44)
+  expect(size!.height).toBeGreaterThanOrEqual(44)
+  await load.click()
+  const loading = button('Loading project threads…')
+  await expect(loading).toBeDisabled()
+  await expectThreadPageButton(loading, 'Loading project threads…')
+  await page.mouse.move(0, 0)
+  releaseFirst()
+
+  const more = button('More project threads')
+  await expectThreadPageButton(more, 'More project threads')
+  const releaseNext = fixture.holdThreadPage(params => params.projectId === 'project-a' && params.cursor === 'page-two')
+  await more.click()
+  await expect(loading).toBeDisabled()
+  await page.mouse.move(0, 0)
+  releaseNext(true)
+  const retry = button('Retry project threads')
+  await expectThreadPageButton(retry, 'Retry project threads')
+  await retry.click()
+  await expect(more).toBeVisible()
+  await more.click()
+  await expect(more).toBeVisible()
+  await more.click()
+  await expect(more).toBeHidden()
+  await expect(project.locator('[data-thread-id=delta]')).toBeVisible()
+})
+
 test('creates, edits and reorders native projects with a browsable server workspace', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.failProjectList()
   await page.goto('/')
   await expect(page.locator('[data-thread-id=alpha]')).toBeVisible()
-  await page.getByRole('button', { name: 'Retry loading projects' }).click()
+  const retry = page.getByRole('button', { name: 'Retry loading projects' })
+  await expectThreadPageButton(retry, 'Retry loading projects')
+  await retry.click()
   const a = page.getByRole('region', { name: 'Project A' })
   const b = page.getByRole('region', { name: 'Project B' })
   await expect(a.locator('[data-thread-id=alpha]')).toBeVisible()
@@ -4306,13 +4381,19 @@ test('limits fetched threads independently per working directory and resets expa
   await expect(rows(threads).filter({ hasText: /^Fixture A \d+$/ })).toHaveCount(12)
   await selectView('Working directories')
   await expect(rows(folderA)).toHaveText(titles('A', 5))
+  await expectThreadPageButton(expand(folderA), 'Show more threads')
   await expect(rows(folderB)).toHaveText(titles('B', 5))
   await expect(expand(folderB)).toHaveCount(0)
   await expect(rows(unknown)).toHaveText(titles('Unknown', 5))
   await expect(expand(unknown)).toBeVisible()
   await expect(rows(threads).filter({ hasText: /^Fixture Pinned / })).toHaveCount(6)
 
-  await expand(folderA).press('Enter')
+  await expand(folderA).focus()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  await expect(expand(folderA)).toBeFocused()
+  await expect(expand(folderA)).toHaveCSS('outline-style', 'solid')
+  await page.keyboard.press('Enter')
   await expect(rows(folderA)).toHaveText(titles('A', 10))
   await expect(folderA.locator('[data-thread-id=folder-A-6]')).toBeFocused()
   await expect(rows(folderB)).toHaveText(titles('B', 5))
@@ -4325,7 +4406,14 @@ test('limits fetched threads independently per working directory and resets expa
   await selectView('Working directories')
   await expect(rows(folderA)).toHaveText(titles('A', 10))
 
-  await page.getByRole('button', { name: 'More threads', exact: true }).click()
+  const release = fixture.holdThreadPage(params => params.cursor === 'folder-tail')
+  const more = page.getByRole('button', { name: 'More threads', exact: true })
+  await expectThreadPageButton(more, 'More threads', true)
+  await more.click()
+  const loading = page.getByRole('button', { name: 'Loading threads…', exact: true })
+  await expect(loading).toBeDisabled()
+  await expectThreadPageButton(loading, 'Loading threads…', true)
+  release()
   await expect(expand(folderB)).toBeVisible()
   await expect(rows(folderB)).toHaveText(titles('B', 5))
   await expect(rows(folderA)).toHaveText(titles('A', 10))

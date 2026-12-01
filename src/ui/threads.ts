@@ -50,6 +50,19 @@ function button(label: string, click: (event: MouseEvent) => void) {
   return node
 }
 
+function labelIconButton(node: HTMLButtonElement, label: string) {
+  node.title = label
+  node.setAttribute('aria-label', label)
+}
+
+function groupPageButton(label: string, click: (event: MouseEvent) => void) {
+  const node = button('', click)
+  node.className = 'icon-button group-page-button'
+  labelIconButton(node, label)
+  node.append(decorativeIcon('chevron'))
+  return node
+}
+
 function link(href: string, click: (source: HTMLAnchorElement) => void) {
   const node = element('a')
   node.href = href
@@ -83,6 +96,7 @@ export function mountThreadSidebar(
   const sidebar = document.querySelector<HTMLElement>('.sidebar-scroll')!
   const threads = byId('threads')
   const more = byId<HTMLButtonElement>('more-threads')
+  const moreIcon = decorativeIcon('chevrons-down')
   const archived = byId<HTMLButtonElement>('archived-view')
   const regularControls = byId('regular-thread-controls')
   const views = regularControls.querySelectorAll<HTMLInputElement>('input[name="sidebar-view"]')
@@ -470,7 +484,7 @@ export function mountThreadSidebar(
       : projects.records.size ? '' : 'No projects.')
     if (status.textContent) nodes.push(status)
     if (app.connection === 'connected' && (projects.status === 'error' || projects.status === 'unsupported')) {
-      nodes.push(button('Retry loading projects', () => { void app.loadProjects() }))
+      nodes.push(groupPageButton('Retry loading projects', () => { void app.loadProjects() }))
     }
     const ordered = [...projects.records.values()]
     const canManage = app.connection === 'connected' && projects.status === 'ready' && !projects.pending
@@ -482,15 +496,11 @@ export function mountThreadSidebar(
       }
       group.setAttribute('aria-label', project.name)
       const collapsed = app.projectCollapsed(project.id)
-      const control = (label: string, key: string, click: () => void) => {
-        const node = button(label, click)
-        node.dataset.projectControl = JSON.stringify([project.id, key])
-        return node
-      }
+      const controlKey = (key: string) => JSON.stringify([project.id, key])
       const operation = (label: string, key: string, icon: string, click: () => void) => {
-        const node = control('', key, click)
-        node.title = label
-        node.setAttribute('aria-label', label)
+        const node = button('', click)
+        node.dataset.projectControl = controlKey(key)
+        labelIconButton(node, label)
         node.append(decorativeIcon(icon))
         return node
       }
@@ -500,7 +510,7 @@ export function mountThreadSidebar(
       const nameLink = link(newThreadHash(target), source => newThread(target, source))
       nameLink.className = 'project-name'
       nameLink.textContent = nameLink.title = project.name
-      nameLink.dataset.projectControl = JSON.stringify([project.id, 'name'])
+      nameLink.dataset.projectControl = controlKey('name')
       projectTitle.append(nameLink)
       const toggle = operation(`Toggle ${project.name}`, 'toggle', 'disclosure', () => app.toggleProject(project.id))
       toggle.className = 'project-toggle'
@@ -540,9 +550,10 @@ export function mountThreadSidebar(
         const page = projects.pages.get(project.id)
         const visible = grouped.get(project.id) ?? []
         const members = page?.sqlite ? app.threadLists.sortOrdinary(visible, 'created-desc', false) : visible
-        const load = control(page?.error ? 'Retry project threads' : page?.loading ? 'Loading project threads…'
-          : page?.loaded ? 'More project threads' : 'Load project threads', 'load',
+        const load = groupPageButton(page?.loading ? 'Loading project threads…' : page?.error ? 'Retry project threads'
+          : page?.loaded ? 'More project threads' : 'Load project threads',
         () => { void app.listProjectThreads(project.id, !!page?.error) })
+        load.dataset.projectControl = controlKey('load')
         load.disabled = app.connection !== 'connected' || !!page?.loading
         const listStatus = element('p', 'empty')
         listStatus.textContent = page?.error ?? ''
@@ -665,7 +676,7 @@ export function mountThreadSidebar(
           const limit = folderThreadLimits.get(cwd) ?? folderThreadPageSize
           group.append(title, ...ids.slice(0, limit).map(id => renderRow(id, { showCwdAndProvider: false })))
           if (ids.length > limit) {
-            const expand = button('Show more threads', event => {
+            const expand = groupPageButton('Show more threads', event => {
               folderThreadLimits.set(cwd, limit + folderThreadPageSize)
               renderThreads()
               if (event.detail === 0) {
@@ -694,8 +705,17 @@ export function mountThreadSidebar(
     }
     more.hidden = page.cursor === null && !page.loading
     more.disabled = page.loading || app.connection !== 'connected'
-    more.textContent = page.loading ? 'Loading threads…'
+    const moreLabel = page.loading ? 'Loading threads…'
       : kind === 'search' ? 'More results' : kind === 'archived' ? 'More archived conversations' : 'More threads'
+    more.classList.toggle('icon-button', kind === 'ordinary')
+    if (kind === 'ordinary') {
+      labelIconButton(more, moreLabel)
+      if (more.firstChild !== moreIcon) more.replaceChildren(moreIcon)
+    } else {
+      more.removeAttribute('title')
+      more.removeAttribute('aria-label')
+      setText(more, moreLabel)
+    }
     archived.textContent = app.archivedView ? 'Back to threads' : 'Archived conversations'
     archived.disabled = app.connection !== 'connected'
     const pendingSearch = kind === 'search' && !page.loaded && !page.error && app.connection === 'connected'
