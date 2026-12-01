@@ -7018,3 +7018,57 @@ test('discards auto-displayed requests when the connection is replaced', async (
   await expect(questions).toBeHidden()
   expect(fixture.responses.size).toBe(0)
 })
+
+test('defers a Markdown upgrade that finishes during standby', async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.setRecentItems([agent('Waiting for **Markdown**')])
+  const release = Promise.withResolvers<void>()
+  await page.route(markedUrl, async route => {
+    await release.promise
+    await route.fulfill({ headers: markedHeaders, body: await markedBrowserBuild() })
+  })
+  await page.goto('/#/thread/alpha')
+  const message = page.locator('#timeline .markdown')
+  await expect(message).toHaveText('Waiting for **Markdown**')
+  await page.getByRole('button', { name: 'Standby', exact: true }).click()
+  const changes = await message.evaluateHandle(node => {
+    const records: MutationRecord[] = []
+    const observer = new MutationObserver(batch => records.push(...batch))
+    observer.observe(node, { subtree: true, childList: true, attributes: true, characterData: true })
+    return { records, observer }
+  })
+  release.resolve()
+  await page.waitForFunction(() => 'marked' in window)
+  expect(await changes.evaluate(({ records, observer }) => {
+    const count = records.length + observer.takeRecords().length
+    observer.disconnect()
+    return count
+  })).toBe(0)
+  await expect(message).toHaveText('Waiting for **Markdown**')
+  await page.getByRole('button', { name: 'Resume' }).click()
+  await expect(message.locator('strong')).toHaveText('Markdown')
+})
+
+test('restores the same reading paragraph when the viewport narrows during standby', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  const fixture = await installFixture(page)
+  const paragraph = 'A long conversation paragraph that wraps at different viewport widths. '.repeat(5)
+  fixture.setRecentItems([agent(Array.from({ length: 38 }, (_, index) => `Paragraph ${index}. ${paragraph}`).join('\n\n'))])
+  await page.goto('/#/thread/alpha')
+  const anchor = page.locator('#timeline .markdown p').filter({ hasText: /^Paragraph 14\./ })
+  await expect(anchor).toBeAttached()
+  const position = await anchor.evaluate(node => {
+    const scroll = node.closest('#scroll')!
+    const offset = () => node.getBoundingClientRect().top - scroll.getBoundingClientRect().top
+    scroll.scrollTop += offset() + 12
+    return offset()
+  })
+  expect(position).toBeLessThan(0)
+  await page.getByRole('button', { name: 'Standby', exact: true }).click()
+  await page.setViewportSize({ width: 390, height: 720 })
+  await page.getByRole('button', { name: 'Resume' }).click()
+  await expect(anchor).toBeInViewport()
+  await expect.poll(() => anchor.evaluate((node, original) =>
+    Math.abs(node.getBoundingClientRect().top - node.closest('#scroll')!.getBoundingClientRect().top - original), position,
+  )).toBeLessThanOrEqual(1)
+})
