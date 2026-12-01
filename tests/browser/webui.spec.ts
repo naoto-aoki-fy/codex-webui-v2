@@ -83,6 +83,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
   let releaseSubmit: (() => void) | undefined
   let releaseSearch: (() => void) | undefined
   let longThreads: typeof alpha[] | undefined
+  let folderListTail: string | undefined
   let recentItems: object[] | undefined
   let forkHistory: ReturnType<typeof turn>[] | undefined
   const forkHistories = new Map<string, ReturnType<typeof turn>[]>()
@@ -198,7 +199,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
           if (command[0] === 'python3' && command[3]?.includes('def sidebar_list(')) {
             const request = JSON.parse(command[4]) as CandidateRequest
             const commandFrame = { id: frame.id!, processId: String(params.processId) }
-            if (request.feature === 'ordinary' || request.feature === 'archived') {
+            if (!folderListTail && (request.feature === 'ordinary' || request.feature === 'archived')) {
               replyToThreadCandidates(socket, commandFrame, request, regularRows(request.archived), readStates)
             } else replySqlite(socket, commandFrame, { status: 'unsupported' })
           } else commands.handle(socket, frame)
@@ -264,6 +265,14 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
               const field = params.sortKey === 'updated_at' ? 'updatedAt' : 'createdAt'
               const direction = params.sortDirection === 'asc' ? 1 : -1
               data.sort((a, b) => direction * (a[field] - b[field]))
+            }
+            if (folderListTail) {
+              const ordinary = !params.archived && !params.sectionId && !params.searchTerm && !Object.hasOwn(params, 'projectId')
+              const rows = ordinary
+                ? data.filter(row => (row.id === folderListTail) === (params.cursor === 'folder-tail'))
+                : data
+              reply({ ...pageOf(rows, ordinary && !params.cursor ? 'folder-tail' : null), readStates })
+              break
             }
             const size = 1
             const offset = params.cursor === 'page-two' ? size : Number(params.cursor ?? 0)
@@ -533,6 +542,22 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
       readStates.delta = { firstUnread: { type: 'threadStart' }, revision: 'delta-r1' }
       managed.set('project-member', { ...first, id: 'project-member', name: 'Member', projectId: 'project-b', updatedAt: 10 })
       pinnedIds.push('pinned-sidebar')
+    },
+    populateFolderLists() {
+      for (const [prefix, cwd, count] of [
+        ['A', '/workspace/a/repo', 12], ['B', '/workspace/b/repo', 6], ['Unknown', '', 6],
+        ['Pinned', '/workspace/a/repo', 6], ['Archived', '/workspace/a/repo', 6],
+      ] as const) {
+        for (let index = 1; index <= count; index++) {
+          const id = `folder-${prefix}-${index}`
+          const section = prefix === 'Pinned' ? pin : null
+          managed.set(id, { ...alpha, id, cwd, name: `Fixture ${prefix} ${index}`, updatedAt: 100 - index,
+            createdAt: 100 - index, projectId: null, section })
+          if (section) pinnedIds.push(id)
+          if (prefix === 'Archived') archivedIds.add(id)
+        }
+      }
+      folderListTail = 'folder-B-6'
     },
     populateLongLists() {
       firstThread = { ...alpha, name: 'Alpha ' + 'Long conversation title '.repeat(10) }
@@ -3755,6 +3780,97 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   await search.clear()
   await expect(groups).toHaveText(['repo /workspace/b/repo', 'repo /workspace/a/repo'])
   await expect(aardvark.locator('.thread-details')).toHaveCount(0)
+})
+
+test('limits fetched threads independently per working directory and resets expansion for a new destination or reload', async ({ page, baseURL }) => {
+  const endpoint = new URL('/codex/ws', baseURL!.replace(/^http/, 'ws')).href
+  const alternate = 'wss://folder-limits.example.test/codex/ws'
+  const fixture = await installFixture(page, endpoint, false, true)
+  fixture.populateFolderLists()
+  const remote = await installFixture(page, alternate, false, true)
+  remote.populateFolderLists()
+  await page.goto('/')
+
+  const threads = page.locator('#threads')
+  const options = page.locator('#history-options summary')
+  const selectView = async (name: string) => {
+    const radio = page.getByRole('radio', { name, exact: true })
+    if (!(await radio.isVisible())) await options.click()
+    await radio.check()
+  }
+  const folderA = threads.getByRole('region', { name: '/workspace/a/repo' })
+  const folderB = threads.getByRole('region', { name: '/workspace/b/repo' })
+  const unknown = threads.getByRole('region', { name: 'Working directory unavailable' })
+  const expand = (folder: Locator) => folder.getByRole('button', { name: 'Show more threads', exact: true })
+  const titles = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => `Fixture ${prefix} ${i + 1}`)
+  const rows = (folder: Locator) => folder.locator('.thread-title')
+
+  await expect(rows(threads).filter({ hasText: /^Fixture A \d+$/ })).toHaveCount(12)
+  await selectView('Working directories')
+  await expect(rows(folderA)).toHaveText(titles('A', 5))
+  await expect(rows(folderB)).toHaveText(titles('B', 5))
+  await expect(expand(folderB)).toHaveCount(0)
+  await expect(rows(unknown)).toHaveText(titles('Unknown', 5))
+  await expect(expand(unknown)).toBeVisible()
+  await expect(rows(threads).filter({ hasText: /^Fixture Pinned / })).toHaveCount(6)
+
+  await expand(folderA).press('Enter')
+  await expect(rows(folderA)).toHaveText(titles('A', 10))
+  await expect(folderA.locator('[data-thread-id=folder-A-6]')).toBeFocused()
+  await expect(rows(folderB)).toHaveText(titles('B', 5))
+  await expect(rows(unknown)).toHaveText(titles('Unknown', 5))
+  expect(fixture.frames.some(frame => frame.params?.cursor === 'folder-tail')).toBe(false)
+
+  await selectView('Threads')
+  await expect(rows(threads).filter({ hasText: /^Fixture A \d+$/ })).toHaveCount(12)
+  await expect(threads.getByRole('button', { name: 'Show more threads', exact: true })).toHaveCount(0)
+  await selectView('Working directories')
+  await expect(rows(folderA)).toHaveText(titles('A', 10))
+
+  await page.getByRole('button', { name: 'More threads', exact: true }).click()
+  await expect(expand(folderB)).toBeVisible()
+  await expect(rows(folderB)).toHaveText(titles('B', 5))
+  await expect(rows(folderA)).toHaveText(titles('A', 10))
+  await expand(folderA).press('Space')
+  await expect(rows(folderA)).toHaveText(titles('A', 12))
+  await expect(folderA.locator('[data-thread-id=folder-A-11]')).toBeFocused()
+  await expect(expand(folderA)).toHaveCount(0)
+  await expand(folderB).click()
+  await expect(rows(folderB)).toHaveText(titles('B', 6))
+  await expect(expand(folderB)).toHaveCount(0)
+  await expand(unknown).press('Enter')
+  await expect(rows(unknown)).toHaveText(titles('Unknown', 6))
+  await expect(unknown.locator('[data-thread-id=folder-Unknown-6]')).toBeFocused()
+  await expect(expand(unknown)).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Search and filters', exact: true }).click()
+  const search = page.getByRole('searchbox', { name: 'Search threads' })
+  await search.fill('Fixture A ')
+  await expect(rows(threads)).toHaveText(titles('A', 12))
+  await search.clear()
+  await page.getByRole('button', { name: 'Archived conversations', exact: true }).click()
+  await expect(rows(threads).filter({ hasText: /^Fixture Archived / })).toHaveCount(6)
+  await page.getByRole('button', { name: 'Back to threads', exact: true }).click()
+  await expect(rows(folderA)).toHaveText(titles('A', 12))
+
+  const connect = async (url: string, destination: typeof fixture) => {
+    const connections = destination.sockets.length
+    await page.getByRole('button', { name: 'Connection Settings' }).click()
+    await page.getByLabel('WebSocket URL').fill(url)
+    await page.getByRole('button', { name: 'Save and Connect' }).click()
+    await expect.poll(() => destination.sockets.length).toBe(connections + 1)
+    await expect(page.locator('#status')).toHaveText('Connected')
+  }
+  await connect(alternate, remote)
+  await selectView('Working directories')
+  await expect(rows(folderA)).toHaveText(titles('A', 5))
+  await connect(endpoint, fixture)
+  await expect(rows(folderA)).toHaveText(titles('A', 5))
+  await expand(folderA).press('Enter')
+  await expect(rows(folderA)).toHaveText(titles('A', 10))
+  await page.reload()
+  await expect(rows(folderA)).toHaveText(titles('A', 5))
+  await expect(expand(folderB)).toHaveCount(0)
 })
 
 test('forks full native history into its project and preserves back, forward, reload, and source composer preferences', async ({ page }) => {
