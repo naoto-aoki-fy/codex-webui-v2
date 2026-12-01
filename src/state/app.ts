@@ -2727,7 +2727,7 @@ export class AppState {
         const { threadId, turn } = event.params
         const conversation = this.conversation(threadId)
         const recordApplied = event.method === 'turn/completed'
-          ? this.responseLog.beforeCompletion(event.method, threadId, turn.id, conversation.turns.get(turn.id), turn.items)
+          ? this.responseLog.beforeCompletion(threadId, turn.id, conversation.turns.get(turn.id), turn.items)
           : undefined
         const updated = conversation.updateTurn(turn, 'event')
         recordApplied?.(updated)
@@ -2771,8 +2771,8 @@ export class AppState {
       case 'item/completed': {
         const { item, threadId, turnId } = event.params
         const conversation = this.conversation(threadId)
-        const recordApplied = event.method === 'item/completed' && item.type === 'agentMessage'
-          ? this.responseLog.beforeCompletion(event.method, threadId, turnId, conversation.turns.get(turnId), [item])
+        const recordApplied = event.method === 'item/completed' && this.responseLog.recording
+          ? this.responseLog.beforeCompletion(threadId, turnId, conversation.turns.get(turnId), item)
           : undefined
         conversation.updateItem(turnId, item, event.method === 'item/completed')
         recordApplied?.(conversation.turns.get(turnId))

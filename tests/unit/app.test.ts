@@ -138,6 +138,24 @@ test('records history reloads, switches and reconnects in timeline order', async
   ])
 })
 
+test('records a completion that replaces a streamed response with a different item type', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const ids = { threadId: 'a', turnId: 'turn' }
+  app.responseLog.start()
+  socket.receive({ method: 'item/agentMessage/delta', params: { ...ids, itemId: 'answer', delta: 'text' } })
+  for (const id of ['unrelated', 'answer']) {
+    socket.receive({ method: 'item/completed', params: { ...ids, item: { type: 'sleep', id, durationMs: 5 } } })
+  }
+  const { entries } = JSON.parse(app.responseLog.stop()!.json)
+  expect(entries).toMatchObject([
+    { event: 'stream', response: 1, streamReceives: 1, streamCharacters: 4 },
+    { event: 'item/completed', response: 1, payload: 'absent', payloadBodyLength: null },
+    { event: 'before-apply', response: 1, bodyLength: 4, completed: false },
+    { event: 'after-apply', response: 1, bodyLength: null, completed: null },
+  ])
+})
+
 test('reconnect restores selection and draft, and drops stale responses and approvals', async () => {
   const { app, initialize } = setup()
   const socket = await initialize()
