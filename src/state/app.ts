@@ -52,6 +52,7 @@ type Change =
   | { type: 'item'; threadId: string; turnId: string; itemId: string; streaming?: boolean }
 
 type GoalChange = { objective?: string; tokenBudget?: number | null; status?: 'active' | 'paused' }
+const unconfirmedGoalMessage = 'Goal change unconfirmed. Refresh the goal before trying again.'
 
 export type ThreadAction = 'rename' | 'archive' | 'restore' | 'pin' | 'unpin' | 'read' | 'unread' | 'project'
 
@@ -129,7 +130,7 @@ export class AppState {
   private readonly composerSelections = new Map<string, ComposerSelection>()
   readonly submitting = new Set<string>()
   readonly interrupting = new Map<string, string>()
-  private readonly conversations = new Map<string, Conversation>()
+  private conversations = new Map<string, Conversation>()
   private readonly settledRequests = new Map<RequestId, string | null>()
   private readonly completedTurnEvents = new Set<string>()
   private readonly listeners = new Set<(change: Change) => void>()
@@ -795,9 +796,10 @@ export class AppState {
     return this.connection === 'connected' ? this.conversations.get(id)?.goal : undefined
   }
 
-  async readGoal(id: string) {
+  async readGoal(id: string, source: 'automatic' | 'refresh' = 'refresh') {
     const client = this.client
-    if (!client || this.connection !== 'connected' || id !== this.activeId || this.threadLists.isDeleted(id)) return
+    if (!client || !this.initialized || id !== this.activeId || this.threadLists.isDeleted(id)
+      || (source === 'refresh' && this.connection !== 'connected')) return
     const state = this.conversation(id).goal
     if (state.read === 'loading' || state.mutation === 'pending') return
     const selection = this.selectionRevision
@@ -809,8 +811,10 @@ export class AppState {
       const goal = await client.readGoal(id)
       if (current()) {
         this.acceptGoal(state, goal)
-        state.mutation = undefined
-        state.feedback = undefined
+        if (source === 'refresh') {
+          state.mutation = undefined
+          state.feedback = undefined
+        }
       }
     } catch (error) {
       if (current()) {
@@ -858,8 +862,7 @@ export class AppState {
       const rejected = error instanceof RpcRemoteError && (error.methodNotFound || error.code === -32600 || error.code === -32602)
       state.mutation = rejected ? undefined : 'unconfirmed'
       if (error instanceof RpcRemoteError && error.methodNotFound) state.read = 'unsupported'
-      state.feedback = rejected ? 'App Server rejected the goal change.'
-        : 'Goal change unconfirmed. Refresh the goal before trying again.'
+      state.feedback = rejected ? 'App Server rejected the goal change.' : unconfirmedGoalMessage
       return false
     } finally {
       if (this.client === client) this.emit({ type: 'controls' })
@@ -1110,7 +1113,17 @@ export class AppState {
     this.pendingThreadActions.clear()
     this.acknowledgedSectionMoves.clear()
     this.blockedThreadActions.clear()
-    this.conversations.clear()
+    const previousConversations = this.conversations
+    this.conversations = new Map()
+    if (sameEndpoint) {
+      for (const [id, { goal }] of previousConversations) {
+        if (goal.mutation) {
+          const state = this.conversation(id).goal
+          state.mutation = 'unconfirmed'
+          state.feedback = unconfirmedGoalMessage
+        }
+      }
+    }
     let retiredReads: ReadonlyMap<string, readonly string[]> | undefined
     if (this.activeId && previousHistory) {
       const conversation = this.conversation(this.activeId)
@@ -1263,6 +1276,7 @@ export class AppState {
     if (!this.threadLists.pages.ordinary.loaded) void this.listThreads()
     const selected = this.activeId
     const synchronization = selected ? this.resume(selected) : undefined
+    if (selected) void this.readGoal(selected, 'automatic')
     const requests = this.restoreRequests(client)
     void this.discoverProviders(client, false)
     void this.refreshModes(client)
@@ -1808,7 +1822,8 @@ export class AppState {
   }
 
   async select(id: string | null, explicit = false) {
-    if (this.activeId !== id) this.setSelection(id)
+    const changed = this.activeId !== id
+    if (changed) this.setSelection(id)
     if (!id) return
     if (this.threadLists.isDeleted(id)) {
       this.report('This conversation was deleted. Select a different thread.')
@@ -1821,7 +1836,9 @@ export class AppState {
     } else if (client && this.active?.ready && this.threadLists.readState(id) === undefined) {
       void this.refreshThread(client, id).catch(() => {})
     }
-    await this.resume(id)
+    const synchronization = this.resume(id)
+    if (changed) void this.readGoal(id, 'automatic')
+    await synchronization
   }
 
   private async markOpenedThreadRead() {
@@ -2864,6 +2881,7 @@ export class AppState {
               'Conversation created. Review the thread before sending the saved first message.')
           }
         }
+        void this.readGoal(thread.id, 'automatic')
         if (!first && discrepancies.length) this.report(`Conversation created. ${discrepancies.join(' ')}`)
       }
       return thread

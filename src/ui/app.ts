@@ -138,7 +138,7 @@ export function mount(app: AppState) {
     }
   }, { capture: true })
   const composerGoal = byId<HTMLButtonElement>('composer-thread-goal')
-  const goal = mountThreadGoal(app)
+  const goal = mountThreadGoal(app, scroll, preserveBottom)
   composerGoal.onclick = () => {
     const id = app.activeId
     if (!id || composerGoal.disabled || !composerTools.open) return

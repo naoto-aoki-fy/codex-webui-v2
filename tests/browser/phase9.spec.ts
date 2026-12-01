@@ -24,6 +24,8 @@ async function fixture(page: Page, { supportsGoals = true, delayGoalSave = false
   let disconnect = () => {}
   let finishGoalSave = (_outcome: 'saved' | 'rejected' | 'malformed') => {}
   const goals = new Map<string, Goal>()
+  const heldGoals = new Map<string, ((code?: number) => void) | undefined>()
+  const histories = new Map<string, string>()
   const files = new Map<string, { text: string; revision: string }>()
   let dropFileWrite = false
   let denyFileWrite = false
@@ -122,7 +124,11 @@ async function fixture(page: Page, { supportsGoals = true, delayGoalSave = false
         case 'thread/read': return reply({ thread })
         case 'thread/resume':
           if (threadId === 'archived') return error(-32600)
-          return reply({ thread, ...configuration, initialTurnsPage: { data: [], nextCursor: threadId === 'alpha' ? 'past' : null } })
+          return reply({ thread, ...configuration, initialTurnsPage: {
+            data: histories.has(threadId) ? [{ ...turn('saved', 'completed'), itemsView: 'full',
+              items: [{ id: 'saved-message', type: 'agentMessage', text: histories.get(threadId) }] }] : [],
+            nextCursor: threadId === 'alpha' ? 'past' : null,
+          } })
         case 'thread/turns/list':
           return reply({ nextCursor: null, data: [{ ...turn('past', 'completed'), itemsView: 'full',
             items: [{ id: 'past-message', type: 'agentMessage', text: 'Stored response' }] }] })
@@ -135,7 +141,14 @@ async function fixture(page: Page, { supportsGoals = true, delayGoalSave = false
         case 'remoteControl/client/list': return reply(params.cursor
           ? { data: [{ clientId: 'phone', displayName: 'Fixture phone' }], nextCursor: null }
           : { data: [{ clientId: 'laptop', displayName: 'Fixture laptop' }], nextCursor: 'next-client' })
-        case 'thread/goal/get': return supportsGoals ? reply({ goal: goals.get(threadId) ?? null }) : error(-32601)
+        case 'thread/goal/get': {
+          const goal = goals.get(threadId) ?? null
+          if (heldGoals.has(threadId)) {
+            heldGoals.set(threadId, code => code === undefined ? reply({ goal }) : error(code))
+            return
+          }
+          return supportsGoals ? reply({ goal }) : error(-32601)
+        }
         case 'thread/goal/set': {
           const current = goals.get(threadId)
           const next = { threadId, objective: String(params.objective ?? current?.objective),
@@ -183,10 +196,20 @@ async function fixture(page: Page, { supportsGoals = true, delayGoalSave = false
   })
   return { frames, phaseFrames: () => frames.filter(frame => phase9.test(frame.method)),
     emit: (method: string, params: object) => emit(method, params), complete: () => compactComplete(),
-    seedGoal: (threadId: string, objective: string) => goals.set(threadId, {
-      threadId, objective, tokenBudget: 1000, status: 'active',
-      tokensUsed: 0, timeUsedSeconds: 0, createdAt: 0, updatedAt: 0,
-    }),
+    seedGoal: (threadId: string, objective: string, status = 'active') => {
+      const goal = { threadId, objective, tokenBudget: 1000, status,
+        tokensUsed: 0, timeUsedSeconds: 0, createdAt: 0, updatedAt: 0 }
+      goals.set(threadId, goal)
+      return goal
+    },
+    seedHistory: (threadId: string, text: string) => histories.set(threadId, text),
+    holdGoal: (threadId: string) => heldGoals.set(threadId, undefined),
+    releaseGoal: (threadId: string, code?: number) => {
+      const respond = heldGoals.get(threadId)
+      expect(respond).toBeDefined()
+      heldGoals.delete(threadId)
+      respond?.(code)
+    },
     disconnect: () => disconnect(),
     dropFileWrite: () => { dropFileWrite = true },
     denyFileWrite: (deny: boolean) => { denyFileWrite = deny },
@@ -203,13 +226,14 @@ async function fixture(page: Page, { supportsGoals = true, delayGoalSave = false
   }
 }
 
-test('opens Phase 9 connection sections on demand without startup or history RPCs', async ({ page }) => {
+test('opens Phase 9 connection sections on demand and reads only the selected goal alongside history', async ({ page }) => {
   const server = await fixture(page)
   await page.goto('/#/thread/alpha')
   await expect(page.locator('#title')).toHaveText('Alpha')
   await page.locator('#older').click()
   await expect(page.getByText('Stored response', { exact: true })).toBeVisible()
-  expect(server.phaseFrames()).toEqual([])
+  const methods = () => server.phaseFrames().map(frame => frame.method)
+  expect(methods()).toEqual(['thread/goal/get'])
   await page.getByRole('button', { name: 'Connection Settings' }).first().click()
   const dialog = page.getByRole('dialog', { name: 'Connection Settings' })
   await expect(dialog).toContainText('Editable in App Server user configuration')
@@ -219,7 +243,7 @@ test('opens Phase 9 connection sections on demand without startup or history RPC
   await expect(cloud).toContainText('Authentication method not reported · Status unknown')
   await expect(dialog).not.toContainText('SECRET_ENV_KEY')
   await expect(dialog).not.toContainText('/private/credentials.json')
-  expect(server.phaseFrames()).toEqual([])
+  expect(methods()).toEqual(['thread/goal/get'])
 
   await dialog.getByRole('region', { name: 'Account', exact: true }).getByText('Account', { exact: true }).click()
   await expect(dialog.getByText('ChatGPT', { exact: true })).toBeVisible()
@@ -242,7 +266,7 @@ test('opens Phase 9 connection sections on demand without startup or history RPC
   await expect(dialog.getByText('Fixture laptop')).toBeVisible()
   await dialog.getByRole('button', { name: 'More registered clients' }).click()
   await expect(dialog.getByText('Fixture phone')).toBeVisible()
-  expect(server.phaseFrames().map(frame => frame.method)).toEqual(['account/read', 'account/rateLimits/read',
+  expect(methods()).toEqual(['thread/goal/get', 'account/read', 'account/rateLimits/read',
     'memory/status', 'remoteControl/status/read', 'remoteControl/client/list', 'remoteControl/client/list'])
   expect(server.frames.filter(frame => frame.method === 'remoteControl/client/list').map(frame => frame.params))
     .toEqual([{ environmentId: 'native-environment', cursor: null, limit: 25 },
@@ -268,7 +292,7 @@ test('shows configuration and usage and operates on goals, Compact and Review on
   await actions.getByText('Token usage', { exact: true }).click()
   await expect(actions).toContainText('Context limit 1,000 tokens')
   await expect(actions.locator('#thread-usage-counts')).toContainText('120')
-  expect(server.phaseFrames()).toEqual([])
+  expect(server.phaseFrames().map(frame => frame.method)).toEqual(['thread/goal/get'])
 
   await actions.getByRole('button', { name: 'Thread goal' }).click()
   const goal = page.getByRole('dialog', { name: 'Thread goal' })
@@ -395,6 +419,103 @@ test('opens the selected thread goal from either entry point and saves from the 
       tokenBudget: 2000, origin: 'user' } }])
 })
 
+test('shows the goal after saved messages at 320px, truncates its text and preserves reading position', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  const server = await fixture(page)
+  const threadId = 'alpha'
+  const objective = 'First line\r\nSecond line\n' + '長い目標'.repeat(150)
+  const seeded = server.seedGoal(threadId, objective)
+  server.seedHistory(threadId, Array.from({ length: 50 }, (_, index) => `Saved paragraph ${index + 1}`).join('\n\n'))
+  server.holdGoal(threadId)
+  await page.goto('/#/thread/alpha')
+  const history = page.locator('#scroll')
+  const summary = page.locator('#thread-goal-summary')
+  await expect(page.getByText('Saved paragraph 50', { exact: true })).toBeVisible()
+  await expect(summary).toBeHidden()
+  await history.evaluate(node => { node.scrollTop = node.scrollHeight })
+  await expect.poll(() => server.frames.filter(frame => frame.method === 'thread/goal/get')).toHaveLength(1)
+  server.releaseGoal(threadId)
+  await expect(summary).toBeInViewport()
+  await expect(summary).toHaveText('Goal · Active · ' + objective.replace(/\s+/g, ' '))
+  expect(await summary.evaluate(button => {
+    const style = getComputedStyle(button)
+    return button.scrollWidth > button.clientWidth && button.getBoundingClientRect().right <= innerWidth
+      && style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap'
+      && button.previousElementSibling?.id === 'timeline'
+  })).toBe(true)
+
+  await summary.focus()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: 'Thread goal' })
+  await expect(dialog.getByRole('heading')).toBeFocused()
+  await expect(dialog.getByLabel('Objective')).toHaveValue(objective.replace(/\r\n/g, '\n'))
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(summary).toBeFocused()
+  expect(server.frames.filter(frame => frame.method === 'thread/goal/get')).toHaveLength(1)
+
+  const top = await history.evaluate(node => {
+    node.scrollTop = Math.floor((node.scrollHeight - node.clientHeight) / 2)
+    return node.scrollTop
+  })
+  expect(top).toBeGreaterThan(0)
+  for (const [status, label] of [['paused', 'Paused'], ['complete', 'Complete']]) {
+    server.emit('thread/goal/updated', { threadId, turnId: null, goal: { ...seeded, status, objective: 'Updated objective' } })
+    await expect(summary).toHaveText(`Goal · ${label} · Updated objective`)
+    expect(await history.evaluate(node => node.scrollTop)).toBe(top)
+  }
+  server.emit('thread/goal/cleared', { threadId })
+  await expect(summary).toBeHidden()
+  expect(await history.evaluate(node => node.scrollTop)).toBe(top)
+  server.emit('thread/goal/updated', { threadId, turnId: null, goal: seeded })
+  await expect(summary).toBeVisible()
+  expect(await history.evaluate(node => node.scrollTop)).toBe(top)
+})
+
+test('discards an earlier thread goal response and hides a goal when retrieval fails', async ({ page }) => {
+  const server = await fixture(page)
+  server.seedGoal('alpha', 'First goal')
+  server.seedGoal('readonly', 'Second goal', 'paused')
+  server.holdGoal('alpha')
+  await page.goto('/#/thread/alpha')
+  const reads = () => server.frames.filter(frame => frame.method === 'thread/goal/get').map(frame => frame.params?.threadId)
+  const summary = page.locator('#thread-goal-summary')
+  await expect.poll(reads).toEqual(['alpha'])
+  await page.goto('/#/thread/readonly')
+  await expect(summary).toHaveText('Goal · Paused · Second goal')
+  server.releaseGoal('alpha')
+  server.emit('thread/goal/updated', { threadId: 'readonly', turnId: null,
+    goal: server.seedGoal('readonly', 'Updated second goal', 'paused') })
+  await expect(summary).toHaveText('Goal · Paused · Updated second goal')
+
+  server.holdGoal('alpha')
+  await page.goto('/#/thread/alpha')
+  await expect.poll(reads).toEqual(['alpha', 'readonly', 'alpha'])
+  await expect(summary).toBeHidden()
+  server.releaseGoal('alpha', -32603)
+  await page.getByLabel('Attachments', { exact: true }).click()
+  await page.getByRole('button', { name: 'Thread goal…', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Thread goal' })).toContainText('Could not retrieve the goal.')
+  await expect(summary).toBeHidden()
+})
+
+test('retrieves the restored thread goal without holding up reconnect', async ({ page }) => {
+  const server = await fixture(page)
+  const threadId = 'alpha'
+  server.seedGoal(threadId, 'Original goal')
+  await page.goto('/#/thread/alpha')
+  const summary = page.locator('#thread-goal-summary')
+  await expect(summary).toHaveText('Goal · Active · Original goal')
+  server.seedGoal(threadId, 'Restored goal', 'complete')
+  server.holdGoal(threadId)
+  await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
+  await expect.poll(() => server.frames.filter(frame => frame.method === 'thread/goal/get')).toHaveLength(2)
+  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(summary).toBeHidden()
+  server.releaseGoal(threadId)
+  await expect(summary).toHaveText('Goal · Complete · Restored goal')
+})
+
 for (const width of [1280, 320]) {
   test(`saves and closes the goal once and restores focus at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 320 ? 568 : 720 })
@@ -513,11 +634,11 @@ for (const { outcome, feedback } of [
       await goal.getByRole('button', { name: 'Reconnect' }).click()
       await expect(goal.getByRole('button', { name: 'Reconnect' })).toBeHidden()
       const readCount = () => server.frames.filter(frame => frame.method === 'thread/goal/get').length
-      expect(readCount()).toBe(1)
+      expect(readCount()).toBe(2)
       await expect(save).toBeDisabled()
       await goal.getByRole('button', { name: 'Refresh goal' }).click()
       await expect(save).toBeEnabled()
-      expect(readCount()).toBe(2)
+      expect(readCount()).toBe(3)
       await expect(objective).toHaveValue('Draft objective')
       await expect(budget).toHaveValue('2000')
     }
@@ -570,6 +691,7 @@ test('keeps the composer goal shortcut available on an unsupported server until 
   await shortcut.click()
   const goal = page.getByRole('dialog', { name: 'Thread goal' })
   await expect(goal).toContainText('This App Server does not support thread goals.')
+  await expect(page.locator('#thread-goal-summary')).toBeHidden()
   await expect(goal.getByRole('button', { name: 'Set goal', exact: true })).toBeDisabled()
   await page.keyboard.press('Escape')
   await expect(tools).toBeFocused()

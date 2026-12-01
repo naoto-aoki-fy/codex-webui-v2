@@ -162,7 +162,7 @@ test('reconnect restores selection and draft, and drops stale responses and appr
   const { app, initialize } = setup()
   const socket = await initialize()
   const openingA = app.select('a')
-  const requestA = socket.sent.at(-1)!
+  const requestA = socket.sent.findLast(frame => frame.method === 'thread/resume')!
   expect(app.threads.has('b')).toBe(true)
   const openingB = app.select('b')
   socket.reply('thread/resume', resume('b'))
@@ -193,7 +193,7 @@ test('reconnect restores selection and draft, and drops stale responses and appr
   expect(app.active?.turns.size).toBe(0)
   expect(app.draft).toBe('Keep this prompt')
   expect(replacement.sent.map(frame => frame.method)).toEqual([
-    'initialize', 'initialized', 'thread/resume', 'thread/loaded/list',
+    'initialize', 'initialized', 'thread/resume', 'thread/goal/get', 'thread/loaded/list',
     'modelProvider/list', 'collaborationMode/list', 'model/list', 'experimentalFeature/list',
   ])
 })
@@ -203,7 +203,7 @@ test('shows stored history when resume fails and makes it writable after an expl
   const socket = await initialize()
   const opening = app.select('a')
   socket.receive({
-    id: socket.sent.at(-1)?.id,
+    id: socket.sent.findLast(frame => frame.method === 'thread/resume')?.id,
     error: { code: -32600, message: 'Model provider mismatch' },
   })
   await vi.waitFor(() => expect(socket.sent.at(-1)?.params).toMatchObject({ archived: true, includedThreadIds: ['a'] }))
@@ -1350,7 +1350,8 @@ async function setupFork() {
   await tick()
   const sentForks = () => socket.sent.filter(frame => frame.method === 'thread/fork')
   const checkSource = async (source: object = forkSource) => {
-    expect(socket.sent.at(-1)?.params).toMatchObject({ archived: false, includedThreadIds: ['a'] })
+    expect(socket.sent.findLast(frame => frame.method === 'thread/list')?.params)
+      .toMatchObject({ archived: false, includedThreadIds: ['a'] })
     socket.reply('thread/list', historyPage(forkSource))
     await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/read'))
     socket.reply('thread/read', { thread: source })
@@ -1888,20 +1889,24 @@ test('invalidates both account reads on account updates and accepts only fresh r
   expect([...details.rates.value!.keys()]).toEqual(['codex', 'rolling'])
 })
 
-test('loads goals on demand, orders notifications ahead of reads and guards explicit mutations', async () => {
+test('opens history while the goal is pending, orders notifications ahead of reads and guards explicit mutations', async () => {
   const { app, initialize } = setup()
   const socket = await initialize({ listed: [thread('a'), { ...thread('b'), canAcceptDirectInput: false }] })
   const opening = app.select('a')
   socket.reply('thread/resume', resume('a'))
   await opening
-  expect(socket.sent.some(frame => frame.method?.startsWith('thread/goal/'))).toBe(false)
+  expect(app.active?.historyLoaded).toBe(true)
+  expect(app.threadGoal('a')?.read).toBe('loading')
+  const methods = socket.sent.map(frame => frame.method)
+  expect(methods.indexOf('thread/resume')).toBeLessThan(methods.indexOf('thread/goal/get'))
+  expect(socket.sent.filter(frame => frame.method === 'thread/goal/get').map(frame => frame.params))
+    .toEqual([{ threadId: 'a' }])
   const serverGoal = { threadId: 'a', objective: 'Finish the fixture', status: 'paused',
     tokenBudget: 500, tokensUsed: 23, timeUsedSeconds: 10, createdAt: 0, updatedAt: 0 }
 
-  const read = app.readGoal('a')
   socket.receive({ method: 'thread/goal/updated', params: { threadId: 'a', turnId: null, goal: serverGoal } })
   socket.reply('thread/goal/get', { goal: null })
-  await read
+  await tick()
   expect(app.threadGoal('a')?.value).toEqual(serverGoal)
   expect(app.canEditGoal('a')).toBe(true)
 
@@ -1920,15 +1925,15 @@ test('loads goals on demand, orders notifications ahead of reads and guards expl
   expect(app.threadGoal('a')?.value).toBeNull()
 
   const staleRead = app.readGoal('a')
+  const staleId = socket.sent.at(-1)!.id
   const switching = app.select('b')
   socket.reply('thread/resume', { ...resume('b'), thread: { ...thread('b'), canAcceptDirectInput: false } })
-  socket.reply('thread/goal/get', { goal: serverGoal })
+  socket.receive({ id: staleId, result: { goal: serverGoal } })
+  socket.reply('thread/goal/get', { goal: null })
   await Promise.all([staleRead, switching])
   expect(app.threadGoal('a')?.value).toBeNull()
   expect(app.threadGoal('a')?.read).toBe('unread')
-  const readOnly = app.readGoal('b')
-  socket.reply('thread/goal/get', { goal: null })
-  await readOnly
+  expect(app.threadGoal('b')?.read).toBe('ready')
   expect(app.canEditGoal('b')).toBe(false)
 })
 
@@ -1937,18 +1942,22 @@ test('requires an explicit reread after a goal write receives a malformed acknow
   const socket = await initialize()
   const opening = app.select('a')
   socket.reply('thread/resume', resume('a'))
-  await opening
-  const read = app.readGoal('a')
   socket.reply('thread/goal/get', { goal: null })
-  await read
+  await opening
   const saving = app.changeGoal('a', { objective: 'Fixture' })
   socket.reply('thread/goal/set', { goal: null })
   expect(await saving).toBe(false)
   expect(app.threadGoal('a')?.mutation).toBe('unconfirmed')
   expect(app.canEditGoal('a')).toBe(false)
   expect(socket.sent.filter(frame => frame.method === 'thread/goal/get')).toHaveLength(1)
+  const reconnected = await initialize()
+  expect(app.threadGoal('a')?.read).toBe('loading')
+  reconnected.reply('thread/goal/get', { goal: null })
+  await vi.waitFor(() => expect(app.threadGoal('a')?.read).toBe('ready'))
+  expect(app.threadGoal('a')?.mutation).toBe('unconfirmed')
+  expect(app.canEditGoal('a')).toBe(false)
   const checking = app.readGoal('a')
-  socket.reply('thread/goal/get', { goal: null })
+  reconnected.reply('thread/goal/get', { goal: null })
   await checking
   expect(app.canEditGoal('a')).toBe(true)
 })

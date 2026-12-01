@@ -261,7 +261,16 @@ main { display: flex; flex-direction: column; min-height: 0; min-width: 0; backg
 .error { color: var(--error); overflow-wrap: anywhere; white-space: pre-wrap; }
 #error { padding: .6rem 1.25rem; }
 .scroll { position: relative; flex: 1; min-height: 0; overflow: auto; padding: .65rem var(--chat-gutter); font-size: .875rem; }
-#timeline, #history-controls { width: min(100%, var(--chat-width)); margin-inline: auto; }
+#timeline, #history-controls, #thread-goal-summary { width: min(100%, var(--chat-width)); margin-inline: auto; }
+#thread-goal-summary {
+  display: block;
+  overflow: hidden;
+  overflow-anchor: none;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
 #composer, #approvals {
   width: min(calc(100% - 2 * var(--chat-gutter)), var(--chat-width));
   margin-inline: auto;
@@ -479,7 +488,7 @@ textarea { width: 100%; min-height: 3.5rem; max-height: 25dvh; resize: vertical;
   box-shadow: none;
   padding: 0;
 }
-.layout:not([data-new-thread])[data-composer="collapsed"] :is(#composer-editor, #composer-tools, .composer-picker) { display: none; }
+.layout:not([data-new-thread])[data-composer="collapsed"] :is(#composer-editor, #composer-tools, #composer-plan-label, .composer-picker) { display: none; }
 .layout:not([data-new-thread])[data-composer="expanded"] #composer {
   flex: 1;
   margin-block: var(--chat-gutter);
@@ -959,6 +968,12 @@ dialog :is(select, summary):focus-visible {
   color: var(--muted);
 }
 .composer-tools summary:hover { background: var(--highlight); }
+#composer-plan-label {
+  flex: none;
+  color: var(--accent);
+  font-size: .75rem;
+  white-space: nowrap;
+}
 .attachment-menu, .file-completion {
   position: absolute;
   z-index: 1;
@@ -980,6 +995,7 @@ dialog :is(select, summary):focus-visible {
 .file-completion { inset-inline: 0; }
 @media (max-width: 767px) {
   .composer-tools summary { min-width: 44px; min-height: 44px; }
+  .composer-actions:has(#composer-plan-label:not([hidden])):has(#steer:not([hidden])) { flex-wrap: wrap; }
   #composer-attachments { padding-inline-end: 5.6rem; }
   #composer-attachments .attachment-list { max-height: min(5rem, 14dvh); }
 }

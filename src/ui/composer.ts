@@ -163,6 +163,7 @@ export function mountComposerSettings(app: AppState, modelLog: ModelPickerLog,
   const mode = byId<HTMLSelectElement>('composer-mode')
   const planMode = byId<HTMLButtonElement>('composer-plan-mode')
   const planCheck = planMode.querySelector<HTMLSpanElement>('.icon-check')!
+  const planLabel = byId('composer-plan-label')
   const tier = byId<HTMLSelectElement>('composer-tier')
   const retry = byId<HTMLButtonElement>('retry-models')
 
@@ -253,7 +254,7 @@ export function mountComposerSettings(app: AppState, modelLog: ModelPickerLog,
     const planEnabled = selectedPlan || (current.settings.collaborationMode?.mode ?? effective?.mode) === 'plan'
     const targetMode = planEnabled ? 'default' : 'plan'
     planMode.setAttribute('aria-pressed', String(planEnabled))
-    planCheck.hidden = !planEnabled
+    planCheck.hidden = planLabel.hidden = !planEnabled
     planMode.disabled = !enabled || app.modesStatus !== 'ready'
       || !current.choices.some(choice => choice.mode === targetMode)
     planMode.onclick = () => {
@@ -291,6 +292,7 @@ export function mountComposerSettings(app: AppState, modelLog: ModelPickerLog,
     effortLabel: string; modelId?: string
   }) {
     if (dialog.open) dialog.close()
+    planLabel.hidden = true
     modelPicker.render(selection.modelLabel, selection.modelId, selection.model)
     effortPicker.render(selection.effortLabel, undefined, selection.effort)
   }
