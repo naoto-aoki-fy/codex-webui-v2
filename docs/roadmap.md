@@ -124,6 +124,8 @@ Type checking, all 233 unit tests, all 123 mocked Chrome tests, and the producti
 
 List options, Conversation actions and Thread actions share the Tabler dots icon. Mocked Chrome verifies its centering and inherited color in light and dark themes, mouse and Enter activation, and the action dialog for each tested thread row.
 
+The Conversation actions button in the header is borderless. Mocked Chrome at 1440 px and 390 px verifies a zero-width border and a 2 px focus ring when reached with Shift+Tab.
+
 ### Sending from expanded input
 
 Send and Steer return the composer to its normal view immediately and reveal the conversation history.

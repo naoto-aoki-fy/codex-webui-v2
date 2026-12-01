@@ -655,7 +655,7 @@ dialog h2 { font-size: 1rem; font-weight: 600; }
   .sidebar-scroll { padding: .5rem; }
   #conversation-provider { display: none; }
   .toolbar-actions button { padding-inline: .35rem; }
-  #active-thread-actions { background: transparent; border-color: transparent; }
+  #active-thread-actions { background: transparent; }
   #active-thread-actions:hover { background: var(--highlight); }
   .conversation-title { gap: .35rem; }
   .toolbar { gap: .25rem; min-height: 3rem; padding: .15rem .5rem; }
@@ -779,7 +779,7 @@ select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .thread-time { align-self: start; padding-block-start: .35rem; color: var(--muted); font-size: .75rem; white-space: nowrap; }
 .thread-time:empty { display: none; }
 .thread-row:has(.thread-time:empty) { grid-template-columns: minmax(0, 1fr) auto; }
-.thread-actions { display: inline-grid; place-items: center; padding-inline: .45rem; }
+.thread-actions { display: inline-grid; place-items: center; border: 0; padding-inline: .45rem; }
 #thread-list-feedback { color: var(--muted); overflow-wrap: anywhere; }
 #thread-action-buttons:not([hidden]) { display: grid; gap: .35rem; }
 #thread-action-buttons button { text-align: start; }

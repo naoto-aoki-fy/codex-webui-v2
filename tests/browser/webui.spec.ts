@@ -3849,6 +3849,24 @@ test('creates, edits and reorders native projects with a browsable server worksp
   expect(fixture.frames.filter(frame => frame.method === 'thread/readState/update')).toHaveLength(0)
 })
 
+test('keeps the conversation actions button borderless and shows keyboard focus on desktop and mobile', async ({ page }) => {
+  await installFixture(page, '**/codex/ws', false, true)
+  await page.goto('/#/thread/alpha')
+  const actions = page.getByRole('button', { name: 'Conversation actions' })
+  const history = page.getByLabel('Conversation history', { exact: true })
+
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 }]) {
+    await page.setViewportSize(viewport)
+    await expect(actions).toBeVisible()
+    await expect(actions).toHaveCSS('border-width', '0px')
+    await history.focus()
+    await page.keyboard.press('Shift+Tab')
+    await expect(actions).toBeFocused()
+    await expect(actions).toHaveCSS('outline-style', 'solid')
+    await expect(actions).toHaveCSS('outline-width', '2px')
+  }
+})
+
 test('centers Tabler menu icons in both themes and opens the corresponding actions', async ({ page }) => {
   await installFixture(page, '**/codex/ws', false, true)
   await page.setViewportSize({ width: 1440, height: 900 })
