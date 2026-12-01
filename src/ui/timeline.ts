@@ -42,7 +42,7 @@ function attributionField(label: string, icon: string, title: string) {
 }
 
 function sameField(first?: Field, second?: Field) {
-  return first?.status === second?.status
+  return (first?.status ?? 'unavailable') === (second?.status ?? 'unavailable')
     && (first?.status !== 'recorded' || (second?.status === 'recorded' && first.value === second.value))
 }
 
@@ -254,9 +254,8 @@ class TurnElement {
     const model = conflict || models.size > 1 ? { status: 'conflict' as const } : attribution?.model
     setText(this.model.value, fieldLabel(model))
     setText(this.effort.value, fieldLabel(attribution?.effort))
-    this.breakdown.hidden = !metadata || !records.some(record =>
-      !sameField(record?.model, model) || !sameField(record?.effort, attribution?.effort)
-      || record?.model?.status === 'unavailable' || record?.effort?.status === 'unavailable')
+    this.breakdown.hidden = !records.some(record =>
+      !sameField(record?.model, model) || !sameField(record?.effort, attribution?.effort))
     if (this.breakdown.hidden) this.breakdown.open = false
     else {
       this.responses.replaceChildren(...records.map(record => {
