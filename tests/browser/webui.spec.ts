@@ -6942,9 +6942,12 @@ for (const width of [1280, 390]) {
 
     await standby.press('Enter')
     const resume = page.getByRole('button', { name: 'Resume' })
+    await expect(resume).toBeVisible()
     await expect(resume).toBeFocused()
+    await expect(page.getByRole('button')).toHaveText(['Resume'])
     await resume.press('Enter')
     await expect(resume).toBeHidden()
+    await expect(footer).toBeVisible()
     await expect(standby).toBeFocused()
   })
 
@@ -6965,7 +6968,7 @@ for (const width of [1280, 390]) {
     await page.getByRole('button', { name: 'Standby', exact: true }).click()
     const resume = page.getByRole('button', { name: 'Resume' })
     await expect(resume).toBeFocused()
-    await expect(page.getByRole('button')).toHaveText(['Standby', 'Resume'])
+    await expect(page.getByRole('button')).toHaveText(['Resume'])
     const quietFrames = structuredClone(fixture.frames)
     await resume.click()
     await page.getByRole('button', { name: 'Standby', exact: true }).click()

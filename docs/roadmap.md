@@ -270,6 +270,8 @@ Desktop and mobile can enter Standby and resume the in-memory conversation, thre
 
 The sidebar Standby button uses the Tabler outline Zzz icon and has a native tooltip and accessible name. Mocked Chrome at 1280 and 390 px verified the icon, matching settings-button styling, keyboard entry and focus returning after Resume.
 
+The Standby screen displays just **Resume** and focuses it on entry. Mocked Chrome at 1280 and 390 px verified the button's visibility, initial focus and return to the normal screen. Type checking, 306 unit tests and the production build passed.
+
 Mocked Chrome at 1280 and 390 px verified that both screens' DOM stay stable while streaming, completion, approval and question events arrive and the viewport changes. It verified one copy of each resumed update, retained drafts and scroll position, following the latest end, one connection and identical sent frames during quiet toggles, and resuming disconnected. Mocked notification tests verified foreground and background delivery, selected-thread filtering, and the favicon badge with desktop notifications disabled. Mocked Chrome also verified that a Markdown load finishing during Standby left the DOM untouched until Resume, and that Resume preserved the same visible paragraph across a desktop-to-mobile resize. Type checking, unit tests and the production build passed.
 
 ## Automatic questions and approvals
