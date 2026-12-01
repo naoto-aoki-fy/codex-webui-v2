@@ -72,6 +72,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
   const responses = new Map<string, unknown>()
   let deferAlpha = false
   let rejectNextInitialize = false
+  let nextInitialization: Promise<void> | undefined
   let rejectNextCatalog = false
   let advertisedModes = remote ? [] : modes
   const inheritedPlanThreads = new Set<string>()
@@ -136,12 +137,17 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
       const projectIndex = projects.findIndex(project => project.id === params.projectId)
       const projectEvent = (projectId: string, changeType: string) => notify('project/changed', { projectId, changeType })
       switch (frame.method) {
-        case 'initialize':
+        case 'initialize': {
+          const initialize = () => reply({ userAgent: 'fixture/0.171.0', platformOs: 'linux', codexHome: '/codex-home' })
           if (rejectNextInitialize) {
             rejectNextInitialize = false
             rejected(-32603)
-          } else reply({ userAgent: 'fixture/0.171.0', platformOs: 'linux', codexHome: '/codex-home' })
+          } else if (nextInitialization) {
+            void nextInitialization.then(initialize)
+            nextInitialization = undefined
+          } else initialize()
           break
+        }
         case 'project/list': {
           const ordered = params.sortKey === 'recencyAt'
             ? [...projects].sort((a, b) => (b.recencyAt ?? -Infinity) - (a.recencyAt ?? -Infinity))
@@ -488,6 +494,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
     },
     deferAlpha() { deferAlpha = true },
     failNextInitialize() { rejectNextInitialize = true },
+    delayNextInitialize(until: Promise<void>) { nextInitialization = until },
     failNextCatalog() { rejectNextCatalog = true },
     setModes(data: typeof modes) { advertisedModes = data },
     inheritPlan(threadId: string) { inheritedPlanThreads.add(threadId) },
@@ -1257,9 +1264,22 @@ test('recovers a failed initial connection from the list and keeps it open on re
   const sidebar = page.getByRole('complementary', { name: 'Threads' })
   const settings = sidebar.getByRole('button', { name: 'Connection Settings' })
   const reconnect = sidebar.getByRole('button', { name: 'Reconnect' })
+  const status = sidebar.locator('#status')
+  const statusIcon = status.locator('.ui-icon')
+  const statusLabel = status.locator('#connection-status-label')
   await expect(sidebar.getByRole('alert')).toBeVisible()
-  await expect(reconnect).toBeVisible()
-  await settings.click()
+  await expect(settings).toBeInViewport({ ratio: 1 })
+  await expect(reconnect).toBeInViewport({ ratio: 1 })
+  await expect(settings).toHaveAttribute('title', 'Connection Settings')
+  await expect(reconnect).toHaveAttribute('title', 'Reconnect')
+  await expect(reconnect.locator('.ui-icon')).toHaveCSS('mask-image', /icons\/refresh\.svg/)
+  await expect(status).toHaveAttribute('role', 'status')
+  await expect(status).toHaveAttribute('title', 'Disconnected')
+  await expect(status).toHaveText('Disconnected')
+  await expect(statusLabel).toHaveClass('visually-hidden')
+  await expect(statusIcon).toBeVisible()
+  await expect(statusIcon).toHaveCSS('mask-image', /icons\/cloud-off\.svg/)
+  await settings.press('Enter')
   const dialog = page.getByRole('dialog', { name: 'Connection Settings' })
   await expect(dialog.getByRole('heading')).toBeFocused()
   await dialog.getByLabel('WebSocket URL').fill(remoteEndpoint)
@@ -1270,12 +1290,29 @@ test('recovers a failed initial connection from the list and keeps it open on re
   await draft.fill('Draft before disconnect')
   await page.getByRole('button', { name: 'Threads', exact: true }).click()
   await expect(sidebar.getByRole('status').filter({ hasText: 'Connected' })).toBeVisible()
+  await expect(status).toHaveAttribute('title', 'Connected')
+  await expect(statusIcon).toHaveCSS('mask-image', /icons\/cloud-check\.svg/)
   await settings.click()
   await expect(dialog.getByLabel('WebSocket URL')).toHaveValue(remoteEndpoint)
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await fixture.sockets.at(-1)!.close({ code: 1011 })
-  await reconnect.click()
-  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(status).toHaveAttribute('title', 'Disconnected')
+  await expect(statusIcon).toHaveCSS('mask-image', /icons\/cloud-off\.svg/)
+  const initialize = Promise.withResolvers<void>()
+  fixture.delayNextInitialize(initialize.promise)
+  await reconnect.press('Space')
+  await expect(status).toHaveAttribute('title', 'Connecting…')
+  await expect(statusLabel).toHaveText('Connecting…')
+  await expect(statusLabel).not.toHaveClass('visually-hidden')
+  await expect(statusIcon).toBeHidden()
+  await expect(reconnect).toBeDisabled()
+  initialize.resolve()
+  await expect(status).toHaveAttribute('title', 'Connected')
+  await expect(status).toHaveText('Connected')
+  await expect(statusLabel).toHaveClass('visually-hidden')
+  await expect(statusIcon).toBeVisible()
+  await expect(statusIcon).toHaveCSS('mask-image', /icons\/cloud-check\.svg/)
+  await expect(reconnect).toBeEnabled()
   await expect(page.locator('main')).toHaveAttribute('inert', '')
   await alphaButton.click()
   await expect(draft).toHaveValue('Draft before disconnect')
