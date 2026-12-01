@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '../fixtures/browser.ts'
-import { fastModel } from '../fixtures/composer.ts'
+import { fastModel, otherModel } from '../fixtures/composer.ts'
 
 type Conversation = {
   id: string; name: string; cwd: string; modelProvider: string; projectId: string; status: { type: string }
@@ -14,11 +14,17 @@ async function fixture(page: Page) {
   const archived = new Set(['archived'])
   const project = { id: 'team', name: 'Team project', metadata: {}, roots: [{ path: '/team' }] }
   const models = {
-    alpha: { ...fastModel, displayName: 'Alpha model', defaultReasoningEffort: 'low',
-      supportedReasoningEfforts: [{ reasoningEffort: 'low', description: 'Light' }] },
+    alpha: { ...fastModel, displayName: 'Alpha model', supportedReasoningEfforts: [
+      { reasoningEffort: 'low', description: 'Light' },
+      fastModel.supportedReasoningEfforts[0]!,
+      otherModel.supportedReasoningEfforts[0]!,
+    ] },
     beta: { ...fastModel, displayName: 'Beta model', defaultReasoningEffort: 'none', serviceTiers: [],
       supportedReasoningEfforts: [{ reasoningEffort: 'none', description: 'No reasoning' }] },
   }
+  const alternate = { ...otherModel, supportedReasoningEfforts: [
+    fastModel.supportedReasoningEfforts[0]!, otherModel.supportedReasoningEfforts[0]!,
+  ] }
   const add = (id: string, provider: string, name = id) => {
     const thread = { id, name, cwd: '/team', modelProvider: provider, projectId: project.id,
       status: { type: 'idle' }, canAcceptDirectInput: true }
@@ -39,6 +45,7 @@ async function fixture(page: Page) {
   let requiresOpenaiAuth = false
   let failAccount = false
   let rate = 12
+  let created = 0
 
   await page.routeWebSocket('**/codex/ws', socket => {
     close = () => socket.close()
@@ -84,10 +91,10 @@ async function fixture(page: Page) {
           if (removed.has(provider)) return fail(-32600, { type: 'modelProviderNotConfigured', modelProvider: provider })
           if (provider === 'beta' && failBetaCatalog) return fail(-32603)
           if (provider === 'alpha' && holdAlpha) {
-            releaseAlpha = () => pageOf([models.alpha])
+            releaseAlpha = () => pageOf([models.alpha, alternate])
             return
           }
-          return pageOf([models[provider]])
+          return pageOf(provider === 'alpha' ? [models.alpha, alternate] : [models[provider]])
         }
         case 'collaborationMode/list':
         case 'thread/loaded/list':
@@ -114,7 +121,12 @@ async function fixture(page: Page) {
           items: [{ id: 'answer', type: 'agentMessage', text: 'Stored provider response' }] }])
         case 'thread/start': {
           const provider = String(params.modelProvider ?? defaultProvider)
-          return reply({ thread: add(`new-${provider}`, provider, `New ${provider} conversation`), ...execution(provider) })
+          const config = params.config as { model_reasoning_effort?: string } | undefined
+          return reply({
+            thread: add(`new-${provider}-${++created}`, provider, `New ${provider} conversation`),
+            ...execution(provider), model: params.model ?? execution(provider).model,
+            reasoningEffort: config?.model_reasoning_effort ?? (provider === 'alpha' ? 'low' : 'none'),
+          })
         }
         case 'turn/start': return reply({ turn: { id: 'live', items: [], status: 'inProgress' } })
         default: return fail(-32601)
@@ -133,6 +145,70 @@ async function fixture(page: Page) {
     failBetaCatalog(value: boolean) { failBetaCatalog = value },
   }
 }
+
+test('labels new-thread effort choices and submits only explicit overrides', async ({ page }) => {
+  const server = await fixture(page)
+  server.releaseAlpha()
+  await page.goto('/#/new?cwd=%2Fteam')
+  const composer = page.getByRole('form', { name: 'Composer' })
+  const provider = composer.getByLabel('Model provider', { exact: true })
+  const model = composer.locator('#pick-model')
+  const effort = composer.locator('#pick-effort')
+  const menu = composer.getByRole('group', { name: 'Reasoning effort choices' })
+  const choices = menu.getByRole('button')
+  const starts = () => server.frames.filter(frame => frame.method === 'thread/start')
+  const replies = () => server.frames.filter(frame => frame.method === 'turn/start')
+  const chooseModel = async (name: string) => {
+    await model.click()
+    await composer.getByRole('button', { name, exact: true }).click()
+  }
+  const firstSend = async (text: string, index: number, provider = 'alpha') => {
+    await composer.getByRole('textbox', { name: 'Message' }).fill(text)
+    await composer.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect.poll(() => replies().length).toBe(index + 1)
+    expect(starts()).toHaveLength(index + 1)
+    expect(replies()[index]?.params).toMatchObject({
+      threadId: `new-${provider}-${index + 1}`, input: [{ type: 'text', text }],
+    })
+    expect(replies()[index]?.params).not.toHaveProperty('effort')
+  }
+
+  await composer.getByLabel('Project', { exact: true }).selectOption('team')
+  await chooseModel('Alpha model (catalog default)')
+  await effort.click()
+  await expect(choices).toHaveText(['Automatic', 'low', 'medium (default)', 'high'])
+  await menu.getByRole('button', { name: 'medium (default)', exact: true }).click()
+  await chooseModel(otherModel.displayName)
+  await effort.click()
+  await expect(choices).toHaveText(['Automatic', 'medium', 'high (default)'])
+  await page.keyboard.press('Escape')
+  await chooseModel('Alpha model (catalog default)')
+  await effort.click()
+  await menu.getByRole('button', { name: 'Automatic', exact: true }).click()
+  await firstSend('Delegate effort', 0)
+  expect(starts()[0]?.params).toMatchObject({ model: fastModel.model })
+  expect(starts()[0]?.params).not.toHaveProperty('config')
+
+  const newThread = page.getByRole('link', { name: 'New thread', exact: true }).first()
+  await newThread.click()
+  await expect(effort).toHaveText('Automatic')
+  await effort.click()
+  await menu.getByRole('button', { name: 'medium (default)', exact: true }).click()
+  await firstSend('Choose the catalog default explicitly', 1)
+  expect(starts()[1]?.params).toMatchObject({ model: fastModel.model, config: { model_reasoning_effort: 'medium' } })
+
+  await newThread.click()
+  await expect(effort).toHaveText('medium')
+  await provider.selectOption('beta')
+  await chooseModel('Beta model (catalog default)')
+  await effort.click()
+  await expect(choices).toHaveText(['Automatic', 'none'])
+  await menu.getByRole('button', { name: 'none', exact: true }).click()
+  await firstSend('Choose none explicitly', 2, 'beta')
+  expect(starts()[2]?.params).toMatchObject({
+    modelProvider: 'beta', model: fastModel.model, config: { model_reasoning_effort: 'none' },
+  })
+})
 
 test('creates and continues provider-scoped conversations and changes the default only after confirmation', async ({ page }) => {
   const server = await fixture(page)

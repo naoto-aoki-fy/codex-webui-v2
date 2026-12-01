@@ -31,7 +31,8 @@ await verifyInChrome(nativeUrl, async (page, origin) => {
     await creation.locator('#pick-model').click()
     await creation.getByRole('button', { name: `Shared on ${provider} (catalog default)`, exact: true }).click()
     await creation.locator('#pick-effort').click()
-    await creation.getByRole('button', { name: effort, exact: true }).click()
+    await creation.getByRole('group', { name: 'Reasoning effort choices' })
+      .getByRole('button', { name: `${effort} (default)`, exact: true }).click()
     const draft = page.getByRole('textbox', { name: 'Message' })
     await draft.fill(`Chrome ${provider}`)
     const start = mutations.length

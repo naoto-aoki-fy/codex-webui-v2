@@ -115,8 +115,12 @@ export function mountProviderControls(app: AppState, newDraft: () => NewThreadDr
     retryModels.disabled = app.creating
     effort.disabled = app.creating || (!efforts.length && !invalidEffort)
     options(effort, [
-      { value: '', label: selected?.defaultReasoningEffort ? `Automatic · ${selected.defaultReasoningEffort}` : 'Automatic' },
-      ...efforts.map(option => ({ value: option.reasoningEffort, label: option.reasoningEffort })),
+      { value: '', label: 'Automatic' },
+      ...efforts.map(({ reasoningEffort }) => ({
+        value: reasoningEffort,
+        label: reasoningEffort !== 'none' && reasoningEffort === selected?.defaultReasoningEffort
+          ? `${reasoningEffort} (default)` : reasoningEffort,
+      })),
       ...(invalidEffort ? [{ value: reasoning!, label: 'Selected effort unavailable' }] : []),
     ], reasoning ?? undefined)
     return {
