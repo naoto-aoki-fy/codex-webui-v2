@@ -168,6 +168,9 @@ button:hover:not(:disabled) { background: var(--highlight); }
   background: transparent;
   color: var(--muted);
 }
+#new-thread { border-radius: .45rem; }
+#new-thread:hover:not([aria-disabled="true"]) { background: var(--highlight); }
+#new-thread[aria-disabled="true"] { opacity: .55; cursor: default; }
 .ui-icon {
   display: inline-block;
   width: 1rem;

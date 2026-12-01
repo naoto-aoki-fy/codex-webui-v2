@@ -5,7 +5,7 @@ import { mountApprovals } from './approvals.ts'
 import { mountComposerSettings } from './composer.ts'
 import { mountUserInput } from './user-input.ts'
 import { threadTitle } from '../state/thread-lists.ts'
-import { byId } from './elements.ts'
+import { byId, onPrimaryLink } from './elements.ts'
 import { mountThreadSidebar } from './threads.ts'
 import { mountThreadGoal } from './thread-goal.ts'
 import { mountThreadNavigation, type NewThreadRoute } from './thread-navigation.ts'
@@ -14,7 +14,7 @@ import { projectOptions, workspaceStarts } from './projects.ts'
 import { mountWorkspace, mountWorkspaceFiles } from './workspace.ts'
 import { mountFileCompletion } from './file-search.ts'
 import { mountAttachments } from './attachments.ts'
-import { threadHash, type NewThreadTarget } from '../state/thread-route.ts'
+import { newThreadHash, threadHash, type NewThreadTarget } from '../state/thread-route.ts'
 import { mountBrowserNotifications } from './browser-notifications.ts'
 import { mountSidebarLayout } from './sidebar-layout.ts'
 import { mountConnectionDiagnostics } from './connection-diagnostics.ts'
@@ -24,7 +24,7 @@ import { pageTitle } from './page-title.ts'
 export function mount(app: AppState) {
   const layout = document.querySelector<HTMLElement>('.layout')!
   const mobile = matchMedia('(max-width: 767px)')
-  const create = byId<HTMLButtonElement>('new-thread')
+  const create = byId<HTMLAnchorElement>('new-thread')
   const reconnect = document.querySelectorAll<HTMLButtonElement>('[data-reconnect]')
   const settings = document.querySelectorAll<HTMLButtonElement>('[data-settings]')
   const connectionDialog = byId<HTMLDialogElement>('connection-dialog')
@@ -99,6 +99,7 @@ export function mount(app: AppState) {
   let newThreadRoute: NewThreadRoute | undefined
   let cancelingNewThread = false
   let pendingProject: string | undefined
+  let createTarget: NewThreadTarget = null
   let optionsSignature = ''
   const createForm = byId<HTMLFormElement>('new-thread-form')
   const createButton = byId<HTMLButtonElement>('create-thread')
@@ -257,7 +258,14 @@ export function mount(app: AppState) {
       statusLabel.textContent = connectionLabel
     }
     for (const button of reconnect) button.disabled = connecting
-    create.disabled = !connected || app.creating || app.threadStartUnconfirmed
+    const displayed = id ? app.threadLists.displayThread(id) : undefined
+    const creationCwd = displayed?.cwd
+    const project = displayed?.projectId
+    createTarget = creationCwd ? (project ? { cwd: creationCwd, project } : { cwd: creationCwd }) : project ? { project } : null
+    create.setAttribute('href', newThreadHash(createTarget))
+    const creationDisabled = !connected || app.creating || app.threadStartUnconfirmed
+    create.setAttribute('aria-disabled', String(creationDisabled))
+    create.tabIndex = creationDisabled ? -1 : 0
     if (dialog.open && createOwner !== app.projects) dialog.close()
     const opening = connected && !!newThreadRoute && !dialog.open
     if (opening) openNewThread(newThreadRoute!)
@@ -267,8 +275,9 @@ export function mount(app: AppState) {
       providers.renderNew()
       if (opening && !mobile.matches && !directory.disabled) directory.focus()
     }
-    createButton.disabled = create.disabled || cancelingNewThread || !!pendingProject || !providers.validNew()
-      || !!(newThreadProject.value && (app.projects.status !== 'ready' || !app.projects.records.has(newThreadProject.value)))
+    createButton.disabled = creationDisabled || cancelingNewThread || !!pendingProject || !providers.validNew()
+      || !!(newThreadProject.value && (app.projects.status !== 'ready' || app.projects.stale
+        || !app.projects.records.has(newThreadProject.value)))
     if (connectionDialog.open) {
       providers.renderServer()
     }
@@ -672,20 +681,21 @@ export function mount(app: AppState) {
 
   function openNewThread({ target }: NewThreadRoute) {
     createOwner = app.projects
-    pendingProject = target && 'project' in target ? target.project : undefined
+    pendingProject = target?.project
     renderProjectOptions(pendingProject ?? '')
-    directory.value = pendingProject ? '' : target && 'cwd' in target ? target.cwd : app.lastWorkspace
+    directory.value = target?.cwd ?? (pendingProject ? '' : app.lastWorkspace)
     workspace.reset(workspaceStarts(app, pendingProject), !pendingProject)
     createError.hidden = true
     providers.openNew()
     dialog.showModal()
+    if (pendingProject && app.projects.stale) void app.loadProjects()
   }
 
   function renderNewThreadProject() {
     const { status, error, records } = app.projects
-    const project = pendingProject && status === 'ready' ? records.get(pendingProject) : undefined
+    const project = pendingProject && status === 'ready' && !app.projects.stale ? records.get(pendingProject) : undefined
     if (project) {
-      directory.value = project.roots[0]?.path ?? app.lastWorkspace
+      directory.value = newThreadRoute?.target?.cwd ?? project.roots[0]?.path ?? app.lastWorkspace
       workspace.reset(workspaceStarts(app, project.id), true)
       pendingProject = undefined
     }
@@ -706,7 +716,9 @@ export function mount(app: AppState) {
     workspace.reset(workspaceStarts(app, id))
     renderControls()
   }
-  create.onclick = () => navigateNewThread(null, create)
+  onPrimaryLink(create, () => {
+    if (create.getAttribute('aria-disabled') !== 'true') navigateNewThread(createTarget, create)
+  })
   retryProjects.onclick = () => { void app.loadProjects() }
   function cancelNewThread() {
     if (cancelingNewThread || !newThreadRoute || location.hash !== newThreadRoute.hash) return

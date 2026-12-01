@@ -546,6 +546,10 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
       projects[0].id = projectId
       projects[0].roots.push({ path: '/second root' })
     },
+    assignSidebarThread(id: string, projectId: string) {
+      managed.get(id)!.projectId = projectId
+      notify('thread/project/updated', { threadId: id, projectId })
+    },
     deferAlpha() { deferAlpha = true },
     failNextInitialize() { rejectNextInitialize = true },
     delayNextInitialize(until: Promise<void>) { nextInitialization = until },
@@ -743,7 +747,7 @@ test('creates, streams, handles both approvals, interrupts and restores the thre
   const fixture = await installFixture(page)
   await page.goto('/')
   await expect(page.locator('#status')).toHaveText('Connected')
-  await page.getByRole('button', { name: 'New thread' }).click()
+  await page.getByRole('link', { name: 'New thread' }).click()
   await page.getByLabel('Working directory on the App Server host').fill(created.cwd)
   await page.getByRole('button', { name: 'Create thread' }).click()
   await expect(page.locator('#cwd')).toHaveText(created.cwd)
@@ -1245,7 +1249,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }
     expect(overflowing).toBe(true)
 
     await showThreads.click()
-    await page.getByRole('button', { name: 'New thread' }).click()
+    await page.getByRole('link', { name: 'New thread' }).click()
     const create = page.getByRole('dialog', { name: 'New thread' })
     await expect(create.getByRole('heading')).toBeFocused()
     await create.getByLabel(/Working directory/).fill('/missing-folder')
@@ -4265,6 +4269,52 @@ test('creates one project thread on mobile and ignores superseded directory resp
   expect(fixture.frames.filter(frame => frame.method === 'thread/start').map(frame => frame.params))
     .toEqual([{ cwd: '/workspace/Team ü', projectId: 'project-b', historyMode: 'paginated' }])
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
+})
+
+test('opens the sidebar New thread link with the selected thread workspace and project', async ({ page, context }) => {
+  const fixture = await installFixture(context, '**/codex/ws', false, true, true)
+  const cwd = '/second root/日本 #2 + more'
+  const project = 'project 日本 & #2'
+  fixture.setSidebarLinkTargets(cwd, project)
+  await page.addInitScript(() => localStorage.setItem('codex-webui.v2.workspace', '/last used workspace'))
+  const link = page.getByRole('link', { name: 'New thread', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'New thread' })
+  const directory = dialog.getByLabel(/Working directory/)
+  const projectField = dialog.getByLabel('Project', { exact: true })
+  const cancel = dialog.getByRole('button', { name: 'Cancel' })
+  const workspaceHash = `#/new?cwd=${encodeURIComponent(cwd)}`
+  const combinedHash = `${workspaceHash}&project=${encodeURIComponent(project)}`
+  await page.goto('/#/thread/beta')
+  await expect(link).toHaveAttribute('href', workspaceHash)
+  await link.press('Enter')
+  await expect(directory).toHaveValue(cwd)
+  await expect(projectField).toHaveValue('')
+  await cancel.click()
+  await expect(page).toHaveURL(/#\/thread\/beta$/)
+
+  fixture.assignSidebarThread('beta', project)
+  await expect(link).toHaveAttribute('href', combinedHash)
+  const popup = context.waitForEvent('page')
+  await link.click({ button: 'middle' })
+  const other = await popup
+  const otherDialog = other.getByRole('dialog', { name: 'New thread' })
+  await expect(other).toHaveURL(url => url.hash === combinedHash)
+  await expect(otherDialog.getByLabel('Project', { exact: true })).toHaveValue(project)
+  await expect(otherDialog.getByLabel(/Working directory/)).toHaveValue(cwd)
+  await expect(page).toHaveURL(/#\/thread\/beta$/)
+  await other.close()
+  await link.click()
+  await expect(projectField).toHaveValue(project)
+  await expect(directory).toHaveValue(cwd)
+  await cancel.click()
+  await expect(page).toHaveURL(/#\/thread\/beta$/)
+
+  await page.goto('/#/')
+  await expect(link).toHaveAttribute('href', '#/new')
+  await link.click()
+  await expect(directory).toHaveValue('/last used workspace')
+  await expect(projectField).toHaveValue('')
+  expect(fixture.frames.filter(frame => frame.method === 'thread/start')).toHaveLength(0)
 })
 
 test('opens sidebar links in place and in new tabs, preserving history and requiring confirmation', async ({ page, context }) => {

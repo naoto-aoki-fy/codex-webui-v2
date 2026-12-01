@@ -14,19 +14,27 @@ export function threadHash(id: string | null) {
   return id === null ? '#/' : `#/thread/${encodeURIComponent(id)}`
 }
 
-export type NewThreadTarget = { cwd: string } | { project: string } | null
+export type NewThreadTarget = { cwd: string; project?: string } | { cwd?: never; project: string } | null
 
 export function parseNewThreadRoute(hash: string): NewThreadTarget | undefined {
   if (hash === '#/new') return null
   if (!hash.startsWith('#/new?')) return
-  const match = /^#\/new\?(cwd|project)=([^&#]+)$/.exec(hash)
-  if (!match) throw new Error('Invalid new thread link.')
-  const value = decodeURIComponent(match[2].replace(/\+/g, ' '))
-  return match[1] === 'cwd' ? { cwd: value } : { project: value }
+  const params: { cwd?: string; project?: string } = {}
+  for (const pair of hash.slice('#/new?'.length).split('&')) {
+    const match = /^(cwd|project)=([^&#]+)$/.exec(pair)
+    if (!match) throw new Error('Invalid new thread link.')
+    const key = match[1] === 'cwd' ? 'cwd' : 'project'
+    if (params[key] !== undefined) throw new Error('Invalid new thread link.')
+    params[key] = decodeURIComponent(match[2].replace(/\+/g, ' '))
+  }
+  const { cwd, project } = params
+  return cwd !== undefined ? (project !== undefined ? { cwd, project } : { cwd }) : { project: project! }
 }
 
 export function newThreadHash(target: NewThreadTarget) {
   if (!target) return '#/new'
-  return 'cwd' in target ? `#/new?cwd=${encodeURIComponent(target.cwd)}`
-    : `#/new?project=${encodeURIComponent(target.project)}`
+  const fields = []
+  if (target.cwd !== undefined) fields.push(`cwd=${encodeURIComponent(target.cwd)}`)
+  if (target.project !== undefined) fields.push(`project=${encodeURIComponent(target.project)}`)
+  return `#/new?${fields.join('&')}`
 }

@@ -82,9 +82,12 @@ test('round-trips new thread targets with spaces, Japanese characters and fragme
   expect(newThreadHash(cwd)).toBe('#/new?cwd=%2Fwork%2F%E6%97%A5%E6%9C%AC%20%231%2Fplus%2B%20space%2F')
   expect(parseNewThreadRoute(new URL(newThreadHash(cwd), 'https://webui.example/').hash)).toEqual(cwd)
   expect(parseNewThreadRoute(newThreadHash(project))).toEqual(project)
+  const both = { ...cwd, ...project }
+  expect(parseNewThreadRoute(new URL(newThreadHash(both), 'https://webui.example/').hash)).toEqual(both)
+  expect(parseNewThreadRoute('#/new?project=a&cwd=b')).toEqual({ project: 'a', cwd: 'b' })
   expect(parseNewThreadRoute(newThreadHash(null))).toBeNull()
   expect(parseNewThreadRoute('#/thread/native-id')).toBeUndefined()
-  for (const invalid of ['#/new?cwd=', '#/new?cwd=%', '#/new?cwd=/app#1', '#/new?project=a&cwd=b']) {
+  for (const invalid of ['#/new?cwd=', '#/new?cwd=%', '#/new?cwd=/app#1', '#/new?project=a&project=b', '#/new?cwd=b&extra=c']) {
     expect(() => parseNewThreadRoute(invalid)).toThrow()
   }
 })
