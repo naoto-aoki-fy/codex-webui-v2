@@ -37,7 +37,8 @@ export function mountUserInput(app: AppState) {
       text.type = question.isSecret ? 'password' : 'text'
       text.autocomplete = 'off'
       const textLabel = element('label', 'settings-field')
-      textLabel.append('Your answer', text)
+      const caption = element('span')
+      textLabel.append(caption, text)
       if (options.length) {
         const choiceLabel = element('label', 'settings-field')
         choiceLabel.append('Answer option', choice)
@@ -51,9 +52,11 @@ export function mountUserInput(app: AppState) {
         field.append(choiceLabel)
       }
       function updateText() {
-        textLabel.hidden = !!options.length && (choice.value === '' || Number(choice.value) !== options.length)
+        textLabel.hidden = !!options.length && choice.value === ''
         text.disabled = textLabel.hidden
-        text.required = !textLabel.hidden
+        text.required = !options.length || (question.isOther && choice.value === String(options.length))
+        caption.textContent = text.required ? 'Your answer' : 'Additional details (optional)'
+        text.setCustomValidity('')
       }
       choice.onchange = updateText
       updateText()
@@ -70,7 +73,7 @@ export function mountUserInput(app: AppState) {
       event.preventDefault()
       const values = new Map<string, { option?: number; text?: string }>()
       for (const { question, choice, text } of fields) {
-        if (!text.disabled && !text.value.trim()) {
+        if (text.required && !text.value.trim()) {
           text.setCustomValidity('Enter an answer.')
           text.reportValidity()
           return
