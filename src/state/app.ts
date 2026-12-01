@@ -70,6 +70,8 @@ function awaitsRequest({ status }: Thread) {
     flag === 'waitingOnApproval' || flag === 'waitingOnUserInput')
 }
 
+type ComposerSelection = { raw: string; localOnly?: boolean; legacyProvider?: string }
+
 export class AppState {
   readonly responseLog = new ResponseLog()
   connection: Status = 'disconnected'
@@ -117,6 +119,7 @@ export class AppState {
   private readonly reroutes = new Set<string>()
   private reroutesOverflowed = false
   private readonly draftRevisions = new Map<string, number>()
+  private readonly composerSelections = new Map<string, ComposerSelection>()
   readonly submitting = new Set<string>()
   readonly interrupting = new Map<string, string>()
   private readonly conversations = new Map<string, Conversation>()
@@ -506,10 +509,36 @@ export class AppState {
     return id ? readComposerPreferences(this.preferences.get(this.preferenceKey(`new-thread-composer.${id}`))) : {}
   }
 
+  private composerSelection(key: string): ComposerSelection {
+    const current = this.composerSelections.get(key)
+    if (current) return current
+    const selection = { raw: this.preferences.readShared(key) ?? this.preferences.get(key) }
+    this.composerSelections.set(key, selection)
+    return selection
+  }
+
+  private refreshComposerSelection(key: string) {
+    const current = this.composerSelection(key)
+    if (current.localOnly) return false
+    const raw = this.preferences.readShared(key)
+    if (raw === undefined || raw === current.raw) return false
+    const changed = JSON.stringify(readComposerPreferences(raw)) !== JSON.stringify(readComposerPreferences(current.raw))
+    this.composerSelections.set(key, { raw, legacyProvider: changed ? this.active?.execution.modelProvider : current.legacyProvider })
+    return changed
+  }
+
+  handleComposerStorage(event: StorageEvent) {
+    if (!this.activeId) return
+    const key = this.preferenceKey(`composer.${this.activeId}`)
+    if (this.preferences.affects(event, key) && this.refreshComposerSelection(key)) this.emit({ type: 'composer' })
+  }
+
   private get composerPreferences() {
     if (!this.activeId) return {}
-    const saved = readComposerPreferences(this.preferences.get(this.preferenceKey(`composer.${this.activeId}`)))
-    if (saved.modelProvider && saved.modelProvider !== this.activeProvider) {
+    const selection = this.composerSelection(this.preferenceKey(`composer.${this.activeId}`))
+    const saved = readComposerPreferences(selection.raw)
+    const provider = saved.modelProvider ?? selection.legacyProvider
+    if (provider && provider !== this.activeProvider) {
       // A provider change invalidates model preferences but still requires an explicit Plan selection to be honored.
       return saved.mode === 'plan' ? { mode: saved.mode } : {}
     }
@@ -551,7 +580,9 @@ export class AppState {
       saved.effort = current.effort
       if (saved.serviceTier !== 'priority' || !current.advertisedFastTier) saved.serviceTier = current.serviceTier
     }
-    this.preferences.set(this.preferenceKey(`composer.${this.activeId}`), JSON.stringify(saved))
+    const key = this.preferenceKey(`composer.${this.activeId}`)
+    const raw = JSON.stringify(saved)
+    this.composerSelections.set(key, { raw, localOnly: !this.preferences.set(key, raw) })
     this.emit({ type: 'composer' })
   }
 
@@ -835,12 +866,8 @@ export class AppState {
     const conversation = this.conversation(id)
     conversation.execution = settings
     if (settings.modelProvider) {
-      const key = this.preferenceKey(`composer.${id}`)
-      const stored = this.preferences.get(key)
-      const saved = readComposerPreferences(stored)
-      if (stored && !saved.modelProvider) {
-        this.preferences.set(key, JSON.stringify({ ...saved, modelProvider: settings.modelProvider }))
-      }
+      const selection = this.composerSelection(this.preferenceKey(`composer.${id}`))
+      if (selection.raw) selection.legacyProvider ??= settings.modelProvider
     }
     if (this.activeId === id) {
       void this.refreshModels(this.activeProvider)
@@ -1629,6 +1656,7 @@ export class AppState {
     this.terminals = undefined
     this.historyMetadata?.clear()
     this.activeId = id
+    if (id) this.refreshComposerSelection(this.preferenceKey(`composer.${id}`))
     this.visibleHistoryTurns = []
     if (!id || this.threadLists.has(id)) this.preferences.set(this.preferenceKey('selected'), id ?? '')
     this.error = ''
@@ -2670,9 +2698,16 @@ export class AppState {
   async submit() {
     const id = this.activeId
     const client = this.client
+    if (!id || !client) return
+    if (this.refreshComposerSelection(this.preferenceKey(`composer.${id}`))) {
+      this.error = 'Execution settings changed in another tab. Review the selection and send again.'
+      this.emit({ type: 'composer' })
+      return
+    }
     const draft = this.draft
     const settings = this.sendSettings
-    if (!id || !client || !settings) return
+    if (!settings) return
+    const mode = settings.collaborationMode?.mode ?? this.active?.execution.mode
     const attachments = this.attachments
     const attachmentKey = this.attachmentKey(id)
     const images = attachments.flatMap(entry => entry.url ? [entry.url] : [])
@@ -2688,7 +2723,7 @@ export class AppState {
       const text = [draft, ...paths].filter(Boolean).join('\n')
       const { turn } = await client.startTurn(id, text, settings, images)
       if (this.client !== client) return
-      this.conversation(id).updateTurn(turn).mode = settings.collaborationMode?.mode
+      this.conversation(id).updateTurn(turn).mode = mode
       this.preferences.set(marker, '')
       this.clearSentDraft(id, draft, revision)
       this.attachmentDrafts.remove(attachmentKey, sentIds)

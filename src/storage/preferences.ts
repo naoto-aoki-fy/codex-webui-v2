@@ -5,16 +5,27 @@ export class Preferences {
 
   get(key: string): string {
     if (this.memory.has(key)) return this.memory.get(key)!
-    try { return localStorage.getItem(this.prefix + key) ?? '' } catch { return '' }
+    return this.readShared(key) ?? ''
   }
 
-  set(key: string, value: string): void {
+  readShared(key: string): string | undefined {
+    try { return localStorage.getItem(this.prefix + key) ?? '' } catch { return undefined }
+  }
+
+  affects(event: StorageEvent, key: string): boolean {
+    try {
+      return event.storageArea === localStorage && (event.key === null || event.key === this.prefix + key)
+    } catch { return false }
+  }
+
+  set(key: string, value: string): boolean {
     this.memory.set(key, value)
     try {
       if (value) localStorage.setItem(this.prefix + key, value)
       else localStorage.removeItem(this.prefix + key)
+      return true
     } catch {
-      // Drafts remain available for the current page if storage is blocked or full.
+      return false
     }
   }
 }

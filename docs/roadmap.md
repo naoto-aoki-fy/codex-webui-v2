@@ -126,6 +126,10 @@ List options, Conversation actions and Thread actions share the Tabler dots icon
 
 The Conversation actions button in the header is borderless. Mocked Chrome at 1440 px and 390 px verifies a zero-width border and a 2 px focus ring when reached with Shift+Tab.
 
+### Composer settings across tabs
+
+Mocked Chrome verifies that explicit Default and Plan selections synchronize between tabs before and after reload. If the shared selection changes before the storage event arrives, Send updates the display and preserves the draft for a second click. Server settings updates change Automatic independently of an explicit Plan selection. Mocked Chrome verifies that inherited Plan omits the mode override and that a reserved explicit Plan survives late Default settings notifications.
+
 ### Sending from expanded input
 
 Send and Steer return the composer to its normal view immediately and reveal the conversation history.
