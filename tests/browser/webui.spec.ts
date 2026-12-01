@@ -1,3 +1,4 @@
+import { workspaceBasename } from '../../src/codex/workspace-path.ts'
 import { animatedWebp } from '../fixtures/preview-images.ts'
 import { replySqlite, replyToThreadCandidates, type CandidateRequest } from '../fixtures/thread-candidates.ts'
 import { readFile } from 'node:fs/promises'
@@ -3279,7 +3280,7 @@ test('opens sidebar links in place and in new tabs, preserving history and requi
   const unknown = page.getByRole('region', { name: 'Working directory unavailable' })
   await expect(unknown.getByRole('heading')).toHaveText('Working directory unavailable')
   await expect(unknown.locator('h3 a')).toHaveCount(0)
-  const folder = page.getByRole('link', { name: cwd, exact: true })
+  const folder = page.getByRole('link', { name: `${workspaceBasename(cwd, 'linux')} ${cwd}`, exact: true })
   await expect(folder).toHaveAttribute('href', folderHash)
   const folderPopup = context.waitForEvent('page')
   await folder.click({ modifiers: ['ControlOrMeta'] })
@@ -3336,7 +3337,7 @@ test('styles project and folder name links in both themes and keeps their keyboa
   await page.goto('/')
   const thread = page.locator('#threads [data-thread-id=alpha]')
   const dialog = page.getByRole('dialog', { name: 'New thread' })
-  const expectLinkStyle = async (name: string) => {
+  const expectLinkStyle = async (name: string, folder = false) => {
     const link = page.locator('#threads').getByRole('link', { name, exact: true })
     for (const [colorScheme, color] of [['light', 'rgb(13, 13, 13)'], ['dark', 'rgb(237, 237, 237)']] as const) {
       await page.emulateMedia({ colorScheme })
@@ -3344,6 +3345,9 @@ test('styles project and folder name links in both themes and keeps their keyboa
       await expect(thread).toHaveCSS('color', color)
       await expect(link).toHaveCSS('color', color)
       await expect(link).toHaveCSS('font-weight', '700')
+      if (folder) {
+        await expect(link.locator('.cwd-path')).toHaveCSS('color', colorScheme === 'light' ? 'rgb(93, 93, 93)' : 'rgb(205, 205, 205)')
+      }
       await expect(link).toHaveCSS('text-decoration-line', 'none')
       await link.hover()
       await expect(link).toHaveCSS('color', color)
@@ -3364,7 +3368,7 @@ test('styles project and folder name links in both themes and keeps their keyboa
   await expectLinkStyle('Project A')
   await page.locator('#history-options summary').click()
   await page.getByRole('radio', { name: 'Working directories' }).check()
-  await expectLinkStyle(alpha.cwd)
+  await expectLinkStyle('alpha /workspace/alpha', true)
 })
 
 test('moves sidebar heading highlights with the selected thread, including collapsed projects', async ({ page }) => {
@@ -3695,7 +3699,27 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   await listOptions.click()
   await view.getByRole('radio', { name: 'Working directories' }).check()
   await expect(sort).toHaveValue('title-asc')
-  await expect(groups).toHaveText(['/workspace/a/repo', '/workspace/b/repo'])
+  await expect(groups).toHaveText(['repo /workspace/a/repo', 'repo /workspace/b/repo'])
+  const layout = page.locator('.layout')
+  await layout.evaluate(node => { node.style.setProperty('--sidebar-width', '120px') })
+  for (const path of ['/workspace/a/repo', '/workspace/b/repo']) {
+    const heading = threads.getByRole('link', { name: `repo ${path}`, exact: true })
+    await expect(heading).toHaveAttribute('title', path)
+    await expect(heading.locator('.cwd-name')).toHaveCSS('font-weight', '700')
+    await expect(heading.locator('.cwd-path')).toHaveCSS('font-weight', '400')
+    const suffix = heading.locator('.cwd-path')
+    await expect(suffix).toHaveCSS('white-space', 'nowrap')
+    await expect(suffix).toHaveCSS('text-overflow', 'ellipsis')
+    expect(await heading.evaluate(node => {
+      const [name, path] = [...node.children].map(child => child.getBoundingClientRect())
+      return name.right <= path.left && path.top < name.bottom
+    })).toBe(true)
+    expect(await suffix.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true)
+    await heading.evaluate(node => { node.style.width = '12px' })
+    expect(await heading.locator('.cwd-name').evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true)
+    await heading.evaluate(node => { node.style.removeProperty('width') })
+  }
+  await layout.evaluate(node => { node.style.removeProperty('--sidebar-width') })
   await expect(pinned).toHaveCount(1)
   await expect(pinned.locator('.thread-details small')).toHaveText(['/workspace/a/repo', 'fixture-provider', 'Project A'])
   await expect(threads.locator('.cwd-group [data-thread-id=pinned-sidebar]')).toHaveCount(0)
@@ -3711,7 +3735,7 @@ test('switches regular sidebar views and opens threads from projects, the flat l
 
   await listOptions.click()
   await cwdOrder.selectOption('path-desc')
-  await expect(groups).toHaveText(['/workspace/b/repo', '/workspace/a/repo'])
+  await expect(groups).toHaveText(['repo /workspace/b/repo', 'repo /workspace/a/repo'])
   await sort.selectOption('title-desc')
   await expect(threads.getByRole('region', { name: '/workspace/a/repo' }).locator('.thread-title'))
     .toHaveText(['Middle', 'Member', 'Alpha'])
@@ -3729,7 +3753,7 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   await search.fill('Aardvark')
   await expect(aardvark.locator('.thread-details small')).toHaveText(['/workspace/b/repo', 'fixture-provider'])
   await search.clear()
-  await expect(groups).toHaveText(['/workspace/b/repo', '/workspace/a/repo'])
+  await expect(groups).toHaveText(['repo /workspace/b/repo', 'repo /workspace/a/repo'])
   await expect(aardvark.locator('.thread-details')).toHaveCount(0)
 })
 

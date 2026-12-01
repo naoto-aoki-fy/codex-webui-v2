@@ -829,12 +829,16 @@ select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .sidebar-views input { margin: 0; }
 .sidebar-views input:focus-visible { outline-offset: 1px; }
 .cwd-group { border-block-start: 1px solid var(--line); padding-block: .25rem; }
-.cwd-group > h3 { overflow-wrap: anywhere; border-radius: .4rem; }
+.cwd-group > h3 { min-width: 0; overflow-wrap: anywhere; border-radius: .4rem; }
 .cwd-group > h3 a, .project-name {
   color: inherit;
   font-weight: bold;
   text-decoration: none;
 }
+.cwd-group > h3 a { display: flex; align-items: baseline; gap: .35em; }
+.cwd-name, .cwd-path { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cwd-name { flex: none; max-width: 100%; }
+.cwd-path { min-width: 0; color: var(--muted); font-size: .875em; font-weight: normal; }
 #provider-filter, #thread-search-project, #project-sort, #regular-thread-controls select, dialog select {
   font: inherit;
   color: inherit;

@@ -1,3 +1,4 @@
+import { workspaceBasename } from '../codex/workspace-path.ts'
 import { mountThreadInspections } from './thread-inspections.ts'
 import { mountCodeReview } from './code-review.ts'
 import { renderUsage } from './usage.ts'
@@ -645,10 +646,15 @@ export function mountThreadSidebar(
             if (cwd === activeCwd) group.dataset.active = 'true'
             const target = { cwd }
             const folder = link(newThreadHash(target), source => newThread(target, source))
-            folder.textContent = cwd
+            folder.title = cwd
+            const name = element('span', 'cwd-name')
+            name.textContent = workspaceBasename(cwd, app.platformFamily)
+            const path = element('span', 'cwd-path')
+            path.textContent = cwd
+            folder.append(name, ' ', path)
             title.append(folder)
           } else title.textContent = 'Working directory unavailable'
-          group.setAttribute('aria-label', title.textContent)
+          group.setAttribute('aria-label', cwd || title.textContent)
           group.append(title, ...ids.map(id => renderRow(id, { showCwdAndProvider: false })))
           nodes.push(group)
         }
