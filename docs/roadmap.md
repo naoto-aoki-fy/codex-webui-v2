@@ -179,4 +179,4 @@ See the [Phase 9B protocol and verification record](protocol.md#phase-9b-tool-br
 
 See the [provider guide](model-providers.md) and [protocol notes](protocol.md#phase-10-authentication-and-error-evidence).
 
-The light and dark theme-responsive favicon variants are implemented. Mocked Chrome verifies color-scheme selection; the production build retains both SVGs and their Tabler Icons license notices. Native deployment verification remains pending.
+The favicon follows the browser color scheme at startup and updates while the page is open. Playwright in Chrome verifies both startup themes and a light → dark → light switch without reloading. A local preview of the production build served both SVGs with their Tabler Icons license notices under `/codex-webui/`. Hosted deployment verification remains pending.
