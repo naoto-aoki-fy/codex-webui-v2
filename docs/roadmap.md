@@ -178,3 +178,5 @@ See the [Phase 9B protocol and verification record](protocol.md#phase-9b-tool-br
 | 10B-16 | Fixed wording for structured authentication, permission, limit and communication errors. | Unit and mocked Chrome cover mapping and redaction. Real provider error responses and credential expiration are unverified. |
 
 See the [provider guide](model-providers.md) and [protocol notes](protocol.md#phase-10-authentication-and-error-evidence).
+
+The light and dark theme-responsive favicon variants are implemented. Mocked Chrome verifies color-scheme selection; the production build retains both SVGs and their Tabler Icons license notices. Native deployment verification remains pending.
