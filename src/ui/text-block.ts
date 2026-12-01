@@ -93,11 +93,16 @@ export function copyAction(actionLabel: string, value: () => string, signal: Abo
 }
 
 export function copyableBlock(
-  label: string, text: HTMLElement, value: () => string, signal: AbortSignal, actionLabel = `Copy ${label}`,
+  label: string, text: HTMLElement, value: () => string, signal: AbortSignal,
+  { actionLabel = `Copy ${label}`, copyInHeading = false } = {},
 ) {
   const node = element('div', 'text-block')
   const heading = element('div', 'text-block-heading')
-  heading.textContent = label
-  node.append(heading, text, copyAction(actionLabel, value, signal))
+  const name = element('span', 'text-block-label')
+  name.textContent = label
+  heading.append(name)
+  node.append(heading, text)
+  const actions = copyInHeading ? heading : node
+  actions.append(copyAction(actionLabel, value, signal))
   return node
 }

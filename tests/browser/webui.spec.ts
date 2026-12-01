@@ -30,7 +30,7 @@ const gamma = { ...beta, id: 'gamma', name: 'Gamma', cwd: '/workspace/gamma' }
 const pageOf = <T>(data: T[], nextCursor: string | null = null) => ({ data, nextCursor })
 
 async function expectTablerIcon(control: Locator, name: string) {
-  const icon = control.locator('.ui-icon[aria-hidden=true]')
+  const icon = control.locator(':scope > .ui-icon[aria-hidden=true]')
   await expect(icon).toBeVisible()
   await expect(icon).toHaveCSS('mask-image', new RegExp('/icons/' + name + '\\.svg"\\)$'))
   await expect(icon).toHaveCSS('background-color', await icon.evaluate(node => getComputedStyle(node).color))
@@ -2124,9 +2124,9 @@ test('crossfades only the copied button after clipboard success and restarts on 
   }
   expect(await page.request.get('/icons/check.svg')).toBeOK()
 
-  await page.getByLabel('ts code', { exact: true }).focus()
+  await code.focus()
   await page.keyboard.press('Tab')
-  await expect(code).toBeFocused()
+  await expect(page.getByLabel('ts code', { exact: true })).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(response).toBeFocused()
   await expect(response).toHaveCSS('outline-style', 'solid')
@@ -2348,12 +2348,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
       await expect(copy).toHaveCSS('background-color', palette.highlight)
       await link.focus()
       await page.keyboard.press('Tab')
-      await expect(code.getByLabel('sh code', { exact: true })).toBeFocused()
-      await page.keyboard.press('Tab')
       await expect(copy).toBeFocused()
       await expect(copy).toHaveCSS('outline-color', 'rgb(58, 131, 247)')
       await expect(copy).toHaveCSS('outline-width', '2px')
       await capture(`${palette.scheme}-conversation`)
+      await page.keyboard.press('Tab')
+      await expect(code.getByLabel('sh code', { exact: true })).toBeFocused()
 
       await composer.locator('#pick-model').click()
       const menu = composer.locator('#model-choices')
@@ -2527,6 +2527,7 @@ test('streams incomplete Markdown, reuses stable blocks and copies fenced code',
   await ts.evaluate(node => node.dataset.retained = 'yes')
   sendDelta(' = "<b>";  \n```\n\n~~~\n\tsecond\n~~~')
   await expect(body.getByRole('button', { name: 'Copy code', exact: true })).toBeVisible()
+  await expect(body.locator('.text-block-label')).toHaveText(['ts', 'Code'])
   await expect(ts).toHaveAttribute('data-retained', 'yes')
   await expect(heading).toHaveAttribute('data-retained', 'yes')
 
@@ -2718,7 +2719,7 @@ test('copies Markdown from individual inputs, nested quotes, code and current pl
   await copy(copyInput(2), second)
   const outer = user.locator('.user-text > div > .quote-block')
   const inner = outer.locator('blockquote .quote-block')
-  const copyQuote = (quote: Locator) => quote.locator(':scope > .text-block-bar').getByRole('button', { name: 'Copy quote' })
+  const copyQuote = (quote: Locator) => quote.locator(':scope > .text-block-heading').getByRole('button', { name: 'Copy quote' })
   await copy(copyQuote(outer), ['**Outer** [guide](https://example.org)', '> *Inner*', '', '```txt', code, '```'].join('\n'))
   await copy(copyQuote(inner), '*Inner*')
   await copy(user.getByRole('button', { name: 'Copy code (txt)' }), code + '\n')
@@ -2779,17 +2780,22 @@ test('copies Markdown from individual inputs, nested quotes, code and current pl
 })
 
 for (const width of [1440, 360]) {
-  test(`places conversation copy actions below their content at ${width}px`, async ({ page }) => {
+  test(`places Markdown copy actions in their headers and native copy actions below their content at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     const fixture = await installFixture(page)
     await page.addInitScript(() => {
       Object.defineProperty(navigator, 'clipboard', { value: {
-        writeText: async (value: string) => { document.documentElement.dataset.copy = value },
+        writeText: async (value: string) => {
+          if (document.documentElement.hasAttribute('data-deny-copy')) throw new Error('Clipboard denied')
+          document.documentElement.dataset.copy = value
+        },
       } })
+      Object.defineProperty(document, 'execCommand', { value: () => false })
     })
     const code = 'long-code-'.repeat(160)
-    const quote = ['**Outer**', '> *Inner*', '', '```txt', code, '```'].join('\n')
-    const response = ['Answer', '', ...quote.split('\n').map(line => `> ${line}`), '', 'End of answer'].join('\n')
+    const language = 'long-language-'.repeat(30)
+    const quote = ['**Outer**', '> *Inner*', '', `\`\`\`${language}`, code, '```'].join('\n')
+    const response = ['Answer', '', '> foobar', '', ...quote.split('\n').map(line => `> ${line}`), '', 'End of answer'].join('\n')
     fixture.setRecentItems([
       { id: 'prompt', type: 'userMessage', content: [{ type: 'text', text: '**User text**' }] },
       agent(response),
@@ -2799,27 +2805,78 @@ for (const width of [1440, 360]) {
     await expect(user.locator('.user-content + .message-footer').getByRole('button', { name: 'Copy message text' })).toBeVisible()
 
     const answer = page.locator('[data-type=agentMessage]')
-    const outer = answer.locator('.markdown > div > .quote-block')
+    const quotes = answer.locator('.markdown > div > .quote-block')
+    const simple = quotes.first()
+    const outer = quotes.nth(1)
     const inner = outer.locator('blockquote .quote-block')
-    const copyQuote = (quote: Locator) => quote.locator(':scope > .text-block-bar button')
+    const header = (block: Locator) => block.locator(':scope > .text-block-heading')
+    const copyQuote = (quote: Locator) => header(quote).getByRole('button', { name: 'Copy quote' })
     const copyAnswer = answer.getByRole('button', { name: 'Copy response' })
-    const copyCode = answer.getByRole('button', { name: 'Copy code (txt)' })
-    const pre = answer.getByLabel('txt code', { exact: true })
-    await expect(answer.locator('.text-block-heading + pre')).toHaveCount(1)
-    await expect(answer.locator('.text-block-heading')).toHaveText('txt')
-    await expectCopyAfter(pre, copyCode)
-    await expectCopyAfter(inner.locator(':scope > blockquote'), copyQuote(inner))
-    await expectCopyAfter(outer.locator(':scope > blockquote'), copyQuote(outer))
+    const codeHeader = header(answer.locator('.text-block'))
+    const copyCode = codeHeader.getByRole('button', { name: `Copy code (${language})` })
+    const pre = answer.getByLabel(`${language} code`, { exact: true })
+
+    async function expectHeaderRow(heading: Locator, label: Locator, button: Locator, content: string) {
+      await expect(label).toBeVisible()
+      await expect(button).toBeVisible()
+      const geometry = await heading.evaluate((node, content) => {
+        const label = node.firstElementChild!.getBoundingClientRect()
+        const button = node.querySelector('button')!.getBoundingClientRect()
+        const heading = node.getBoundingClientRect()
+        const style = getComputedStyle(node)
+        return {
+          adjacent: node.nextElementSibling?.matches(content),
+          verticalOffset: (label.top + label.bottom - button.top - button.bottom) / 2,
+          leftOffset: label.left - heading.left - node.clientLeft - parseFloat(style.paddingLeft),
+          rightOffset: button.right - heading.left - node.clientLeft - node.clientWidth + parseFloat(style.paddingRight),
+          gap: button.left - label.right,
+          contentOffset: node.nextElementSibling!.getBoundingClientRect().top - button.bottom,
+        }
+      }, content)
+      expect(geometry.adjacent).toBe(true)
+      expect(Math.abs(geometry.verticalOffset)).toBeLessThanOrEqual(1)
+      expect(Math.abs(geometry.leftOffset)).toBeLessThanOrEqual(1)
+      expect(Math.abs(geometry.rightOffset)).toBeLessThanOrEqual(1)
+      expect(geometry.gap).toBeGreaterThan(0)
+      expect(geometry.contentOffset).toBeGreaterThanOrEqual(0)
+    }
+
+    const codeLabel = codeHeader.locator('.text-block-label')
+    await expect(codeLabel).toHaveText(language)
+    await expect(codeLabel).toHaveCSS('text-overflow', 'ellipsis')
+    expect(await codeLabel.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true)
+    await expectHeaderRow(codeHeader, codeLabel, copyCode, 'pre')
+    await expect(simple.locator('blockquote')).toHaveText('foobar')
+    for (const quoteBlock of [simple, outer, inner]) {
+      const heading = header(quoteBlock)
+      const icon = heading.locator('.icon-quote')
+      await expect(heading).toHaveText('')
+      await expect(icon).toHaveAttribute('title', 'Quote')
+      await expectTablerIcon(heading, 'quote')
+      await expectHeaderRow(heading, icon, copyQuote(quoteBlock), 'blockquote')
+    }
     await expect(answer.locator(':scope > .markdown + .message-footer').getByRole('button', { name: 'Copy response' })).toBeVisible()
-    await pre.evaluate(node => { node.scrollLeft = node.scrollWidth })
-    expect(await pre.evaluate(node => node.scrollLeft)).toBeGreaterThan(0)
+    const scrollLeft = await pre.evaluate(node => {
+      node.scrollLeft = node.scrollWidth
+      return node.scrollLeft
+    })
+    expect(scrollLeft).toBeGreaterThan(0)
+    await copyCode.click()
+    await expect(page.locator('html')).toHaveAttribute('data-copy', code + '\n')
+    expect(await pre.evaluate(node => node.scrollLeft)).toBe(scrollLeft)
     for (const [button, payload] of [
-      [copyCode, code + '\n'], [copyQuote(inner), '*Inner*'], [copyQuote(outer), quote], [copyAnswer, response],
+      [copyQuote(simple), 'foobar'], [copyQuote(inner), '*Inner*'], [copyQuote(outer), quote], [copyAnswer, response],
     ] as const) {
       await button.click()
       await expect(page.locator('html')).toHaveAttribute('data-copy', payload)
     }
-    expect(await pre.evaluate(node => node.scrollLeft)).toBeGreaterThan(0)
+    await page.locator('html').evaluate(node => node.setAttribute('data-deny-copy', ''))
+    await copyCode.click()
+    const feedback = codeHeader.getByRole('status')
+    await expect(feedback).toHaveText('Could not copy. Select the text to copy manually.')
+    await expect(feedback).toBeVisible()
+    await expectHeaderRow(codeHeader, codeLabel, copyCode, 'pre')
+    expect(await pre.evaluate(node => node.scrollLeft)).toBe(scrollLeft)
 
     const base = { threadId: 'alpha', turnId: 'copy-layout' }
     fixture.notify('turn/plan/updated', { ...base, explanation: 'Working plan', plan: [{ step: 'Check work', status: 'pending' }] })
