@@ -12,7 +12,10 @@ for (const [colorScheme, color] of [['light', '#0d0d0d'], ['dark', '#ededed']] a
     const href = await icon.evaluate((link: HTMLLinkElement) => link.href)
     const response = await page.request.get(href)
     expect(response.ok()).toBeTruthy()
-    expect(await response.text()).toContain(`stroke="${color}"`)
+    const svg = await response.text()
+    expect(svg).toContain(`stroke="${color}"`)
+    expect(svg).toContain('stroke-linecap="round"')
+    expect(svg).toContain('stroke-width="1.6" d="M9.8 10 L12.5 12.2 L9.8 14.4 M14 14.4 H16.5"')
   })
 }
 
