@@ -10,6 +10,7 @@ import { historicalImageUrl } from '../codex/image-input.ts'
 import { markdownRenderer, parseMarkdown } from './markdown.ts'
 import { copyAction, copyableBlock, element, scrollableText, setText } from './text-block.ts'
 import { conversationFile, type ConversationFiles } from './conversation-file.ts'
+import { decorativeIcon } from './elements.ts'
 
 export { element }
 
@@ -314,12 +315,13 @@ function savedOutput(details: HTMLDetailsElement, load?: (id: string) => void) {
 
 function commandExecution(node: HTMLElement, signal: AbortSignal, load?: (id: string) => void): Renderer {
   const { details, summary } = disclosure(node, '')
-  const label = element('span')
+  const label = element('span', 'command-label')
   label.textContent = 'Command'
-  summary.append(label)
   const preview = element('code', 'command-preview')
   const status = element('span', 'execution-status')
-  summary.append(preview, status)
+  const statusText = document.createTextNode('')
+  status.append(decorativeIcon('execution-status'), statusText)
+  summary.append(decorativeIcon('disclosure'), label, preview, status)
   const command = scrollableText('Command')
   const metadata = element('p', 'execution-metadata')
   const output = scrollableText('Command output')
@@ -338,7 +340,9 @@ function commandExecution(node: HTMLElement, signal: AbortSignal, load?: (id: st
     updateOutput(view)
     const execution = item?.type === 'commandExecution' ? item : undefined
     setText(preview, execution?.command ?? '')
-    setText(status, executionStatus(execution?.status))
+    const statusLabel = executionStatus(execution?.status)
+    if (statusText.data !== statusLabel) statusText.data = statusLabel
+    status.hidden = !statusLabel
     status.dataset.status = execution?.status ?? ''
     setText(command, execution?.command ?? '')
     command.hidden = !execution?.command

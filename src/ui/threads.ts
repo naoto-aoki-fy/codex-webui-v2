@@ -5,7 +5,7 @@ import { renderUsage } from './usage.ts'
 import type { AppState, ThreadAction } from '../state/app.ts'
 import type { CwdOrder, ListKind, SearchScope, SidebarView, ThreadOrder } from '../state/thread-lists.ts'
 import { newThreadHash, threadHash, type NewThreadTarget } from '../state/thread-route.ts'
-import { byId, options } from './elements.ts'
+import { byId, decorativeIcon, options } from './elements.ts'
 import { copyText, element, setText } from './text-block.ts'
 import { mountProjectDialog, projectOptions } from './projects.ts'
 
@@ -487,6 +487,13 @@ export function mountThreadSidebar(
         node.dataset.projectControl = JSON.stringify([project.id, key])
         return node
       }
+      const operation = (label: string, key: string, icon: string, click: () => void) => {
+        const node = control('', key, click)
+        node.title = label
+        node.setAttribute('aria-label', label)
+        node.append(decorativeIcon(icon))
+        return node
+      }
       const header = element('div', 'project-header')
       const projectTitle = element('h4')
       const target = { project: project.id }
@@ -495,23 +502,19 @@ export function mountThreadSidebar(
       nameLink.textContent = nameLink.title = project.name
       nameLink.dataset.projectControl = JSON.stringify([project.id, 'name'])
       projectTitle.append(nameLink)
-      const toggle = control('', 'toggle', () => app.toggleProject(project.id))
+      const toggle = operation(`Toggle ${project.name}`, 'toggle', 'disclosure', () => app.toggleProject(project.id))
       toggle.className = 'project-toggle'
       toggle.setAttribute('aria-expanded', String(!collapsed))
-      toggle.setAttribute('aria-label', `Toggle ${project.name}`)
       toggle.title = `${collapsed ? 'Expand' : 'Collapse'} ${project.name}`
       header.append(toggle, projectTitle)
       group.append(header)
       if (!collapsed) {
         const actions = element('div', 'project-actions')
-        const create = control('＋', 'new', () => newThread(target, create))
-        create.setAttribute('aria-label', `New thread in ${project.name}`)
+        const create = operation(`New thread in ${project.name}`, 'new', 'plus', () => newThread(target, create))
         create.disabled = !canManage || app.creating || app.threadStartUnconfirmed
-        const edit = control('✎', 'edit', () => projectDialog.open('edit', edit, project))
-        edit.setAttribute('aria-label', `Edit project ${project.name}`)
+        const edit = operation(`Edit project ${project.name}`, 'edit', 'pencil', () => projectDialog.open('edit', edit, project))
         edit.disabled = !canManage
-        const remove = control('×', 'delete', () => projectDialog.open('delete', remove, project))
-        remove.setAttribute('aria-label', `Delete project ${project.name}`)
+        const remove = operation(`Delete project ${project.name}`, 'delete', 'trash', () => projectDialog.open('delete', remove, project))
         remove.disabled = !canManage
         actions.append(create, edit)
         if (projects.sortKey === 'position') {
@@ -526,16 +529,13 @@ export function mountThreadSidebar(
               .find(node => node.dataset.projectControl === toggle.dataset.projectControl)
             focusTarget?.focus({ preventScroll: true })
           }
-          const up = control('↑', 'up', () => { void move(-1) })
-          up.setAttribute('aria-label', `Move ${project.name} up`)
+          const up = operation(`Move ${project.name} up`, 'up', 'arrow-up', () => { void move(-1) })
           up.disabled = !canManage || index === 0
-          const down = control('↓', 'down', () => { void move(1) })
-          down.setAttribute('aria-label', `Move ${project.name} down`)
+          const down = operation(`Move ${project.name} down`, 'down', 'arrow-down', () => { void move(1) })
           down.disabled = !canManage || index === ordered.length - 1
           actions.append(up, down)
         }
         actions.append(remove)
-        for (const button of actions.querySelectorAll('button')) button.title = button.getAttribute('aria-label') ?? ''
         header.append(actions)
         const page = projects.pages.get(project.id)
         const visible = grouped.get(project.id) ?? []

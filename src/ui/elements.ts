@@ -4,6 +4,13 @@ export function byId<T extends HTMLElement>(id: string) {
   return node as T
 }
 
+export function decorativeIcon(name: string) {
+  const icon = document.createElement('span')
+  icon.className = `ui-icon icon-${name}`
+  icon.setAttribute('aria-hidden', 'true')
+  return icon
+}
+
 type Choice = { label: string; value: string }
 
 export function options(select: HTMLSelectElement, choices: Choice[], selected = '') {

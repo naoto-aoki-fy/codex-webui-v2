@@ -199,3 +199,9 @@ See the [Phase 9B protocol and verification record](protocol.md#phase-9b-tool-br
 See the [provider guide](model-providers.md) and [protocol notes](protocol.md#phase-10-authentication-and-error-evidence).
 
 The favicon follows the browser color scheme at startup and updates while the page is open. Both SVGs use the same inset prompt. Actual-size Chrome renders at 16 and 32 pixels show background between each prompt mark and the cloud outline on light and dark backgrounds. Playwright in Chrome verifies the prompt geometry and stroke attributes in both startup themes and a light → dark → light switch without reloading. A local preview of the production build served both SVGs with their Tabler Icons license notices under `/codex-webui/`. Hosted deployment verification remains pending.
+
+## Tabler operation icons
+
+The sidebar, project actions, composer, Copy controls and command summaries use Tabler Icons v3.54.0. The 10 existing icon paths matched the pinned upstream reference. All icons and both favicon derivatives carry their source references and the complete MIT license, also distributed in `THIRD-PARTY-NOTICES.txt`.
+
+Mocked Chrome verified the project actions' accessible names, disabled move control, keyboard activation and focus, and disclosure chevrons in light and dark mode at 390 × 760. It also checked the running, completed and failed command icons, the Copy mask, and the Plan mode check against `aria-pressed`. Type checking, all 284 unit tests and the production build passed. The local build served all 29 SVGs and the notices file with the complete upstream license under `/codex-webui/`. Production Chrome loaded the sidebar masks from that subpath in both themes at 390 × 760. Hosted deployment verification is pending.
