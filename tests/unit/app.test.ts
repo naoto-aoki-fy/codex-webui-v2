@@ -2393,7 +2393,8 @@ test('legacy reconnect retrieves a single full Turn for an older incomplete targ
 
 const validDirectory = { isDirectory: true, isFile: false, isSymlink: false, createdAtMs: 0, modifiedAtMs: 0 }
 
-test.each(['send', 'empty', 'navigated', 'different cwd', 'read-only', 'wrong provider', 'wrong model', 'wrong effort'] as const)(
+test.each(['send', 'legacy automatic', 'empty', 'navigated', 'different cwd', 'read-only',
+  'wrong provider', 'wrong model', 'wrong effort'] as const)(
   'handles the created draft and first-send intent for %s', async outcome => {
     const { app, initialize } = setup()
     const socket = await initialize()
@@ -2404,7 +2405,9 @@ test.each(['send', 'empty', 'navigated', 'different cwd', 'read-only', 'wrong pr
     await vi.waitFor(() => expect(app.newThreadCatalog()?.status).toBe('ready'))
     let current = true
     const first = { text: 'First message', send: outcome !== 'empty', transferred: vi.fn(), failed: vi.fn() }
-    const creating = app.create('/workspace', undefined, { modelId: fastModel.id, effort: 'medium' }, () => current, first)
+    const legacyAutomatic = outcome === 'legacy automatic'
+    const creating = app.create('/workspace', undefined, { modelId: fastModel.id, effort: legacyAutomatic ? null : 'medium' },
+      () => current, first)
     await app.create('/workspace', undefined, {}, () => true, first)
     socket.reply('fs/getMetadata', validDirectory)
     await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/start'))
@@ -2414,7 +2417,7 @@ test.each(['send', 'empty', 'navigated', 'different cwd', 'read-only', 'wrong pr
         canAcceptDirectInput: outcome !== 'read-only' },
       modelProvider: outcome === 'wrong provider' ? 'other' : 'fixture-provider',
       model: outcome === 'wrong model' ? otherModel.model : fastModel.model,
-      reasoningEffort: outcome === 'wrong effort' ? 'low' : 'medium',
+      reasoningEffort: legacyAutomatic || outcome === 'wrong effort' ? 'low' : 'medium',
     })
     await creating
     expect(first.transferred).toHaveBeenCalledOnce()
@@ -2427,12 +2430,14 @@ test.each(['send', 'empty', 'navigated', 'different cwd', 'read-only', 'wrong pr
     expect(app.activeId).toBe('created')
     expect(app.draft).toBe('First message')
     const requests = socket.sent.filter(frame => ['fs/getMetadata', 'thread/start', 'turn/start'].includes(frame.method ?? ''))
-    if (outcome === 'send') {
+    if (outcome === 'send' || legacyAutomatic) {
       expect(requests.map(frame => frame.method)).toEqual(['fs/getMetadata', 'thread/start', 'turn/start'])
+      if (legacyAutomatic) expect(requests[1].params).not.toHaveProperty('config')
       expect(requests[2].params).toMatchObject({
         threadId: 'created', input: [{ type: 'text', text: 'First message' }],
       })
       expect(requests[2].params).not.toHaveProperty('model')
+      expect(requests[2].params).not.toHaveProperty('effort')
       socket.reply('turn/start', { turn: { id: 'first', status: 'inProgress', items: [] } })
       await vi.waitFor(() => expect(app.draft).toBe(''))
     } else {

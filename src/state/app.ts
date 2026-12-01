@@ -501,9 +501,9 @@ export class AppState {
     }
     const model = catalog?.models.find(model => model.id === modelId)
     if (modelId && !model) return 'The selected model is unavailable for this provider.'
-    if (effort !== undefined && !model) return 'Choose a model before setting its reasoning effort.'
-    const selectedEffort = effort ?? (effort === null ? model?.defaultReasoningEffort : undefined)
-    if (selectedEffort && !model?.supportedReasoningEfforts?.some(option => option.reasoningEffort === selectedEffort)) {
+    if (effort == null) return
+    if (!model) return 'Choose a model before setting its reasoning effort.'
+    if (!model.supportedReasoningEfforts?.some(option => option.reasoningEffort === effort)) {
       return 'The selected reasoning effort is unavailable for this model.'
     }
   }
@@ -2804,7 +2804,7 @@ export class AppState {
       const choiceError = this.newThreadChoiceError(provider, modelId, effort)
       if (choiceError) throw new Error(choiceError)
       const model = catalog?.models.find(model => model.id === modelId)
-      const selectedEffort = effort ?? (effort === null ? model?.defaultReasoningEffort : undefined)
+      const selectedEffort = effort ?? undefined
       sent = true
       const result = await client.createThread(cwd, projectId, {
         modelProvider: provider, model: model?.model, effort: selectedEffort,
@@ -2834,7 +2834,8 @@ export class AppState {
       const actualProvider = thread.modelProvider || result.modelProvider
       this.preferences.set(this.preferenceKey('new-thread-provider'), provider ?? '')
       if (expectedProvider && actualProvider === expectedProvider && (!model || model.model === result.model)) {
-        this.preferences.set(this.preferenceKey(`new-thread-composer.${expectedProvider}`), JSON.stringify({ modelId, effort }))
+        this.preferences.set(this.preferenceKey(`new-thread-composer.${expectedProvider}`),
+          JSON.stringify({ modelId, effort: selectedEffort }))
       }
       const discrepancies = []
       if ((expectedProvider && actualProvider !== expectedProvider)
@@ -2842,7 +2843,7 @@ export class AppState {
         discrepancies.push(`App Server reported provider ${this.providerLabel(actualProvider)}.`)
       }
       if (model && result.model !== model.model) discrepancies.push(`App Server selected model ${result.model}.`)
-      if (selectedEffort && result.reasoningEffort !== selectedEffort) {
+      if (selectedEffort !== undefined && result.reasoningEffort !== selectedEffort) {
         discrepancies.push(`App Server returned reasoning effort ${result.reasoningEffort ?? 'Automatic'}.`)
       }
       if ((thread.projectId || undefined) !== projectId) {
