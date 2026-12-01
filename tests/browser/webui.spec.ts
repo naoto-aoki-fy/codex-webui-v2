@@ -3607,6 +3607,63 @@ test('answers multiple pending native requests across threads while preserving a
   await expect.poll(() => fixture.responses.get('approval')).toEqual({ decision: 'decline' })
 })
 
+test('keeps optional Plan answer details when changing options and correlates them by question ID', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/#/thread/alpha')
+  await expect(page.locator('#title')).toHaveText('Alpha')
+  fixture.request('plan-details', 'item/tool/requestUserInput', {
+    threadId: 'alpha', turnId: 'turn', itemId: 'questions', isBlocking: true, autoResolutionMs: null,
+    questions: [
+      { id: 'environment', header: 'Environment', question: 'Use a test environment?', isOther: true, isSecret: false,
+        options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }] },
+      { id: 'credentials', header: 'Credentials', question: 'Use fixture credentials?', isOther: false, isSecret: true,
+        options: [{ label: 'Yes', description: '' }] },
+      { id: 'approval', header: 'Approval', question: 'Require approval?', isOther: false, isSecret: false,
+        options: [{ label: 'Yes', description: '' }] },
+    ],
+  })
+  await page.getByRole('button', { name: '1 pending question request' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Pending questions' })
+  const environment = dialog.getByRole('group', { name: 'Environment' })
+  const credentials = dialog.getByRole('group', { name: 'Credentials' })
+  const approval = dialog.getByRole('group', { name: 'Approval' })
+  const send = dialog.getByRole('button', { name: 'Send answers' })
+  const select = environment.getByLabel('Answer option')
+  const supplement = environment.getByLabel('Additional details (optional)')
+  await expect(supplement).toBeHidden()
+  await select.selectOption({ label: 'Yes' })
+  await expect(supplement).toBeVisible()
+  await expect(supplement).not.toHaveAttribute('required')
+  await supplement.fill(' Test environment only ')
+  await select.selectOption({ label: 'None of the above' })
+  const required = environment.getByLabel('Your answer')
+  await expect(required).toHaveAttribute('required', '')
+  await expect(required).toHaveValue(' Test environment only ')
+  await required.fill('   ')
+  await credentials.getByLabel('Answer option').selectOption({ label: 'Yes' })
+  const secret = credentials.getByLabel('Additional details (optional)')
+  await expect(secret).toHaveAttribute('type', 'password')
+  await secret.fill(' Fixture credentials only ')
+  await approval.getByLabel('Answer option').selectOption({ label: 'Yes' })
+  await send.click()
+  expect(fixture.responses.has('plan-details')).toBe(false)
+  expect(await required.evaluate((field: HTMLInputElement) => field.validationMessage)).toBe('Enter an answer.')
+  await select.selectOption({ label: 'No' })
+  await expect(supplement).not.toHaveAttribute('required')
+  await expect(supplement).toHaveValue('   ')
+  await supplement.fill(' Test environment only ')
+  await select.selectOption({ label: 'Yes' })
+  await expect(supplement).toHaveValue(' Test environment only ')
+  await send.click()
+  await expect.poll(() => fixture.responses.get('plan-details')).toEqual({
+    answers: {
+      environment: { answers: ['Yes', 'user_note: Test environment only'] },
+      credentials: { answers: ['Yes', 'user_note: Fixture credentials only'] },
+      approval: { answers: ['Yes'] },
+    },
+  })
+})
+
 test('operates Plan mode and compact execution settings by keyboard at a narrow viewport', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 })
   await installFixture(page)

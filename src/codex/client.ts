@@ -37,16 +37,17 @@ export function userInputAnswers(questions: UserInputRequest['params']['question
     const value = values.get(question.id)
     const options = question.options ?? []
     const entry: string[] = []
-    if (!options.length || (question.isOther && value?.option === options.length)) {
-      const text = value?.text?.trim()
+    const text = value?.text?.trim()
+    const other = question.isOther && value?.option === options.length
+    if (!options.length || other) {
       if (!text) return
       if (options.length) entry.push('None of the above')
-      entry.push(`user_note: ${text}`)
     } else {
       const option = value?.option == null ? undefined : options[value.option]
       if (!option) return
       entry.push(option.label)
     }
+    if (text) entry.push(`user_note: ${text}`)
     answers[question.id] = { answers: entry }
   }
   return answers

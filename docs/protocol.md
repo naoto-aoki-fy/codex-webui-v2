@@ -163,7 +163,19 @@ See the [pinned App Server documentation](https://github.com/openai/codex/blob/r
 - An explicitly saved Plan stays selected during reload and reconnect. Send and the submission handler require current model and mode catalogs that resolve to `turn/start.collaborationMode.mode: "plan"`. Execution settings show why a saved Plan is blocked and let the user retry a failed model fetch, refetch an incompatible catalog, choose a compatible model when available, or switch to Automatic. Reconnecting refreshes collaboration modes. The browser retains Plan if the thread’s provider changes and resolves it using the current provider’s catalog.
 - Fast requires the thread’s enabled `fast_mode` feature from `experimentalFeature/list` and the `priority` entry in that model’s provider-scoped `serviceTiers`. The composer sends the advertised tier ID in `serviceTierForTurn` and uses `"default"` for explicit Standard speed when Fast is available. Automatic omits the field and inherits the thread tier. Per-turn tier settings preserve the sticky thread tier. Catalog and feature metadata describe what the server advertises. Availability, performance and usage depend on the configured provider and account.
 - `turn/steer` sends text or inline image input and the running turn’s `expectedTurnId`. With an explicit Plan selection, Steer requires a confirmed Plan for the live turn. The browser uses the acknowledged explicit mode for a turn it started and current server-reported thread settings when a turn has no acknowledged explicit mode in this connection. If the mode is Default or unknown, the composer reserves Plan for the next turn and keeps the draft and attachments through completion or interruption. The next Send requires a user action. The server rejects steering for an ended or superseded turn. A late rejection leaves the draft for an explicit action. An uncertain result also requires history review. The browser never retries steering or converts it to a new turn.
-- `item/tool/requestUserInput` uses the normal server-request correlation and resolution flow. The response maps each question ID to an `answers` array. Choices use the native option label. Free-text answers use the pinned client’s `user_note: ` convention. An advertised Other answer uses the native client’s `None of the above` label and the free-text entry. The dialog has no protocol cancellation action. Asynchronous questions carried in agent-message items are a separate native mechanism and are outside this implementation.
+- `item/tool/requestUserInput` uses the normal server-request correlation and resolution flow. The response maps each question ID to an `answers` array. Choices use the native option label. After choosing a standard option, the user can add **Additional details (optional)**. The client trims the details and appends a `user_note: ` entry when text remains. **None of the above** and free-text-only questions require text. Switching options keeps the entered text, and confidential questions mask it. The dialog has no protocol cancellation action. Asynchronous questions carried in agent-message items are a separate native mechanism and are outside this implementation.
+
+For example, choosing **Yes** for question `environment` with the details “Test environment only” produces this result for the original server request ID.
+
+```json
+{
+  "answers": {
+    "environment": {
+      "answers": ["Yes", "user_note: Test environment only"]
+    }
+  }
+}
+```
 
 ## Workspace browsing and image input
 
