@@ -138,11 +138,13 @@ export function mountFileCompletion(app: AppState, draft: HTMLTextAreaElement) {
   draft.addEventListener('select', refresh)
   draft.addEventListener('compositionstart', () => { composing = true; clear() })
   draft.addEventListener('compositionend', () => { composing = false; refresh() })
-  const onBlur = (event: FocusEvent) => {
-    if (event.relatedTarget !== draft && !panel.contains(event.relatedTarget as Node | null)) clear()
+  const dismissOutside = (event: Event) => {
+    if (selection && event.target instanceof Node && !draft.contains(event.target) && !panel.contains(event.target)) {
+      clear()
+    }
   }
-  draft.addEventListener('blur', onBlur)
-  panel.addEventListener('focusout', onBlur)
+  document.addEventListener('pointerdown', dismissOutside, true)
+  document.addEventListener('focusin', dismissOutside, true)
   draft.addEventListener('keydown', event => {
     if (event.isComposing || composing || panel.hidden || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     if (event.key === 'Escape') {
