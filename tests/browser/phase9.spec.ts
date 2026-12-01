@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from '../fixtures/browser.ts'
 
 type Frame = { method: string; id: number; params?: Record<string, unknown> }
 type Goal = { threadId: string; objective: string; tokenBudget: number | null; status: string;

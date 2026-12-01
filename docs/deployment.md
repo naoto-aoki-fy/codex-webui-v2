@@ -49,6 +49,16 @@ server {
 }
 ```
 
+## Conversation Markdown
+
+The first non-empty conversation Markdown body loads the integrity-pinned browser build of Marked from jsDelivr. For a deployment with a restrictive CSP, add the SHA-384 source expression to its existing `script-src` directive. For example, an Nginx policy that allows the app and the pinned script can use this header.
+
+```nginx
+add_header Content-Security-Policy "script-src 'self' 'sha384-hH4NOxDIQY57RnVrD2fqqLH/RL4DK2iPPnw/nHh2KuepyxA6z62hUUPNnuXf6AMX'" always;
+```
+
+Keep any other existing CSP directives and sources required by the deployment. If the browser cannot load or verify the script, messages remain readable and copyable as plain text. When upgrading Marked, verify the new CDN file against the npm distribution and update the integrity pin and CSP together. [Pinned Marked browser build](https://cdn.jsdelivr.net/npm/marked@18.3.0/lib/marked.umd.js)
+
 ## Production Nginx
 
 Build with `npm run build` and copy `dist/` to Nginx's document root. Start with the [example configuration](../deploy/nginx.conf.example) and substitute the hostname, certificates, document root and authentication configuration. Configure the MIME types include in your Nginx `http` block. Validate the config with `nginx -t` before reloading.

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from '../fixtures/browser.ts'
 
 const source = 'source'
 const fork = 'fork'

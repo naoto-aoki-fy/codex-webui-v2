@@ -1,9 +1,13 @@
+import { createHash } from 'node:crypto'
 import { workspaceBasename } from '../../src/codex/workspace-path.ts'
 import { animatedWebp } from '../fixtures/preview-images.ts'
 import { replySqlite, replyToThreadCandidates, type CandidateRequest } from '../fixtures/thread-candidates.ts'
 import { readFile } from 'node:fs/promises'
 import { mockWorkspaceCommands } from '../fixtures/workspace-commands.ts'
-import { expect, test, type BrowserContext, type Locator, type Page, type WebSocketRoute } from '@playwright/test'
+import {
+  expect, markedBrowserBuild, markedHeaders, markedUrl, test,
+  type BrowserContext, type Locator, type Page, type WebSocketRoute,
+} from '../fixtures/browser.ts'
 
 import { fastModel, model, modes, otherModel } from '../fixtures/composer.ts'
 
@@ -1678,6 +1682,175 @@ test('keeps long code, commands and diffs inside a mobile conversation', async (
   expect(await page.locator('#scroll').evaluate(node => node.scrollWidth)).toBe(390)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
 })
+
+test('loads Marked once on first Markdown and upgrades the latest visible bodies in place', async ({ page }) => {
+  const fixture = await installFixture(page)
+  const source = 'Earlier **history**\n\n' + 'A history paragraph.\n\n'.repeat(60)
+  fixture.setRecentItems([agent(source), { id: 'anchor', type: 'agentMessage', text: '**Reading anchor**' }])
+  const responseBody = await markedBrowserBuild()
+  const response = Promise.withResolvers<void>()
+  let requests = 0
+  const hash = createHash('sha384').update(responseBody).digest('base64')
+  await page.route('**/', async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, headers: {
+      ...response.headers(), 'content-security-policy': `script-src 'self' 'sha384-${hash}'`,
+    } })
+  })
+  await page.route(markedUrl, async route => {
+    requests++
+    expect(route.request().headers().referer).toBeUndefined()
+    await response.promise
+    await route.fulfill({ headers: markedHeaders, body: responseBody })
+  })
+  await page.goto('/')
+  const alpha = page.locator('#threads [data-thread-id=alpha]')
+  await expect(alpha).toBeVisible()
+  await expect(page.locator('script[src*="marked@"]')).toHaveCount(0)
+  expect(requests).toBe(0)
+  await alpha.click()
+
+  const anchor = page.locator('[data-turn-id=recent] [data-type=agentMessage] > .markdown').last()
+  await expect(anchor).toHaveText('**Reading anchor**')
+  const script = page.locator('script[src*="marked@"]')
+  await expect(script).toHaveAttribute('integrity', /^sha384-/)
+  await expect(script).toHaveAttribute('crossorigin', 'anonymous')
+  await expect(script).toHaveAttribute('referrerpolicy', 'no-referrer')
+  await expect.poll(() => requests).toBe(1)
+
+  const base = { threadId: 'alpha', turnId: 'markdown-stream', itemId: 'response' }
+  const live = page.locator('[data-turn-id=markdown-stream] .markdown')
+  fixture.notify('item/agentMessage/delta', { ...base, delta: '**Stream' })
+  await expect(live).toHaveText('**Stream')
+  fixture.notify('item/agentMessage/delta', { ...base, delta: ' complete**\n\n' + 'Trailing line\n'.repeat(80) })
+  await expect(live).toContainText('**Stream complete**')
+  await anchor.evaluate(node => {
+    const scroll = node.closest('#scroll')!
+    scroll.scrollTop += node.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 8
+  })
+  const top = await anchor.evaluate(node => node.getBoundingClientRect().top)
+
+  response.resolve()
+  await expect(live.locator('strong')).toHaveText('Stream complete')
+  await expect(anchor.locator('strong')).toHaveText('Reading anchor')
+  const nextTop = await anchor.evaluate(node => node.getBoundingClientRect().top)
+  expect(Math.abs(nextTop - top)).toBeLessThanOrEqual(1)
+  expect(requests).toBe(1)
+})
+
+test('upgrades the selected thread after switching while Marked loads', async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.setRecentItems([agent('**Alpha history**')])
+  const response = Promise.withResolvers<void>()
+  let requests = 0
+  await page.route(markedUrl, async route => {
+    requests++
+    await response.promise
+    await route.fulfill({ headers: markedHeaders, body: await markedBrowserBuild() })
+  })
+  await page.goto('/')
+  await page.locator('#threads [data-thread-id=alpha]').click()
+  await expect(page.locator('.markdown-plain')).toHaveText('**Alpha history**')
+  await page.locator('#threads [data-thread-id=beta]').click()
+  await expect(page.locator('main #title')).toHaveText('Beta')
+  await expect(page.getByRole('textbox', { name: 'Message' })).toBeEditable()
+  fixture.notify('item/agentMessage/delta', { threadId: 'beta', turnId: 'beta-live', itemId: 'reply', delta: '**Beta reply**' })
+  const reply = page.locator('[data-turn-id=beta-live] .markdown')
+  await expect(reply).toHaveText('**Beta reply**')
+  response.resolve()
+  await expect(reply.locator('strong')).toHaveText('Beta reply')
+  await expect(page.locator('#timeline')).not.toContainText('Alpha history')
+  await page.locator('#threads [data-thread-id=alpha]').click()
+  await expect(page.locator('#timeline .markdown strong')).toHaveText('Alpha history')
+  expect(requests).toBe(1)
+})
+
+for (const failure of ['network failure', 'CSP rejection', 'tampered response'] as const) {
+  test('preserves plain text and copy during loading and after ' + failure, async ({ page, context }) => {
+    const fixture = await installFixture(page)
+    const userSource = '  **Question**  \n\n\tA detail'
+    const replySource = '**Answer**\n\n  A detail\t '
+    fixture.setRecentItems([
+      { id: 'question', type: 'userMessage', content: [{ type: 'text', text: userSource, text_elements: [] }] },
+      agent(replySource),
+    ])
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await page.addInitScript(() => {
+      document.addEventListener('error', event => {
+        if (event.target instanceof HTMLScriptElement && event.target.src.includes('/marked@')) {
+          document.documentElement.dataset.markedError = 'true'
+        }
+      }, true)
+    })
+    if (failure === 'CSP rejection') {
+      await page.route('**/', async route => {
+        const response = await route.fetch()
+        await route.fulfill({ response, headers: {
+          ...response.headers(), 'content-security-policy': "script-src 'self'",
+        } })
+      })
+    }
+    const release = Promise.withResolvers<void>()
+    let requests = 0
+    let recover = false
+    await page.route(markedUrl, async route => {
+      requests++
+      await release.promise
+      if (recover) await route.fulfill({ headers: markedHeaders, body: await markedBrowserBuild() })
+      else if (failure === 'network failure') await route.abort('failed')
+      else await route.fulfill({
+        headers: markedHeaders,
+        body: Buffer.concat([await markedBrowserBuild(), Buffer.from('\n/* tampered */')]),
+      })
+    })
+    await page.goto('/')
+    await page.locator('#threads [data-thread-id=alpha]').click()
+    const user = page.locator('.user-text')
+    const reply = page.locator('[data-type=agentMessage] .markdown')
+    await expect(reply).toHaveClass(/markdown-plain/)
+    await expect(reply).toHaveCSS('white-space', 'pre-wrap')
+    fixture.notify('turn/plan/updated', {
+      threadId: 'alpha', turnId: 'markdown-plan', explanation: '**Why**', plan: [
+        { step: '> Review\n>   details', status: 'pending' },
+        { step: '~~~txt\n  exact  \n~~~', status: 'inProgress' },
+        { step: 'Finish', status: 'completed' },
+      ],
+    })
+    const plan = page.locator('.execution-plan')
+    await expect(plan.locator('.markdown-plain').first()).toHaveText('**Why**')
+    const expectedPlan = '**Why**\n\n1. [Pending]\n\n   > Review\n   >   details\n'
+      + '2. [In progress]\n\n   ~~~txt\n     exact  \n   ~~~\n3. [Completed]\n\n   Finish'
+
+    async function expectPlainCopy() {
+      expect(await user.textContent()).toBe(userSource)
+      expect(await reply.textContent()).toBe(replySource)
+      for (const [label, expected] of [
+        ['Copy message text', userSource], ['Copy response', replySource], ['Copy execution plan', expectedPlan],
+      ]) {
+        await page.getByRole('button', { name: label, exact: true }).click()
+        expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(expected)
+      }
+    }
+
+    if (failure !== 'CSP rejection') {
+      await expect.poll(() => requests).toBe(1)
+      await expectPlainCopy()
+    }
+    release.resolve()
+    await expect(page.locator('html')).toHaveAttribute('data-marked-error', 'true')
+    await expectPlainCopy()
+    await page.locator('#threads [data-thread-id=beta]').click()
+    await page.locator('#threads [data-thread-id=alpha]').click()
+    await expect(reply).toHaveClass(/markdown-plain/)
+    expect(requests).toBe(failure === 'CSP rejection' ? 0 : 1)
+    if (failure === 'network failure') {
+      recover = true
+      await page.reload()
+      await expect(reply.locator('strong')).toHaveText('Answer')
+      expect(requests).toBe(2)
+    }
+  })
+}
 
 test('keeps the reading position during streaming and follows output near the bottom', async ({ page }) => {
   const fixture = await installFixture(page)

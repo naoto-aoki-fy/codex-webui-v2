@@ -1,6 +1,8 @@
-import type { Tokens } from 'marked'
+import { lexer, type Tokens } from 'marked'
 import { expect, test } from 'vitest'
-import { codeContent, parseMarkdown, quoteContent, safeLink } from '../../src/ui/markdown.ts'
+import { codeContent, parseMarkdown as lexMarkdown, quoteContent, safeLink } from '../../src/ui/markdown.ts'
+
+const parseMarkdown = (source: string) => lexMarkdown(source, lexer)
 
 test('lexes headings, nested formatting, GFM tables and lists', () => {
   const tokens = parseMarkdown('# Heading\n\n2. **bold and *italic***\n   - nested\n\n| A | B |\n| - | - |\n| ~~strike~~ | value |')

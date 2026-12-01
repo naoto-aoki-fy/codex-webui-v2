@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from '../fixtures/browser.ts'
 
 for (const [colorScheme, color] of [['light', '#0d0d0d'], ['dark', '#ededed']] as const) {
   test(`uses the ${colorScheme} favicon at startup`, async ({ page }) => {

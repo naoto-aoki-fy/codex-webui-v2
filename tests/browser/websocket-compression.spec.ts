@@ -1,7 +1,7 @@
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import * as zlib from 'node:zlib'
-import { expect, test as base } from '@playwright/test'
+import { expect, test as base } from '../fixtures/browser.ts'
 
 const require = createRequire(import.meta.url)
 // Use the WebSocket server already bundled with the browser test harness.
