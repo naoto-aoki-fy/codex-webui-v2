@@ -29,12 +29,14 @@ function fieldLabel(field?: Field) {
   }
 }
 
-function attributionField(label: string, icon: string) {
+function attributionField(label: string, icon: string, title: string) {
   const node = element('span', 'turn-attribution-field')
   const description = element('span', 'visually-hidden')
   description.textContent = label + ' '
   const value = element('span')
-  node.append(decorativeIcon(icon), description, value)
+  const marker = decorativeIcon(icon)
+  marker.title = title
+  node.append(marker, description, value)
   return { node, value }
 }
 
@@ -87,8 +89,8 @@ class TurnElement {
   private readonly fork = element('button', 'icon-button')
   private readonly footer = element('footer', 'turn-footer')
   private readonly attribution = element('div', 'turn-attribution')
-  private readonly model = attributionField('Turn model:', 'brain-ai')
-  private readonly effort = attributionField('Effort:', 'gauge')
+  private readonly model = attributionField('Turn model:', 'brain-ai', 'Model')
+  private readonly effort = attributionField('Effort:', 'gauge', 'Effort')
   private readonly inherited = element('span')
   private readonly breakdown = element('details', 'response-attribution')
   private readonly responses = element('ol')
