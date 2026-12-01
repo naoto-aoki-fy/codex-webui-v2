@@ -150,9 +150,9 @@ button:hover:not(:disabled) { background: var(--highlight); }
 #sidebar-resize::before { content: ''; position: absolute; inset: 0 -4px; }
 #sidebar-resize:is(:hover, :focus-visible) { background: var(--muted); }
 #sidebar-resize:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
-.layout[data-sidebar="closed"], .layout[data-composer="expanded"] { grid-template-columns: minmax(0, 1fr); }
+.layout[data-sidebar="closed"], .layout:not([data-new-thread])[data-composer="expanded"] { grid-template-columns: minmax(0, 1fr); }
 .layout[data-sidebar="closed"] #sidebar-resize,
-.layout[data-composer="expanded"] :is(.sidebar, #sidebar-resize, .toolbar, .scroll, main > .fork-feedback) { display: none; }
+.layout:not([data-new-thread])[data-composer="expanded"] :is(.sidebar, #sidebar-resize, .toolbar, .scroll, main > .fork-feedback) { display: none; }
 @media (min-width: 768px) {
   .layout[data-sidebar="closed"] .sidebar,
   .layout:not([data-sidebar="closed"]) #show-threads { display: none; }
@@ -471,26 +471,26 @@ textarea { width: 100%; min-height: 3.5rem; max-height: 25dvh; resize: vertical;
 .composer-feedback { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
 .composer-feedback p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .round-action { display: grid; place-items: center; flex: none; border-radius: 50%; width: 2.25rem; height: 2.25rem; padding: 0; }
-#send, #steer { margin-inline-start: auto; }
-.layout[data-composer="collapsed"] .composer-actions { justify-content: flex-end; }
-.layout[data-composer="collapsed"] #composer {
+#send, #send-new-thread, #steer { margin-inline-start: auto; }
+.layout:not([data-new-thread])[data-composer="collapsed"] .composer-actions { justify-content: flex-end; }
+.layout:not([data-new-thread])[data-composer="collapsed"] #composer {
   background: transparent;
   border: 0;
   box-shadow: none;
   padding: 0;
 }
-.layout[data-composer="collapsed"] :is(#composer-editor, #composer-tools, .composer-picker) { display: none; }
-.layout[data-composer="expanded"] #composer {
+.layout:not([data-new-thread])[data-composer="collapsed"] :is(#composer-editor, #composer-tools, .composer-picker) { display: none; }
+.layout:not([data-new-thread])[data-composer="expanded"] #composer {
   flex: 1;
   margin-block: var(--chat-gutter);
   width: calc(100% - 2 * var(--chat-gutter));
 }
-.layout[data-composer="expanded"] #composer-editor,
-.layout[data-composer="expanded"] .composer-scroll,
-.layout[data-composer="expanded"] #draft { flex: 1; }
-.layout[data-composer="expanded"] .composer-scroll { display: flex; flex-direction: column; }
-.layout[data-composer="expanded"] #draft { max-height: none; }
-.layout[data-composer="expanded"] .file-completion { top: 2.75rem; bottom: auto; }
+.layout:not([data-new-thread])[data-composer="expanded"] #composer-editor,
+.layout:not([data-new-thread])[data-composer="expanded"] .composer-scroll,
+.layout:not([data-new-thread])[data-composer="expanded"] #draft { flex: 1; }
+.layout:not([data-new-thread])[data-composer="expanded"] .composer-scroll { display: flex; flex-direction: column; }
+.layout:not([data-new-thread])[data-composer="expanded"] #draft { max-height: none; }
+.layout:not([data-new-thread])[data-composer="expanded"] .file-completion { top: 2.75rem; bottom: auto; }
 #approvals { display: grid; gap: .45rem; max-height: 30dvh; overflow: auto; margin-block-end: .35rem; }
 .approval { border-radius: .85rem; }
 .approval-target { color: var(--muted); overflow-wrap: anywhere; }
@@ -1127,8 +1127,44 @@ dialog :is(select, summary):focus-visible {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-#new-thread-model-status, #new-thread-provider-status, #new-thread-catalog-default,
-#new-thread-model-selection, #composer-provider { overflow-wrap: anywhere; }
+#new-thread-model-status, #new-thread-provider-status, #composer-provider { overflow-wrap: anywhere; }
+[data-new-thread] :is(.conversation-context, .toolbar-actions, #conversation-project, #scroll,
+  main > .fork-feedback, #approvals, #approval-summary, #user-input-summary, .composer-feedback, .composer-view-actions),
+[data-new-thread] .attachment-menu > :not(#new-thread-menu) { display: none; }
+[data-new-thread] #composer { margin-block: auto; }
+[data-new-thread] #draft { min-height: 5rem; padding-inline-end: .5rem; }
+#new-thread-settings {
+  max-height: 48dvh;
+  min-height: 0;
+  overflow: auto;
+  padding: .25rem;
+}
+#new-thread-settings-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
+  align-items: start;
+  gap: .6rem;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+#new-thread-settings-fields label { display: block; margin-bottom: .2rem; font-size: .8rem; }
+#new-thread-settings-fields :is(input, select) { width: 100%; min-width: 0; }
+#new-thread-settings p, #new-thread-menu p { margin: .3rem 0; font-size: .8rem; }
+#thread-workspace { margin-top: .25rem; overflow-wrap: anywhere; }
+#thread-workspace > select { margin-bottom: .25rem; }
+#toggle-new-settings { display: none; }
+#new-thread-menu button { width: 100%; }
+#new-thread-menu p { color: var(--muted); padding-inline: .4rem; }
+@media (max-width: 767px) {
+  #new-thread-settings { max-height: calc(var(--visual-height, 100dvh) * .5); }
+  #toggle-new-settings { display: flex; gap: .4rem; align-items: center; margin-bottom: .25rem; }
+  #toggle-new-settings[aria-expanded="true"] .ui-icon { transform: rotate(180deg); }
+  #new-thread-settings-fields { grid-template-columns: minmax(0, 1fr); }
+  #toggle-new-settings[aria-expanded="false"] ~ #new-thread-settings-fields
+    :is(.new-thread-project-field, .new-thread-provider-field, #thread-workspace) { display: none; }
+}
 .default-provider-preview {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1137,7 +1173,7 @@ dialog :is(select, summary):focus-visible {
   overflow-wrap: anywhere;
 }
 .default-provider-preview dd { margin: .25rem 0 0; }
-.provider-settings select, #new-thread-form select {
+.provider-settings select, #new-thread-settings select {
   min-width: 0;
   max-width: 100%;
 }

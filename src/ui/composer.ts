@@ -4,8 +4,9 @@ import { byId, options } from './elements.ts'
 import type { MenuCloseReason, ModelPickerLog } from './model-picker-log.ts'
 import { element, setText } from './text-block.ts'
 
-function mountPicker(id: string, label: string, select: HTMLSelectElement, tools: HTMLDetailsElement,
+function mountPicker(id: string, label: string, defaultSelect: HTMLSelectElement, tools: HTMLDetailsElement,
   diagnostics?: { log: ModelPickerLog; readSavedModel: () => string | undefined }) {
+  let select = defaultSelect
   const trigger = byId<HTMLButtonElement>(id)
   const caption = trigger.querySelector('span')!
   const menu = byId(trigger.getAttribute('aria-controls')!)
@@ -111,7 +112,8 @@ function mountPicker(id: string, label: string, select: HTMLSelectElement, tools
 
   return {
     close,
-    render(value?: string, displayed?: string) {
+    render(value?: string, displayed?: string, source = defaultSelect) {
+      select = source
       const title = value ? `${label}: ${value}` : label
       setText(caption, value || label)
       displayedModel = value ? displayed : undefined
@@ -151,7 +153,9 @@ function mountPicker(id: string, label: string, select: HTMLSelectElement, tools
   }
 }
 
-export function mountComposerSettings(app: AppState, modelLog: ModelPickerLog) {
+export function mountComposerSettings(app: AppState, modelLog: ModelPickerLog,
+  newModel: () => string | undefined, creatingThread: () => boolean,
+) {
   const trigger = byId<HTMLButtonElement>('composer-settings')
   const dialog = byId<HTMLDialogElement>('composer-dialog')
   const model = byId<HTMLSelectElement>('composer-model')
@@ -165,7 +169,7 @@ export function mountComposerSettings(app: AppState, modelLog: ModelPickerLog) {
   const tools = byId<HTMLDetailsElement>('composer-tools')
   const toolsTrigger = tools.querySelector('summary')!
   const modelPicker = mountPicker('pick-model', 'Model', model, tools, {
-    log: modelLog, readSavedModel: () => app.composerModelPreference,
+    log: modelLog, readSavedModel: () => creatingThread() ? newModel() : app.composerModelPreference,
   })
   const effortPicker = mountPicker('pick-effort', 'Reasoning effort', effort, tools)
   trigger.onclick = () => {
@@ -282,5 +286,14 @@ export function mountComposerSettings(app: AppState, modelLog: ModelPickerLog) {
     effortPicker.render(effortValue ?? undefined)
   }
 
-  return { render, closePickers: () => { modelPicker.close('composer-view'); effortPicker.close('composer-view') } }
+  function renderNew(selection: {
+    model: HTMLSelectElement; effort: HTMLSelectElement; modelLabel: string
+    effortLabel: string; modelId?: string
+  }) {
+    if (dialog.open) dialog.close()
+    modelPicker.render(selection.modelLabel, selection.modelId, selection.model)
+    effortPicker.render(selection.effortLabel, undefined, selection.effort)
+  }
+
+  return { render, renderNew, closePickers: () => { modelPicker.close('composer-view'); effortPicker.close('composer-view') } }
 }

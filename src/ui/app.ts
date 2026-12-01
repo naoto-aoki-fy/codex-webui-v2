@@ -1,6 +1,8 @@
 import { mountConnectionDetails } from './connection-details.ts'
 import { mountProviderControls } from './providers.ts'
 import type { AppState } from '../state/app.ts'
+import { NewThreadDraft } from '../state/new-thread.ts'
+import { isAbsoluteWorkspace } from '../codex/workspace-path.ts'
 import { mountApprovals } from './approvals.ts'
 import { mountComposerSettings } from './composer.ts'
 import { mountUserInput } from './user-input.ts'
@@ -84,25 +86,33 @@ export function mount(app: AppState) {
   const confirmHistory = byId<HTMLButtonElement>('confirm-history')
   const threadStatus = byId('thread-status')
   const refreshThreadProviders = byId<HTMLButtonElement>('refresh-thread-providers')
-  const dialog = byId<HTMLDialogElement>('new-thread-dialog')
   const directory = byId<HTMLInputElement>('directory')
   const newThreadProject = byId<HTMLSelectElement>('new-thread-project')
-  const workspaceContainer = byId('thread-workspace')
-  const workspace = mountWorkspace(app, workspaceContainer, directory)
+  const newSettings = byId('new-thread-settings')
+  const newFields = byId<HTMLFieldSetElement>('new-thread-settings-fields')
+  const toggleNewSettings = byId<HTMLButtonElement>('toggle-new-settings')
+  const newMenu = byId('new-thread-menu')
+  const backFromNew = byId<HTMLButtonElement>('back-from-new')
+  const workspace = mountWorkspace(app, byId('thread-workspace'), directory, path => {
+    if (!newDraft) return
+    newDraft.discoveredWorkspace = path
+    renderControls()
+  })
   const projectStatus = byId('new-thread-project-status')
   const retryProjects = byId<HTMLButtonElement>('new-thread-retry-projects')
   const workspaceFiles = mountWorkspaceFiles(app, draft)
-  const renderCompletion = mountFileCompletion(app, draft)
-  const renderAttachments = mountAttachments(app, composer, draft)
-  let createOwner = app.projects
-  let createTrigger: HTMLElement | undefined
   let newThreadRoute: NewThreadRoute | undefined
+  let newDraft: NewThreadDraft | undefined
+  const newDrafts = new Map<string, NewThreadDraft>()
   let cancelingNewThread = false
-  let pendingProject: string | undefined
   let createTarget: NewThreadTarget = null
   let optionsSignature = ''
-  const createForm = byId<HTMLFormElement>('new-thread-form')
-  const createButton = byId<HTMLButtonElement>('create-thread')
+  let workspaceContext = ''
+  const creatingThread = () => !!newDraft
+  const renderCompletion = mountFileCompletion(app, draft, creatingThread)
+  const renderAttachments = mountAttachments(app, composer, draft, creatingThread)
+  const sendNew = byId<HTMLButtonElement>('send-new-thread')
+  const createEmpty = byId<HTMLButtonElement>('create-empty-thread')
   const createError = byId('new-thread-error')
   const scroll = byId('scroll')
   let conversationFilesystem = app.workspaceFilesystem
@@ -147,21 +157,23 @@ export function mount(app: AppState) {
   const streamingItems = new Map<string, Set<string>>()
   let streamingFrame: number | undefined
   let routeError = ''
-  const conversationVisible = () => composerView !== 'expanded'
+  const conversationVisible = () => !newDraft && composerView !== 'expanded'
   const renderApprovals = mountApprovals(app, mobile, heading, selectThread)
 
-  const { render: renderComposerSettings, closePickers } = mountComposerSettings(app, modelLog)
+  const providers = mountProviderControls(app, () => newDraft, renderControls)
+  const composerSettings = mountComposerSettings(app, modelLog, () => providers.choice().modelId, creatingThread)
+  const { closePickers } = composerSettings
   const renderConnectionDetails = mountConnectionDetails(app, connectionDialog)
-  const providers = mountProviderControls(app, dialog, renderControls)
   const renderUserInput = mountUserInput(app)
   const { renderThreads, renderActions } = mountThreadSidebar(app, selectThread, navigateNewThread, mobile, openFork, goal.open)
 
   function selectThread(id: string) {
-    void app.select(id, true)
+    if (newThreadRoute && id === app.activeId) leaveNewThread()
+    else void app.select(id, true)
     sidebar.showDrawer(false, heading)
   }
 
-  function setComposerView(view: typeof composerView) {
+  function setComposerView(view: typeof composerView, focus = true) {
     preserveBottom(() => {
       composerView = view
       layout.dataset.composer = view
@@ -175,8 +187,10 @@ export function mount(app: AppState) {
       renderControls()
       resizeComposer()
     })
-    const target = view === 'collapsed' ? showComposer : draft.disabled ? expandComposer : draft
-    target.focus({ preventScroll: true })
+    if (focus) {
+      const target = view === 'collapsed' ? showComposer : draft.disabled ? expandComposer : draft
+      target.focus({ preventScroll: true })
+    }
   }
 
   hideComposer.onclick = () => setComposerView('collapsed')
@@ -185,13 +199,15 @@ export function mount(app: AppState) {
   composer.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || event.defaultPrevented) return
     if (composerTools.open) {
+      event.preventDefault()
       composerTools.open = false
       composerToolsTrigger.focus()
-    } else if (composerView === 'expanded') setComposerView('normal')
+    } else if (newDraft) leaveNewThread()
+    else if (composerView === 'expanded') setComposerView('normal')
   })
 
   function resizeComposer() {
-    if (composerView !== 'normal') return
+    if (!newDraft && composerView !== 'normal') return
     const draftTop = draft.scrollTop
     draft.style.setProperty('--draft-height', '0px')
     const border = draft.offsetHeight - draft.clientHeight
@@ -247,7 +263,7 @@ export function mount(app: AppState) {
     const id = app.activeId
     const thread = id ? app.threads.get(id) : undefined
     const connected = app.connection === 'connected'
-    composerGoal.disabled = !connected || !id
+    composerGoal.disabled = !!newDraft || !connected || !id
     goal.render()
     const connectionLabel = { connected: 'Connected', connecting: 'Connecting…', disconnected: 'Disconnected' }[app.connection]
     const connecting = app.connection === 'connecting'
@@ -266,31 +282,21 @@ export function mount(app: AppState) {
     const creationDisabled = !connected || app.creating || app.threadStartUnconfirmed
     create.setAttribute('aria-disabled', String(creationDisabled))
     create.tabIndex = creationDisabled ? -1 : 0
-    if (dialog.open && createOwner !== app.projects) dialog.close()
-    const opening = connected && !!newThreadRoute && !dialog.open
-    if (opening) openNewThread(newThreadRoute!)
-    if (dialog.open) {
-      renderNewThreadProject()
-      renderProjectOptions(newThreadProject.value)
-      providers.renderNew()
-      if (opening && !mobile.matches && !directory.disabled) directory.focus()
-    }
-    createButton.disabled = creationDisabled || cancelingNewThread || !!pendingProject || !providers.validNew()
-      || !!(newThreadProject.value && (app.projects.status !== 'ready' || app.projects.stale
-        || !app.projects.records.has(newThreadProject.value)))
+    if (newDraft) renderNewThread()
     if (connectionDialog.open) {
       providers.renderServer()
     }
     renderConnectionDetails()
-    const message = routeError || app.error || app.threadActionError
+    const message = routeError || (newDraft ? (app.connection !== 'connected' ? app.error : '')
+      : app.error || app.newThreadFeedback || app.threadActionError)
     for (const alert of [error, listError]) {
       if (alert.textContent !== message) alert.textContent = message
       alert.hidden = !message
     }
-    const name = threadTitle(thread)
+    const name = newDraft ? 'New thread' : threadTitle(thread)
     if (heading.textContent !== name) heading.textContent = name
     heading.title = name
-    const tabTitle = pageTitle(id ? name : undefined, thread?.cwd, app.platformFamily)
+    const tabTitle = pageTitle(newDraft || id ? name : undefined, newDraft ? undefined : thread?.cwd, app.platformFamily)
     if (document.title !== tabTitle) document.title = tabTitle
     cwd.textContent = thread?.cwd ?? ''
     const provider = app.activeProvider
@@ -327,23 +333,24 @@ export function mount(app: AppState) {
       : active?.ready ? 'Send a message to start the conversation.'
       : active?.historyLoaded ? 'This conversation has no stored turns.'
       : id ? 'Conversation history is unavailable.' : 'Select or create a thread.'
-    draft.disabled = !id || app.verifyingForkHistory
-    const value = app.draft
+    draft.disabled = newDraft ? app.creating : !id || app.verifyingForkHistory
+    draft.placeholder = newDraft ? 'Type a message…' : 'Type a message… (@ for files)'
+    const value = newDraft ? newDraft.body : app.draft
     const draftChanged = draft.value !== value
-    const stopHidden = !active?.running
+    const stopHidden = !!newDraft || !active?.running
     const draftWidthChanged = stop.hidden !== stopHidden
     if (draftChanged) draft.value = value
-    workspaceFiles.render()
+    workspaceFiles.render(!!newDraft)
     renderCompletion()
     renderAttachments()
-    const collapsed = composerView === 'collapsed'
+    const collapsed = !newDraft && composerView === 'collapsed'
     showComposer.hidden = !collapsed
-    send.hidden = collapsed || !!active?.running
-    send.disabled = !app.canSend
-    steer.hidden = collapsed || !active?.running
-    steer.disabled = !app.canSteer
+    send.hidden = !!newDraft || collapsed || !!active?.running
+    send.disabled = !!newDraft || !app.canSend
+    steer.hidden = !!newDraft || collapsed || !active?.running
+    steer.disabled = !!newDraft || !app.canSteer
     stop.hidden = stopHidden
-    stop.disabled = !app.canStop
+    stop.disabled = !!newDraft || !app.canStop
     const archived = !!id && app.threadLists.archiveState(id) === true
     retry.hidden = !connected || !id || (archived && !!active?.historyLoaded) || !!active?.ready || !!active?.loading
     const providerIssue = app.activeProviderIssue
@@ -441,7 +448,7 @@ export function mount(app: AppState) {
         renderApprovals()
         renderUserInput()
         renderControls()
-        renderComposerSettings()
+        if (!newDraft) composerSettings.render()
         restoreHistoryPosition()
         break
       case 'threads':
@@ -449,10 +456,10 @@ export function mount(app: AppState) {
         renderControls()
         renderApprovals()
         renderUserInput()
-        renderComposerSettings()
+        if (!newDraft) composerSettings.render()
         break
       case 'composer':
-        renderComposerSettings()
+        if (!newDraft) composerSettings.render()
         renderControls()
         break
       case 'requests':
@@ -471,7 +478,7 @@ export function mount(app: AppState) {
         break
       case 'history':
         renderApprovals()
-        renderComposerSettings()
+        if (!newDraft) composerSettings.render()
         if (change.threadId === app.activeId) {
           const keepPosition = change.pageTurnIds !== undefined
           timeline.history(app.active, keepPosition, renderControls)
@@ -539,17 +546,44 @@ export function mount(app: AppState) {
 
   let routedThread: string | null | undefined
   const navigation = mountThreadNavigation(app, (id, message, newThread) => {
-    if (newThread !== newThreadRoute) {
+    const changed = newThread !== newThreadRoute
+    if (changed) {
       newThreadRoute = newThread
       cancelingNewThread = false
-      if (dialog.open) dialog.close()
+      newDraft = undefined
+      workspaceContext = ''
+      workspace.reset([])
+      if (newThread) {
+        const endpoint = app.connectionEndpoint
+        const key = JSON.stringify([endpoint, newThread.hash])
+        newDraft = newDrafts.get(key) ?? new NewThreadDraft(endpoint, newThread.hash, newThread.target)
+        newDrafts.set(key, newDraft)
+      }
+      layout.toggleAttribute('data-new-thread', !!newDraft)
+      newSettings.hidden = newMenu.hidden = sendNew.hidden = backFromNew.hidden = !newDraft
+      composerTools.open = false
+      composerToolsTrigger.setAttribute('aria-label', newDraft ? 'Composer menu' : 'Attachments')
+      composerToolsTrigger.title = newDraft ? 'Composer menu' : 'Attachments, thread goal and execution settings'
+      toggleNewSettings.setAttribute('aria-expanded', 'false')
+      closePickers()
     }
     routeError = message
-    if (id !== routedThread) {
+    if (changed || id !== routedThread) {
       routedThread = id
-      sidebar.showDrawer(!id, id ? heading : undefined)
+      sidebar.showDrawer(!id && !newDraft, id || newDraft ? heading : undefined)
     }
     renderControls()
+    if (changed && newDraft) {
+      // Avoid opening the virtual keyboard before the user taps the editor.
+      const focus = mobile.matches || draft.disabled ? heading : draft
+      focus.focus({ preventScroll: true })
+    } else if (changed) {
+      composerSettings.render()
+      if (id) {
+        const focus = composerView === 'collapsed' ? showComposer : draft
+        focus.focus({ preventScroll: true })
+      }
+    }
   })
   function openFork(trigger: HTMLButtonElement, cutoff?: string) {
     const id = app.activeId
@@ -649,119 +683,126 @@ export function mount(app: AppState) {
   retry.onclick = () => { if (app.activeId) void app.select(app.activeId) }
   confirmHistory.onclick = () => app.confirmHistoryReview()
   refreshThreadProviders.onclick = () => { void app.refreshProviders() }
-  stop.onclick = () => { void app.stop() }
+  stop.onclick = () => { if (!newDraft) void app.stop() }
   draft.oninput = () => {
     preserveBottom(resizeComposer)
-    app.draft = draft.value
+    if (newDraft) {
+      if (app.creating) return
+      newDraft.body = draft.value
+      renderControls()
+    } else app.draft = draft.value
   }
   composer.onsubmit = event => event.preventDefault()
   send.onclick = () => {
-    void app.submit()
+    if (!newDraft) void app.submit()
     if (composerView === 'expanded') setComposerView('normal')
   }
   steer.onclick = () => {
-    void app.steer()
+    if (!newDraft) void app.steer()
     if (composerView === 'expanded') setComposerView('normal')
   }
-  function renderProjectOptions(value: string) {
-    const options = projectOptions(app, 'Unassigned', value)
-    const signature = JSON.stringify(options.map(option => [option.value, option.text]))
+  function renderNewThread() {
+    const draft = newDraft!
+    const { status, stale, error, records } = app.projects
+    const project = status === 'ready' && !stale ? records.get(draft.project) : undefined
+    const unavailable = !!draft.project && !project
+    const choices = projectOptions(app, 'Unassigned', draft.project)
+    const signature = JSON.stringify(choices.map(option => [option.value, option.text]))
     if (signature !== optionsSignature) {
       optionsSignature = signature
-      newThreadProject.replaceChildren(...options)
+      newThreadProject.replaceChildren(...choices)
     }
-    newThreadProject.value = value
-    newThreadProject.hidden = byId('new-thread-project-label').hidden = options.length === 1
-  }
-
-  function navigateNewThread(target: NewThreadTarget, source: HTMLElement) {
-    createTrigger = source
-    navigation.openNew(target)
-  }
-
-  function openNewThread({ target }: NewThreadRoute) {
-    createOwner = app.projects
-    pendingProject = target?.project
-    renderProjectOptions(pendingProject ?? '')
-    directory.value = target?.cwd ?? (pendingProject ? '' : app.lastWorkspace)
-    workspace.reset(workspaceStarts(app, pendingProject), !pendingProject)
-    createError.hidden = true
-    providers.openNew()
-    dialog.showModal()
-    if (pendingProject && app.projects.stale) void app.loadProjects()
-  }
-
-  function renderNewThreadProject() {
-    const { status, error, records } = app.projects
-    const project = pendingProject && status === 'ready' && !app.projects.stale ? records.get(pendingProject) : undefined
-    if (project) {
-      directory.value = newThreadRoute?.target?.cwd ?? project.roots[0]?.path ?? app.lastWorkspace
-      workspace.reset(workspaceStarts(app, project.id), true)
-      pendingProject = undefined
+    newThreadProject.value = draft.project
+    const location = draft.cwd(project?.roots[0]?.path, app.lastWorkspace)
+    if (directory.value !== location) directory.value = location
+    const starts = workspaceStarts(app, draft.project)
+    const context = JSON.stringify([app.connection, draft.project, starts, unavailable])
+    if (context !== workspaceContext) {
+      workspaceContext = context
+      workspace.reset(starts, app.connection === 'connected' && !unavailable)
+      if (unavailable && stale && app.connection === 'connected') queueMicrotask(() => { void app.loadProjects() })
     }
-    const message = !pendingProject ? '' : status === 'loading' ? 'Loading the linked project…'
+
+    const message = !unavailable ? '' : status === 'loading' || (status === 'ready' && stale) ? 'Loading the linked project…'
       : status === 'ready' ? 'The linked project was not found on this App Server.'
-        : `Could not load the linked project. ${error}`
-    if (projectStatus.textContent !== message) projectStatus.textContent = message
+        : `Could not load the linked project. ${error}`.trim()
+    projectStatus.textContent = message
     projectStatus.hidden = !message
-    retryProjects.hidden = !pendingProject || status === 'loading'
+    retryProjects.hidden = !unavailable || status === 'loading'
     retryProjects.disabled = app.connection !== 'connected'
-    directory.disabled = newThreadProject.disabled = workspaceContainer.hidden = !!pendingProject
+    newFields.disabled = app.creating
+    composerSettings.renderNew(providers.renderNew())
+    createEmpty.disabled = app.connection !== 'connected' || app.creating || app.threadStartUnconfirmed
+      || cancelingNewThread || unavailable || !isAbsoluteWorkspace(location, app.platformFamily) || !providers.validNew()
+    sendNew.disabled = createEmpty.disabled || !draft.body.trim()
+    const feedback = app.creating ? 'Creating thread…' : draft.error || (location && !isAbsoluteWorkspace(location, app.platformFamily)
+      ? 'Enter an absolute path on the App Server host.' : '')
+    if (createError.textContent !== feedback) createError.textContent = feedback
+    createError.classList.toggle('error', !app.creating)
+    createError.setAttribute('role', app.creating ? 'status' : 'alert')
+    createError.hidden = !feedback
   }
 
-  newThreadProject.onchange = () => {
-    const id = newThreadProject.value
-    const root = app.projects.records.get(id)?.roots[0]?.path
-    if (root) directory.value = root
-    workspace.reset(workspaceStarts(app, id))
-    renderControls()
-  }
-  onPrimaryLink(create, () => {
-    if (create.getAttribute('aria-disabled') !== 'true') navigateNewThread(createTarget, create)
-  })
-  retryProjects.onclick = () => { void app.loadProjects() }
-  function cancelNewThread() {
+  function leaveNewThread() {
     if (cancelingNewThread || !newThreadRoute || location.hash !== newThreadRoute.hash) return
-    // A history traversal is asynchronous. Retire the form's intent now.
     cancelingNewThread = true
-    createButton.disabled = true
+    renderControls()
     navigation.cancelNew()
   }
-  byId('cancel-thread').onclick = cancelNewThread
-  dialog.oncancel = event => {
-    event.preventDefault()
-    cancelNewThread()
+
+  directory.oninput = () => {
+    if (!newDraft || app.creating) return
+    newDraft.setDirectory(directory.value)
+    newDraft.error = ''
+    renderControls()
   }
-  dialog.onclose = () => {
-    if (dialog.open) return
-    workspace.reset([])
-    if (newThreadRoute) return
-    const source = createTrigger
-    createTrigger = undefined
-    if (mobile.matches && !sidebar.drawerOpen) return
-    const key = source?.dataset.projectControl
-    const destination = source?.isConnected ? source
-      : [...document.querySelectorAll<HTMLElement>('#threads [data-project-control], #threads .cwd-group a')]
-        .find(node => key ? node.dataset.projectControl === key
-          : source instanceof HTMLAnchorElement && node.getAttribute('href') === source.getAttribute('href'))
-    const focusTarget = destination ?? create
-    focusTarget.focus({ preventScroll: true })
+  newThreadProject.onchange = () => {
+    if (!newDraft || app.creating) return
+    newDraft.project = newThreadProject.value
+    newDraft.error = ''
+    renderControls()
   }
-  createForm.onsubmit = async event => {
-    event.preventDefault()
+  toggleNewSettings.onclick = () => {
+    toggleNewSettings.setAttribute('aria-expanded', String(toggleNewSettings.getAttribute('aria-expanded') !== 'true'))
+    resizeComposer()
+  }
+  function navigateNewThread(target: NewThreadTarget) {
+    navigation.openNew(target)
+    sidebar.showDrawer(false, heading)
+  }
+  onPrimaryLink(create, () => {
+    if (create.getAttribute('aria-disabled') !== 'true') navigateNewThread(createTarget)
+  })
+  retryProjects.onclick = () => { void app.loadProjects() }
+  backFromNew.onclick = leaveNewThread
+  layout.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !event.defaultPrevented && !sidebar.drawerOpen && newDraft
+      && !document.querySelector('dialog[open]')) leaveNewThread()
+  })
+
+  async function createFromComposer(send: boolean) {
     const route = newThreadRoute
-    if (!dialog.open || !route || createOwner !== app.projects || createButton.disabled) return
-    const owner = createOwner
-    const current = () => dialog.open && !cancelingNewThread && owner === app.projects
-      && route === newThreadRoute && location.hash === route.hash
-    if (!current()) return
-    createError.hidden = true
-    const created = await app.create(directory.value, newThreadProject.value || undefined, providers.choice(), current)
-    if (!created && current()) {
-      createError.textContent = app.error || 'Enter a working directory.'
-      createError.hidden = false
-    }
+    const body = newDraft
+    const endpoint = app.connectionEndpoint
+    const current = () => !cancelingNewThread && app.connectionEndpoint === endpoint && newThreadRoute === route
+      && !!route && location.hash === route.hash
+    if (!body || !current() || (send ? sendNew.disabled : createEmpty.disabled)) return
+    composerTools.open = false
+    body.error = ''
+    await app.create(directory.value, body.project || undefined, providers.choice(), current, {
+      text: body.body, send,
+      transferred: () => {
+        body.clear()
+        if (current() && composerView !== 'normal') setComposerView('normal', false)
+      },
+      failed: message => {
+        body.error = message
+        if (body === newDraft) renderControls()
+      },
+    })
   }
+  sendNew.onclick = () => { void createFromComposer(true) }
+  createEmpty.onclick = () => { void createFromComposer(false) }
   navigation.initialize()
   renderThreads()
   renderControls()

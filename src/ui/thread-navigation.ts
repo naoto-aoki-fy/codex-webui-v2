@@ -56,9 +56,12 @@ export function mountThreadNavigation(app: AppState,
       const hash = location.hash
       const target = parseNewThreadRoute(hash)
       if (target !== undefined) {
+        const fromDisplayedThread = !initial && !newThread && renderedHash === threadHash(app.activeId)
+        const from = state?.scope === scope && state.from !== undefined ? state.from
+          : fromDisplayedThread ? app.activeId : undefined
         if (newThread?.hash !== hash) newThread = { hash, target }
-        id = state?.scope === scope && typeof state.from === 'string' ? state.from : null
-        history.replaceState({ scope, from: state?.scope === scope ? state.from : undefined }, '', hash)
+        id = typeof from === 'string' ? from : null
+        history.replaceState({ scope, from }, '', hash)
       } else {
         newThread = undefined
         const route = parseThreadRoute(hash)
@@ -102,8 +105,12 @@ export function mountThreadNavigation(app: AppState,
   return {
     initialize: () => read(true),
     openNew: (target: NewThreadTarget) => {
-      if (newThread) return
-      // Give a dialog opened in this tab a route to return to.
+      if (newThread) {
+        history.replaceState(history.state, '', newThreadHash(target))
+        read()
+        return
+      }
+      // Give the composer a route to return to.
       if (invalid || location.hash !== threadHash(app.activeId)) write(true)
       history.pushState({ scope, from: app.activeId }, '', newThreadHash(target))
       read()
