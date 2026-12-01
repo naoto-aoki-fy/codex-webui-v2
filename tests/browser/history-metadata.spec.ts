@@ -1,6 +1,7 @@
 import { replySqlite, replyToThreadCandidates } from '../fixtures/thread-candidates.ts'
 import { expect, test, type Locator } from '../fixtures/browser.ts'
 import { fastModel, modes, otherModel } from '../fixtures/composer.ts'
+import type { Field } from '../../src/history/metadata.ts'
 
 async function expectFooterPosition(message: Locator, bodySelector: string, controlCount = 2, rowCount = 1) {
   await expect(message.locator('.message-footer')).toBeVisible()
@@ -39,6 +40,84 @@ async function expectFooterPosition(message: Locator, bodySelector: string, cont
   }
   expect(rows).toBe(rowCount)
 }
+
+test('shows a response breakdown only when it differs from the turn footer', async ({ page }) => {
+  const id = '00000000-0000-4000-a000-000000000006'
+  const thread = { id, name: 'Attribution fixture', cwd: '/workspace', createdAt: 1, status: { type: 'idle' },
+    path: '/history/attribution.jsonl', historyMode: 'paginated' }
+  const recorded = (value: string): Field => ({ status: 'recorded', value })
+  const model = recorded('qwen-fixture')
+  const missing = { status: 'unavailable' } as const
+  const unspecified = { status: 'unspecified' } as const
+  const conflict = { status: 'conflict' } as const
+  const cases = [
+    { id: 'same', attribution: { model, effort: missing }, responses: [{ model, effort: missing }, { model, effort: missing }],
+      footer: ['qwen-fixture', 'unavailable'] },
+    { id: 'high', attribution: { model, effort: recorded('high') },
+      responses: [{ model, effort: recorded('high') }, { model, effort: missing }],
+      footer: ['qwen-fixture', 'high'],
+      breakdown: ['Model: qwen-fixture · Effort: high', 'Model: qwen-fixture · Effort: unavailable'] },
+    { id: 'absent-fields', attribution: { model: missing, effort: missing }, responses: [{}],
+      footer: ['unavailable', 'unavailable'] },
+    { id: 'unspecified', attribution: { model, effort: unspecified }, responses: [{ model, effort: recorded('none') }],
+      footer: ['qwen-fixture', 'unspecified'], breakdown: ['Model: qwen-fixture · Effort: none'] },
+    { id: 'conflict', attribution: { model, effort: recorded('none') }, responses: [{ model, effort: conflict }],
+      footer: ['qwen-fixture', 'none'], breakdown: ['Model: qwen-fixture · Effort: conflicting evidence'] },
+    { id: 'different-model', attribution: { model: conflict, effort: recorded('none') },
+      responses: [{ model, effort: recorded('none') }],
+      footer: ['conflicting evidence', 'none'], breakdown: ['Model: qwen-fixture · Effort: none'] },
+  ]
+  const responseId = (turn: string, index: number) => `${turn}-response-${index}`
+  const turns = cases.map(({ id, responses }) => ({ id, status: 'completed', itemsView: 'full',
+    items: responses.map((_, index) => ({ id: responseId(id, index), type: 'agentMessage', text: '' })) }))
+  const time = 1795916535492
+  await page.routeWebSocket('**/codex/ws', socket => {
+    socket.onMessage(raw => {
+      const { id: requestId, method, params } = JSON.parse(String(raw))
+      if (requestId === undefined) return
+      const reply = (result: unknown) => socket.send(JSON.stringify({ id: requestId, result }))
+      switch (method) {
+        case 'initialize': return reply({ userAgent: 'fixture', codexHome: '/history', platformFamily: 'unix', platformOs: 'linux' })
+        case 'thread/read': return reply({ thread })
+        case 'thread/resume': return reply({ thread, initialTurnsPage: { data: turns, nextCursor: null } })
+        case 'thread/list': return reply({ data: [thread], nextCursor: null })
+        case 'command/exec': {
+          const args = JSON.parse(params.command[4])
+          const request = { id: requestId, processId: params.processId }
+          if (typeof args.archived === 'boolean') return replyToThreadCandidates(socket, request, args, [thread])
+          if (args.feature) return replySqlite(socket, request, { status: 'unsupported' })
+          const targets = new Set(args.turns.map((turn: { id: string }) => turn.id))
+          const value = {
+            version: 1, status: 'ok', threadId: id, indexUsed: false, source: 'd'.repeat(64),
+            turns: cases.filter(entry => targets.has(entry.id)).map(entry => ({
+              id: entry.id, ownerId: id, inherited: false, attribution: entry.attribution,
+              items: entry.responses.map((fields, index) => ({ id: responseId(entry.id, index), timestamp: time, ...fields })),
+            })),
+          }
+          socket.send(JSON.stringify({ method: 'command/exec/outputDelta', params: {
+            processId: params.processId, stream: 'stdout', capReached: false,
+            deltaBase64: Buffer.from(JSON.stringify(value)).toString('base64'),
+          } }))
+          return reply({ exitCode: 0, stdout: '', stderr: '' })
+        }
+        default: return socket.send(JSON.stringify({ id: requestId, error: { code: -32601, message: 'fixture' } }))
+      }
+    })
+  })
+  await page.goto(`/#/thread/${id}`)
+  for (const entry of cases) {
+    const turn = page.locator(`[data-turn-id="${entry.id}"]`)
+    // Wait for recovered metadata even when the footer already displays unavailable.
+    await expect(turn.locator('[data-type=agentMessage] time').first()).toHaveAttribute('datetime', new Date(time).toISOString())
+    const footer = turn.locator('.turn-footer')
+    await expect(footer.locator('.turn-attribution-field > span:last-child')).toHaveText(entry.footer)
+    const disclosure = footer.getByText('Model and effort by response', { exact: true })
+    if (entry.breakdown) {
+      await disclosure.click()
+      await expect(footer.locator('li')).toHaveText(entry.breakdown)
+    } else await expect(disclosure).toBeHidden()
+  }
+})
 
 test('shows native item times while recovery runs and keeps historical attribution separate', async ({ page }) => {
   const id = '00000000-0000-4000-a000-000000000001'
