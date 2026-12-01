@@ -213,7 +213,7 @@ button:hover:not(:disabled) { background: var(--highlight); }
   padding-block: .25rem;
 }
 .thread-row[data-active], .project-group[data-active] .project-header,
-.thread-row:hover { background: var(--highlight); }
+.cwd-group[data-active] > h3, .thread-row:hover { background: var(--highlight); }
 .thread-row .thread:hover:not(:disabled) { background: transparent; }
 .thread-heading { display: flex; align-items: center; gap: .25rem; min-width: 0; }
 .thread-status-icon { width: 16px; height: 16px; flex: none; }
@@ -839,7 +839,12 @@ select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .sidebar-views input { margin: 0; }
 .sidebar-views input:focus-visible { outline-offset: 1px; }
 .cwd-group { border-block-start: 1px solid var(--line); padding-block: .25rem; }
-.cwd-group h3 { overflow-wrap: anywhere; }
+.cwd-group > h3 { overflow-wrap: anywhere; border-radius: .4rem; }
+.cwd-group > h3 a, .project-name {
+  color: inherit;
+  font-weight: bold;
+  text-decoration: none;
+}
 #provider-filter, #thread-search-project, #project-sort, #regular-thread-controls select, dialog select {
   font: inherit;
   color: inherit;

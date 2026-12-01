@@ -637,10 +637,12 @@ export function mountThreadSidebar(
     } else if (kind === 'ordinary') {
       const sorted = store.sortOrdinary(ids, app.threadOrder, view === 'cwd', page.sqlite)
       if (view === 'cwd') {
+        const activeCwd = app.activeId ? store.displayThread(app.activeId)?.cwd : undefined
         for (const { cwd, ids } of store.groupByCwd(sorted, app.cwdOrder)) {
           const group = element('section', 'cwd-group')
           const title = element('h3')
           if (cwd) {
+            if (cwd === activeCwd) group.dataset.active = 'true'
             const target = { cwd }
             const folder = link(newThreadHash(target), source => newThread(target, source))
             folder.textContent = cwd

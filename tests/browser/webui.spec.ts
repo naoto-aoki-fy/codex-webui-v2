@@ -3317,6 +3317,93 @@ test('opens sidebar links in place and in new tabs, preserving history and requi
   expect(starts()).toHaveLength(1)
 })
 
+test('styles project and folder name links in both themes and keeps their keyboard focus outline', async ({ page }) => {
+  await installFixture(page, '**/codex/ws', false, true, true)
+  await page.goto('/')
+  const thread = page.locator('#threads [data-thread-id=alpha]')
+  const dialog = page.getByRole('dialog', { name: 'New thread' })
+  const expectLinkStyle = async (name: string) => {
+    const link = page.locator('#threads').getByRole('link', { name, exact: true })
+    for (const [colorScheme, color] of [['light', 'rgb(13, 13, 13)'], ['dark', 'rgb(237, 237, 237)']] as const) {
+      await page.emulateMedia({ colorScheme })
+      await page.mouse.move(0, 0)
+      await expect(thread).toHaveCSS('color', color)
+      await expect(link).toHaveCSS('color', color)
+      await expect(link).toHaveCSS('font-weight', '700')
+      await expect(link).toHaveCSS('text-decoration-line', 'none')
+      await link.hover()
+      await expect(link).toHaveCSS('color', color)
+      await expect(link).toHaveCSS('text-decoration-line', 'none')
+    }
+    await link.focus()
+    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Tab')
+    await expect(link).toBeFocused()
+    await expect(link).toHaveCSS('outline-style', 'solid')
+    await expect(link).toHaveCSS('outline-width', '2px')
+    await page.keyboard.press('Enter')
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(link).toHaveCSS('text-decoration-line', 'none')
+  }
+  await expectLinkStyle('Project A')
+  await page.locator('#history-options summary').click()
+  await page.getByRole('radio', { name: 'Working directories' }).check()
+  await expectLinkStyle(alpha.cwd)
+})
+
+test('moves sidebar heading highlights with the selected thread, including collapsed projects', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.populateSidebarViews()
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.goto('/')
+  const threads = page.locator('#threads')
+  const projectA = threads.getByRole('region', { name: 'Project A' })
+  const projectB = threads.getByRole('region', { name: 'Project B' })
+  const headerA = projectA.locator('.project-header')
+  const headerB = projectB.locator('.project-header')
+  const highlight = 'rgba(0, 0, 0, 0.05)'
+  const transparent = 'rgba(0, 0, 0, 0)'
+  const selectThread = async (id: string) => {
+    const thread = threads.locator(`[data-thread-id=${id}]`)
+    await thread.click()
+    await page.mouse.move(0, 0)
+    await expect(thread).toHaveAttribute('aria-current', 'true')
+    await expect(thread.locator('..')).toHaveCSS('background-color', highlight)
+  }
+
+  await selectThread('alpha')
+  await expect(headerA).toHaveCSS('background-color', highlight)
+  const toggleA = projectA.getByRole('button', { name: 'Toggle Project A' })
+  await toggleA.click()
+  await expect(toggleA).toHaveAttribute('aria-expanded', 'false')
+  await expect(headerA).toHaveCSS('background-color', highlight)
+  await projectB.getByRole('button', { name: 'Load project threads' }).click()
+  await selectThread('project-member')
+  await expect(headerA).toHaveCSS('background-color', transparent)
+  await expect(headerB).toHaveCSS('background-color', highlight)
+
+  await page.locator('#history-options summary').click()
+  await page.getByRole('radio', { name: 'Working directories' }).check()
+  const folderA = threads.getByRole('region', { name: '/workspace/a/repo' }).getByRole('heading')
+  const folderB = threads.getByRole('region', { name: '/workspace/b/repo' }).getByRole('heading')
+  await expect(folderA).toHaveCSS('background-color', highlight)
+  await expect(folderB).toHaveCSS('background-color', transparent)
+  await selectThread('beta')
+  await expect(folderA).toHaveCSS('background-color', transparent)
+  await expect(folderB).toHaveCSS('background-color', highlight)
+  await selectThread('pinned-sidebar')
+  await expect(folderA).toHaveCSS('background-color', highlight)
+  await expect(folderB).toHaveCSS('background-color', transparent)
+
+  await page.locator('#history-options summary').click()
+  await page.getByRole('radio', { name: 'Projects' }).check()
+  await expect(toggleA).toHaveAttribute('aria-expanded', 'false')
+  await expect(headerA).toHaveCSS('background-color', highlight)
+  await expect(headerB).toHaveCSS('background-color', transparent)
+})
+
 test('reports why a project link is unavailable and allows retry or cancellation', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.failProjectList()
