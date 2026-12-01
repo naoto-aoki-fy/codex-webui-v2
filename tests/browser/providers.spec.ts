@@ -247,6 +247,107 @@ test('recovers provider discovery and catalog failures and opens unavailable-pro
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
 })
 
+for (const [width, height] of [[1440, 900], [390, 760], [320, 568]]) {
+  test(`fits composer feedback and actions to the input width at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    const server = await fixture(page)
+    server.removed.add('beta')
+    await page.goto('/#/thread/beta')
+
+    const composer = page.locator('#composer')
+    const feedback = composer.locator('.composer-feedback')
+    const actions = composer.locator('.composer-actions')
+    const status = feedback.getByRole('status')
+    const retry = feedback.getByRole('button', { name: 'Retry opening thread' })
+    const draft = composer.getByRole('textbox', { name: 'Message' })
+    const send = actions.getByRole('button', { name: 'Send' })
+    const show = actions.getByRole('button', { name: 'Show message input' })
+    const expand = composer.getByRole('button', { name: 'Expand message input' })
+    const collapse = composer.getByRole('button', { name: 'Hide message input' })
+
+    async function checkLayout(expected: 'inline' | 'stacked' | 'hidden') {
+      const collapsed = await show.isVisible()
+      const rightmost = collapsed ? show : send
+      await expect(rightmost).toBeInViewport({ ratio: 1 })
+      const actionBox = (await actions.boundingBox())!
+      const rightmostBox = (await rightmost.boundingBox())!
+      const inputBox = (await (collapsed ? composer : draft).boundingBox())!
+      expect(actionBox.x + actionBox.width).toBeCloseTo(inputBox.x + inputBox.width)
+      expect(rightmostBox.x + rightmostBox.width).toBeCloseTo(inputBox.x + inputBox.width)
+
+      if (expected === 'hidden') {
+        await expect(feedback).toBeHidden()
+        expect(actionBox.x).toBeCloseTo(inputBox.x)
+      } else {
+        await expect(status).toContainText('Execution is unavailable because App Server no longer has this provider configured.')
+        await expect(retry).toBeInViewport({ ratio: 1 })
+        const feedbackBox = (await feedback.boundingBox())!
+        expect(feedbackBox.x).toBeCloseTo(inputBox.x)
+        if (expected === 'inline') {
+          expect(actionBox.x).toBeGreaterThan(feedbackBox.x + feedbackBox.width)
+          expect(actionBox.y + actionBox.height / 2).toBeCloseTo(feedbackBox.y + feedbackBox.height / 2, 0)
+        } else {
+          expect(actionBox.y).toBeGreaterThan(feedbackBox.y + feedbackBox.height)
+          expect(actionBox.x).toBeCloseTo(inputBox.x)
+        }
+
+        for (const [element, wraps] of [[status, true], [retry, false]] as const) {
+          const textFits = await element.evaluate((node, wraps) => {
+            const range = document.createRange()
+            range.selectNodeContents(node)
+            const lines = Array.from(range.getClientRects())
+            const bounds = node.getBoundingClientRect()
+            return (wraps ? lines.length > 1 : lines.length > 0)
+              && lines.every(line => line.left >= bounds.left && line.right <= bounds.right
+                && line.top >= bounds.top && line.bottom <= bounds.bottom)
+          }, wraps)
+          expect(textFits).toBe(true)
+        }
+      }
+
+      const overflowing = await page.locator('html, body, .layout, main, #composer, #draft, .composer-footer, .composer-feedback, .composer-actions')
+        .evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.id || node.className || node.tagName))
+      expect(overflowing).toEqual([])
+    }
+
+    await expect(retry).toBeVisible()
+    const layout = width === 1440 ? 'inline' : 'stacked'
+    await checkLayout(layout)
+    await expand.press('Enter')
+    await checkLayout(layout)
+    await page.keyboard.press('Escape')
+    await collapse.press('Enter')
+    await checkLayout(layout)
+    await show.press('Enter')
+
+    if (width === 1440) {
+      await page.setViewportSize({ width: 850, height })
+      await checkLayout('stacked')
+      await page.getByRole('button', { name: 'Close threads' }).click()
+      await checkLayout('inline')
+      const tools = actions.locator('#composer-tools > summary')
+      await tools.press('Enter')
+      await expect(actions.locator('.attachment-menu')).toBeInViewport({ ratio: 1 })
+      await page.keyboard.press('Escape')
+      await page.getByRole('button', { name: 'Threads', exact: true }).click()
+      await checkLayout('stacked')
+      await page.setViewportSize({ width, height })
+    }
+
+    server.removed.delete('beta')
+    await retry.press('Enter')
+    await draft.fill('Ready to send')
+    await expect(send).toBeEnabled()
+    await expect(feedback).toBeHidden()
+    await checkLayout('hidden')
+    await expand.press('Enter')
+    await checkLayout('hidden')
+    await page.keyboard.press('Escape')
+    await collapse.press('Enter')
+    await checkLayout('hidden')
+  })
+}
+
 test('invalidates default confirmation when discovery changes or the connection drops at mobile width', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 })
   const server = await fixture(page)

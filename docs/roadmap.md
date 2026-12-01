@@ -121,6 +121,12 @@ Send and Steer return the composer to its normal view immediately and reveal the
 
 Mocked Chrome holds each response and verifies that saved history is visible, the expand button reports `aria-expanded="false"`, and the draft and attachments are still present. Each action issues one request and clears its submitted inputs after acknowledgment.
 
+### Responsive composer footer
+
+Feedback and action buttons share a footer that wraps according to the available composer width. With feedback hidden, the actions fill the footer and the rightmost button stays at the input edge.
+
+Mocked Chrome verifies a long status and the full Retry opening thread label, one row at 1440 px, and stacked rows at 390 px and 320 px. It checks right alignment and horizontal overflow across the normal, expanded and collapsed views with and without feedback. At 850 px it verifies that closing and reopening the sidebar changes the wrapping at the same viewport width.
+
 ## iPhone composer candidate taps
 
 Model and reasoning effort confirmation waits for the candidate click. Mocked Chrome at 390 × 760 verified both taps after a destinationless `focusout` between touch release and click delivery. Each choice was applied once and remained selected when reopened. The downloaded model trace recorded `candidate-click` with outcome `proceeded`, followed by `change` and `selection-result` with matching anonymous model numbers. Mocked Chrome also verified dismissal on outside pointer press and Tab, the corresponding diagnostic reasons, keyboard confirmation, Escape and focus restoration, and a canceled touch with no selection. Real-device iPhone Safari and its diagnostic trace are pending.
