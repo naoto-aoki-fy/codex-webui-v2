@@ -143,11 +143,10 @@ test('restores ordered history around the visible mobile paragraph and reads onl
   await expect(reading).toBeInViewport({ ratio: 1 })
   const y = (await reading.boundingBox())!.y
   const forkHere = page.locator('[data-turn-id=latest]').getByRole('button', { name: 'Fork from Here' })
-  await expect(forkHere).toHaveCount(0)
+  await expect(forkHere).toBeVisible()
   await expect.poll(() => fixture.pendingItems.has('source:latest')).toBe(true)
   expect(fixture.incoming.some(raw => raw.includes('End of saved output') || raw.includes(mcpText.slice(-100)))).toBe(false)
   fixture.releaseItems()
-  await expect(forkHere).toBeEnabled()
   expect(fixture.incoming.some(raw => raw.includes('End of saved output') || raw.includes(mcpText.slice(-100)))).toBe(false)
   expect(Math.abs((await reading.boundingBox())!.y - y)).toBeLessThan(3)
   const items = page.locator('[data-turn-id=latest] .turn-items article')
@@ -202,8 +201,9 @@ test('restores ordered history around the visible mobile paragraph and reads onl
   await expect.poll(() => fixture.pendingItems.has('fork:latest')).toBe(true)
   fixture.releaseItems(fork)
   await expect(draft).toBeEnabled()
-  expect(fixture.runs('thread/turns/list').filter(frame => frame.params.threadId === fork)).toHaveLength(destinationPages)
+  expect(fixture.runs('thread/turns/list').filter(frame => frame.params.threadId === fork)).toHaveLength(destinationPages + 1)
   expect(fixture.runs('thread/items/read')).toHaveLength(1)
+  expect(fixture.runs('thread/fork')).toHaveLength(1)
 })
 
 test('prioritizes the newest visible turn and limits item list reads to two turns', async ({ page }) => {

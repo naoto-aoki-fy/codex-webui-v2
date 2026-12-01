@@ -234,7 +234,7 @@ main { display: flex; flex-direction: column; min-height: 0; min-width: 0; backg
 .conversation-heading a, .fork-feedback { overflow-wrap: anywhere; }
 .fork-feedback { padding: .4rem .85rem; }
 .fork-feedback a { display: inline-block; padding-block: .3rem; }
-.fork-response {
+.fork-turn {
   margin-block-start: .2rem;
   border: 0;
   padding: .15rem .25rem;

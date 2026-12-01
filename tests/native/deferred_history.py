@@ -149,7 +149,8 @@ args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--mcp"]
                 assert len(data) == 1 and token in json.dumps(data) and not data[0].get("outputDeferred")
             print("Native saved order, intermediate instruction, output deferral, and targeted reads verified.", flush=True)
             if baseline:
-                subprocess.run(["node", str(HERE / "deferred-history-browser.mjs"), server.url, thread_id, baseline],
+                subprocess.run(["node", str(HERE / "deferred-history-browser.mjs"), server.url, thread_id, baseline,
+                                json.dumps([item["type"] for item in full["items"]])],
                                check=True, cwd=HERE.parents[1])
 
 

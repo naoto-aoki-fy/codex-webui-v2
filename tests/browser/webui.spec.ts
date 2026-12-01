@@ -349,7 +349,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
           const thread = {
             ...source, id, name: `Conversation ${id}`, updatedAt: 10 + forkHistories.size,
             path: `/rollouts/${id}`, ephemeral: false, forkedFromId: threadId, section: null,
-            canAcceptDirectInput: true, modelProvider: 'fixture-provider',
+            canAcceptDirectInput: true, modelProvider: 'fixture-provider', status: { type: 'idle' as const },
           }
           forkHistories.set(id, sourceHistory.slice(cutoff))
           managed.set(id, thread)
@@ -470,7 +470,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
     releaseSearch() { releaseSearch?.() },
     disconnectSubmit() { disconnectSubmit = true },
     setRecentItems(items: object[]) { recentItems = items },
-    enableForks(mode: typeof forkMode = 'normal') {
+    enableForks(mode: typeof forkMode = 'normal', planOnly = false) {
       forkMode = mode
       Object.assign(managed.get('alpha')!, {
         path: '/rollouts/alpha', modelProvider: 'fixture-provider', canAcceptDirectInput: true,
@@ -482,6 +482,19 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
         full('middle', [reply('commentary', 'Working on it', 'commentary'), reply('middle-answer', 'Middle answer', 'final_answer')]),
         full('first', [reply('first-answer', 'First answer', 'final_answer')]),
       ]
+      if (planOnly) {
+        forkHistory.splice(1, 0, full('plan-only', [{ type: 'plan', id: 'proposed', text: 'A plan to keep' }]))
+        forkHistory.unshift(full('tools-only', [
+          { id: 'cmd', type: 'commandExecution', command: 'echo saved', status: 'completed', aggregatedOutput: 'saved' },
+          { id: 'patch', type: 'fileChange', status: 'completed', changes: [] },
+        ]))
+        forkHistory.push(turn('empty-failed', 'failed'), turn('empty-interrupted', 'interrupted'))
+      }
+    },
+    setForkSourceActive(activeFlags: string[]) {
+      const status = { type: 'active', activeFlags }
+      Object.assign(managed.get('alpha')!, { status })
+      notify('thread/status/changed', { threadId: 'alpha', status })
     },
     releaseFork() { pendingFork?.() },
     failFirstForkItems() { summarizeForkHistory = true; failForkItems = true },
@@ -3500,42 +3513,80 @@ test('preserves question and response DOM order through partial completion on mo
   const complete = (items: object[]) => fixture.notify('turn/completed', {
     ...base, turn: { ...turn(base.turnId, 'completed', items), itemsView: 'full' },
   })
+  await expect(timeline.getByRole('button', { name: 'Fork from Here' })).toHaveCount(0)
   complete([answer])
   await expect(timeline).toHaveAttribute('data-status', 'completed')
   await expect(messages).toHaveText(order)
   const fork = timeline.getByRole('button', { name: 'Fork from Here' })
-  await expect(fork).toHaveCount(0)
+  await expect(fork).toBeVisible()
 
   complete([question, intermediate, answer])
   await expect(fork).toBeVisible()
   await expect(messages).toHaveText(order)
 })
 
-test('forks through the final assistant response on mobile and excludes later history', async ({ page }) => {
-  await page.setViewportSize({ width: 360, height: 750 })
-  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
-  fixture.enableForks()
-  await page.goto('/#/thread/alpha')
-  const article = (text: string) => page.locator('article').filter({ hasText: text })
-  const action = (text: string) => article(text).getByRole('button', { name: 'Fork from Here' })
-  await expect(action('Middle answer')).toBeVisible()
-  await expect(action('Working on it')).toHaveCount(0)
-  await expect(action('Later answer')).toHaveCount(0)
-  await action('Middle answer').click()
-  const dialog = page.getByRole('dialog', { name: 'Fork from Here' })
-  await expect(dialog).toContainText('history through this response')
-  await dialog.getByRole('button', { name: 'Create fork' }).click()
-  await expect(page).toHaveURL(/#\/thread\/fork-1$/)
-  await expect(article('Middle answer')).toBeVisible()
-  await expect(article('First answer')).toBeVisible()
-  await expect(article('Later answer')).toHaveCount(0)
-  await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('')
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360)
-  await page.getByRole('link', { name: 'Open source conversation' }).click()
-  await expect(article('Later answer')).toBeVisible()
-  expect(fixture.frames.filter(frame => frame.method === 'thread/fork')[0]?.params?.lastTurnId).toBe('middle')
-  expect(fixture.frames.some(frame => frame.method === 'turn/start')).toBe(false)
-})
+for (const [width, pending] of [[1280, 'running'], [1280, 'approval'], [360, 'question']] as const) {
+  test(`forks a plan-only turn at ${width}px while the source is ${pending}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 750 })
+    const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+    fixture.enableForks('normal', true)
+    await page.goto('/#/thread/alpha')
+    const action = (id: string) => page.locator(`[data-turn-id=${id}] > .turn-footer`)
+      .getByRole('button', { name: 'Fork from Here' })
+    await expect(action('plan-only')).toBeVisible()
+    await expect(action('later')).toBeVisible()
+    const operations = page.locator('[data-turn-id=tools-only] .operation-group')
+    await expect(operations.locator('summary').first()).toHaveText('2 operations')
+    await expect(operations).not.toHaveAttribute('open')
+    await expect(action('tools-only')).toBeVisible()
+    await expect(action('empty-failed')).toBeVisible()
+    await expect(action('empty-interrupted')).toBeVisible()
+    const live = { threadId: 'alpha', turnId: 'live' }
+    fixture.setForkSourceActive(pending === 'approval' ? ['waitingOnApproval']
+      : pending === 'question' ? ['waitingOnUserInput'] : [])
+    fixture.notify('turn/started', { threadId: live.threadId, turn: turn(live.turnId, 'inProgress') })
+    if (pending === 'approval') fixture.request('pending-approval', 'item/commandExecution/requestApproval', {
+      ...live, itemId: 'cmd', command: 'echo pending approval',
+    })
+    if (pending === 'question') fixture.request('pending-question', 'item/tool/requestUserInput', {
+      ...live, itemId: 'question', isBlocking: true,
+      questions: [{ id: 'q', header: 'Choice', question: 'Still waiting?', options: null, isOther: false, isSecret: false }],
+    })
+    await expect(page.locator('[data-turn-id=live]')).toHaveAttribute('data-status', 'inProgress')
+    await expect(action('live')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Fork', exact: true })).toBeHidden()
+    await action('plan-only').click()
+    const dialog = page.getByRole('dialog', { name: 'Fork from Here' })
+    await expect(dialog).toContainText('includes history up to the selected turn')
+    await dialog.getByRole('button', { name: 'Create fork' }).click()
+    await expect(page).toHaveURL(/#\/thread\/fork-1$/)
+    await expect(page.getByText('A plan to keep')).toBeVisible()
+    await expect(page.getByText('First answer')).toBeVisible()
+    await expect(page.getByText('Later answer')).toHaveCount(0)
+    await expect(page.locator('[data-turn-id=live]')).toHaveCount(0)
+    await expect(page.getByRole('textbox', { name: 'Message' })).toBeEnabled()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+
+    await page.getByRole('link', { name: 'Open source conversation' }).click()
+    await expect(page.getByText('Later answer')).toBeVisible()
+    await expect(page.locator('[data-turn-id=live]')).toHaveAttribute('data-status', 'inProgress')
+    if (pending === 'approval') {
+      await expect(page.getByRole('region', { name: 'Pending approvals' })).toContainText('echo pending approval')
+    }
+    if (pending === 'question') {
+      await page.getByRole('button', { name: '1 pending question request' }).click()
+      await expect(page.getByRole('dialog', { name: 'Pending questions' })).toContainText('Still waiting?')
+    }
+    if (pending === 'running') {
+      const item = agent('Source finished')
+      fixture.notify('turn/completed', { threadId: live.threadId, turn: turn(live.turnId, 'completed', [item]) })
+      await expect(page.getByText('Source finished')).toBeVisible()
+    }
+    expect(fixture.frames.filter(frame => frame.method === 'thread/fork').map(frame => frame.params?.lastTurnId)).toEqual(['plan-only'])
+    expect(fixture.frames.some(frame => ['turn/start', 'turn/interrupt'].includes(frame.method))).toBe(false)
+    expect(fixture.responses.size).toBe(0)
+  })
+}
 
 test('keeps the destination accessible when navigation changes during a pending fork', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 740 })

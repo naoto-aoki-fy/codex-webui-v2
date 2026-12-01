@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { expect } from '@playwright/test'
 import { verifyInChrome } from './browser-relay.mjs'
 
-const [nativeUrl, threadId, baseline] = process.argv.slice(2)
+const [nativeUrl, threadId, baseline, savedItemTypes] = process.argv.slice(2)
 const final = 'The saved response is readable.'
 const network = { oneWayLatencyMs: 200, bytesPerSecond: 50_000 }
 
@@ -10,7 +10,7 @@ for (let run = 1; run <= 3; run++) {
   for (const [version, outDir] of [['baseline', baseline], ['updated', 'dist']]) {
     const frames = []
     await verifyInChrome(nativeUrl, async (page, origin) => {
-      await page.addInitScript(text => {
+      await page.addInitScript(({ text, types }) => {
         window.historyTiming = {}
         function measure() {
           const scroll = document.querySelector('#scroll')
@@ -22,7 +22,9 @@ for (let run = 1; run <= 3; run++) {
               return bounds.height > 0 && bounds.top < viewport.bottom && bounds.bottom > viewport.top
             })) window.historyTiming.readable ??= { elapsed: performance.now(), at: Date.now() }
             const final = replies.find(node => node.textContent === text)
-            if (window.historyTiming.readable && final?.closest('.item').querySelector('.fork-response:not([hidden])')) {
+            const articles = final?.closest('.turn')?.querySelectorAll('.turn-items article[data-type]')
+            if (window.historyTiming.readable && articles
+              && JSON.stringify(Array.from(articles, article => article.dataset.type)) === JSON.stringify(types)) {
               window.historyTiming.loaded = { elapsed: performance.now(), at: Date.now() }
               return
             }
@@ -30,7 +32,7 @@ for (let run = 1; run <= 3; run++) {
           requestAnimationFrame(measure)
         }
         requestAnimationFrame(measure)
-      }, final)
+      }, { text: final, types: JSON.parse(savedItemTypes) })
       await page.goto(`${origin}/#/thread/${threadId}`)
       await page.waitForFunction(() => window.historyTiming?.loaded, undefined, { timeout: 20_000 })
       const timing = await page.evaluate(() => window.historyTiming)
@@ -49,7 +51,10 @@ for (let run = 1; run <= 3; run++) {
 
       if (version === 'updated') {
         assert.equal(requests('thread/items/list').length, 1)
-        const tools = page.locator('.turn-items')
+        const tools = page.locator('.turn > .turn-items')
+        for (const summary of await tools.locator('.operation-group:not([open]) > summary').all()) {
+          await summary.click()
+        }
         const command = tools.locator('[data-type=commandExecution]').first()
         const mcp = tools.locator('[data-type=mcpToolCall]').first()
         const failures = tools.locator('[data-type=commandExecution]').last()

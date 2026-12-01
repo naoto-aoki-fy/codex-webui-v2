@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import type { ThreadItem } from '../../src/protocol/generated/v2/ThreadItem.ts'
 import type { Turn } from '../../src/protocol/generated/v2/Turn.ts'
-import { Conversation, finalForkResponse } from '../../src/state/conversation.ts'
+import { Conversation } from '../../src/state/conversation.ts'
 
 function message(id: string, text: string): ThreadItem {
   return { id, text, type: 'agentMessage', moderation: null, phase: null, memoryCitation: null, delivery: null, questions: null }
@@ -41,7 +41,6 @@ test.each([
     for (const item of existing) expect(view.items.get(item.id)).toBe(item)
     expect(view.items.get(answer.id)).toMatchObject({ completed: true, delta: '' })
     expect(view.itemOrderConfirmed).toBeFalsy()
-    expect(finalForkResponse(view)).toBeUndefined()
   }
 })
 
@@ -61,7 +60,7 @@ test.each(['completion', 'full history page', 'saved item list'])(
     conversation.updateTurn(partial, 'event')
     expect([...view.items.keys()]).toEqual([question.id, intermediate.id, answer.id])
     expect(view.items.get(answer.id)).toBe(appended)
-    expect(finalForkResponse(view)).toBeUndefined()
+    expect(view.itemOrderConfirmed).toBeFalsy()
 
     const items = [question, command, intermediate, answer]
     const full = turn('turn', 'completed', items)
@@ -73,7 +72,7 @@ test.each(['completion', 'full history page', 'saved item list'])(
 
     expect([...view.items.values()].map(({ item }) => item?.id)).toEqual(items.map(item => item.id))
     expect(view.items.get(command.id)?.item).toMatchObject(command)
-    expect(finalForkResponse(view)).toBe(answer.id)
+    expect(view.itemOrderConfirmed).toBe(true)
   },
 )
 
@@ -198,7 +197,7 @@ test('restores saved order while preserving later lifecycle events and deferred 
   const saved = { ...turn('turn', 'completed', [final]), itemsView: 'summary' as const }
   conversation.refreshHistory([saved], null)
   const view = conversation.turns.get('turn')!
-  expect(finalForkResponse(view)).toBeUndefined()
+  expect(view.itemOrderConfirmed).toBeFalsy()
 
   const tool = { id: 'cmd', type: 'commandExecution', command: 'echo saved', cwd: '/work', processId: null,
     source: 'agent', status: 'completed', commandActions: [], aggregatedOutput: null, exitCode: 0, durationMs: 1 } as const
@@ -212,7 +211,7 @@ test('restores saved order while preserving later lifecycle events and deferred 
   expect([...view.items.keys()]).toEqual(['intermediate', 'cmd', 'final'])
   expect(view.items.get('cmd')?.outputDeferred).toBe(true)
   expect(view.items.get('final')?.item).toMatchObject({ text: 'Authoritative final' })
-  expect(finalForkResponse(view)).toBe('final')
+  expect(view.itemOrderConfirmed).toBe(true)
   conversation.mergePage([saved])
   expect([...view.items.keys()]).toEqual(['intermediate', 'cmd', 'final'])
 })
@@ -235,20 +234,6 @@ test('a saved item list taken while running leaves new streamed items and deltas
   expect(view.items.get('live')).toMatchObject({ delta: 'Partial response', completed: false, item: { text: '' } })
   expect(view.items.get('new')?.delta).toBe('New notification')
   expect(view.itemOrderConfirmed).toBeUndefined()
-})
-
-test('only offers a fork at a final response verified in the stored item order', () => {
-  const conversation = new Conversation()
-  const saved = { ...turn('turn', 'completed'), itemsView: 'summary' as const }
-  conversation.refreshHistory([saved], null)
-  const view = conversation.turns.get(saved.id)!
-  const final = { ...message('live-final', 'Live response'), phase: 'final_answer' as const }
-  conversation.updateItem(saved.id, final, true)
-  const commentary = { turnId: saved.id, item: message('earlier', 'Saved commentary'),
-    startedAtMs: null, completedAtMs: 1 }
-  conversation.mergeSavedItems(view, [commentary], saved.status)
-  expect(view.items.get(final.id)?.item).toEqual(final)
-  expect(finalForkResponse(view)).toBeUndefined()
 })
 
 test('a late running summary keeps the saved read eligible to confirm a completed turn', () => {

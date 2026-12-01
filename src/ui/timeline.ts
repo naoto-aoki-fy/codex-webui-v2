@@ -1,6 +1,6 @@
 import type { InProgressMetadata, Snapshot, TurnMetadata } from '../history/metadata.ts'
 import type { Conversation, TurnView } from '../state/conversation.ts'
-import { finalForkResponse } from '../state/conversation.ts'
+import { isTerminalTurn } from '../state/conversation.ts'
 import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
 import { element, executionPlan, ItemElement } from './items.ts'
 import { setText } from './text-block.ts'
@@ -59,30 +59,33 @@ class TurnElement {
   private groups = new Map<string, OperationGroup>()
   private readonly loading = element('p', 'execution-metadata')
   private readonly retry = element('button')
-  private readonly fork = element('button', 'fork-response')
-  private forkItem?: string
+  private readonly fork = element('button', 'fork-turn')
+  private readonly footer = element('footer', 'turn-footer')
+  private terminal = false
   private metadata?: TurnMetadata
   private conflict = false
   private singleResponse = false
   private live?: InProgressMetadata | null
 
   constructor(
-    onFork: (trigger: HTMLButtonElement, itemId: string) => void,
+    onFork: (trigger: HTMLButtonElement) => void,
     onRetry: () => void,
     private readonly loadOutput: (id: string) => void,
     private readonly inspectFile?: (path: string, trigger: HTMLButtonElement) => void,
     private readonly files?: ConversationFiles,
   ) {
     this.plan.hidden = true
+    this.fork.hidden = this.footer.hidden = true
+    this.footer.append(this.fork)
     this.loading.setAttribute('role', 'status')
     this.retry.type = 'button'
     this.retry.textContent = 'Retry saved items'
     this.retry.onclick = onRetry
-    this.node.append(this.heading, this.error, this.plan, this.content, this.loading, this.retry)
+    this.node.append(this.heading, this.error, this.plan, this.content, this.loading, this.retry, this.footer)
     this.fork.type = 'button'
     this.fork.textContent = 'Fork from Here'
     this.fork.setAttribute('aria-haspopup', 'dialog')
-    this.fork.onclick = () => { if (this.forkItem) onFork(this.fork, this.forkItem) }
+    this.fork.onclick = () => onFork(this.fork)
   }
 
   dispose() {
@@ -92,6 +95,7 @@ class TurnElement {
 
   updateHeader(turn: TurnView) {
     this.node.dataset.status = turn.status
+    this.terminal = isTerminalTurn(turn.status)
     setText(this.heading, statuses[turn.status])
     this.error.hidden = !turn.error && !turn.failed
     if (!this.error.hidden) {
@@ -201,14 +205,8 @@ class TurnElement {
     }
   }
 
-  updateFork(turn: TurnView, available: boolean) {
-    const id = finalForkResponse(turn)
-    if (this.forkItem !== id || (id && !this.fork.isConnected)) {
-      this.fork.remove()
-      this.forkItem = id
-      if (id) this.items.get(id)?.node.append(this.fork)
-    }
-    this.fork.hidden = !available
+  updateFork(available: boolean) {
+    this.fork.hidden = this.footer.hidden = !this.terminal || !available
   }
 }
 
@@ -224,7 +222,7 @@ export class Timeline {
   constructor(
     private readonly root: HTMLElement,
     private readonly scroll: HTMLElement,
-    private readonly onFork: (trigger: HTMLButtonElement, turnId: string, itemId: string) => void,
+    private readonly onFork: (trigger: HTMLButtonElement, turnId: string) => void,
     private readonly inspectFile: (path: string, trigger: HTMLButtonElement) => void,
     private readonly modelConflict: (ownerId: string | undefined, turnId: string) => boolean,
     private readonly inProgressMetadata: (turnId: string) => InProgressMetadata | undefined,
@@ -262,7 +260,7 @@ export class Timeline {
   setForkAvailable(available: boolean) {
     if (this.forksAvailable === available) return
     this.forksAvailable = available
-    for (const button of this.root.querySelectorAll<HTMLButtonElement>('.fork-response')) button.hidden = !available
+    for (const view of this.turns.values()) view.updateFork(available)
   }
 
   reset() {
@@ -293,7 +291,7 @@ export class Timeline {
       this.updateMetadata(view, turn)
       if (view.node !== cursor) this.root.insertBefore(view.node, cursor)
       cursor = view.node.nextElementSibling
-      view.updateFork(turn, this.forksAvailable)
+      view.updateFork(this.forksAvailable)
     }
     updateControls?.()
     this.scroll.scrollTop = keepPosition
@@ -318,7 +316,7 @@ export class Timeline {
       view.update(turn)
       this.updateMetadata(view, turn)
     } else view.updateItems(turn, [itemId])
-    view.updateFork(turn, this.forksAvailable)
+    view.updateFork(this.forksAvailable)
     if (anchor?.isConnected && offset !== undefined) {
       const collapsed = anchor.closest('.operation-group:not([open])')
       const visible = collapsed?.querySelector(':scope > summary') ?? anchor
@@ -333,7 +331,7 @@ export class Timeline {
       view.update(turn)
       this.updateMetadata(view, turn)
     } else view.updateItems(turn, [itemId])
-    view.updateFork(turn, this.forksAvailable)
+    view.updateFork(this.forksAvailable)
     if (stickToBottom) this.scroll.scrollTop = this.scroll.scrollHeight
   }
 
@@ -369,7 +367,7 @@ export class Timeline {
     let view = this.turns.get(turn.id)
     if (!view) {
       const id = turn.id
-      view = new TurnElement((trigger, itemId) => this.onFork(trigger, id, itemId),
+      view = new TurnElement(trigger => this.onFork(trigger, id),
         () => this.retryItems(id), itemId => this.loadOutput(id, itemId), this.inspectFile, this.files)
       view.node.dataset.turnId = id
       view.updateHeader(turn)

@@ -1254,11 +1254,41 @@ test('forks stored native history once, merges early notifications, and keeps so
   expect([...app.active!.turns.keys()]).toEqual(['first', 'second'])
 })
 
-test('requires the final item of a completed full turn and checks the destination cutoff on history retry', async () => {
+test.each(['completed', 'interrupted', 'failed', 'inProgress'] as const)(
+  'uses the native %s status for a turn with no loaded items',
+  async status => {
+    const { app, socket } = await setupFork()
+    socket.receive({ method: 'turn/started', params: { threadId: 'a', turn: {
+      ...forkHistory('partial'), status: 'inProgress', items: [], itemsView: 'summary',
+    } } })
+    socket.receive({ method: 'turn/started', params: { threadId: 'a', turn: {
+      ...forkHistory('running'), status: 'inProgress', items: [], itemsView: 'summary',
+    } } })
+    if (status !== 'inProgress') socket.receive({ method: 'turn/completed', params: {
+      threadId: 'a', turn: { ...forkHistory('partial'), status, items: [], itemsView: 'summary' },
+    } })
+    expect(app.active?.turns.get('partial')?.itemOrderConfirmed).toBeFalsy()
+    expect(app.canFork).toBe(false)
+    expect(app.forkAvailable('running')).toBe(false)
+    expect(app.forkAvailable('partial')).toBe(status !== 'inProgress')
+  },
+)
+
+test('keeps historical forks unavailable for read-only and archived sources', async () => {
+  const { app, socket } = await setupFork()
+  expect(app.forkAvailable('first')).toBe(true)
+  app.active!.acceptsInput = false
+  expect(app.forkAvailable('first')).toBe(false)
+  app.active!.acceptsInput = true
+  socket.receive({ method: 'thread/archived', params: { threadId: 'a' } })
+  expect(app.forkAvailable('first')).toBe(false)
+})
+
+test('checks the latest saved turn on history retry without resubmitting the fork', async () => {
   const { app, socket, sentForks, checkSource } = await setupFork()
-  await app.fork('a', { turnId: 'first', itemId: 'first-question' })
+  await app.fork('a', 'missing')
   expect(sentForks()).toHaveLength(0)
-  const operation = app.fork('a', { turnId: 'first', itemId: 'first-answer' })
+  const operation = app.fork('a', 'first')
   await checkSource()
   await vi.waitFor(() => expect(sentForks()[0]?.params).toMatchObject({ lastTurnId: 'first' }))
   socket.receive({ method: 'thread/started', params: { thread: forkDestination } })
@@ -1296,11 +1326,20 @@ test('keeps a valid destination discoverable after newer navigation, including l
   expect(app.active?.ready).toBe(true)
 })
 
-test('rechecks navigation ownership before sending a fork mutation after preflight reads', async () => {
+test.each([undefined, 'first'])('rechecks navigation ownership before submitting a fork at %s', async cutoff => {
   const { app, sentForks, checkSource } = await setupFork()
-  const operation = app.fork('a')
+  const operation = app.fork('a', cutoff)
   await app.select(null)
   await app.select('a')
+  await checkSource()
+  await operation
+  expect(sentForks()).toHaveLength(0)
+})
+
+test('rejects a historical fork when the selected turn disappears during preflight', async () => {
+  const { app, sentForks, checkSource } = await setupFork()
+  const operation = app.fork('a', 'first')
+  app.active!.turns.delete('first')
   await checkSource()
   await operation
   expect(sentForks()).toHaveLength(0)
@@ -1397,7 +1436,7 @@ test('refreshes the list after a fork timeout and ignores its late response', as
 
 test('reports an unsupported native operation without falling back to another mutation', async () => {
   const { app, socket, sentForks, checkSource } = await setupFork()
-  const operation = app.fork('a', { turnId: 'first', itemId: 'first-answer' })
+  const operation = app.fork('a', 'first')
   await checkSource()
   await vi.waitFor(() => expect(sentForks()).toHaveLength(1))
   socket.receive({ id: sentForks()[0].id, error: { code: -32601, message: 'Unavailable' } })
