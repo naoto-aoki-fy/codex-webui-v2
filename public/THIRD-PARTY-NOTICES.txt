@@ -1,0 +1,33 @@
+Tabler Icons v3.54.0
+
+Official source: https://github.com/tabler/tabler-icons/tree/b017fb60d39cdbbbac76cf318feb8b91cd9452df/icons
+Official license: https://github.com/tabler/tabler-icons/blob/b017fb60d39cdbbbac76cf318feb8b91cd9452df/LICENSE
+
+Files in icons/:
+  check.svg, circle-dot.svg, cloud-check.svg, cloud-off.svg, dots.svg,
+  exclamation-circle.svg, git-fork.svg, refresh.svg, settings.svg
+
+icons/loader-2.svg uses loader-2 with a fixed stroke color and added animation.
+favicon-light.svg and favicon-dark.svg are derivatives of cloud and prompt.
+
+MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
