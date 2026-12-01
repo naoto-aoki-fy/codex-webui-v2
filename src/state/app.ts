@@ -37,6 +37,7 @@ import { Attachments } from './attachments.ts'
 import { Projects, type ProjectAction } from './projects.ts'
 import { isAbsoluteWorkspace, workspaceFromUri } from '../codex/workspace-path.ts'
 import { ResponseLog } from '../diagnostics/response-log.ts'
+import { validGoalDirectory, validGoalText } from '../goals/goal-texts.ts'
 
 type Status = 'disconnected' | 'connecting' | 'connected'
 type Change =
@@ -172,6 +173,16 @@ export class AppState {
 
   get historyDirectory() { return this.preferences.get(this.preferenceKey('history-directory')) }
 
+  get goalTextDirectory() { return this.goalTextDirectoryFor(this.endpoint) }
+
+  goalTextDirectoryFor(input: string) {
+    try {
+      return this.preferences.get(this.preferenceKey('goal-text-directory', parseWebSocketEndpoint(input) || this.defaultEndpoint))
+    } catch { return '' }
+  }
+
+  get goalTextCommands() { return this.connection === 'connected' ? this.client?.commands : undefined }
+
   historyDirectoryFor(input: string) {
     try {
       return this.preferences.get(this.preferenceKey('history-directory', parseWebSocketEndpoint(input) || this.defaultEndpoint))
@@ -188,10 +199,13 @@ export class AppState {
     return this.preferences.get(this.preferenceKey('websocket-compression', endpoint)) !== 'disabled'
   }
 
-  saveEndpoint(input: string, directory?: string, historyDirectory?: string, useCompression?: boolean) {
+  saveEndpoint(input: string, directory?: string, historyDirectory?: string, useCompression?: boolean, goalTextDirectory?: string) {
     const endpoint = parseWebSocketEndpoint(input)
     if (directory && !absoluteCommandPath(directory)) throw new Error('Use a normalized absolute Linux path for the attachment directory.')
     if (historyDirectory && !absoluteCommandPath(historyDirectory)) throw new Error('Use a normalized absolute Linux path for the SQLite history directory.')
+    if (goalTextDirectory !== undefined && !validGoalDirectory(goalTextDirectory)) {
+      throw new Error('Use an absolute Linux path for the Goal text directory.')
+    }
     if (endpoint !== this.endpoint) {
       if ((endpoint || this.defaultEndpoint) !== this.connectionEndpoint) this.destinationRevision++
       this.endpoint = endpoint
@@ -203,6 +217,7 @@ export class AppState {
     }
     if (directory !== undefined) this.preferences.set(this.preferenceKey('attachment-directory'), directory)
     if (historyDirectory !== undefined) this.preferences.set(this.preferenceKey('history-directory'), historyDirectory)
+    if (goalTextDirectory !== undefined) this.preferences.set(this.preferenceKey('goal-text-directory'), goalTextDirectory)
     if (useCompression !== undefined) {
       this.preferences.set(this.preferenceKey('websocket-compression'), useCompression ? '' : 'disabled')
     }
@@ -779,7 +794,7 @@ export class AppState {
     if (change === 'clear' && !state.value) return false
     if (change !== 'clear') {
       if (!state.value && !change.objective) return false
-      if (change.objective !== undefined && (!change.objective.trim() || [...change.objective.trim()].length > 4000)) return false
+      if (change.objective !== undefined && !validGoalText(change.objective.trim())) return false
       if (typeof change.tokenBudget === 'number'
         && (!Number.isSafeInteger(change.tokenBudget) || change.tokenBudget <= 0)) return false
       const resultingStatus = change.status ?? state.value?.status ?? 'active'

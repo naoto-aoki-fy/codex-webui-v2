@@ -273,6 +273,7 @@
         <textarea id="goal-objective" rows="4"></textarea>
         <label for="goal-budget">Token budget (optional)</label>
         <input id="goal-budget" type="number" min="1" step="1" inputmode="numeric">
+        <button id="open-goal-texts" type="button">Saved Goal texts…</button>
         <div class="thread-goal-save-actions">
           <button id="save-thread-goal" class="primary" type="submit">Save goal</button>
           <button id="save-close-thread-goal" class="primary" type="submit">Save goal &amp; Close</button>
@@ -290,6 +291,34 @@
           </div>
         </div>
       </form>
+    </dialog>
+    <dialog id="goal-texts-dialog" aria-labelledby="goal-texts-heading">
+      <h2 id="goal-texts-heading" tabindex="-1" autofocus>Saved Goal texts</h2>
+      <p id="goal-texts-status" role="status"></p>
+      <div class="goal-text-actions">
+        <button id="reload-goal-texts" type="button">Reload saved texts</button>
+        <button id="reconnect-goal-texts" type="button" hidden>Reconnect</button>
+      </div>
+      <label for="goal-text-name">Saved text</label>
+      <select id="goal-text-name"></select>
+      <label for="goal-text-edit">Edit saved text</label>
+      <textarea id="goal-text-edit" rows="5"></textarea>
+      <div id="goal-text-review" hidden>
+        <label for="goal-text-server">Latest server text</label>
+        <textarea id="goal-text-server" rows="4" readonly></textarea>
+      </div>
+      <div class="goal-text-actions">
+        <button id="use-goal-text" type="button">Use this text</button>
+        <button id="update-goal-text" type="button">Save text changes</button>
+        <button id="delete-goal-text" type="button">Delete text…</button>
+      </div>
+      <label for="new-goal-text-name">New Markdown file name</label>
+      <input id="new-goal-text-name" autocomplete="off" spellcheck="false" placeholder="goal.md" aria-describedby="goal-text-name-help">
+      <p id="goal-text-name-help">Use a file name without a path and an Objective of up to 4,000 characters.</p>
+      <div class="goal-text-actions">
+        <button id="create-goal-text" type="button">Save Objective as new text</button>
+        <button id="close-goal-texts" type="button">Close</button>
+      </div>
     </dialog>
     <dialog id="code-review-dialog" aria-labelledby="code-review-heading">
       <form id="code-review-form">
@@ -500,6 +529,10 @@
             <input id="history-directory" autocomplete="off" autocapitalize="off" spellcheck="false"
               maxlength="4096" aria-describedby="history-directory-help">
             <p id="history-directory-help">Optional. Thread lists and historical metadata use this directory if Codex stores SQLite databases outside Codex home.</p>
+            <label for="goal-text-directory">Goal text directory on App Server</label>
+            <input id="goal-text-directory" autocomplete="off" autocapitalize="off" spellcheck="false"
+              maxlength="4096" aria-describedby="goal-text-directory-help">
+            <p id="goal-text-directory-help">Use an absolute path or leave blank to use .local/share/codex-goals under the App Server user’s home.</p>
           </section>
           <section id="settings-notifications" class="settings-section" data-settings-category="notifications" aria-label="Notifications">
             <fieldset class="provider-settings">
