@@ -2,6 +2,7 @@ import { filePathReference, workspaceSearchPath } from '../codex/workspace-path.
 import { RpcRemoteError } from '../rpc/client.ts'
 import type { AppState } from '../state/app.ts'
 import { byId } from './elements.ts'
+import { standby } from './standby.ts'
 import { element } from './text-block.ts'
 
 export function workspaceScope(app: AppState) {
@@ -107,6 +108,7 @@ export function mountFileCompletion(app: AppState, draft: HTMLTextAreaElement, n
   }
 
   function refresh() {
+    if (standby.active) return
     if (newThread() || composing || document.activeElement !== draft || !app.canAttach || draft.selectionStart !== draft.selectionEnd) {
       clear()
       return
@@ -167,12 +169,12 @@ export function mountFileCompletion(app: AppState, draft: HTMLTextAreaElement, n
     if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) refresh()
   })
 
-  return () => {
+  return { clear, render: () => {
     const scope = workspaceScope(app)
     if (newThread() || scope !== previousScope || app.projects !== session || !app.canAttach) {
       previousScope = scope
       session = app.projects
       clear()
     } else if (selection && draft.value.slice(selection.start, selection.end) !== '@' + selection.query) clear()
-  }
+  } }
 }

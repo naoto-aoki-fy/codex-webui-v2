@@ -22,9 +22,14 @@ import { mountSidebarLayout } from './sidebar-layout.ts'
 import { mountConnectionDiagnostics } from './connection-diagnostics.ts'
 import { ModelPickerLog } from './model-picker-log.ts'
 import { pageTitle } from './page-title.ts'
+import { standby } from './standby.ts'
 
-export function mount(app: AppState) {
+export function mount(app: AppState, clearFavicon?: () => void) {
   const layout = document.querySelector<HTMLElement>('.layout')!
+  const standbyScreen = byId('standby-screen')
+  const resume = byId<HTMLButtonElement>('resume')
+  let standbyPosition: { top: number; follow: boolean } | undefined
+  let standbyTrigger: HTMLButtonElement | undefined
   const mobile = matchMedia('(max-width: 767px)')
   const create = byId<HTMLAnchorElement>('new-thread')
   const reconnect = document.querySelectorAll<HTMLButtonElement>('[data-reconnect]')
@@ -109,7 +114,7 @@ export function mount(app: AppState) {
   let optionsSignature = ''
   let workspaceContext = ''
   const creatingThread = () => !!newDraft
-  const renderCompletion = mountFileCompletion(app, draft, creatingThread)
+  const completion = mountFileCompletion(app, draft, creatingThread)
   const renderAttachments = mountAttachments(app, composer, draft, creatingThread)
   const sendNew = byId<HTMLButtonElement>('send-new-thread')
   const createEmpty = byId<HTMLButtonElement>('create-empty-thread')
@@ -174,6 +179,10 @@ export function mount(app: AppState) {
   }
 
   function setComposerView(view: typeof composerView, focus = true) {
+    if (standby.active) {
+      standby.render(() => setComposerView(view, false))
+      return
+    }
     preserveBottom(() => {
       composerView = view
       layout.dataset.composer = view
@@ -233,11 +242,12 @@ export function mount(app: AppState) {
     if (atBottom) scroll.scrollTop = scroll.scrollHeight
   }
 
-  const resize = () => preserveBottom(updateViewport)
+  const resize = () => { if (!standby.active) preserveBottom(updateViewport) }
   window.addEventListener('resize', resize)
   window.visualViewport?.addEventListener('resize', resize)
   window.visualViewport?.addEventListener('scroll', resize)
   mobile.addEventListener('change', () => {
+    if (standby.active) return
     resize()
     renderControls()
     renderApprovals()
@@ -257,6 +267,7 @@ export function mount(app: AppState) {
   }
 
   function renderControls() {
+    if (standby.active) return
     renderActions()
     renderMetadataControls()
     const active = app.active
@@ -341,7 +352,7 @@ export function mount(app: AppState) {
     const draftWidthChanged = stop.hidden !== stopHidden
     if (draftChanged) draft.value = value
     workspaceFiles.render(!!newDraft)
-    renderCompletion()
+    completion.render()
     renderAttachments()
     const collapsed = !newDraft && composerView === 'collapsed'
     showComposer.hidden = !collapsed
@@ -402,7 +413,7 @@ export function mount(app: AppState) {
   function renderStreamingItems() {
     if (streamingFrame !== undefined) cancelAnimationFrame(streamingFrame)
     streamingFrame = undefined
-    if (!streamingItems.size) return
+    if (standby.active || !streamingItems.size) return
     timeline.stream(app.active, streamingItems, followConversation())
     if (app.responseLog.recording) {
       for (const [turnId, items] of streamingItems) {
@@ -415,7 +426,7 @@ export function mount(app: AppState) {
 
   app.subscribe(change => {
     if (app.connection === 'disconnected' && lastConnection !== 'disconnected') {
-      followAfterDisconnect = conversationVisible() && timeline.nearBottom()
+      followAfterDisconnect = standbyPosition?.follow ?? (conversationVisible() && timeline.nearBottom())
     }
     lastConnection = app.connection
     if (conversationFilesystem !== app.workspaceFilesystem) {
@@ -423,6 +434,7 @@ export function mount(app: AppState) {
       fileSession = new AbortController()
       conversationFilesystem = app.workspaceFilesystem
     }
+    if (standby.active) return
     switch (change.type) {
       case 'reconnecting':
         followReconnect = followAfterDisconnect ?? (conversationVisible() && timeline.nearBottom())
@@ -545,7 +557,8 @@ export function mount(app: AppState) {
   })
 
   let routedThread: string | null | undefined
-  const navigation = mountThreadNavigation(app, (id, message, newThread) => {
+  let displayedRoute: { id: string | null; message: string; newThread?: NewThreadRoute }
+  function renderRoute(id: string | null, message: string, newThread?: NewThreadRoute, focusRoute = true) {
     const changed = newThread !== newThreadRoute
     if (changed) {
       newThreadRoute = newThread
@@ -573,17 +586,21 @@ export function mount(app: AppState) {
       sidebar.showDrawer(!id && !newDraft, id || newDraft ? heading : undefined)
     }
     renderControls()
-    if (changed && newDraft) {
+    if (changed && newDraft && focusRoute) {
       // Avoid opening the virtual keyboard before the user taps the editor.
       const focus = mobile.matches || draft.disabled ? heading : draft
       focus.focus({ preventScroll: true })
     } else if (changed) {
       composerSettings.render()
-      if (id) {
+      if (id && focusRoute) {
         const focus = composerView === 'collapsed' ? showComposer : draft
         focus.focus({ preventScroll: true })
       }
     }
+  }
+  const navigation = mountThreadNavigation(app, (id, message, newThread) => {
+    displayedRoute = { id, message, newThread }
+    if (!standby.active) renderRoute(id, message, newThread)
   })
   function openFork(trigger: HTMLButtonElement, cutoff?: string) {
     const id = app.activeId
@@ -606,7 +623,7 @@ export function mount(app: AppState) {
     if (forkDialog.open) return
     const intent = forkIntent
     forkIntent = undefined
-    if (!intent || intent.owner !== app.threadLists || intent.id !== app.activeId) return
+    if (standby.active || !intent || intent.owner !== app.threadLists || intent.id !== app.activeId) return
     if (!intent.trigger.hidden && intent.trigger.isConnected) intent.trigger.focus({ preventScroll: true })
     else heading.focus({ preventScroll: true })
   })
@@ -617,7 +634,7 @@ export function mount(app: AppState) {
     forkDialog.close()
     if (!intent || intent.owner !== app.threadLists || intent.id !== app.activeId) return
     void app.fork(intent.id, intent.cutoff, intent.repeat).then(() => {
-      if (intent.owner !== app.threadLists || document.activeElement !== document.body || !conversationVisible()) return
+      if (standby.active || intent.owner !== app.threadLists || document.activeElement !== document.body || !conversationVisible()) return
       const target = app.activeId === intent.id && !intent.trigger.hidden && intent.trigger.isConnected
         ? intent.trigger : heading
       target.focus({ preventScroll: true })
@@ -803,6 +820,57 @@ export function mount(app: AppState) {
   }
   sendNew.onclick = () => { void createFromComposer(true) }
   createEmpty.onclick = () => { void createFromComposer(false) }
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-standby]')) {
+    button.onclick = () => {
+      if (standby.active || document.querySelector('dialog[open]')) return
+      standbyPosition = { top: scroll.scrollTop, follow: conversationVisible() && timeline.nearBottom() }
+      standbyTrigger = button
+      cancelStreamingFrame()
+      completion.clear()
+      closePickers()
+      standby.enter()
+      layout.hidden = true
+      standbyScreen.hidden = false
+      resume.focus()
+    }
+  }
+  byId('standby-active').onclick = () => resume.focus()
+  resume.onclick = () => {
+    if (!standby.active) return
+    standby.leave()
+    standbyScreen.hidden = true
+    layout.hidden = false
+    const thread = app.activeId ? JSON.stringify([app.connectionEndpoint, app.activeId]) : undefined
+    if (thread !== renderedThread) {
+      if (renderedThread && standbyPosition) historyPositions.set(renderedThread, standbyPosition.top)
+      renderedThread = thread
+      restoreTop = mobile.matches && thread ? historyPositions.get(thread) : undefined
+      standbyPosition = undefined
+      metadataControls.open = false
+      timeline.reset()
+    }
+    const { id, message, newThread } = displayedRoute
+    renderRoute(id, message, newThread, false)
+    sidebar.update()
+    renderThreads()
+    renderApprovals()
+    renderUserInput()
+    if (!newDraft) composerSettings.render()
+    showSettingsCategory()
+    renderBrowserNotifications()
+    renderConnectionDiagnostics()
+    standby.flush()
+    timeline.refresh(app.active, app.historyMetadata?.snapshot, standbyPosition, () => {
+      renderControls()
+      updateViewport()
+    })
+    restoreHistoryPosition()
+    recordResponseDom(undefined, undefined, true)
+    standbyPosition = undefined
+    clearFavicon?.()
+    const target = standbyTrigger?.getClientRects().length ? standbyTrigger : heading
+    target.focus({ preventScroll: true })
+  }
   navigation.initialize()
   renderThreads()
   renderControls()

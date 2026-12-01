@@ -10,8 +10,7 @@ const app = new AppState(
   undefined,
   defaultWebSocketEndpoint(location),
 )
-mountFavicon(app)
-mount(app)
+mount(app, mountFavicon(app))
 window.addEventListener('storage', event => app.handleComposerStorage(event))
 void app.connect()
 reconnectOnPageReturn(app, document, window)

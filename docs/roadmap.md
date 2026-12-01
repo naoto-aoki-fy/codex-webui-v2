@@ -252,3 +252,9 @@ Type checking, all 285 unit tests, all 181 mocked Chrome tests and the productio
 The turn footer pairs the Tabler brain and gauge icons with the model and effort in that order. The pairs wrap on narrow screens and preserve the screen-reader labels. Mocked Chrome verified the icon order, live and historical values, fallback labels, and pair layout at 320 px. The production and GitHub Pages builds include both SVGs and their license notices.
 
 Type checking, all 285 unit tests and all 181 mocked Chrome tests passed.
+
+## Manual Standby
+
+Desktop and mobile can enter Standby and resume the in-memory conversation, thread list, pending requests and connection state. Standby keeps the socket active and pauses application rendering. Desktop notifications and the favicon badge treat Standby like a hidden tab.
+
+Mocked Chrome at 1280 and 390 px verified that both screens' DOM stay stable while streaming, completion, approval and question events arrive and the viewport changes. It verified one copy of each resumed update, retained drafts and scroll position, following the latest end, one connection and identical sent frames during quiet toggles, and resuming disconnected. Mocked notification tests verified foreground and background delivery, selected-thread filtering, and the favicon badge with desktop notifications disabled. Type checking, unit tests and the production build passed.

@@ -1,3 +1,4 @@
+import { standby } from './standby.ts'
 import { allowedDimensions } from '../codex/image-input.ts'
 import { resolveFilePath, type FileReference } from '../workspace/file-reference.ts'
 import { textLimit, transferLimit, type WorkspaceFilesystem } from '../workspace/filesystem.ts'
@@ -78,12 +79,14 @@ export function conversationFile(
   function collapse() {
     opened?.abort()
     opened = operation = undefined
-    panel.hidden = true
-    trigger.setAttribute('aria-expanded', 'false')
-    content.replaceChildren()
-    actions.replaceChildren()
-    status.textContent = ''
     releaseImage()
+    standby.render(() => {
+      panel.hidden = true
+      trigger.setAttribute('aria-expanded', 'false')
+      content.replaceChildren()
+      actions.replaceChildren()
+      status.textContent = ''
+    })
   }
 
   function releaseImage() {
@@ -100,9 +103,11 @@ export function conversationFile(
     status.textContent = message
     try {
       await perform(signal)
-      if (!signal.aborted) status.textContent = ''
+      standby.render(() => { if (!signal.aborted) status.textContent = '' })
     } catch (error) {
-      if (!signal.aborted) status.textContent = error instanceof Error ? error.message : 'File operation failed.'
+      standby.render(() => {
+        if (!signal.aborted) status.textContent = error instanceof Error ? error.message : 'File operation failed.'
+      })
     } finally {
       if (controller === operation) operation = undefined
     }
@@ -180,21 +185,25 @@ export function conversationFile(
     void run(scope, 'Loading file…', async signal => {
       let blob: Blob | undefined
       let bytes: Uint8Array<ArrayBuffer>
-      if (entry.line !== undefined) {
+      const line = entry.line
+      if (line !== undefined) {
         const range = await filesystem.read(path, 0, textLimit, signal)
         signal.throwIfAborted()
         const value = decodeText(range.bytes, range.eof)
         if (value !== undefined) {
-          const pre = textPreview(value, entry.line, range.eof)
-          content.append(pre)
-          const mark = pre.querySelector('mark')
-          if (mark) pre.scrollTop = mark.offsetTop
-          if (!range.eof) {
-            const truncated = element('p')
-            truncated.textContent = 'Showing the first 256 KiB.'
-            content.append(truncated)
-          }
-          actions.prepend(button('Open complete text', openText), saveOriginal)
+          standby.render(() => {
+            if (signal.aborted) return
+            const pre = textPreview(value, line, range.eof)
+            content.append(pre)
+            const mark = pre.querySelector('mark')
+            if (mark) pre.scrollTop = mark.offsetTop
+            if (!range.eof) {
+              const truncated = element('p')
+              truncated.textContent = 'Showing the first 256 KiB.'
+              content.append(truncated)
+            }
+            actions.prepend(button('Open complete text', openText), saveOriginal)
+          })
           return
         }
         if (range.eof) bytes = range.bytes
@@ -213,7 +222,6 @@ export function conversationFile(
         collapse()
         return
       }
-      actions.prepend(saveOriginal)
       const preview = element('img', 'historical-image')
       preview.alt = name
       imageUrl = URL.createObjectURL(new Blob([bytes], { type: image.mime }))
@@ -226,7 +234,11 @@ export function conversationFile(
         if (!signal.aborted) releaseImage()
         throw error instanceof DOMException ? new Error('Could not decode the image.') : error
       }
-      content.append(preview)
+      standby.render(() => {
+        if (signal.aborted) return
+        actions.prepend(saveOriginal)
+        content.append(preview)
+      })
     })
   }
 

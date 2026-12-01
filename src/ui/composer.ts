@@ -1,6 +1,7 @@
 import type { ModeKind } from '../protocol/generated/ModeKind.ts'
 import type { AppState } from '../state/app.ts'
 import { byId, options } from './elements.ts'
+import { standby } from './standby.ts'
 import type { MenuCloseReason, ModelPickerLog } from './model-picker-log.ts'
 import { element, setText } from './text-block.ts'
 
@@ -64,10 +65,10 @@ function mountPicker(id: string, label: string, defaultSelect: HTMLSelectElement
   }
 
   function scheduleLayout() {
-    if (menu.hidden || layoutFrame !== undefined) return
+    if (standby.active || menu.hidden || layoutFrame !== undefined) return
     layoutFrame = requestAnimationFrame(() => {
       layoutFrame = undefined
-      if (!menu.hidden) layoutMenu()
+      if (!standby.active && !menu.hidden) layoutMenu()
     })
   }
 
@@ -178,7 +179,7 @@ export function mountComposerSettings(app: AppState, modelLog: ModelPickerLog,
     dialog.showModal()
   }
   dialog.addEventListener('close', () => {
-    if (!dialog.open && tools.open) {
+    if (!standby.active && !dialog.open && tools.open) {
       tools.open = false
       toolsTrigger.focus({ preventScroll: true })
     }

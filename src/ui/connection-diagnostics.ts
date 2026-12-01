@@ -1,6 +1,7 @@
 import type { AppState } from '../state/app.ts'
 import type { diagnosticLogFile } from '../diagnostics/log-file.ts'
 import { byId } from './elements.ts'
+import { standby } from './standby.ts'
 import type { ModelPickerLog } from './model-picker-log.ts'
 import { setText, writeClipboard } from './text-block.ts'
 
@@ -98,6 +99,7 @@ export function mountConnectionDiagnostics(app: AppState, dialog: HTMLDialogElem
   }
 
   function render() {
+    if (standby.active) return
     if (owner !== app.connectionDetails) {
       owner = app.connectionDetails
       resetCopy()
@@ -142,10 +144,10 @@ export function mountConnectionDiagnostics(app: AppState, dialog: HTMLDialogElem
   }
 
   details.addEventListener('toggle', () => {
-    if (!details.open) resetCopy()
+    if (!details.open) standby.render(resetCopy)
     render()
   })
-  dialog.addEventListener('close', () => { if (!dialog.open) resetCopy() })
+  dialog.addEventListener('close', () => { if (!dialog.open) standby.render(resetCopy) })
   app.subscribe(change => {
     if (change.type === 'diagnostics' || change.type === 'threads' || change.type === 'controls') render()
   })

@@ -1,5 +1,6 @@
 import { Preferences } from '../storage/preferences.ts'
 import { byId } from './elements.ts'
+import { standby } from './standby.ts'
 
 const widthPreference = 'display.sidebar-width'
 const minimumWidth = 260
@@ -27,6 +28,7 @@ export function mountSidebarLayout(layout: HTMLElement, mobile: MediaQueryList, 
   setWidth(Number.isFinite(saved) && saved > 0 ? saved : defaultWidth)
 
   function update() {
+    if (standby.active) return
     const open = mobile.matches ? drawerOpen : desktopOpen
     layout.dataset.sidebar = open ? 'open' : 'closed'
     sidebar.inert = !open
@@ -99,6 +101,7 @@ export function mountSidebarLayout(layout: HTMLElement, mobile: MediaQueryList, 
   }
 
   mobile.addEventListener('change', () => {
+    if (standby.active) return
     const focus = document.activeElement
     update()
     if (focus === separator) (sidebar.inert ? opener : closer).focus({ preventScroll: true })
@@ -109,6 +112,6 @@ export function mountSidebarLayout(layout: HTMLElement, mobile: MediaQueryList, 
 
   return {
     get drawerOpen() { return mobile.matches && drawerOpen },
-    showDrawer,
+    showDrawer, update,
   }
 }

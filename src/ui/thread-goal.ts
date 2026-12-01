@@ -1,3 +1,4 @@
+import { standby } from './standby.ts'
 import type { AppState } from '../state/app.ts'
 import { byId } from './elements.ts'
 import { setText } from './text-block.ts'
@@ -54,6 +55,7 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
   }
 
   function render() {
+    if (standby.active) return
     const currentGoal = app.activeId ? app.threadGoal(app.activeId) : undefined
     const shown = currentGoal?.read === 'ready' ? currentGoal.value : undefined
     const hidden = !shown

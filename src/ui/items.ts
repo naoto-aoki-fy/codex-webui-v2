@@ -1,3 +1,4 @@
+import { standby } from './standby.ts'
 import { ItemTimestamp } from './item-timestamp.ts'
 import type { TurnMetadata } from '../history/metadata.ts'
 import { uploadedPaths } from '../codex/workspace-path.ts'
@@ -99,7 +100,7 @@ function userMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal
         summary.textContent = 'Inline image'
         details.append(summary)
         let loaded = false
-        details.ontoggle = () => {
+        details.ontoggle = () => standby.render(() => {
           if (!details.open || loaded) return
           loaded = true
           const url = historicalImageUrl(input.url)
@@ -111,10 +112,10 @@ function userMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal
           }
           const image = element('img', 'historical-image')
           image.alt = 'Historical image attachment'
-          image.onerror = () => image.replaceWith(unavailable)
+          image.onerror = () => standby.render(() => image.replaceWith(unavailable))
           image.src = url
           details.append(image)
-        }
+        })
         return details
       }
       const reference = element('p', 'historical-reference')

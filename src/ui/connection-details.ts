@@ -1,3 +1,4 @@
+import { standby } from './standby.ts'
 import type { RateLimitWindow } from '../protocol/generated/v2/RateLimitWindow.ts'
 import type { AppState } from '../state/app.ts'
 import type { ConnectionDetails } from '../state/connection-details.ts'
@@ -137,11 +138,9 @@ export function mountConnectionDetails(app: AppState, dialog: HTMLDialogElement)
       `Image generation · ${imageGeneration ? 'Supported' : 'Unavailable'}`,
       `Web search · ${webSearch ? 'Supported' : 'Unavailable'}`,
     ], () => !app.changingDefaultProvider, 'Wait for the provider default change to finish.', true)
-  dialog.addEventListener('close', () => {
-    if (!dialog.open) {
-      account.node.open = rates.node.open = capabilities.node.open = false
-    }
-  })
+  dialog.addEventListener('close', () => standby.render(() => {
+    if (!dialog.open) account.node.open = rates.node.open = capabilities.node.open = false
+  }))
   const sections = [account, rates, memory, remote, clients, capabilities]
   const reloadStatus = statusLine()
   const reload = action('Reload MCP servers…', () => {

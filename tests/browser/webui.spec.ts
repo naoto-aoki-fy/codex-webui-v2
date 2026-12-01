@@ -6794,3 +6794,100 @@ test('coalesces repeated file clicks and cancels at preview, operation group and
   fixture.commands.release()
   await expect(page.locator('.conversation-file img')).toHaveCount(0)
 })
+
+for (const width of [1280, 390]) {
+  test(`freezes both views during standby and restores live state at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 })
+    const fixture = await installFixture(page)
+    const history = Array.from({ length: 40 }, (_, index) => 'Saved paragraph ' + index).join('\n\n')
+    fixture.setRecentItems([{ ...agent(history), id: 'saved-response' }])
+    await page.goto('/#/thread/alpha')
+    const draft = page.getByRole('textbox', { name: 'Message' })
+    await expect(draft).toBeEnabled()
+    await expect(page.locator('#timeline')).toContainText('Saved paragraph 39')
+    await draft.fill('My unfinished message')
+    const scroll = page.locator('#scroll')
+    await scroll.evaluate(node => { node.scrollTop = 160 })
+    const readingTop = await scroll.evaluate(node => node.scrollTop)
+    expect(readingTop).toBeGreaterThan(0)
+    await page.getByRole('button', { name: 'Standby', exact: true }).click()
+    const resume = page.getByRole('button', { name: 'Resume' })
+    await expect(resume).toBeFocused()
+    await expect(page.getByRole('button')).toHaveText(['Standby', 'Resume'])
+    const quietFrames = structuredClone(fixture.frames)
+    await resume.click()
+    await page.getByRole('button', { name: 'Standby', exact: true }).click()
+    expect(fixture.frames).toEqual(quietFrames)
+    const mutations = await page.evaluateHandle(() => {
+      const records: MutationRecord[] = []
+      const observer = new MutationObserver(batch => records.push(...batch))
+      for (const selector of ['.layout', '#standby-screen', 'dialog']) {
+        for (const node of document.querySelectorAll(selector)) {
+          observer.observe(node, { subtree: true, attributes: true, childList: true, characterData: true })
+        }
+      }
+      return { records, observer }
+    })
+    const live = { threadId: 'alpha', turnId: 'standby-live' }
+    fixture.notify('turn/started', { threadId: live.threadId, turn: turn(live.turnId, 'inProgress') })
+    fixture.notify('item/agentMessage/delta', { ...live, itemId: 'response', delta: 'Streamed during standby' })
+    fixture.notify('turn/completed', {
+      threadId: live.threadId, turn: turn(live.turnId, 'completed', [agent('Streamed during standby')]),
+    })
+    fixture.request('standby-approval', 'item/commandExecution/requestApproval', {
+      ...live, turnId: 'approval-turn', itemId: 'cmd', command: 'echo standby',
+    })
+    fixture.request('standby-question', 'item/tool/requestUserInput', {
+      ...live, turnId: 'question-turn', itemId: 'question', isBlocking: true,
+      questions: [{ id: 'q', header: 'Standby question', question: 'Continue?', options: null, isOther: false, isSecret: false }],
+    })
+    fixture.notify('thread/name/updated', { threadId: 'alpha', threadName: 'Updated during standby' })
+    await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', /-notification\.svg$/)
+    await page.setViewportSize({ width: width === 390 ? 850 : 390, height: 720 })
+    await page.setViewportSize({ width, height: 720 })
+    expect(await mutations.evaluate(({ records, observer }) => {
+      const count = records.length + observer.takeRecords().length
+      observer.disconnect()
+      return count
+    })).toBe(0)
+
+    // Native events can trigger metadata-only reads independently of the toggle.
+    const operationFrames = () => fixture.frames.filter(frame =>
+      frame.method !== 'thread/read' || frame.params?.includeTurns !== false)
+    const beforeResume = structuredClone(operationFrames())
+    await resume.click()
+    await expect(page.getByRole('heading', { name: 'Updated during standby' })).toBeVisible()
+    await expect(page.locator('#timeline').getByText('Streamed during standby', { exact: true })).toHaveCount(1)
+    await expect(page.locator('#user-input-summary')).toHaveText('1 pending question request')
+    await expect(page.locator('#approval-summary-request')).toHaveText('1 pending · Command approval')
+    await expect(draft).toHaveValue('My unfinished message')
+    await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBe(readingTop)
+    await expect(page.locator('link[rel="icon"]')).not.toHaveAttribute('href', /-notification\.svg$/)
+    expect(operationFrames()).toEqual(beforeResume)
+
+    await scroll.evaluate(node => { node.scrollTop = node.scrollHeight })
+    await page.getByRole('button', { name: 'Standby', exact: true }).click()
+    fixture.notify('turn/completed', {
+      threadId: live.threadId, turn: turn('standby-later', 'completed', [agent('Latest response '.repeat(100))]),
+    })
+    await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', /-notification\.svg$/)
+    const afterLatest = structuredClone(operationFrames())
+    await resume.click()
+    await expect.poll(() => scroll.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThanOrEqual(1)
+    expect(fixture.sockets).toHaveLength(1)
+    expect(operationFrames()).toEqual(afterLatest)
+    expect(fixture.responses.size).toBe(0)
+
+    await page.getByRole('button', { name: 'Standby', exact: true }).click()
+    await fixture.sockets[0].close({ code: 1011 })
+    await expect(page.locator('link[rel="icon"]')).not.toHaveAttribute('href', /-notification\.svg$/)
+    await resume.click()
+    await expect(page.locator('#status')).toHaveAttribute('data-state', 'disconnected')
+    expect(fixture.sockets).toHaveLength(1)
+    await expect(draft).toHaveValue('My unfinished message')
+    await page.getByRole('button', { name: 'Standby', exact: true }).click()
+    await page.reload()
+    await expect(resume).toBeHidden()
+    await expect(draft).toHaveValue('My unfinished message')
+  })
+}

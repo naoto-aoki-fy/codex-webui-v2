@@ -1,5 +1,6 @@
 import type { AppState } from '../state/app.ts'
 import { byId } from './elements.ts'
+import { standby } from './standby.ts'
 
 const messages = {
   completed: 'A turn completed.',
@@ -16,6 +17,7 @@ export function mountBrowserNotifications(app: AppState) {
   let failed: number | undefined
 
   function render() {
+    if (standby.active) return
     const enabled = app.browserNotifications
     const revision = app.notificationDestinationRevision
     button.textContent = enabled ? 'Disable browser notifications' : 'Enable browser notifications'
@@ -53,7 +55,7 @@ export function mountBrowserNotifications(app: AppState) {
 
   app.subscribe(change => {
     if (change.type === 'selection') render()
-    if (change.type !== 'notification' || !document.hidden || change.threadId !== app.activeId
+    if (change.type !== 'notification' || (!document.hidden && !standby.active) || change.threadId !== app.activeId
       || !app.browserNotifications) return
     try {
       if (typeof Notification === 'function' && Notification.permission === 'granted') {

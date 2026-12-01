@@ -1,3 +1,5 @@
+import { standby } from './standby.ts'
+
 export function element<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string) {
   const node = document.createElement(tag)
   if (className) node.className = className
@@ -29,6 +31,7 @@ export async function writeClipboard(text: string) {
 
 export async function copyText(text: string, container?: HTMLElement) {
   if (await writeClipboard(text)) return true
+  if (standby.active) return false
 
   const field = element('textarea', 'clipboard-field')
   const focused = document.activeElement
@@ -70,7 +73,7 @@ export function copyAction(actionLabel: string, value: () => string, signal: Abo
   button.setAttribute('aria-label', actionLabel)
   button.onclick = async () => {
     const copied = await copyText(value())
-    if (signal.aborted || !bar.isConnected) return
+    if (signal.aborted || !bar.isConnected || standby.active) return
 
     for (const animation of animations) animation.cancel()
     animations = []
