@@ -9,7 +9,7 @@ Files in icons/:
   cloud-check.svg, cloud-off.svg, copy.svg, dots.svg, exclamation-circle.svg, gauge.svg,
   git-fork.svg, layout-bottombar.svg, layout-sidebar.svg, maximize.svg,
   minus.svg, pencil-plus.svg, pencil.svg, player-stop.svg, plus.svg, quote.svg,
-  refresh.svg, search.svg, settings.svg, trash.svg, x.svg
+  refresh.svg, search.svg, settings.svg, trash.svg, x.svg, zzz.svg
 
 icons/loader-2.svg uses loader-2 with a fixed stroke color and added animation.
 The light and dark favicons, including their notification variants, are derivatives of cloud and prompt.

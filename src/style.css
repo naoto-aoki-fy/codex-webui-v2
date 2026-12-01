@@ -195,6 +195,7 @@ button:hover:not(:disabled) { background: var(--highlight); }
   mask: var(--icon) center / contain no-repeat;
 }
 .icon-settings { --icon: url('/icons/settings.svg'); }
+.icon-zzz { --icon: url('/icons/zzz.svg'); }
 .icon-refresh { --icon: url('/icons/refresh.svg'); }
 .icon-dots { --icon: url('/icons/dots.svg'); }
 .icon-search { --icon: url('/icons/search.svg'); }
