@@ -4088,7 +4088,7 @@ async function cancelTouch(context: BrowserContext, page: Page, candidate: Locat
   }
 }
 
-test.describe('model picker diagnostics on a touch viewport', () => {
+test.describe('connection diagnostic logs on a touch viewport', () => {
   test.use({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true })
 
   async function openDiagnostics(page: Page) {
@@ -4106,15 +4106,73 @@ test.describe('model picker diagnostics on a touch viewport', () => {
     if (await closeThreads.isVisible()) await closeThreads.tap()
   }
 
-  async function downloadLog(page: Page, diagnostics: Locator) {
+  async function downloadLog(page: Page, diagnostics: Locator, kind: 'model' | 'response' = 'model') {
     const waiting = page.waitForEvent('download')
-    await diagnostics.getByRole('button', { name: 'Download model log' }).tap()
+    await diagnostics.getByRole('button', { name: `Download ${kind} log` }).tap()
     const download = await waiting
     const name = download.suggestedFilename()
-    expect(name).toMatch(/^model-picker-log-\d{8}-\d{6}\.json$/)
+    expect(name).toMatch(kind === 'model' ? /^model-picker-log-\d{8}-\d{6}\.json$/ : /^response-log-\d{8}-\d{6}\.json$/)
     const raw = await readFile(await download.path(), 'utf8')
     return { name, raw, data: JSON.parse(raw) }
   }
+
+  test('downloads the response disappearance trace after disconnect and retries the same file', async ({ page }) => {
+    const endpoint = 'wss://response-log-private.example.test/codex/ws'
+    const fixture = await installFixture(page, endpoint)
+    await page.addInitScript(endpoint => localStorage.setItem('codex-webui.v2.endpoint', endpoint), endpoint)
+    await page.goto('/#/thread/alpha')
+    await expect(page.locator('#status')).toHaveText('Connected')
+    let diagnostics = await openDiagnostics(page)
+    await expect(diagnostics.getByRole('button', { name: 'Download response log' })).toBeDisabled()
+    await diagnostics.getByRole('button', { name: 'Start response logging' }).tap()
+    await expect(diagnostics.locator('#response-log-status')).toContainText(
+      'If a response disappears, save from this screen before reloading.',
+    )
+    await closeDiagnostics(page)
+
+    const ids = { threadId: 'alpha', turnId: 'private-live-turn', itemId: 'private-live-response' }
+    const fragments = ['private message ', 'with emoji 🧪']
+    const streamCharacters = fragments.join('').length
+    for (const delta of fragments) fixture.notify('item/agentMessage/delta', { ...ids, delta })
+    const live = page.locator('[data-turn-id="private-live-turn"] [data-type="agentMessage"] > .markdown')
+    await expect(live).toHaveText(fragments.join(''))
+    const item = { ...agent(''), id: ids.itemId }
+    fixture.notify('item/completed', { threadId: ids.threadId, turnId: ids.turnId, item })
+    await expect(live).toHaveText('')
+    fixture.notify('turn/completed', { threadId: ids.threadId, turn: turn(ids.turnId, 'completed') })
+    await expect(page.locator('[data-turn-id="private-live-turn"]')).toHaveAttribute('data-status', 'completed')
+    await fixture.sockets.at(-1)!.close({ code: 1011 })
+    await expect(page.locator('#status')).toHaveText('Disconnected')
+    diagnostics = await openDiagnostics(page)
+    const log = await downloadLog(page, diagnostics, 'response')
+    const { entries, discardedEntries } = log.data
+    const completion = entries.findIndex((entry: { event: string }) => entry.event === 'item/completed')
+    expect(discardedEntries).toBe(0)
+    expect(entries.slice(0, completion)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ event: 'stream', streamReceives: 2, streamCharacters }),
+      expect.objectContaining({ event: 'render', elementExists: true, bodyHasText: true }),
+    ]))
+    expect(entries.slice(completion)).toMatchObject([
+      { event: 'item/completed', streamReceives: 2, streamCharacters, payload: 'empty', payloadBodyLength: 0 },
+      { event: 'before-apply', bodyLength: streamCharacters, completed: false },
+      { event: 'after-apply', bodyLength: 0, completed: true },
+      { event: 'render', elementExists: true, bodyHasText: false },
+      { event: 'turn/completed', payload: 'absent', payloadBodyLength: null },
+      { event: 'before-apply', bodyLength: 0, completed: true },
+      { event: 'after-apply', bodyLength: 0, completed: true },
+      { event: 'render', elementExists: true, bodyHasText: false },
+    ])
+    for (const [i, entry] of entries.entries()) {
+      expect(entry).toMatchObject({ sequence: i + 1, thread: 1, turn: 1, response: 1 })
+      expect(entry.elapsedMs).toBeGreaterThanOrEqual(i === 0 ? 0 : entries[i - 1].elapsedMs)
+    }
+    for (const secret of [endpoint, ...Object.values(ids), ...fragments]) expect(log.raw).not.toContain(secret)
+    expect(await downloadLog(page, diagnostics, 'response')).toEqual(log)
+    await page.reload()
+    diagnostics = await openDiagnostics(page)
+    await expect(diagnostics.getByRole('button', { name: 'Start response logging' })).toBeEnabled()
+    await expect(diagnostics.getByRole('button', { name: 'Download response log' })).toBeDisabled()
+  })
 
   test('confirms model and effort taps after a destinationless focusout', async ({ page, context }) => {
     const endpoint = 'wss://model-log-secret.example.test/codex/ws'

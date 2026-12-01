@@ -52,6 +52,92 @@ function setup(preferences?: Preferences) {
   return { app, initialize, sockets }
 }
 
+test.each([
+  ['normal completion', 'full response', false],
+  ['empty completion', '', false],
+  ['omitted response followed by a complete item', undefined, true],
+  ['empty turn completion followed by a complete item', '', true],
+] as const)('diagnoses %s in notification and state order', async (_, body, turnFirst) => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const opening = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await opening
+  const threadId = 'a'
+  const turnId = 'private-turn'
+  const itemId = 'private-response'
+  const agent = (text: string) => ({ id: itemId, type: 'agentMessage', text, phase: 'final_answer' })
+  const delta = (text: string) => socket.receive({
+    method: 'item/agentMessage/delta', params: { threadId, turnId, itemId, delta: text },
+  })
+  const itemCompleted = (text: string) => socket.receive({
+    method: 'item/completed', params: { threadId, turnId, item: agent(text) },
+  })
+  const turnCompleted = (items: ReturnType<typeof agent>[]) => socket.receive({
+    method: 'turn/completed', params: { threadId, turn: {
+      id: turnId, status: 'completed', error: null, itemsView: 'full', items,
+    } },
+  })
+
+  expect(app.responseLog.stop()).toBeUndefined()
+  app.responseLog.start()
+  delta('first ')
+  delta('fragment')
+  const itemBody = turnFirst ? 'full response' : body!
+  if (turnFirst) {
+    turnCompleted(body === undefined ? [] : [agent(body)])
+    itemCompleted(itemBody)
+  } else {
+    itemCompleted(itemBody)
+    turnCompleted([agent(itemBody)])
+  }
+  const { json } = app.responseLog.stop()!
+  const { discardedEntries, entries } = JSON.parse(json)
+  for (const privateValue of [turnId, itemId, 'first fragment', 'full response']) {
+    expect(json).not.toContain(privateValue)
+  }
+  const counts = { streamReceives: 2, streamCharacters: 14 }
+  const payload = (text: string | undefined) => ({
+    payload: text === undefined ? 'absent' : text.length ? 'with-body' : 'empty',
+    payloadBodyLength: text?.length ?? null, ...counts,
+  })
+  const firstBody = turnFirst ? body : itemBody
+  const firstState = { bodyLength: firstBody?.length ?? 14, completed: firstBody !== undefined }
+  expect(discardedEntries).toBe(0)
+  expect(entries).toMatchObject([
+    { event: 'stream', ...counts },
+    { event: turnFirst ? 'turn/completed' : 'item/completed', ...payload(firstBody) },
+    { event: 'before-apply', bodyLength: 14, completed: false },
+    { event: 'after-apply', ...firstState },
+    { event: turnFirst ? 'item/completed' : 'turn/completed', ...payload(itemBody) },
+    { event: 'before-apply', ...firstState },
+    { event: 'after-apply', bodyLength: itemBody.length, completed: true },
+  ].map((entry, index) => ({ ...entry, thread: 1, turn: 1, response: 1, sequence: index + 1 })))
+})
+
+test('records history reloads, switches and reconnects in timeline order', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  app.responseLog.start()
+  const opening = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await opening
+  const params = { threadId: 'a', turnId: 'turn', itemId: 'assistant', delta: 'text' }
+  socket.receive({ method: 'item/agentMessage/delta', params })
+  socket.disconnect()
+  const replacement = await initialize()
+  replacement.receive({ method: 'item/agentMessage/delta', params })
+  const { entries } = JSON.parse(app.responseLog.stop()!.json)
+  expect(entries).toMatchObject([
+    { event: 'display-reset', reason: 'thread-switch', thread: 1 },
+    { event: 'display-reset', reason: 'history-reload', thread: 1 },
+    { event: 'stream', thread: 1, turn: 1, response: 1, streamReceives: 1 },
+    { event: 'display-reset', reason: 'reconnect', thread: 1 },
+    { event: 'display-reset', reason: 'history-reload', thread: 1 },
+    { event: 'stream', thread: 1, turn: 1, response: 1, streamReceives: 2 },
+  ])
+})
+
 test('reconnect restores selection and draft, and drops stale responses and approvals', async () => {
   const { app, initialize } = setup()
   const socket = await initialize()

@@ -1,3 +1,5 @@
+import { diagnosticLogFile } from '../diagnostics/log-file.ts'
+
 type Model = number | 'automatic'
 type Interaction = 'pointerdown' | 'pointerup' | 'pointercancel' | 'focusin' | 'focusout' | 'click'
 type FocusDestination = 'button' | 'candidate' | 'external' | 'no destination'
@@ -40,14 +42,7 @@ export class ModelPickerLog {
   stop() {
     if (!this.active) return this.exportFile
     this.active = false
-    const now = new Date()
-    const pad = (part: number) => String(part).padStart(2, '0')
-    const date = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`
-    const time = `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`
-    this.exportFile = {
-      name: `model-picker-log-${date}-${time}.json`,
-      json: JSON.stringify({ discardedEntries: this.sequence - this.entries.length, entries: this.entries }, null, 2),
-    }
+    this.exportFile = diagnosticLogFile('model-picker-log', this.sequence - this.entries.length, this.entries)
     this.entries = []
     this.models.clear()
     return this.exportFile

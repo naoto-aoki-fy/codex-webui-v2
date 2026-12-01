@@ -138,6 +138,11 @@ class TurnElement {
     if (arrange) this.arrangeItems(turn)
   }
 
+  responseElement(itemId: string) {
+    const node = this.items.get(itemId)?.node
+    return node?.dataset.type === 'agentMessage' ? node : undefined
+  }
+
   private arrangeItems(turn: TurnView) {
     const focused = document.activeElement
     const expanded = new Set([...this.groups.values()].filter(group => group.node.open))
@@ -336,6 +341,13 @@ export class Timeline {
     const stickToBottom = follow && this.nearBottom()
     this.turn(turn).updatePlan(turn)
     if (stickToBottom) this.scroll.scrollTop = this.scroll.scrollHeight
+  }
+
+  responseDom(turnId: string, itemId: string) {
+    const node = this.turns.get(turnId)?.responseElement(itemId)
+    const elementExists = !!node?.isConnected && this.root.contains(node)
+    const bodyHasText = elementExists && !!node?.querySelector(':scope > .markdown')?.textContent?.trim()
+    return { elementExists, bodyHasText }
   }
 
   stream(conversation: Conversation | undefined, items: Map<string, Set<string>>, follow: boolean) {
