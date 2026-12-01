@@ -4516,7 +4516,7 @@ test('forks full native history into its project and preserves back, forward, re
   await expect(page.getByText('First answer', { exact: true })).toBeVisible()
   await expect(page.locator('#conversation-project')).toHaveText('Project A')
   await expect(draft).toHaveValue('')
-  await expect(page.getByRole('link', { name: 'Open source conversation' })).toHaveAttribute('href', '#/thread/alpha')
+  await expect(page.getByRole('link', { name: 'Source conversation', exact: true })).toHaveAttribute('href', '#/thread/alpha')
   await page.getByLabel('Attachments', { exact: true }).click()
   await settings.click()
   await expect(modelSelect).not.toHaveValue(otherModel.id)
@@ -4562,7 +4562,8 @@ test('persists the same next generation for sibling forks from a selected turn',
     await expect(page).toHaveURL(new RegExp(`#/thread/${id}$`))
     await expect(heading).toHaveText('Fork[10]: Design Notes')
     if (id === 'fork-1') {
-      await page.getByRole('link', { name: 'Open source conversation' }).click()
+      await page.getByRole('link', { name: 'Source conversation', exact: true }).click()
+      await expect(page).toHaveURL(/#\/thread\/alpha$/)
       await expect(heading).toHaveText('Fork[9]: Design Notes')
     }
   }
@@ -4705,7 +4706,8 @@ for (const [width, pending] of [[1280, 'running'], [1280, 'approval'], [360, 'qu
     await expect(page.getByRole('textbox', { name: 'Message' })).toBeEnabled()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
 
-    await page.getByRole('link', { name: 'Open source conversation' }).click()
+    await page.getByRole('link', { name: 'Source conversation', exact: true }).click()
+    await expect(page).toHaveURL(/#\/thread\/alpha$/)
     await expect(page.getByText('Later answer')).toBeVisible()
     await expect(page.locator('[data-turn-id=live]')).toHaveAttribute('data-status', 'inProgress')
     if (pending === 'approval') {
