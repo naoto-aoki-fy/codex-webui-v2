@@ -605,8 +605,14 @@ export function mount(app: AppState) {
     app.draft = draft.value
   }
   composer.onsubmit = event => event.preventDefault()
-  send.onclick = () => { void app.submit() }
-  steer.onclick = () => { void app.steer() }
+  send.onclick = () => {
+    void app.submit()
+    if (composerView === 'expanded') setComposerView('normal')
+  }
+  steer.onclick = () => {
+    void app.steer()
+    if (composerView === 'expanded') setComposerView('normal')
+  }
   function renderProjectOptions(value: string) {
     const options = projectOptions(app, 'Unassigned', value)
     const signature = JSON.stringify(options.map(option => [option.value, option.text]))
