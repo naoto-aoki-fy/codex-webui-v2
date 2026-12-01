@@ -6915,6 +6915,39 @@ test('coalesces repeated file clicks and cancels at preview, operation group and
 })
 
 for (const width of [1280, 390]) {
+  test(`shows the sidebar Standby icon and resumes at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 })
+    await installFixture(page)
+    await page.goto('/#/thread/alpha')
+    const message = page.getByRole('textbox', { name: 'Message' })
+    await expect(message).toBeEnabled()
+    if (width < 768) await page.getByRole('button', { name: 'Threads', exact: true }).click()
+    const footer = page.locator('.sidebar-footer')
+    const standby = footer.getByRole('button', { name: 'Standby', exact: true })
+    const settings = footer.getByRole('button', { name: 'Connection Settings' })
+    const icon = standby.locator('.ui-icon')
+    await expect(standby).toBeVisible()
+    await expect(standby).toHaveText('')
+    await expect(standby).toHaveAttribute('title', 'Standby')
+    await expect(standby).toHaveAttribute('aria-label', 'Standby')
+    await expect(icon).toHaveAttribute('aria-hidden', 'true')
+    await expect(icon).toHaveCSS('mask-image', /\/icons\/zzz\.svg/)
+    for (const property of ['color', 'width', 'height', 'border-top-color', 'background-color']) {
+      const value = await settings.evaluate((button, name) => getComputedStyle(button).getPropertyValue(name), property)
+      await expect(standby).toHaveCSS(property, value)
+    }
+    const svg = await page.request.get('/icons/zzz.svg')
+    expect(svg.ok()).toBe(true)
+    expect(await svg.text()).toContain('<path d="M4 12h6l-6 8h6" />')
+
+    await standby.press('Enter')
+    const resume = page.getByRole('button', { name: 'Resume' })
+    await expect(resume).toBeFocused()
+    await resume.press('Enter')
+    await expect(resume).toBeHidden()
+    await expect(standby).toBeFocused()
+  })
+
   test(`freezes both views during standby and restores live state at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 })
     const fixture = await installFixture(page)
