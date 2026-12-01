@@ -28,6 +28,9 @@ async function fixture(page: Page, { supportsGoals = true, delayGoalSave = false
   let dropFileWrite = false
   let denyFileWrite = false
   let revision = 0
+  let failList = false
+  const heldReads = new Map<string, (() => void) | undefined>()
+  const fileRequests: { action: string; name?: string }[] = []
   const storeFile = (name: string, text: string) => files.set(name, { text, revision: (++revision).toString(16).padStart(64, '0') })
 
   await page.routeWebSocket('**/codex/ws', socket => {
@@ -51,6 +54,7 @@ async function fixture(page: Page, { supportsGoals = true, delayGoalSave = false
           expect(params.permissionProfile).toBeUndefined()
           const request = JSON.parse(argv[4])
           const { action, name, revision: expected } = request
+          fileRequests.push({ action, name })
           expect(request.text).toBeUndefined()
           const output = (data: string) => emit('command/exec/outputDelta', {
             processId: params.processId, stream: 'stdout', capReached: false,
@@ -59,7 +63,7 @@ async function fixture(page: Page, { supportsGoals = true, delayGoalSave = false
           const finish = (text: string) => {
             const current = files.get(name)
             let result: object = {}
-            if (action === 'list') result = { names: [...files.keys()].sort() }
+            if (action === 'list') result = failList ? { error: 'permission' } : { names: [...files.keys()].sort() }
             else if (action === 'read') result = current ?? { error: 'missing' }
             else if (denyFileWrite) result = { error: 'permission' }
             else if (action === 'create' && current) result = { error: 'exists' }
@@ -80,7 +84,8 @@ async function fixture(page: Page, { supportsGoals = true, delayGoalSave = false
             expect(params.streamStdin).toBe(true)
             writes.set(params.processId, { text: '', finish })
             output('R\n')
-          } else finish('')
+          } else if (heldReads.has(name ?? action)) heldReads.set(name ?? action, () => finish(''))
+          else finish('')
           return
         }
         case 'command/exec/write': {
@@ -185,7 +190,15 @@ async function fixture(page: Page, { supportsGoals = true, delayGoalSave = false
     disconnect: () => disconnect(),
     dropFileWrite: () => { dropFileWrite = true },
     denyFileWrite: (deny: boolean) => { denyFileWrite = deny },
-    storeFile,
+    storeFile, fileRequests, removeFile: (name: string) => files.delete(name),
+    failList: () => { failList = true },
+    holdFile: (key: string) => heldReads.set(key, undefined),
+    releaseFile: (key: string) => {
+      const respond = heldReads.get(key)
+      expect(respond).toBeDefined()
+      heldReads.delete(key)
+      respond?.()
+    },
     finishGoalSave: (outcome: 'saved' | 'rejected' | 'malformed') => finishGoalSave(outcome),
   }
 }
@@ -452,7 +465,7 @@ for (const width of [1280, 320]) {
 for (const { outcome, feedback } of [
   { outcome: 'rejected', feedback: 'App Server rejected the goal change.' },
   { outcome: 'malformed', feedback: 'Goal change unconfirmed. Refresh the goal before trying again.' },
-  { outcome: 'disconnected', feedback: 'Goal change unconfirmed. Close this dialog to reconnect, then refresh the goal before trying again.' },
+  { outcome: 'disconnected', feedback: 'Goal change unconfirmed. Reconnect in Manage saved texts and refresh the goal before trying again.' },
 ] as const) {
   test(`keeps the goal editor and input after a ${outcome} save-and-close request`, async ({ page }) => {
     const server = await fixture(page, { delayGoalSave: true })
@@ -495,6 +508,19 @@ for (const { outcome, feedback } of [
     }
     await expect(objective).toHaveValue('Draft objective')
     await expect(budget).toHaveValue('2000')
+    if (outcome === 'disconnected') {
+      await goal.locator('summary').click()
+      await goal.getByRole('button', { name: 'Reconnect' }).click()
+      await expect(goal.getByRole('button', { name: 'Reconnect' })).toBeHidden()
+      const readCount = () => server.frames.filter(frame => frame.method === 'thread/goal/get').length
+      expect(readCount()).toBe(1)
+      await expect(save).toBeDisabled()
+      await goal.getByRole('button', { name: 'Refresh goal' }).click()
+      await expect(save).toBeEnabled()
+      expect(readCount()).toBe(2)
+      await expect(objective).toHaveValue('Draft objective')
+      await expect(budget).toHaveValue('2000')
+    }
     expect(writes()).toHaveLength(1)
   })
 }
@@ -599,67 +625,262 @@ test('sends the selected native uncommitted, branch and commit review targets', 
   }
 })
 
-async function openGoalLibrary(page: Page, thread = 'alpha') {
+async function openGoal(page: Page, thread = 'alpha') {
   await page.locator(`[data-action-thread="${thread}"]`).click()
   await page.getByRole('button', { name: 'Thread goal', exact: true }).click()
-  const goal = page.getByRole('dialog', { name: 'Thread goal', exact: true })
-  await goal.getByRole('button', { name: 'Saved Goal texts…' }).click()
-  return { goal, library: page.getByRole('dialog', { name: 'Saved Goal texts' }) }
+  return page.getByRole('dialog', { name: 'Thread goal', exact: true })
 }
 
-test('saves, reuses, edits and deletes Goal texts independently of thread Goals', async ({ page }) => {
+const goalWrites = (frames: Frame[]) => frames.filter(frame => /^thread\/goal\/(set|clear)$/.test(frame.method))
+
+test('accepts free input while the parallel saved-text list is pending and after it fails', async ({ page }) => {
   const server = await fixture(page, { goalTexts: true })
-  const goalWrites = () => server.phaseFrames().filter(frame => /^thread\/goal\/(set|clear)$/.test(frame.method))
+  server.holdFile('list')
+  server.failList()
+  server.seedGoal('alpha', 'Existing goal')
   await page.goto('/#/thread/alpha')
-  let { goal, library } = await openGoalLibrary(page)
+  const goal = await openGoal(page)
+  const picker = goal.getByLabel('Saved Goal text (optional)')
+  const objective = goal.getByRole('textbox', { name: 'Objective', exact: true })
+  const budget = goal.getByLabel('Token budget (optional)')
+  await expect(picker.locator('option:checked')).toHaveText('Choose a saved text…')
+  await expect(picker).toHaveAccessibleDescription('Loading saved texts…')
+  await expect(picker).toBeDisabled()
+  await expect(objective).toHaveValue('Existing goal')
+  await expect(budget).toHaveValue('1000')
+  await objective.fill('Free input while waiting')
+  server.releaseFile('list')
+  await expect(picker).toHaveAccessibleDescription('App Server permissions do not allow this file operation.')
+  await expect(objective).toHaveValue('Free input while waiting')
+  await objective.fill('Free input after failure')
+  expect(goalWrites(server.frames)).toHaveLength(0)
+  await goal.getByRole('button', { name: 'Set goal', exact: true }).click()
+  await expect.poll(() => goalWrites(server.frames)).toMatchObject([{ params: {
+    threadId: 'alpha', objective: 'Free input after failure', origin: 'user',
+  } }])
+  expect(goalWrites(server.frames)[0]?.params).not.toHaveProperty('tokenBudget')
+  await expect(budget).toHaveValue('1000')
+})
+
+test('ignores late saved-text reads after a newer choice, input, reopen or thread switch', async ({ page }) => {
+  const server = await fixture(page, { goalTexts: true })
+  server.storeFile('slow.md', 'Stale text')
+  server.storeFile('fast.md', 'Current text')
+  server.seedGoal('alpha', 'Existing objective')
+  server.seedGoal('beta', 'Existing objective')
+  await page.goto('/#/thread/alpha')
+  const goal = await openGoal(page)
+  const picker = goal.getByLabel('Saved Goal text (optional)')
+  const objective = goal.getByRole('textbox', { name: 'Objective', exact: true })
+  const budget = goal.getByLabel('Token budget (optional)')
+  const close = goal.getByRole('button', { name: 'Close', exact: true })
+  await budget.fill('500')
+
+  async function startRead() {
+    const previous = server.fileRequests.length
+    server.holdFile('slow.md')
+    await picker.selectOption('slow.md')
+    await expect.poll(() => server.fileRequests.slice(previous)).toContainEqual({ action: 'read', name: 'slow.md' })
+  }
+  async function finishRead(threadId: string, tokensUsed: number) {
+    server.releaseFile('slow.md')
+    // The notification follows the held response on the same socket.
+    server.emit('thread/goal/updated', { threadId, turnId: null, goal: {
+      threadId, status: 'active', objective: 'Existing objective', tokenBudget: 1000, tokensUsed,
+      timeUsedSeconds: 0, createdAt: 1, updatedAt: tokensUsed,
+    } })
+    await expect(goal.locator('#thread-goal-status')).toContainText(`${tokensUsed} tokens used`)
+  }
+
+  await startRead()
+  await picker.selectOption('fast.md')
+  await expect(objective).toHaveValue('Current text')
+  await finishRead('alpha', 1)
+  await expect(objective).toHaveValue('Current text')
+  await expect(picker).toHaveValue('fast.md')
+  await expect(budget).toHaveValue('500')
+
+  await startRead()
+  await objective.fill('Typed during read')
+  await finishRead('alpha', 2)
+  await expect(objective).toHaveValue('Typed during read')
+  await expect(picker).toHaveValue('')
+
+  await startRead()
+  await close.click()
+  await page.getByRole('button', { name: 'Thread goal', exact: true }).click()
+  await expect(objective).toBeEnabled()
+  await finishRead('alpha', 3)
+  await expect(objective).toHaveValue('Existing objective')
+  await expect(picker).toHaveValue('')
+
+  await startRead()
+  await page.evaluate(() => { location.hash = '/thread/beta' })
+  await expect(goal).toBeHidden()
+  await expect(page.locator('#title')).toHaveText('Beta')
+  await page.getByRole('dialog', { name: 'Alpha', exact: true }).getByRole('button', { name: 'Close', exact: true }).click()
+  await openGoal(page, 'beta')
+  await expect(objective).toBeEnabled()
+  await finishRead('beta', 4)
+  await expect(objective).toHaveValue('Existing objective')
+  await expect(picker).toHaveValue('')
+  expect(goalWrites(server.frames)).toHaveLength(0)
+})
+
+test('reports oversized or missing saved text beside the picker and keeps both goal fields', async ({ page }) => {
+  const server = await fixture(page, { goalTexts: true })
+  server.storeFile('oversized.md', '🎯'.repeat(4001))
+  server.storeFile('missing.md', 'External deletion')
+  await page.goto('/#/thread/alpha')
+  const goal = await openGoal(page)
+  const picker = goal.getByLabel('Saved Goal text (optional)')
+  const objective = goal.getByRole('textbox', { name: 'Objective', exact: true })
+  const budget = goal.getByLabel('Token budget (optional)')
+  await objective.fill('Objective draft')
+  await budget.fill('500')
+  await picker.selectOption('oversized.md')
+  await expect(picker).toHaveAccessibleDescription('Saved text must contain 1 to 4,000 characters. Edit it in Manage saved texts.')
+  await expect(picker).toHaveValue('')
+  await expect(objective).toHaveValue('Objective draft')
+  server.removeFile('missing.md')
+  await picker.selectOption('missing.md')
+  await expect(picker).toHaveAccessibleDescription('The file is missing. Reload saved texts.')
+  await expect(picker).toHaveValue('')
+  await expect(objective).toHaveValue('Objective draft')
+  await expect(budget).toHaveValue('500')
+  expect(goalWrites(server.frames)).toHaveLength(0)
+})
+
+test('selects, revises and applies a saved goal with the keyboard at 320px from the composer', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 })
+  const server = await fixture(page, { goalTexts: true })
+  server.seedGoal('alpha', 'Existing\r\nobjective')
+  server.storeFile('goal.md', 'Reusable objective')
+  await page.goto('/#/thread/alpha')
+  const tools = page.getByLabel('Attachments', { exact: true })
+  await tools.focus()
+  await page.keyboard.press('Enter')
+  const shortcut = page.getByRole('button', { name: 'Thread goal…', exact: true })
+  for (let i = 0; i < 12 && !(await shortcut.evaluate(node => document.activeElement === node)); i++) {
+    await page.keyboard.press('Tab')
+  }
+  await expect(shortcut).toBeFocused()
+  await page.keyboard.press('Enter')
+  const goal = page.getByRole('dialog', { name: 'Thread goal', exact: true })
+  const picker = goal.getByLabel('Saved Goal text (optional)')
+  const objective = goal.getByRole('textbox', { name: 'Objective', exact: true })
+  const budget = goal.getByLabel('Token budget (optional)')
+  await expect(picker.locator('option:checked')).toHaveText('Choose a saved text…')
+  await expect(objective).toHaveValue('Existing\nobjective')
+  await expect(budget).toHaveValue('1000')
+  await expect(picker).toBeEnabled()
+  await expect(goal.getByRole('button', { name: 'Set goal', exact: true })).toBeDisabled()
+  expect(await goal.evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(320)
+  await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab')
+  await expect(picker).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(objective).toHaveValue('Reusable objective')
+  await page.keyboard.press('Tab')
+  await expect(objective).toBeFocused()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('Keyboard revision')
+  await expect(picker).toHaveValue('')
+  await page.keyboard.press('Tab')
+  await expect(budget).toBeFocused()
+  await expect(budget).toHaveValue('1000')
+  await page.keyboard.press('Tab')
+  await expect(goal.getByRole('button', { name: 'Set goal', exact: true })).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(goal.getByRole('button', { name: 'Set goal & Close', exact: true })).toBeFocused()
+  expect(goalWrites(server.frames)).toHaveLength(0)
+  await page.keyboard.press('Enter')
+  await expect(goal).toBeHidden()
+  await expect(tools).toBeFocused()
+  expect(goalWrites(server.frames)).toMatchObject([{ params: {
+    threadId: 'alpha', objective: 'Reusable objective\nKeyboard revision', origin: 'user',
+  } }])
+  expect(goalWrites(server.frames)[0]?.params).not.toHaveProperty('tokenBudget')
+})
+
+test('edits a reused Objective and manages files independently in the goal dialog', async ({ page }) => {
+  const server = await fixture(page, { goalTexts: true })
+  const saved = '# 日本語の目標\n\n保存する'
+  await page.goto('/#/thread/alpha')
+  const goal = await openGoal(page)
+  const library = goal.locator('details')
+  const manage = library.locator('summary')
+  const picker = goal.getByLabel('Saved Goal text (optional)')
+  const objective = goal.getByRole('textbox', { name: 'Objective', exact: true })
+  const budget = goal.getByLabel('Token budget (optional)')
+  await expect(picker.locator('option:checked')).toHaveText('Choose a saved text…')
+  await expect(objective).toHaveValue('')
+  await expect(budget).toHaveValue('')
+  await expect(library.getByLabel('Edit saved text')).toBeHidden()
+  await objective.fill(saved)
+  await manage.click()
   await expect(library.getByRole('option', { name: 'No saved texts' })).toBeAttached()
-  await library.getByRole('button', { name: 'Close', exact: true }).click()
-  await goal.getByLabel('Objective').fill('# 日本語の目標\n\n保存する')
-  await goal.getByRole('button', { name: 'Saved Goal texts…' }).click()
-  const name = library.getByLabel('New Markdown file name')
-  await name.fill('目標')
+  await library.getByLabel('New Markdown file name').fill('目標')
   await library.getByRole('button', { name: 'Save Objective as new text' }).click()
-  await expect(library.getByLabel('Edit saved text')).toHaveValue('# 日本語の目標\n\n保存する')
-  expect(goalWrites()).toHaveLength(0)
-  await library.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(library.getByLabel('Edit saved text')).toHaveValue(saved)
+  await expect(picker).toHaveValue('')
+  expect(goalWrites(server.frames)).toHaveLength(0)
   await goal.getByRole('button', { name: 'Close', exact: true }).click()
 
   await page.getByRole('dialog', { name: 'Alpha', exact: true }).getByRole('button', { name: 'Close', exact: true }).click()
   await page.getByRole('link', { name: /^Beta / }).click()
   await expect(page.locator('#title')).toHaveText('Beta')
-  ;({ goal, library } = await openGoalLibrary(page, 'beta'))
-  await library.getByRole('button', { name: 'Close', exact: true }).click()
-  const objective = goal.getByLabel('Objective')
-  const budget = goal.getByLabel('Token budget (optional)')
+  await openGoal(page, 'beta')
   await objective.fill('Unsaved Objective')
   await budget.fill('500')
-  await goal.getByRole('button', { name: 'Saved Goal texts…' }).click()
-  await library.getByLabel('Saved text', { exact: true }).selectOption('目標.md')
   page.once('dialog', async prompt => {
     expect(prompt.message()).toContain('Replace the unsaved Objective')
     await prompt.dismiss()
   })
-  const use = library.getByRole('button', { name: 'Use this text' })
-  await use.click()
-  await expect(library).toBeVisible()
+  await picker.selectOption('目標.md')
+  await expect(picker).toHaveValue('')
   await expect(objective).toHaveValue('Unsaved Objective')
   page.once('dialog', prompt => prompt.accept())
-  await use.click()
-  await expect(objective).toHaveValue('# 日本語の目標\n\n保存する')
+  await picker.selectOption('目標.md')
+  await expect(objective).toHaveValue(saved)
+  await expect(picker).toHaveValue('目標.md')
   await expect(budget).toHaveValue('500')
-  expect(goalWrites()).toHaveLength(0)
-  await goal.getByRole('button', { name: 'Set goal', exact: true }).click()
-  await expect(goal.getByText('Active · 0 tokens used', { exact: false })).toBeVisible()
-  expect(goalWrites()).toMatchObject([{ method: 'thread/goal/set', params: {
-    threadId: 'beta', objective: '# 日本語の目標\n\n保存する', tokenBudget: 500,
-  } }])
 
-  await goal.getByRole('button', { name: 'Saved Goal texts…' }).click()
+  server.storeFile('a.md', 'Another text')
+  await manage.click()
   const select = library.getByLabel('Saved text', { exact: true })
   const editor = library.getByLabel('Edit saved text')
   const reload = library.getByRole('button', { name: 'Reload saved texts' })
   const save = library.getByRole('button', { name: 'Save text changes' })
+  await reload.click()
+  page.once('dialog', prompt => prompt.dismiss())
+  await picker.selectOption('a.md')
+  await expect(picker).toHaveValue('目標.md')
+  await expect(objective).toHaveValue(saved)
+
+  const revised = saved + '\nRevision'
+  await objective.fill(revised)
+  await expect(picker).toHaveValue('')
   await select.selectOption('目標.md')
+  await expect(editor).toHaveValue(saved)
+  await editor.fill('Updated Markdown')
+  server.holdFile('a.md')
+  await picker.selectOption('a.md')
+  await expect(picker).toHaveAccessibleDescription('Loading saved text…')
+  const previousLists = server.fileRequests.filter(request => request.action === 'list').length
+  await save.click()
+  await expect.poll(() => server.fileRequests.filter(request => request.action === 'list')).toHaveLength(previousLists + 1)
+  await expect(select).toBeEnabled()
+  await expect(save).toBeDisabled()
+  await expect(editor).toHaveValue('Updated Markdown')
+  await expect(picker).toHaveValue('a.md')
+  await expect(picker).toHaveAccessibleDescription('Loading saved text…')
+  page.once('dialog', prompt => prompt.dismiss())
+  server.releaseFile('a.md')
+  await expect(picker).toHaveValue('')
+  await expect(objective).toHaveValue(revised)
+
   await editor.fill('Draft edit')
   server.denyFileWrite(true)
   await save.click()
@@ -667,15 +888,12 @@ test('saves, reuses, edits and deletes Goal texts independently of thread Goals'
   await expect(editor).toHaveValue('Draft edit')
   server.denyFileWrite(false)
   server.storeFile('目標.md', 'External edit')
-  server.storeFile('a.md', 'Another text')
   await save.click()
   await expect(library).toContainText('file changed since it was read')
   await expect(editor).toHaveValue('Draft edit')
   await reload.click()
   await expect(library.getByLabel('Latest server text')).toHaveValue('External edit')
   await expect(select.getByRole('option')).toHaveText(['Choose a saved text', 'a.md', '目標.md'])
-  await save.click()
-  await expect(save).toBeDisabled()
   await expect(editor).toHaveValue('Draft edit')
   page.once('dialog', async prompt => {
     expect(prompt.message()).toContain('目標.md')
@@ -683,21 +901,27 @@ test('saves, reuses, edits and deletes Goal texts independently of thread Goals'
   })
   await library.getByRole('button', { name: 'Delete text…' }).click()
   await expect(select.getByRole('option')).toHaveText(['Choose a saved text', 'a.md'])
-  await library.getByRole('button', { name: 'Close', exact: true }).click()
-  await goal.getByRole('button', { name: 'Refresh goal' }).click()
-  await expect(objective).toHaveValue('# 日本語の目標\n\n保存する')
-  expect(goalWrites()).toHaveLength(1)
+  await expect(picker.getByRole('option')).toHaveText(['Choose a saved text…', 'a.md'])
+  await expect(objective).toHaveValue(revised)
+  await expect(budget).toHaveValue('500')
+  expect(goalWrites(server.frames)).toHaveLength(0)
+
+  await goal.getByRole('button', { name: 'Set goal', exact: true }).click()
+  await expect(goal.getByText('Active · 0 tokens used', { exact: false })).toBeVisible()
+  expect(goalWrites(server.frames)).toMatchObject([{ method: 'thread/goal/set', params: {
+    threadId: 'beta', objective: revised, tokenBudget: 500,
+  } }])
 })
 
-test('keeps the editor through disconnect and verifies an unconfirmed save by reloading', async ({ page }) => {
+test('keeps both drafts through disconnect and verifies an unconfirmed save by reloading', async ({ page }) => {
   const server = await fixture(page, { goalTexts: true })
   server.storeFile('goal.md', 'Original text')
+  server.seedGoal('alpha', 'Applied objective')
   await page.goto('/#/thread/alpha')
-  const { goal, library } = await openGoalLibrary(page)
-  await library.getByRole('button', { name: 'Close', exact: true }).click()
-  await goal.getByLabel('Objective').fill('Separate Objective draft')
-  await goal.getByLabel('Token budget (optional)').fill('200')
-  await goal.getByRole('button', { name: 'Saved Goal texts…' }).click()
+  const goal = await openGoal(page)
+  const library = goal.locator('details')
+  await goal.getByRole('textbox', { name: 'Objective', exact: true }).fill('Separate Objective draft')
+  await library.locator('summary').click()
   await library.getByLabel('Saved text', { exact: true }).selectOption('goal.md')
   const editor = library.getByLabel('Edit saved text')
   const save = library.getByRole('button', { name: 'Save text changes' })
@@ -716,14 +940,87 @@ test('keeps the editor through disconnect and verifies an unconfirmed save by re
   await expect(library).toContainText('Loaded the current server text for goal.md')
   await expect(save).toBeDisabled()
   await expect(editor).toHaveValue('Saved before acknowledgement')
-  await library.getByRole('button', { name: 'Close', exact: true }).click()
-  await expect(goal.getByLabel('Objective')).toHaveValue('Separate Objective draft')
-  await expect(goal.getByLabel('Token budget (optional)')).toHaveValue('200')
-  const actions = server.frames.filter(frame => frame.method === 'command/exec' && Array.isArray(frame.params?.command)
-    && String(frame.params.command[3]).includes('reusable Goal texts')).map(frame => JSON.parse(
-    (frame.params?.command as string[])[4]).action)
-  expect(actions).toEqual(['list', 'list', 'read', 'update', 'list', 'read'])
-  expect(server.phaseFrames().filter(frame => /^thread\/goal\/(set|clear)$/.test(frame.method))).toHaveLength(0)
+  await expect(goal.getByRole('textbox', { name: 'Objective', exact: true })).toHaveValue('Separate Objective draft')
+  await expect(goal.getByLabel('Token budget (optional)')).toHaveValue('1000')
+  await expect(goal.getByRole('button', { name: 'Set goal', exact: true })).toBeEnabled()
+  expect(server.fileRequests.map(request => request.action)).toEqual(['list', 'read', 'update', 'list', 'read'])
+  expect(goalWrites(server.frames)).toHaveLength(0)
+})
+
+test('requires an explicit reload for an unconfirmed file create after reopening', async ({ page }) => {
+  const server = await fixture(page, { goalTexts: true })
+  await page.goto('/#/thread/alpha')
+  const goal = await openGoal(page)
+  const library = goal.locator('details')
+  const create = library.getByRole('button', { name: 'Save Objective as new text' })
+  const objective = goal.getByRole('textbox', { name: 'Objective', exact: true })
+  const newName = library.getByLabel('New Markdown file name')
+  await objective.fill('File contents')
+  await library.locator('summary').click()
+  await newName.fill('unconfirmed')
+  server.dropFileWrite()
+  await create.click()
+  await expect(library).toContainText('File change unconfirmed for unconfirmed.md')
+  await library.getByRole('button', { name: 'Reconnect' }).click()
+  await expect(library.getByRole('button', { name: 'Reconnect' })).toBeHidden()
+  await goal.getByRole('button', { name: 'Close', exact: true }).click()
+  await openGoal(page)
+  await objective.fill('New contents')
+  await library.locator('summary').click()
+  await newName.fill('another')
+  await expect(library).toContainText('File change unconfirmed for unconfirmed.md')
+  await expect(create).toBeDisabled()
+  await library.getByRole('button', { name: 'Reload saved texts' }).click()
+  await expect(library.getByLabel('Edit saved text')).toHaveValue('File contents')
+  await expect(objective).toHaveValue('New contents')
+  await expect(create).toBeEnabled()
+  expect(server.fileRequests.map(request => request.action)).toEqual(['list', 'create', 'list', 'list', 'read'])
+  expect(goalWrites(server.frames)).toHaveLength(0)
+})
+
+test('confirms discarding collapsed file edits before any exit or goal write', async ({ page }) => {
+  const server = await fixture(page, { goalTexts: true, delayGoalSave: true })
+  server.storeFile('goal.md', 'Saved text')
+  await page.goto('/#/thread/alpha')
+  const goal = await openGoal(page)
+  const library = goal.locator('details')
+  const manage = library.locator('summary')
+  const editor = library.getByLabel('Edit saved text')
+  const objective = goal.getByRole('textbox', { name: 'Objective', exact: true })
+  const close = goal.getByRole('button', { name: 'Close', exact: true })
+  const saveClose = goal.getByRole('button', { name: 'Set goal & Close' })
+  await objective.fill('Goal draft')
+  await manage.click()
+  await library.getByLabel('Saved text', { exact: true }).selectOption('goal.md')
+  await editor.fill('File draft')
+  await manage.click()
+  await expect(editor).toBeHidden()
+  for (const exit of [() => close.click(), () => page.keyboard.press('Escape'), () => saveClose.click()]) {
+    page.once('dialog', async prompt => {
+      expect(prompt.message()).toContain('Discard unsaved changes to the saved text?')
+      await prompt.dismiss()
+    })
+    await exit()
+    await expect(goal).toBeVisible()
+    await expect(objective).toHaveValue('Goal draft')
+    await manage.click()
+    await expect(editor).toHaveValue('File draft')
+    await manage.click()
+    expect(goalWrites(server.frames)).toHaveLength(0)
+  }
+
+  page.once('dialog', prompt => prompt.accept())
+  await saveClose.click()
+  await expect.poll(() => goalWrites(server.frames)).toHaveLength(1)
+  server.finishGoalSave('rejected')
+  await expect(goal).toContainText('App Server rejected the goal change.')
+  await manage.click()
+  await expect(editor).toHaveValue('File draft')
+  await expect(objective).toHaveValue('Goal draft')
+  page.once('dialog', prompt => prompt.accept())
+  await page.keyboard.press('Escape')
+  await expect(goal).toBeHidden()
+  expect(goalWrites(server.frames)).toHaveLength(1)
 })
 
 test('remembers the absolute Goal text directory per connection and uses the server default when blank', async ({ page }) => {
@@ -741,9 +1038,8 @@ test('remembers the absolute Goal text directory per connection and uses the ser
   await directory.fill('/srv/目標/')
   await connect.click()
   await expect(settings).toBeHidden()
-  const { goal, library } = await openGoalLibrary(page)
-  await expect(library.getByRole('option', { name: 'No saved texts' })).toBeAttached()
-  await library.getByRole('button', { name: 'Close', exact: true }).click()
+  const goal = await openGoal(page)
+  await expect(goal.locator('#goal-text-name option')).toHaveText('No saved texts')
   await goal.getByRole('button', { name: 'Close', exact: true }).click()
 
   await page.reload()
@@ -757,8 +1053,8 @@ test('remembers the absolute Goal text directory per connection and uses the ser
   await expect(settings).toBeHidden()
   await page.evaluate(() => { location.hash = '/thread/beta' })
   await expect(page.locator('#title')).toHaveText('Beta')
-  await openGoalLibrary(page, 'beta')
-  await expect(library.getByRole('option', { name: 'No saved texts' })).toBeAttached()
+  await openGoal(page, 'beta')
+  await expect(goal.locator('#goal-text-name option')).toHaveText('No saved texts')
   const requests = server.frames.filter(frame => frame.method === 'command/exec' && Array.isArray(frame.params?.command)
     && String(frame.params.command[3]).includes('reusable Goal texts'))
   expect(requests.map(frame => JSON.parse((frame.params?.command as string[])[4]))).toEqual([

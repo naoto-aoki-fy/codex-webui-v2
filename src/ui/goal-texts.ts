@@ -3,32 +3,51 @@ import type { AppState } from '../state/app.ts'
 import { byId } from './elements.ts'
 import { setText } from './text-block.ts'
 
+type Send = (request: Parameters<typeof goalTextCommand>[2]) => ReturnType<typeof goalTextCommand>
+const chooseText = 'Choose a saved text…'
+export const normalizeObjective = (text: string) => text.replace(/\r\n?/g, '\n')
+
+async function readText(send: Send, name: string) {
+  const { text, revision } = await send({ action: 'read', name })
+  if (typeof text !== 'string' || typeof revision !== 'string' || !/^[0-9a-f]{64}$/.test(revision)) {
+    throw new Error('Invalid saved text response.')
+  }
+  return { text, revision }
+}
+
 export function mountGoalTexts(
-  app: AppState, objective: HTMLTextAreaElement, canUse: () => boolean, hasUnsavedObjective: () => boolean,
-  use: (text: string) => void,
+  app: AppState, dialog: HTMLDialogElement, objective: HTMLTextAreaElement, hasUnsavedObjective: () => boolean,
+  use: (text: string) => void, renderGoal: () => void,
 ) {
-  const dialog = byId<HTMLDialogElement>('goal-texts-dialog')
+  const picker = byId<HTMLSelectElement>('choose-goal-text')
+  const pickerStatus = byId('choose-goal-text-status')
+  const management = byId<HTMLDetailsElement>('manage-goal-texts')
   const select = byId<HTMLSelectElement>('goal-text-name')
   const editor = byId<HTMLTextAreaElement>('goal-text-edit')
   const serverText = byId<HTMLTextAreaElement>('goal-text-server')
   const newName = byId<HTMLInputElement>('new-goal-text-name')
   const reload = byId<HTMLButtonElement>('reload-goal-texts')
   const reconnect = byId<HTMLButtonElement>('reconnect-goal-texts')
-  const useText = byId<HTMLButtonElement>('use-goal-text')
   const create = byId<HTMLButtonElement>('create-goal-text')
   const update = byId<HTMLButtonElement>('update-goal-text')
   const remove = byId<HTMLButtonElement>('delete-goal-text')
-  const close = byId<HTMLButtonElement>('close-goal-texts')
-  let anchor: { directory: string } | undefined
+  const fileWrites = new Map<string, { name: string; pending: boolean }>()
+  let anchor: { directory: string; destination: string } | undefined
+  const fileWrite = () => anchor && fileWrites.get(anchor.destination)
   let session: AppState['goalTextCommands']
   let busy = false
+  let writing = false
   let listed = false
+  let loadingList = false
+  let listNotice = ''
   let notice = ''
-  let verify = ''
+  let copied = ''
+  let copyRequest: { name: string } | undefined
+  let copyNotice = ''
   let selected = ''
   let baseline = ''
   let reviewing = false
-  let file: { text: string; revision: string } | undefined
+  let file: Awaited<ReturnType<typeof readText>> | undefined
   const dirty = () => editor.value !== baseline
   const filename = () => {
     const name = newName.value.trim()
@@ -42,30 +61,49 @@ export function mountGoalTexts(
       listed = false
       file = undefined
       session = commands
+      resetChoice()
     }
     const ready = !!commands && listed && !busy
-    const writable = ready && !verify
+    const write = fileWrite()
+    const writable = ready && !write
     const canEdit = !!file && ready
-    const status = busy && commands ? 'Working with saved texts…' : notice
     const connection = commands ? '' : app.connection === 'connecting' ? 'Connecting…'
-      : 'Reconnect to reload saved texts.'
-    setText(byId('goal-texts-status'), [status, connection].filter(Boolean).join(' '))
-    reload.disabled = !commands || busy
+      : 'Open Manage saved texts to reconnect.'
+    const pickerMessage = connection || (loadingList ? 'Loading saved texts…'
+      : listNotice || (copyRequest ? 'Loading saved text…' : copyNotice))
+    pickerStatus.hidden = !pickerMessage
+    setText(pickerStatus, pickerMessage)
+    picker.disabled = !commands || !listed || loadingList || objective.disabled || picker.options.length < 2
+    const fileStatus = write && !write.pending
+      ? `File change unconfirmed for ${write.name}. Reload saved texts to check the server before trying again.`
+      : ''
+    setText(byId('goal-texts-status'), (busy || write?.pending) && commands
+      ? 'Working with saved texts…' : [fileStatus, notice || listNotice].filter(Boolean).join(' '))
+    reload.disabled = !commands || busy || !!write?.pending
     reconnect.hidden = !!commands
     reconnect.disabled = app.connection === 'connecting'
     select.disabled = !writable
     editor.disabled = busy || (!file && !dirty())
     newName.disabled = busy
     byId('goal-text-review').hidden = !file || !dirty() || !reviewing
-    useText.disabled = !canEdit || !canUse() || !validGoalText(file?.text ?? '')
     create.disabled = !writable || !validGoalFilename(filename()) || !validGoalText(objective.value)
     update.disabled = !writable || !canEdit || !dirty() || !validGoalText(editor.value)
     remove.disabled = !writable || !canEdit
-    close.disabled = busy
+  }
+
+  function cancelCopy() {
+    copyRequest = undefined
+    copyNotice = ''
+    picker.value = copied
+  }
+
+  function resetChoice() {
+    copied = ''
+    cancelCopy()
   }
 
   function checkClose() {
-    return !busy && (!dirty() || window.confirm('Discard unsaved changes to the saved text?'))
+    return !writing && (!dirty() || window.confirm('Discard unsaved changes to the saved text?'))
   }
 
   function resetEditor() {
@@ -75,89 +113,156 @@ export function mountGoalTexts(
     file = undefined
   }
 
-  async function run(name: string, mutation: boolean, work: (send: Send) => Promise<void>) {
-    const commands = app.goalTextCommands
-    const owner = anchor
-    if (!commands || !owner || busy || !dialog.open) return
-    const retired = () => commands !== app.goalTextCommands || owner !== anchor || !dialog.open
-    busy = true
-    notice = ''
-    render()
-    try {
-      await work(async request => {
-        const result = await goalTextCommand(commands, owner.directory, request)
-        if (retired()) throw new Error()
-        return result
-      })
-      return true
-    } catch (error) {
-      if (!dialog.open || owner !== anchor) return
-      if (mutation && !(error instanceof GoalTextError)) verify = name
-      notice = verify ? `File change unconfirmed for ${verify}. Reload saved texts to check the server before trying again.`
-        : error instanceof GoalTextError ? error.message
-          : 'Could not load saved Goal texts from App Server. Reload to try again.'
-    } finally {
-      if (owner === anchor) {
-        busy = false
-        render()
-      }
+  function sender(commands: NonNullable<typeof session>, owner: NonNullable<typeof anchor>): Send {
+    return async request => {
+      const result = await goalTextCommand(commands, owner.directory, request)
+      if (commands !== app.goalTextCommands || owner !== anchor || !dialog.open) throw new Error()
+      return result
     }
   }
 
-  type Send = (request: Parameters<typeof goalTextCommand>[2]) => ReturnType<typeof goalTextCommand>
+  async function run(work: (send: Send) => Promise<void>, mutationName = '') {
+    const commands = app.goalTextCommands
+    const owner = anchor
+    if (!commands || !owner || busy || !dialog.open || (mutationName && fileWrite())) return
+    const write = mutationName ? { name: mutationName, pending: true } : undefined
+    if (write) fileWrites.set(owner.destination, write)
+    busy = true
+    writing = !!mutationName
+    notice = ''
+    renderGoal()
+    try {
+      await work(sender(commands, owner))
+      if (write) fileWrites.delete(owner.destination)
+      return owner === anchor && dialog.open
+    } catch (error) {
+      if (write) {
+        if (error instanceof GoalTextError) fileWrites.delete(owner.destination)
+        else write.pending = false
+      }
+      if (!dialog.open || owner !== anchor) return
+      notice = error instanceof GoalTextError ? error.message
+        : 'Could not load saved Goal texts from App Server. Reload to try again.'
+    } finally {
+      if (owner === anchor) busy = writing = false
+      renderGoal()
+    }
+  }
 
   async function read(send: Send, name: string) {
     file = undefined
-    const result = await send({ action: 'read', name })
-    if (typeof result.text !== 'string' || typeof result.revision !== 'string'
-      || !/^[0-9a-f]{64}$/.test(result.revision)) throw new Error()
-    file = { text: result.text, revision: result.revision }
+    file = await readText(send, name)
     serverText.value = file.text
     const preserve = dirty() && editor.value !== serverText.value
     reviewing = preserve && (reviewing || serverText.value !== baseline)
     baseline = serverText.value
     if (!preserve) editor.value = baseline
-    if (file.text.trim() && !validGoalText(file.text)) notice = 'This text exceeds 4,000 characters. Shorten it to save or use it.'
+    if (file.text.trim() && !validGoalText(file.text)) notice = 'This text exceeds 4,000 characters. Shorten it to save it.'
   }
 
   function setSelection(name: string) {
     selected = name
-    if ([...select.options].some(option => option.value === name)) select.value = name
-    else select.value = ''
+    select.value = name
+    if (select.selectedIndex === -1) select.value = ''
   }
 
-  async function load(send: Send, preferred: string) {
+  async function load(send: Send, preferred: string, verify = '') {
+    const owner = anchor
     listed = false
+    loadingList = true
+    listNotice = ''
     file = undefined
-    const result = await send({ action: 'list' })
-    if (!Array.isArray(result.names) || !result.names.every(validGoalFilename)) throw new Error()
-    const names = result.names
-    const options = document.createDocumentFragment()
-    options.append(new Option(names.length ? 'Choose a saved text' : 'No saved texts', ''))
-    for (const name of names) options.append(new Option(name, name))
-    select.replaceChildren(options)
+    render()
+    let names: string[]
+    try {
+      const result = await send({ action: 'list' })
+      if (!Array.isArray(result.names) || !result.names.every(validGoalFilename)) throw new Error()
+      names = result.names
+    } catch (error) {
+      if (owner === anchor && dialog.open) {
+        listNotice = error instanceof GoalTextError ? error.message : 'Could not load saved texts. Reload saved texts to try again.'
+      }
+      throw error
+    } finally {
+      if (owner === anchor) loadingList = false
+    }
+    const pickerOptions = document.createDocumentFragment()
+    const editorOptions = document.createDocumentFragment()
+    pickerOptions.append(new Option(chooseText, ''))
+    editorOptions.append(new Option(names.length ? 'Choose a saved text' : 'No saved texts', ''))
+    for (const name of names) {
+      pickerOptions.append(new Option(name, name))
+      editorOptions.append(new Option(name, name))
+    }
+    picker.replaceChildren(pickerOptions)
+    select.replaceChildren(editorOptions)
+    if (!names.includes(copied)) copied = ''
+    if (copyRequest && !names.includes(copyRequest.name)) cancelCopy()
+    picker.value = copyRequest?.name ?? copied
     listed = true
     setSelection(names.includes(preferred) || dirty() ? preferred : '')
+    render()
+    if (verify && verify !== preferred && names.includes(verify)) await readText(send, verify)
     if (preferred && names.includes(preferred)) await read(send, preferred)
     if (verify) {
-      notice = names.includes(verify) ? `Loaded the current server text for ${verify}.` : `${verify} is absent from the server list.`
-      verify = ''
+      notice = !names.includes(verify) ? `${verify} is absent from the server list.`
+        : verify === preferred ? `Loaded the current server text for ${verify}.` : `${verify} exists on the server.`
+      if (owner) fileWrites.delete(owner.destination)
     }
   }
 
   function open() {
-    anchor = { directory: app.goalTextDirectory }
-    listed = busy = false
-    notice = verify = selected = ''
+    const directory = app.goalTextDirectory
+    anchor = { directory, destination: JSON.stringify([app.connectionEndpoint, directory]) }
+    listed = busy = writing = loadingList = false
+    listNotice = notice = selected = ''
     resetEditor()
     newName.value = ''
+    picker.replaceChildren(new Option(chooseText, ''))
+    resetChoice()
     select.replaceChildren()
-    dialog.showModal()
+    management.open = false
     void refresh()
   }
 
-  function refresh() { return run('', false, send => load(send, verify || selected)) }
+  function refresh(checkWrite = false) {
+    const verify = checkWrite ? fileWrite()?.name ?? '' : ''
+    return run(send => load(send, selected || verify, verify))
+  }
 
+  picker.onchange = async () => {
+    const name = picker.value
+    const commands = app.goalTextCommands
+    const owner = anchor
+    copyNotice = ''
+    const request = name ? { name } : undefined
+    copyRequest = request
+    if (!name) copied = ''
+    render()
+    if (!request || !owner || !commands) return
+    const current = () => request === copyRequest && commands === app.goalTextCommands && owner === anchor && dialog.open
+    try {
+      const { text } = await readText(sender(commands, owner), name)
+      if (!current() || objective.disabled) return
+      if (!validGoalText(text)) {
+        copyNotice = 'Saved text must contain 1 to 4,000 characters. Edit it in Manage saved texts.'
+        return
+      }
+      const value = normalizeObjective(text)
+      if (hasUnsavedObjective() && objective.value !== value
+        && !window.confirm('Replace the unsaved Objective with this saved text?')) return
+      copied = name
+      use(value)
+    } catch (error) {
+      if (current()) copyNotice = error instanceof GoalTextError ? error.message : 'Could not load the selected saved text.'
+    } finally {
+      if (current()) {
+        copyRequest = undefined
+        picker.value = copied
+        render()
+      }
+    }
+  }
   select.onchange = () => {
     const next = select.value
     if (dirty() && !window.confirm('Discard unsaved changes to the saved text?')) {
@@ -166,54 +271,42 @@ export function mountGoalTexts(
     }
     resetEditor()
     setSelection(next)
-    if (next) void run('', false, send => read(send, next))
+    if (next) void run(send => read(send, next))
     else render()
   }
-  reload.onclick = () => { void refresh() }
+  reload.onclick = () => { if (!reload.disabled) void refresh(true) }
   reconnect.onclick = () => { void app.connect() }
   editor.oninput = newName.oninput = render
-  useText.onclick = () => {
-    if (useText.disabled || !file || !checkClose()) return
-    if (hasUnsavedObjective() && objective.value !== file.text
-      && !window.confirm('Replace the unsaved Objective with this saved text?')) return
-    use(file.text)
-    dialog.close()
-  }
   create.onclick = () => {
     if (create.disabled) return
     const name = filename()
-    if (dirty()) {
-      if (!window.confirm('Discard unsaved changes to the saved text?')) return
-      resetEditor()
-      setSelection('')
-    }
-    void run(name, true, async send => {
+    void run(async send => {
       await send({ action: 'create', name, text: objective.value })
       newName.value = ''
-      resetEditor()
-      // The write was acknowledged. A subsequent refresh is a separate operation.
-    }).then(saved => { if (saved) return run('', false, send => load(send, name)) })
+      if (!dirty()) {
+        resetEditor()
+        selected = name
+      }
+    }, name).then(saved => { if (saved) return refresh() })
   }
   update.onclick = () => {
     if (update.disabled || !file) return
     const name = selected
     const revision = file.revision
-    void run(name, true, async send => {
+    void run(async send => {
       await send({ action: 'update', name, revision, text: editor.value })
       baseline = editor.value
-    }).then(saved => { if (saved) return refresh() })
+    }, name).then(saved => { if (saved) return refresh() })
   }
   remove.onclick = () => {
     if (remove.disabled || !file || !window.confirm(`Delete the saved Goal text "${selected}"?`)) return
     const name = selected
     const revision = file.revision
-    void run(name, true, async send => {
+    void run(async send => {
       await send({ action: 'delete', name, revision })
       resetEditor()
-    }).then(saved => { if (saved) return refresh() })
+    }, name).then(saved => { if (saved) return refresh() })
   }
-  close.onclick = () => { if (checkClose()) dialog.close() }
-  dialog.oncancel = event => { if (!checkClose()) event.preventDefault() }
 
-  return { open, render, get opened() { return dialog.open }, close: () => dialog.close() }
+  return { open, render, cancelCopy, resetChoice, checkClose, get writing() { return writing } }
 }
