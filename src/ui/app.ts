@@ -53,7 +53,8 @@ export function mount(app: AppState) {
   const metadataSummary = byId('history-metadata-summary')
   const metadataStatus = byId('history-metadata-status')
   const metadataRefresh = byId<HTMLButtonElement>('refresh-metadata')
-  const statuses = document.querySelectorAll<HTMLElement>('[data-connection-status]')
+  const status = byId('status')
+  const statusLabel = byId('connection-status-label')
   const error = byId('error')
   const listError = byId('list-error')
   const heading = byId('title')
@@ -247,13 +248,14 @@ export function mount(app: AppState) {
     composerGoal.disabled = !connected || !id
     goal.render()
     const connectionLabel = { connected: 'Connected', connecting: 'Connecting…', disconnected: 'Disconnected' }[app.connection]
-    for (const status of statuses) {
-      if (status.textContent !== connectionLabel) status.textContent = connectionLabel
+    const connecting = app.connection === 'connecting'
+    if (statusLabel.textContent !== connectionLabel) {
       status.dataset.state = app.connection
+      status.title = connectionLabel
+      statusLabel.classList.toggle('visually-hidden', !connecting)
+      statusLabel.textContent = connectionLabel
     }
-    for (const button of reconnect) {
-      button.disabled = app.connection === 'connecting'
-    }
+    for (const button of reconnect) button.disabled = connecting
     create.disabled = !connected || app.creating || app.threadStartUnconfirmed
     if (dialog.open && createOwner !== app.projects) dialog.close()
     const opening = connected && !!newThreadRoute && !dialog.open

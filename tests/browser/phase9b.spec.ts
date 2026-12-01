@@ -343,7 +343,7 @@ test('Connection Settings fetches one connection-wide provider capability set on
   expect(server.frames().map(frame => frame.params)).toEqual([{}])
   await page.locator('#cancel-connection').click()
   await page.locator('#reconnect').click()
-  await expect(page.locator('[data-connection-status]').filter({ hasText: /^Connected$/ }).first()).toHaveCount(1)
+  await expect(page.locator('#status')).toHaveText('Connected')
   await settingsButton.click()
   expect(server.frames()).toHaveLength(1)
   await capabilities.click()

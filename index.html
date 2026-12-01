@@ -82,9 +82,16 @@
           <button id="more-threads" type="button" hidden>More threads</button>
         </div>
         <footer class="sidebar-footer">
-          <button id="connection-settings" type="button" data-settings><span aria-hidden="true">⚙</span> Connection Settings</button>
-          <span id="status" data-connection-status role="status">Disconnected</span>
-          <button id="reconnect" type="button" data-reconnect>Reconnect</button>
+          <button id="connection-settings" class="icon-button" type="button" data-settings aria-label="Connection Settings" title="Connection Settings">
+            <span aria-hidden="true">⚙</span>
+          </button>
+          <span id="status" data-connection-status data-state="disconnected" role="status" title="Disconnected">
+            <span class="ui-icon" aria-hidden="true"></span>
+            <span id="connection-status-label" class="visually-hidden">Disconnected</span>
+          </span>
+          <button id="reconnect" class="icon-button" type="button" data-reconnect aria-label="Reconnect" title="Reconnect">
+            <span class="ui-icon icon-refresh" aria-hidden="true"></span>
+          </button>
         </footer>
       </aside>
       <div id="sidebar-resize" role="separator" tabindex="0" aria-label="Resize sidebar" aria-controls="sidebar"
