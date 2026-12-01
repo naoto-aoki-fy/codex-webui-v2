@@ -342,7 +342,6 @@ export function mount(app: AppState) {
       : id && app.steering.has(id) ? 'Steering…'
       : id && app.submitting.has(id) ? 'Submitting…'
       : connected && active?.running && !active.running.started ? 'Turn queued'
-      : connected && (active?.running || active?.serverActive) ? 'Turn running'
       : active?.reviewStatus === 'unconfirmed' ? 'Review start unconfirmed. Reconnect and review the conversation.'
       : active?.compaction?.status === 'unconfirmed' ? 'Compaction unconfirmed. Reconnect and review the conversation.'
       : active?.goal.mutation === 'unconfirmed' ? 'Goal change unconfirmed. Refresh the goal from Thread actions.'

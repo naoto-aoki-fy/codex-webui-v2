@@ -120,6 +120,10 @@ Send and Steer return the composer to its normal view immediately and reveal the
 
 Mocked Chrome holds each response and verifies that saved history is visible, the expand button reports `aria-expanded="false"`, and the draft and attachments are still present. Each action issues one request and clears its submitted inputs after acknowledgment.
 
+### Composer status during execution
+
+The Composer hides the status row after a turn starts when there is no other feedback. Mocked Chrome checks the hidden row, successful Steer and Stop requests, and the pending “Submitting…” and “Steering…” messages.
+
 ## iPhone composer candidate taps
 
 Model and reasoning effort confirmation waits for the candidate click. Mocked Chrome at 390 × 760 verified both taps after a destinationless `focusout` between touch release and click delivery. Each choice was applied once and remained selected when reopened. The downloaded model trace recorded `candidate-click` with outcome `proceeded`, followed by `change` and `selection-result` with matching anonymous model numbers. Mocked Chrome also verified dismissal on outside pointer press and Tab, the corresponding diagnostic reasons, keyboard confirmation, Escape and focus restoration, and a canceled touch with no selection. Real-device iPhone Safari and its diagnostic trace are pending.
