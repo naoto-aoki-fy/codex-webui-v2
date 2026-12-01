@@ -4,7 +4,7 @@ Connect WebUI to one Codex App Server 0.171.0. Configure the provider definition
 
 ## Create and continue conversations
 
-In **New thread**, choose the current server default or a configured provider. Choose a project and working directory as usual. The model picker loads the chosen provider's visible models and follows native pagination. **Catalog default** identifies the `isDefault` model from that provider's catalog. **Automatic** delegates model selection to App Server. An explicit model can be selected for this creation or restored from a previous successful creation in this browser.
+In **New thread**, the provider picker sits directly to the left of the model picker, including on mobile with **Thread settings** collapsed. A choice such as **OpenAI (default)** follows the App Server default, while **OpenAI** selects that provider explicitly. If the default name is unavailable, the picker shows **Server default**. The model picker loads the chosen provider's visible models and follows native pagination. **Catalog default** identifies the `isDefault` model from that provider's catalog. **Automatic** delegates model selection to App Server. An explicit model can be selected for this creation or restored from a previous successful creation in this browser.
 
 Choose a model explicitly to see its reasoning efforts. The picker refreshes its choices when you change providers or models. **Automatic** leaves effort out of the creation request so App Server resolves it. Effort annotations use the catalog's advertised model default, such as **medium (default)**. Selecting a listed effort sends its value explicitly. If the catalog default is `none`, its selectable entry is labeled **none**.
 

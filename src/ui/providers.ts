@@ -70,9 +70,13 @@ export function mountProviderControls(app: AppState, newDraft: () => NewThreadDr
     const effective = app.newThreadProviderId(selection)
     const listed = list?.data ?? []
     const defaultId = list?.defaultProviderId
+    const pickerName = (id: string) => id === 'openai' ? 'OpenAI' : app.providerLabel(id)
+    const defaultName = defaultId === 'openai' || (defaultId && listed.some(({ id }) => id === defaultId))
+      ? pickerName(defaultId) : undefined
+    const defaultLabel = defaultName ? `${defaultName} (default)` : 'Server default'
     const choices = [
-      { value: '', label: defaultId ? `Server default · ${app.providerLabel(defaultId)}` : 'Server default' },
-      ...listed.map(({ id }) => ({ value: id, label: app.providerLabel(id) })),
+      { value: '', label: defaultLabel },
+      ...listed.map(({ id }) => ({ value: id, label: pickerName(id) })),
     ]
     const missing = selection && !listed.some(({ id }) => id === selection)
     if (missing) choices.push({ value: selection!, label: `${selection} (unavailable)` })
@@ -124,6 +128,8 @@ export function mountProviderControls(app: AppState, newDraft: () => NewThreadDr
       ...(invalidEffort ? [{ value: reasoning!, label: 'Selected effort unavailable' }] : []),
     ], reasoning ?? undefined)
     return {
+      provider, providerLabel: provider.selectedOptions[0]!.label,
+      providerName: selection ? pickerName(selection) : defaultName ?? 'Server default',
       model, effort, modelLabel: selected?.displayName ?? (modelId ? model.selectedOptions[0]?.label : 'Automatic'),
       effortLabel: reasoning ?? 'Automatic', modelId,
     }
