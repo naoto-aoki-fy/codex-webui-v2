@@ -3986,6 +3986,212 @@ test('keeps code within the conversation column and saves choices from the mobil
   expect(fixture.frames.some(frame => frame.method === 'turn/start')).toBe(false)
 })
 
+async function tapAfterFocusout(container: Locator, candidate: Locator) {
+  // Chrome supplies the touch events and click. Inject Safari's blur before the click reaches the candidate.
+  await container.evaluate(node => node.addEventListener('click', () => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  }, { capture: true, once: true }))
+  await candidate.tap()
+}
+
+async function cancelTouch(context: BrowserContext, page: Page, candidate: Locator) {
+  const bounds = (await candidate.boundingBox())!
+  const point = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
+  const chrome = await context.newCDPSession(page)
+  try {
+    await chrome.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+    await chrome.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] })
+  } finally {
+    await chrome.detach()
+  }
+}
+
+test.describe('model picker diagnostics on a touch viewport', () => {
+  test.use({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true })
+
+  async function openDiagnostics(page: Page) {
+    await page.locator('#show-threads').tap()
+    await page.getByRole('button', { name: 'Connection Settings' }).tap()
+    const settings = page.getByRole('dialog', { name: 'Connection Settings' })
+    const diagnostics = settings.locator('#connection-diagnostics')
+    if (!await diagnostics.evaluate((node: HTMLDetailsElement) => node.open)) await diagnostics.locator('summary').tap()
+    return diagnostics
+  }
+
+  async function closeDiagnostics(page: Page) {
+    await page.getByRole('button', { name: 'Close settings' }).tap()
+    const closeThreads = page.locator('#close-sidebar')
+    if (await closeThreads.isVisible()) await closeThreads.tap()
+  }
+
+  async function downloadLog(page: Page, diagnostics: Locator) {
+    const waiting = page.waitForEvent('download')
+    await diagnostics.getByRole('button', { name: 'Download model log' }).tap()
+    const download = await waiting
+    const name = download.suggestedFilename()
+    expect(name).toMatch(/^model-picker-log-\d{8}-\d{6}\.json$/)
+    const raw = await readFile(await download.path(), 'utf8')
+    return { name, raw, data: JSON.parse(raw) }
+  }
+
+  test('confirms model and effort taps after a destinationless focusout', async ({ page, context }) => {
+    const endpoint = 'wss://model-log-secret.example.test/codex/ws'
+    const fixture = await installFixture(page, endpoint)
+    fixture.setRecentItems([agent('private conversation sentinel')])
+    await page.addInitScript(endpoint => localStorage.setItem('codex-webui.v2.endpoint', endpoint), endpoint)
+    await page.goto('/#/thread/alpha')
+    await expect(page.locator('#timeline')).toContainText('private conversation sentinel')
+
+    const modelPicker = page.locator('#pick-model')
+    const effortPicker = page.locator('#pick-effort')
+    const models = page.locator('#model-choices')
+    const efforts = page.locator('#effort-choices')
+    const detailed = models.getByRole('button', { name: otherModel.displayName })
+    const high = efforts.getByRole('button', { name: 'high', exact: true })
+    await expect(modelPicker).toHaveAccessibleName(`Model: ${fastModel.displayName}`)
+    let diagnostics = await openDiagnostics(page)
+    await diagnostics.getByRole('button', { name: 'Start model logging' }).tap()
+    await closeDiagnostics(page)
+
+    const draft = page.locator('#draft')
+    await draft.fill('private draft sentinel')
+    await page.getByLabel('Attachments', { exact: true }).tap()
+    await page.getByRole('button', { name: 'Execution settings', exact: true }).tap()
+    await page.locator('#composer-model').selectOption(fastModel.id)
+    await page.getByRole('button', { name: 'Done' }).tap()
+    const effortSelect = page.locator('#composer-effort')
+    await effortSelect.evaluate(node => {
+      node.dataset.changes = '0'
+      node.addEventListener('change', () => { node.dataset.changes = String(Number(node.dataset.changes) + 1) })
+    })
+
+    await modelPicker.tap()
+    await tapAfterFocusout(models, detailed)
+    await expect(models).toBeHidden()
+    await expect(modelPicker).toBeFocused()
+    await expect(modelPicker).toHaveAccessibleName(`Model: ${otherModel.displayName}`)
+
+    await effortPicker.tap()
+    await tapAfterFocusout(efforts, high)
+    await expect(efforts).toBeHidden()
+    await expect(effortPicker).toBeFocused()
+    await expect(effortPicker).toHaveAccessibleName('Reasoning effort: high')
+    await expect(effortSelect).toHaveAttribute('data-changes', '1')
+
+    await modelPicker.tap()
+    await expect(detailed).toHaveAttribute('aria-pressed', 'true')
+    const automatic = models.getByRole('button', { name: /^Automatic/ })
+    await cancelTouch(context, page, automatic)
+    await expect(models).toBeVisible()
+    await expect(detailed).toHaveAttribute('aria-pressed', 'true')
+
+    // Inspect the menu before releasing the mouse to distinguish pointerdown from click.
+    const effortPoint = (await effortPicker.boundingBox())!
+    await page.mouse.move(effortPoint.x + effortPoint.width / 2, effortPoint.y + effortPoint.height / 2)
+    await page.mouse.down()
+    await expect(models).toBeHidden()
+    await expect(efforts).toBeHidden()
+    await page.mouse.up()
+    await expect(efforts).toBeVisible()
+    await expect(high).toHaveAttribute('aria-pressed', 'true')
+    await page.keyboard.press('Escape')
+    await expect(efforts).toBeHidden()
+    await expect(effortPicker).toBeFocused()
+
+    await modelPicker.press('Enter')
+    await expect(detailed).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(models).toBeHidden()
+    await expect(effortPicker).toBeFocused()
+
+    diagnostics = await openDiagnostics(page)
+    const { raw, data } = await downloadLog(page, diagnostics)
+    const entries: Record<string, unknown>[] = data.entries
+    const selections = entries.filter(({ event }) => ['candidate-click', 'change', 'selection-result'].includes(String(event)))
+    const selected = selections[0]
+    expect(selected).toMatchObject({ outcome: 'proceeded', candidate: expect.any(Number), previousSelection: expect.any(Number) })
+    expect(selected.candidate).not.toBe(selected.previousSelection)
+    expect(selections).toMatchObject([
+      { event: 'candidate-click', outcome: 'proceeded', candidate: selected.candidate },
+      { event: 'change', selection: selected.candidate },
+      { event: 'selection-result', savedSelection: selected.candidate, displayedModel: selected.candidate },
+    ])
+    const click = entries.indexOf(selected)
+    const up = entries.findIndex(entry => entry.event === 'pointerup' && entry.candidate === selected.candidate)
+    expect(up).toBeGreaterThanOrEqual(0)
+    expect(up).toBeLessThan(click - 2)
+    expect(entries.slice(click - 2, click)).toMatchObject([
+      { event: 'focusout', target: 'candidate', candidate: selected.candidate, focusDestination: 'no destination' },
+      { event: 'click', candidate: selected.candidate },
+    ])
+    expect(entries.filter(({ event }) => event === 'menu-close')).toMatchObject([
+      { reason: 'candidate-selection' },
+      { reason: 'outside-pointerdown' },
+      { reason: 'outside-focus' },
+    ])
+    expect(entries).toContainEqual(expect.objectContaining({
+      event: 'pointercancel', target: 'candidate', candidate: 'automatic',
+    }))
+    expect(data.discardedEntries).toBe(0)
+    for (const [index, entry] of data.entries.entries()) {
+      expect(entry.sequence).toBe(index + 1)
+      expect(entry.elapsedMs).toBeGreaterThanOrEqual(data.entries[index - 1]?.elapsedMs ?? 0)
+    }
+    for (const secret of [endpoint, 'alpha', 'private draft sentinel', 'private conversation sentinel',
+      fastModel.model, otherModel.model, fastModel.id, otherModel.id]) {
+      expect(raw).not.toContain(secret)
+    }
+
+    await closeDiagnostics(page)
+    await modelPicker.press('Enter')
+    await expect(detailed).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Enter')
+    await expect(models).toBeHidden()
+    await expect(modelPicker).toBeFocused()
+    await expect(modelPicker).toHaveAccessibleName(`Model: ${fastModel.displayName}`)
+    expect(fixture.frames.some(frame => frame.method === 'turn/start')).toBe(false)
+  })
+
+  test('keeps the latest 500 events, freezes downloads, and clears on restart and reload', async ({ page }) => {
+    await installFixture(page)
+    await page.goto('/#/thread/alpha')
+    const picker = page.locator('#pick-model')
+    await expect(picker).toBeEnabled()
+    await picker.tap()
+    await page.locator('#model-choices').getByRole('button', { name: otherModel.displayName }).tap()
+    let diagnostics = await openDiagnostics(page)
+    await expect(diagnostics.getByRole('button', { name: 'Download model log' })).toBeDisabled()
+    await diagnostics.getByRole('button', { name: 'Start model logging' }).tap()
+    const empty = await downloadLog(page, diagnostics)
+    expect(empty.data).toEqual({ discardedEntries: 0, entries: [] })
+
+    await diagnostics.getByRole('button', { name: 'Start model logging' }).tap()
+    await closeDiagnostics(page)
+    await picker.evaluate(node => {
+      for (let i = 0; i < 507; i++) node.dispatchEvent(new PointerEvent('pointercancel', { pointerType: 'touch' }))
+    })
+    diagnostics = await openDiagnostics(page)
+    const full = await downloadLog(page, diagnostics)
+    expect(full.data.discardedEntries).toBe(7)
+    expect(full.data.entries).toHaveLength(500)
+    expect(full.data.entries[0]).toMatchObject({ sequence: 8, target: 'button', event: 'pointercancel' })
+    expect(full.data.entries.at(-1)).toMatchObject({ sequence: 507, target: 'button', event: 'pointercancel' })
+    await closeDiagnostics(page)
+    await picker.tap()
+    await page.locator('#model-choices').getByRole('button', { name: /^Automatic/ }).tap()
+    diagnostics = await openDiagnostics(page)
+    expect(await downloadLog(page, diagnostics)).toEqual(full)
+
+    await diagnostics.getByRole('button', { name: 'Start model logging' }).tap()
+    expect((await downloadLog(page, diagnostics)).data).toEqual(empty.data)
+    await page.reload()
+    diagnostics = await openDiagnostics(page)
+    await expect(diagnostics.getByRole('button', { name: 'Start model logging' })).toBeEnabled()
+    await expect(diagnostics.getByRole('button', { name: 'Download model log' })).toBeDisabled()
+  })
+})
+
 test('preserves unsaved mobile settings across categories until Save and Connect', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   const local = await installFixture(page)

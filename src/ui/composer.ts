@@ -1,66 +1,81 @@
 import type { ModeKind } from '../protocol/generated/ModeKind.ts'
 import type { AppState } from '../state/app.ts'
 import { byId, options } from './elements.ts'
+import type { MenuCloseReason, ModelPickerLog } from './model-picker-log.ts'
 import { element, setText } from './text-block.ts'
 
-function mountPicker(id: string, label: string, select: HTMLSelectElement, tools: HTMLDetailsElement) {
+function mountPicker(id: string, label: string, select: HTMLSelectElement, tools: HTMLDetailsElement,
+  diagnostics?: { log: ModelPickerLog; readSavedModel: () => string | undefined }) {
   const trigger = byId<HTMLButtonElement>(id)
   const caption = trigger.querySelector('span')!
   const menu = byId(trigger.getAttribute('aria-controls')!)
+  const log = diagnostics?.log
+  log?.observe(trigger, trigger, menu)
   let choices = ''
+  let displayedModel: string | undefined
 
-  function close(focus = false) {
+  function close(reason: MenuCloseReason, focus = false) {
     if (menu.hidden) return
     menu.hidden = true
     trigger.setAttribute('aria-expanded', 'false')
+    log?.closed(reason)
     if (focus) trigger.focus()
   }
 
   trigger.onclick = () => {
-    if (!menu.hidden) return close()
+    if (!menu.hidden) return close('button-click')
     tools.open = false
     menu.hidden = false
     trigger.setAttribute('aria-expanded', 'true')
+    log?.opened(select.value, displayedModel)
     const choice = menu.querySelector<HTMLButtonElement>('[aria-pressed="true"]') ?? menu.querySelector('button')
     choice?.focus()
   }
   trigger.onkeydown = menu.onkeydown = event => {
     if (event.key !== 'Escape' || menu.hidden) return
     event.preventDefault()
-    close(true)
+    close('escape', true)
   }
-  menu.addEventListener('focusout', event => {
-    if (event.relatedTarget instanceof Node && (menu.contains(event.relatedTarget) || event.relatedTarget === trigger)) return
-    close()
-  })
-  document.addEventListener('click', event => {
-    if (event.target instanceof Node && !menu.contains(event.target) && !trigger.contains(event.target)) close()
-  })
+  const dismissOutside = (event: Event) => {
+    if (event.target instanceof Node && !menu.contains(event.target) && !trigger.contains(event.target)) {
+      close(event.type === 'pointerdown' ? 'outside-pointerdown' : 'outside-focus')
+    }
+  }
+  // A touch can blur a candidate before its click without moving focus to a new target.
+  document.addEventListener('pointerdown', dismissOutside, true)
+  document.addEventListener('focusin', dismissOutside, true)
 
   return {
     close,
-    render(value?: string) {
+    render(value?: string, displayed?: string) {
       const title = value ? `${label}: ${value}` : label
       setText(caption, value || label)
+      displayedModel = value ? displayed : undefined
       trigger.title = title
       trigger.setAttribute('aria-label', title)
       trigger.disabled = select.disabled || !select.options.length
-      if (trigger.disabled) close()
+      if (trigger.disabled) close('disabled')
       const options = Array.from(select.options)
       const signature = JSON.stringify(options.map(option => [option.value, option.label]))
       if (choices !== signature) {
-        close()
+        close('choices-changed')
         choices = signature
         menu.replaceChildren(...options.map(option => {
           const choice = element('button')
           choice.type = 'button'
           choice.textContent = option.label
           choice.value = option.value
+          log?.observe(choice, trigger, menu)
           choice.onclick = () => {
-            if (menu.hidden || trigger.disabled || select.disabled || choice.parentElement !== menu) return
-            close(true)
+            const outcome = menu.hidden ? 'menu-closed'
+              : trigger.disabled || select.disabled || choice.parentElement !== menu ? 'unavailable' : 'proceeded'
+            log?.candidateClick(choice.value, select.value, outcome)
+            if (outcome !== 'proceeded') return
+            close('candidate-selection', true)
             select.value = choice.value
+            log?.changed(select.value)
             select.dispatchEvent(new Event('change'))
+            if (diagnostics?.log.recording) diagnostics.log.selectionResult(diagnostics.readSavedModel(), displayedModel)
           }
           return choice
         }))
@@ -72,7 +87,7 @@ function mountPicker(id: string, label: string, select: HTMLSelectElement, tools
   }
 }
 
-export function mountComposerSettings(app: AppState) {
+export function mountComposerSettings(app: AppState, modelLog: ModelPickerLog) {
   const trigger = byId<HTMLButtonElement>('composer-settings')
   const dialog = byId<HTMLDialogElement>('composer-dialog')
   const model = byId<HTMLSelectElement>('composer-model')
@@ -85,7 +100,9 @@ export function mountComposerSettings(app: AppState) {
 
   const tools = byId<HTMLDetailsElement>('composer-tools')
   const toolsTrigger = tools.querySelector('summary')!
-  const modelPicker = mountPicker('pick-model', 'Model', model, tools)
+  const modelPicker = mountPicker('pick-model', 'Model', model, tools, {
+    log: modelLog, readSavedModel: () => app.composerModelPreference,
+  })
   const effortPicker = mountPicker('pick-effort', 'Reasoning effort', effort, tools)
   trigger.onclick = () => {
     render()
@@ -191,9 +208,11 @@ export function mountComposerSettings(app: AppState) {
         current.tiers.find(tier => tier.id === current.serviceTier)?.description ?? current.tier?.description, defaultTier ? `Automatic uses the server’s tier (${defaultTier}).` : '',
       ].filter(Boolean).join(' ')
     }
-    modelPicker.render(current.model?.displayName ?? inherited?.displayName ?? effective?.model)
+    const displayedModel = current.model?.displayName != null ? current.model : inherited
+    modelPicker.render(displayedModel?.displayName ?? effective?.model,
+      displayedModel?.displayName != null ? displayedModel.id : effective?.model)
     effortPicker.render(effortValue ?? undefined)
   }
 
-  return { render, closePickers: () => { modelPicker.close(); effortPicker.close() } }
+  return { render, closePickers: () => { modelPicker.close('composer-view'); effortPicker.close('composer-view') } }
 }
