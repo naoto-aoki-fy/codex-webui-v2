@@ -1300,19 +1300,25 @@ test('forks stored native history once, merges early notifications, and keeps so
   const operation = app.fork('a')
   expect(app.canSend).toBe(false)
   await app.fork('a')
-  await checkSource()
+  await checkSource({ ...forkSource, name: 'Fork: Fresh name' })
   await vi.waitFor(() => expect(sentForks().map(frame => frame.params)).toEqual([
     { threadId: 'a', modelProvider: 'source-provider', excludeTurns: true },
   ]))
   socket.receive({ method: 'thread/started', params: { thread: forkDestination } })
   socket.receive({ method: 'thread/project/updated', params: { threadId: 'forked', projectId: 'project-b' } })
+  const titleSaves = () => socket.sent.filter(frame => frame.method === 'thread/name/set').map(frame => frame.params)
+  expect(titleSaves()).toEqual([])
   socket.reply('thread/fork', forkResult)
   await operation
+  expect(titleSaves()).toEqual([{ threadId: 'forked', name: 'Fork[2]: Fresh name' }])
+  socket.receive({ method: 'thread/name/updated', params: { threadId: 'forked', threadName: 'Fork[2]: Fresh name' } })
+  socket.reply('thread/name/set', {})
+  await vi.waitFor(() => expect(app.forkFeedback?.message).toContain('Fork title saved.'))
   expect(app.activeId).toBe('forked')
   expect(app.active?.execution).toMatchObject({ model: 'native-model', modelProvider: 'source-provider', effort: 'high' })
   expect(app.draft).toBe('')
   expect(app.ordinaryThreadIds().filter(id => id === 'forked')).toEqual(['forked'])
-  expect(app.threads.get('forked')).toMatchObject({ cwd: '/workspace/a', projectId: 'project-b' })
+  expect(app.threads.get('forked')).toMatchObject({ cwd: '/workspace/a', projectId: 'project-b', name: 'Fork[2]: Fresh name' })
   expect(app.forkFeedback?.destinationId).toBe('forked')
   expect(app.active?.ready).toBe(false)
   socket.reply('thread/turns/list', historyPage(forkHistory('second'), forkHistory('first')))
@@ -1320,6 +1326,7 @@ test('forks stored native history once, merges early notifications, and keeps so
   expect(socket.sent.filter(frame => frame.method === 'thread/resume')).toHaveLength(1)
   expect(socket.sent.some(frame => frame.method === 'turn/start')).toBe(false)
   await app.select('a')
+  expect(app.threads.get('a')?.name).toBe('Fork: Fresh name')
   expect(app.draft).toBe('Source-only draft')
   expect(app.composerSettings.preferredModel?.id).toBe(otherModel.id)
   expect([...app.active!.turns.keys()]).toEqual(['first', 'second'])
@@ -1368,6 +1375,7 @@ test('checks the latest saved turn on history retry without resubmitting the for
   expect(socket.sent.filter(frame => frame.method === 'thread/resume')).toHaveLength(1)
   socket.reply('thread/fork', forkResult)
   await operation
+  socket.reply('thread/name/set', { malformed: true })
   socket.reply('thread/turns/list', historyPage(forkHistory('second'), forkHistory('first')))
   await vi.waitFor(() => expect(app.error).toContain('fork was created'))
   expect(app.activeId).toBe('forked')
@@ -1389,6 +1397,11 @@ test('keeps a valid destination discoverable after newer navigation, including l
   await app.select('a')
   socket.reply('thread/fork', forkResult)
   await operation
+  socket.reply('thread/name/set', {})
+  await vi.waitFor(() => expect(app.forkFeedback?.message).toContain('Fork title saved.'))
+  expect(socket.sent.at(-1)).toMatchObject({ method: 'thread/read', params: { threadId: 'forked' } })
+  socket.reply('thread/read', { thread: { ...forkDestination, name: 'Fork: a' } })
+  await vi.waitFor(() => expect(app.threads.get('forked')?.name).toBe('Fork: a'))
   expect(app.activeId).toBe('a')
   expect(app.forkFeedback?.destinationId).toBe('forked')
   const opening = app.select('forked')
@@ -1437,6 +1450,7 @@ test('requires a deliberate repeat after a malformed acknowledgment and preserve
   expect(app.activeId).toBe('a')
   expect(app.draft).toBe('Retained draft')
   expect(app.forkFeedback?.destinationId).toBe('forked')
+  expect(socket.sent.some(frame => frame.method === 'thread/name/set')).toBe(false)
 })
 
 test('retires fork responses on endpoint replacement and remembers an uncertain source at the former endpoint', async () => {

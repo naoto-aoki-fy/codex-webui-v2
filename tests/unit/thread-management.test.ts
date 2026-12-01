@@ -1,13 +1,26 @@
 import { expect, test } from 'vitest'
 import { validNotification, validResult } from '../../src/codex/wire.ts'
 import type { Thread } from '../../src/protocol/generated/v2/Thread.ts'
-import { pinnedSectionId, ThreadLists } from '../../src/state/thread-lists.ts'
+import { forkTitle, pinnedSectionId, ThreadLists } from '../../src/state/thread-lists.ts'
 import { newThreadHash, parseNewThreadRoute, parseThreadRoute, threadHash } from '../../src/state/thread-route.ts'
 
 const pin = { id: pinnedSectionId, name: 'Pinned', appearance: null }
 const thread = (id: string, overrides: Partial<Thread> = {}) => ({
   id, name: id, status: { type: 'idle' }, section: null, turns: [], ...overrides,
 }) as Thread
+
+test.each([
+  ['Design Notes', 'Ignored preview', 'Fork: Design Notes'],
+  ['Fork: Design Notes', '', 'Fork[2]: Design Notes'],
+  ['Fork[9]: Design Notes', '', 'Fork[10]: Design Notes'],
+  ['Design Notes on Fork: behavior', '', 'Fork: Design Notes on Fork: behavior'],
+  ['Fork: Design Notes on Fork[7]: behavior', '', 'Fork[2]: Design Notes on Fork[7]: behavior'],
+  [null, 'Design Notes from preview', 'Fork: Design Notes from preview'],
+  ['', 'Fork[2]: Design Notes from preview', 'Fork[3]: Design Notes from preview'],
+  [null, '', 'Fork: New thread'],
+])('derives the fork title from name %j and preview %j', (name, preview, expected) => {
+  expect(forkTitle({ name, preview })).toBe(expected)
+})
 
 test('merges metadata by native ID and preserves newer field notifications across overlapping snapshots', () => {
   const lists = new ThreadLists()

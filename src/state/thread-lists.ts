@@ -35,6 +35,14 @@ export function threadTitle(thread?: Pick<Thread, 'name' | 'preview'>, fallback 
   return thread?.name || thread?.preview || (thread ? 'New thread' : fallback)
 }
 
+export function forkTitle(thread: Pick<Thread, 'name' | 'preview'>) {
+  const title = threadTitle(thread)
+  const prefix = /^Fork(?:\[(\d+)\])?: /.exec(title)
+  if (!prefix) return `Fork: ${title}`
+  const generation = BigInt(prefix[1] ?? '1') + 1n
+  return `Fork[${generation}]: ${title.slice(prefix[0].length)}`
+}
+
 function compare<T extends string | number>(a: T, b: T) {
   return a < b ? -1 : a > b ? 1 : 0
 }
