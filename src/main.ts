@@ -4,6 +4,16 @@ import { defaultWebSocketEndpoint, WebSocketTransport } from './transport/websoc
 import { mount } from './ui/app.ts'
 import './style.css'
 
+const favicon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
+if (favicon) {
+  const darkTheme = window.matchMedia('(prefers-color-scheme: dark)')
+  const updateFavicon = () => {
+    favicon.href = darkTheme.matches ? './favicon-dark.svg' : './favicon-light.svg'
+  }
+  updateFavicon()
+  darkTheme.addEventListener('change', updateFavicon)
+}
+
 const app = new AppState(
   (endpoint, useCompression) => new WebSocketTransport(endpoint, undefined, useCompression),
   undefined,

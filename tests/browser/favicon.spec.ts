@@ -1,21 +1,31 @@
 import { expect, test } from '@playwright/test'
 
-test('selects the matching favicon in light and dark color schemes', async ({ page }) => {
-  await page.goto('/')
-
-  for (const [colorScheme, filename, color] of [
-    ['light', 'favicon-light.svg', '#0d0d0d'],
-    ['dark', 'favicon-dark.svg', '#ededed'],
-  ] as const) {
+for (const [colorScheme, color] of [['light', '#0d0d0d'], ['dark', '#ededed']] as const) {
+  test(`uses the ${colorScheme} favicon at startup`, async ({ page }) => {
     await page.emulateMedia({ colorScheme })
+    await page.goto('/')
 
-    const selected = await page.locator('link[rel="icon"]').evaluateAll(links =>
-      links.filter(link => !link.media || matchMedia(link.media).matches).at(-1)?.getAttribute('href'),
-    )
-    expect(selected).toBe(`./${filename}`)
+    const icon = page.locator('link[rel="icon"]')
+    await expect(icon).toHaveCount(1)
+    await expect(icon).toHaveAttribute('href', `./favicon-${colorScheme}.svg`)
 
-    const response = await page.request.get(selected!)
+    const href = await icon.evaluate((link: HTMLLinkElement) => link.href)
+    const response = await page.request.get(href)
     expect(response.ok()).toBeTruthy()
     expect(await response.text()).toContain(`stroke="${color}"`)
+  })
+}
+
+test('updates the favicon as the color scheme changes without reloading', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.goto('/')
+  const icon = page.locator('link[rel="icon"]')
+  const pageTimeOrigin = await page.evaluate(() => performance.timeOrigin)
+  await expect(icon).toHaveAttribute('href', './favicon-light.svg')
+
+  for (const colorScheme of ['dark', 'light'] as const) {
+    await page.emulateMedia({ colorScheme })
+    await expect(icon).toHaveAttribute('href', `./favicon-${colorScheme}.svg`)
+    expect(await page.evaluate(() => performance.timeOrigin)).toBe(pageTimeOrigin)
   }
 })
