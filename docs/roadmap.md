@@ -136,6 +136,10 @@ Mocked Chrome verifies that same-destination reconnects issue no sidebar list fe
 
 Mocked Chrome verifies that Pinned has no heading or empty message before the first pin or after the last pin is removed. Refresh, retry and pagination remain available when a page has no visible pinned rows.
 
+### Turn footer tooltips
+
+The Model and Effort icons have native tooltips. Mocked Chrome verifies the title attributes on the icons alongside the visible values and screen-reader labels.
+
 ### Sending from expanded input
 
 Send and Steer return the composer to its normal view immediately and reveal the conversation history.

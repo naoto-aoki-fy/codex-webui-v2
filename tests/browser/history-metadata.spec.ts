@@ -133,6 +133,7 @@ test('shows native item times while recovery runs and keeps historical attributi
   await expect(fields).toHaveText(['Turn model: conflicting evidence', 'Effort: none'])
   for (const [index, icon] of ['brain-ai', 'gauge'].entries()) {
     const marker = fields.nth(index).locator('.ui-icon[aria-hidden=true]')
+    await expect(marker).toHaveAttribute('title', index ? 'Effort' : 'Model')
     await expect(marker).toHaveCSS('mask-image', new RegExp('/icons/' + icon + '\\.svg"\\)$'))
     await expect(fields.nth(index).locator('.visually-hidden')).toHaveText(index ? 'Effort:' : 'Turn model:')
   }
