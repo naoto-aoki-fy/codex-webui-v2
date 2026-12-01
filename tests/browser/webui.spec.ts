@@ -3071,6 +3071,122 @@ test('toggles Plan mode from the composer menu and sends the selected per-conver
   expect(turnRequests()).toHaveLength(2)
 })
 
+async function openExecutionSettings(page: Page) {
+  await page.getByLabel('Attachments', { exact: true }).click()
+  await page.getByRole('button', { name: 'Execution settings', exact: true }).click()
+  return page.getByLabel('Collaboration mode', { exact: true })
+}
+
+for (const reload of [false, true]) {
+  for (const selected of ['default', 'plan'] as const) {
+    test(`synchronizes ${selected} across tabs ${reload ? 'after reload' : 'without reload'}`, async ({ page, context }) => {
+      const first = await installFixture(page)
+      const other = await context.newPage()
+      const second = await installFixture(other)
+      await page.goto('/#/thread/alpha')
+      const mode = await openExecutionSettings(page)
+      const initial = selected === 'plan' ? 'default' : 'plan'
+      const done = page.getByRole('button', { name: 'Done' })
+      await mode.selectOption(initial)
+      await done.click()
+      if (reload) await page.reload()
+
+      const draft = page.getByRole('textbox', { name: 'Message' })
+      const send = page.getByRole('button', { name: 'Send', exact: true })
+      const plan = page.locator('#composer-plan-mode')
+      await draft.fill('Keep my draft')
+      await openExecutionSettings(page)
+      await expect(mode).toHaveValue(initial)
+      await other.goto('/#/thread/beta')
+      const otherMode = await openExecutionSettings(other)
+      await otherMode.selectOption(selected)
+      await expect(mode).toHaveValue(initial)
+      await other.goto('/#/thread/alpha')
+      await openExecutionSettings(other)
+      await otherMode.selectOption(selected)
+      await expect(mode).toHaveValue(selected)
+      await expect(plan).toHaveAttribute('aria-pressed', String(selected === 'plan'))
+      await expect(plan.locator('.icon-check')).toHaveJSProperty('hidden', selected !== 'plan')
+      expect(second.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
+      await done.click()
+      await expect(draft).toHaveValue('Keep my draft')
+      await send.click()
+      await expect.poll(() => first.frames.filter(frame => frame.method === 'turn/start').map(frame => frame.params))
+        .toMatchObject([{ threadId: 'alpha', collaborationMode: { mode: selected }, input: [{ text: 'Keep my draft' }] }])
+    })
+  }
+}
+
+test('blocks Send when shared composer settings change before the storage event', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/#/thread/alpha')
+  const mode = await openExecutionSettings(page)
+  await mode.selectOption('plan')
+  await page.getByRole('button', { name: 'Done' }).click()
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  const send = page.getByRole('button', { name: 'Send', exact: true })
+  const plan = page.locator('#composer-plan-mode')
+  const starts = () => fixture.frames.filter(frame => frame.method === 'turn/start')
+  await draft.fill('Send after reviewing')
+  // A same-document storage write changes the shared value without delivering a storage event to this tab.
+  await page.evaluate(() => localStorage.setItem('codex-webui.v2.composer.alpha', JSON.stringify({ mode: 'default' })))
+  await expect(plan).toHaveAttribute('aria-pressed', 'true')
+  await send.click()
+  await expect(page.locator('#error')).toContainText('Execution settings changed in another tab')
+  await expect(plan).toHaveAttribute('aria-pressed', 'false')
+  await expect(draft).toHaveValue('Send after reviewing')
+  expect(starts()).toHaveLength(0)
+  await send.click()
+  await expect.poll(() => starts().map(frame => frame.params)).toMatchObject([
+    { threadId: 'alpha', collaborationMode: { mode: 'default' }, input: [{ text: 'Send after reviewing' }] },
+  ])
+})
+
+test('updates Automatic from server settings and preserves explicit Plan for the next turn', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/#/thread/alpha')
+  const mode = await openExecutionSettings(page)
+  const done = page.getByRole('button', { name: 'Done' })
+  const plan = page.locator('#composer-plan-mode')
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  const send = page.getByRole('button', { name: 'Send', exact: true })
+  const starts = () => fixture.frames.filter(frame => frame.method === 'turn/start')
+  const notifyMode = (threadId: string, mode: 'plan' | 'default') => fixture.notify('thread/settings/updated', {
+    threadId, threadSettings: { model: fastModel.model, modelProvider: 'fixture-provider', collaborationMode: { mode } },
+  })
+  await expect(mode.locator('option:checked')).toHaveText('Automatic (Default)')
+  notifyMode('alpha', 'plan')
+  await expect(mode.locator('option:checked')).toHaveText('Automatic (Plan)')
+  notifyMode('beta', 'default')
+  await done.click()
+  await expect(plan).toHaveAttribute('aria-pressed', 'true')
+  await draft.fill('Inherit Plan')
+  await send.click()
+  await expect.poll(() => starts().length).toBe(1)
+  expect(starts()[0]?.params).not.toHaveProperty('collaborationMode')
+  await expect(draft).toHaveValue('')
+  fixture.notify('turn/completed', { threadId: 'alpha', turn: turn('live', 'completed') })
+
+  notifyMode('alpha', 'default')
+  fixture.notify('turn/started', { threadId: 'alpha', turn: turn('default-turn', 'inProgress') })
+  await openExecutionSettings(page)
+  await mode.selectOption('plan')
+  await done.click()
+  await expect(page.locator('#thread-status')).toContainText('The Plan will be applied to the next turn')
+  await openExecutionSettings(page)
+  notifyMode('alpha', 'default')
+  notifyMode('beta', 'plan')
+  await expect(mode).toHaveValue('plan')
+  await done.click()
+  await expect(page.locator('#thread-status')).toContainText('The Plan will be applied to the next turn')
+  fixture.notify('turn/completed', { threadId: 'alpha', turn: turn('default-turn', 'completed') })
+  await draft.fill('Explicit Plan')
+  await send.click()
+  await expect.poll(() => starts().map(frame => frame.params)).toMatchObject([
+    { threadId: 'alpha' }, { threadId: 'alpha', collaborationMode: { mode: 'plan' } },
+  ])
+})
+
 for (const inherited of [false, true]) {
   test(`disables Plan mode when the target preset is ${inherited ? 'missing' : 'incompatible'}`, async ({ page }) => {
     const fixture = await installFixture(page)

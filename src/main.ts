@@ -20,5 +20,6 @@ const app = new AppState(
   defaultWebSocketEndpoint(location),
 )
 mount(app)
+window.addEventListener('storage', event => app.handleComposerStorage(event))
 void app.connect()
 reconnectOnPageReturn(app, document, window)
