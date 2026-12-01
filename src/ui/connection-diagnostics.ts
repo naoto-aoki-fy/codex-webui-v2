@@ -1,5 +1,6 @@
 import type { AppState } from '../state/app.ts'
 import { byId } from './elements.ts'
+import type { ModelPickerLog } from './model-picker-log.ts'
 import { setText, writeClipboard } from './text-block.ts'
 
 type Diagnostics = AppState['connectionDiagnostics']
@@ -22,7 +23,7 @@ export function diagnosticsText(data: Diagnostics) {
   return Object.values(diagnosticsRows(data)).flatMap(([label, value]) => value === undefined ? [] : [`${label}: ${value}`]).join('\n')
 }
 
-export function mountConnectionDiagnostics(app: AppState, dialog: HTMLDialogElement) {
+export function mountConnectionDiagnostics(app: AppState, dialog: HTMLDialogElement, modelLog: ModelPickerLog) {
   const details = byId<HTMLDetailsElement>('connection-diagnostics')
   const copy = byId<HTMLButtonElement>('copy-connection-diagnostics')
   const manual = byId<HTMLTextAreaElement>('diagnostic-copy-text')
@@ -33,6 +34,35 @@ export function mountConnectionDiagnostics(app: AppState, dialog: HTMLDialogElem
     .map(key => [key as keyof ReturnType<typeof diagnosticsRows>, byId(`diagnostic-${key}`)] as const)
   let owner = app.connectionDetails
   let copyRevision = 0
+
+  const startModelLog = byId<HTMLButtonElement>('start-model-logging')
+  const downloadModelLog = byId<HTMLButtonElement>('download-model-log')
+  const modelLogStatus = byId('model-log-status')
+
+  startModelLog.onclick = () => {
+    modelLog.start()
+    startModelLog.disabled = true
+    downloadModelLog.disabled = false
+    modelLogStatus.hidden = false
+    setText(modelLogStatus, 'Recording. Close settings and tap the model picker in the message input.')
+  }
+
+  downloadModelLog.onclick = () => {
+    const log = modelLog.stop()
+    if (!log) return
+    const url = URL.createObjectURL(new Blob([log.json], { type: 'application/json' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = log.name
+    link.hidden = true
+    details.append(link)
+    link.click()
+    link.remove()
+    // Keep the URL alive until the browser has started the download.
+    setTimeout(() => URL.revokeObjectURL(url), 1500)
+    startModelLog.disabled = false
+    setText(modelLogStatus, 'Recording stopped. You can download this log again.')
+  }
 
   function resetCopy() {
     copyRevision++
