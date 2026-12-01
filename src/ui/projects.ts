@@ -72,7 +72,7 @@ export function mountProjectDialog(app: AppState) {
   }
 
   function open(next: typeof mode, source: HTMLElement, project?: Project) {
-    if (app.connection !== 'connected' || app.projects.status !== 'ready' || app.projects.pending) return
+    if (app.connection !== 'connected' || app.projects.status !== 'ready' || app.projects.pending || app.projects.stale) return
     invocation++
     owner = app.projects
     trigger = source
@@ -168,7 +168,7 @@ export function mountProjectDialog(app: AppState) {
   }
 
   function refresh() {
-    const available = app.connection === 'connected' && app.projects.status === 'ready'
+    const available = app.connection === 'connected' && app.projects.status === 'ready' && !app.projects.stale
     create.hidden = !app.projects.records.size && !available
     create.disabled = !available || app.projects.pending
     if (owner !== app.projects && dialog.open) dialog.close()

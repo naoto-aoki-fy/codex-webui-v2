@@ -33,8 +33,9 @@ function setup(preferences?: Preferences) {
     await tick()
     await tick()
     await tick()
-    if (!deferProjects) socket.reply('project/list', { data: [], nextCursor: null })
-    socket.reply('thread/list', {
+    const sent = (method: string) => socket.sent.some(frame => frame.method === method)
+    if (!deferProjects && sent('project/list')) socket.reply('project/list', { data: [], nextCursor: null })
+    if (sent('thread/list')) socket.reply('thread/list', {
       data: listed, nextCursor, readStates: null,
     })
     if (app.activeId) socket.reply('thread/resume', resumed ?? resume(app.activeId))
@@ -47,7 +48,7 @@ function setup(preferences?: Preferences) {
       void app.loadNewThreadCatalog()
       if (!deferCatalog) socket.reply('model/list', { data: [fastModel, otherModel], nextCursor: null })
     }
-    socket.reply('threadSection/list', { data: [], nextCursor: null })
+    if (sent('threadSection/list')) socket.reply('threadSection/list', { data: [], nextCursor: null })
     return socket
   }
   return { app, initialize, sockets }
@@ -192,8 +193,8 @@ test('reconnect restores selection and draft, and drops stale responses and appr
   expect(app.active?.turns.size).toBe(0)
   expect(app.draft).toBe('Keep this prompt')
   expect(replacement.sent.map(frame => frame.method)).toEqual([
-    'initialize', 'initialized', 'project/list', 'thread/list', 'thread/resume', 'thread/loaded/list',
-    'modelProvider/list', 'collaborationMode/list', 'model/list', 'experimentalFeature/list', 'threadSection/list',
+    'initialize', 'initialized', 'thread/resume', 'thread/loaded/list',
+    'modelProvider/list', 'collaborationMode/list', 'model/list', 'experimentalFeature/list',
   ])
 })
 
@@ -951,10 +952,10 @@ test('restores project sorting per destination and uses the current order for no
   await switching
   expect(setup(preferences).app.projects.sortKey).toBe('position')
   const replacement = await initialize()
-  expect(sort(replacement)).toMatchObject(manual)
-  await vi.waitFor(() => expect(app.projects.status).toBe('ready'))
+  expect(sort(replacement)).toBeUndefined()
+  expect(app.projects.stale).toBe('waiting')
   replacement.receive({ method: 'project/changed', params: { projectId: 'p', changeType: 'updated' } })
-  expect(replacement.sent.filter(frame => frame.method === 'project/list')).toHaveLength(2)
+  expect(replacement.sent.filter(frame => frame.method === 'project/list')).toHaveLength(1)
   expect(sort(replacement)).toMatchObject(manual)
   replacement.reply('project/list', { data: [], nextCursor: null })
 

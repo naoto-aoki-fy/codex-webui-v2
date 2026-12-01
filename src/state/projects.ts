@@ -15,6 +15,8 @@ export class Projects {
   status: 'loading' | 'ready' | 'error' | 'unsupported' = 'loading'
   error = ''
   pending = false
+  stale?: 'waiting' | 'failed'
+  private loaded = false
   private revision = 0
   private refresh?: Promise<void>
 
@@ -22,6 +24,16 @@ export class Projects {
 
   get sortKey() { return this.order }
   get canMove() { return this.order === 'position' && this.status === 'ready' }
+
+  retain() {
+    this.refresh = undefined
+    this.pending = false
+    if (this.loaded) {
+      this.stale = 'waiting'
+      this.error = ''
+    }
+    for (const page of this.pages.values()) page.retain()
+  }
 
   setSortKey(sortKey: ProjectSortKey) {
     this.order = sortKey
@@ -56,12 +68,15 @@ export class Projects {
         if (revision !== this.revision) continue
         const deleted = [...this.records.keys()].filter(id => !records.has(id))
         this.records = records
+        this.loaded = true
         this.status = 'ready'
+        this.stale = undefined
         changed(deleted)
       } catch (error) {
         if (!current()) return
-        if (revision !== this.revision) continue
+        if (!this.stale && revision !== this.revision) continue
         this.status = error instanceof RpcRemoteError && error.code === -32601 ? 'unsupported' : 'error'
+        if (this.stale) this.stale = 'failed'
         this.error = error instanceof Error ? error.message : 'Could not load projects.'
         changed([])
       }
