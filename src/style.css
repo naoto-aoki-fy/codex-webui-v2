@@ -210,6 +210,7 @@ button:hover:not(:disabled) { background: var(--highlight); }
 .icon-chevron { --icon: url('/icons/chevron-down.svg'); }
 .icon-chevrons-down { --icon: url('/icons/chevrons-down.svg'); }
 .icon-copy { --icon: url('/icons/copy.svg'); }
+.icon-quote { --icon: url('/icons/quote.svg'); }
 .icon-git-fork { --icon: url('/icons/git-fork.svg'); }
 .icon-brain-ai { --icon: url('/icons/brain-ai.svg'); }
 .icon-gauge { --icon: url('/icons/gauge.svg'); }
@@ -418,6 +419,24 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
   border-block-end: 1px solid var(--line);
   font-size: .8rem;
 }
+.markdown .text-block-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: .4rem;
+}
+.markdown .text-block-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quote-block > .text-block-heading {
+  border: 0;
+  padding-inline: 0;
+}
+.text-block-heading > .text-block-bar { display: contents; }
+.text-block-heading .copy-action { grid-column: 2; grid-row: 1; }
+.text-block-heading .text-block-bar > [role="status"] { grid-column: 1 / -1; grid-row: 2; }
 .text-block-bar {
   display: flex;
   flex-wrap: wrap;

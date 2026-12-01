@@ -47,8 +47,10 @@ function codeBlock(language: string, signal: AbortSignal) {
   const code = element('code')
   pre.append(code)
   let value = ''
-  const node = copyableBlock(language || 'Code', pre, () => value, signal,
-    language ? `Copy code (${language})` : 'Copy code')
+  const node = copyableBlock(language || 'Code', pre, () => value, signal, {
+    actionLabel: language ? `Copy code (${language})` : 'Copy code',
+    copyInHeading: true,
+  })
   return {
     node,
     language,
@@ -100,7 +102,12 @@ function renderToken(token: MarkedToken, signal: AbortSignal, depth: number, fil
     case 'paragraph': return block('p')
     case 'blockquote': {
       const quote = element('div', 'quote-block')
-      quote.append(container('blockquote'), copyAction('Copy quote', () => quoteContent(token.raw), signal))
+      const heading = element('div', 'text-block-heading')
+      const icon = element('span', 'ui-icon icon-quote')
+      icon.title = 'Quote'
+      icon.setAttribute('aria-hidden', 'true')
+      heading.append(icon, copyAction('Copy quote', () => quoteContent(token.raw), signal))
+      quote.append(heading, container('blockquote'))
       return quote
     }
     case 'list': {
