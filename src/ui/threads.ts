@@ -42,6 +42,18 @@ function statusIcon(status: keyof typeof statusIcons) {
   return picture
 }
 
+function updateChildren(parent: HTMLElement, nodes: readonly HTMLElement[]) {
+  const visible = new Set(nodes)
+  for (const child of Array.from(parent.children)) {
+    if (!visible.has(child as HTMLElement)) child.remove()
+  }
+  let cursor = parent.firstElementChild
+  for (const node of nodes) {
+    if (node === cursor) cursor = cursor.nextElementSibling
+    else parent.insertBefore(node, cursor)
+  }
+}
+
 function button(label: string, click: (event: MouseEvent) => void) {
   const node = element('button')
   node.type = 'button'
@@ -369,55 +381,23 @@ export function mountThreadSidebar(
     dialogId = undefined
   }
 
-  function renderRow(id: string, { showProject = true, showCwdAndProvider = true } = {}) {
-    const thread = app.threadLists.displayThread(id)!
-    const { title } = thread
+  let rows = new Map<string, ReturnType<typeof createRow>>()
+  let projectGroups = new Map<string, HTMLElement>()
+  let cwdGroups = new Map<string, HTMLElement>()
+
+  function createRow(id: string) {
     const row = element('div', 'thread-row')
     const openThread = link(threadHash(id), () => select(id))
     openThread.className = 'thread'
     openThread.dataset.threadId = id
-    if (id === app.activeId) {
-      row.dataset.active = 'true'
-      openThread.setAttribute('aria-current', 'true')
-    }
-    const label = element('span', 'thread-title')
-    label.textContent = title
-    openThread.title = title
-    const detailItems: HTMLElement[] = []
-    if (showCwdAndProvider) {
-      const path = element('small')
-      path.textContent = thread.cwd
-      path.title = thread.cwd
-      detailItems.push(path)
-      if (thread.modelProvider) {
-        const provider = element('small', 'thread-provider')
-        provider.textContent = app.providerLabel(thread.modelProvider)
-        provider.title = provider.textContent
-        detailItems.push(provider)
-      }
-    }
-    if (showProject && thread.projectId) {
-      const project = element('small')
-      project.textContent = app.projects.records.get(thread.projectId)?.name ?? 'Project unavailable'
-      detailItems.push(project)
-    }
-    const requests = [...app.requests.values()].filter(request => request.params.threadId === id)
-    const flags = thread.status.type === 'active' ? thread.status.activeFlags : []
-    const activity = requests.some(request => request.method === 'item/tool/requestUserInput')
-      || flags.includes('waitingOnUserInput') ? 'Waiting for input'
-      : requests.length || flags.includes('waitingOnApproval') ? 'Waiting for approval'
-      : thread.status.type === 'active' || app.isRunning(id) ? 'Running' : ''
-    const unread = app.threadLists.readState(id)?.firstUnread
     const heading = element('span', 'thread-heading')
-    if (unread) heading.append(statusIcon('Unread'))
-    if (activity) heading.append(statusIcon(activity))
+    const label = element('span', 'thread-title')
     heading.append(label)
     openThread.append(heading)
-    if (detailItems.length) {
-      const details = element('span', 'thread-details')
-      details.append(...detailItems)
-      openThread.append(details)
-    }
+    const details = element('span', 'thread-details')
+    const path = element('small')
+    const provider = element('small', 'thread-provider')
+    const project = element('small')
     const menu = button('', () => open(id, menu))
     const menuIcon = element('span', 'ui-icon icon-dots')
     menuIcon.setAttribute('aria-hidden', 'true')
@@ -426,22 +406,84 @@ export function mountThreadSidebar(
     menu.dataset.actionThread = id
     menu.setAttribute('aria-label', 'Thread actions')
     menu.setAttribute('aria-haspopup', 'dialog')
-    menu.setAttribute('aria-description', title)
     menu.title = 'Thread actions'
     const time = element('time', 'thread-time')
-    const timestamp = thread.updatedAt ?? thread.createdAt
-    if (typeof timestamp === 'number') {
-      const date = new Date(timestamp * 1000)
-      if (Number.isFinite(date.getTime())) {
+    row.append(openThread, time, menu)
+    let unreadIcon: ReturnType<typeof statusIcon> | undefined
+    let executionIcon: ReturnType<typeof statusIcon> | undefined
+    let previousActivity = ''
+
+    function update({ showProject = true, showCwdAndProvider = true } = {}) {
+      const thread = app.threadLists.displayThread(id)!
+      const { title } = thread
+      if (id === app.activeId) {
+        row.dataset.active = 'true'
+        openThread.setAttribute('aria-current', 'true')
+      } else {
+        delete row.dataset.active
+        openThread.removeAttribute('aria-current')
+      }
+      setText(label, title)
+      openThread.title = title
+      menu.setAttribute('aria-description', title)
+      const detailItems: HTMLElement[] = []
+      if (showCwdAndProvider) {
+        setText(path, thread.cwd)
+        path.title = thread.cwd
+        detailItems.push(path)
+        if (thread.modelProvider) {
+          const providerLabel = app.providerLabel(thread.modelProvider)
+          setText(provider, providerLabel)
+          provider.title = providerLabel
+          detailItems.push(provider)
+        }
+      }
+      if (showProject && thread.projectId) {
+        setText(project, app.projects.records.get(thread.projectId)?.name ?? 'Project unavailable')
+        detailItems.push(project)
+      }
+      updateChildren(details, detailItems)
+      if (!detailItems.length) details.remove()
+      else if (!details.parentNode) openThread.append(details)
+
+      const requests = [...app.requests.values()].filter(request => request.params.threadId === id)
+      const flags = thread.status.type === 'active' ? thread.status.activeFlags : []
+      const activity = requests.some(request => request.method === 'item/tool/requestUserInput')
+        || flags.includes('waitingOnUserInput') ? 'Waiting for input'
+        : requests.length || flags.includes('waitingOnApproval') ? 'Waiting for approval'
+        : thread.status.type === 'active' || app.isRunning(id) ? 'Running' : ''
+      if (activity !== previousActivity) {
+        executionIcon?.remove()
+        executionIcon = activity ? statusIcon(activity) : undefined
+        if (executionIcon) heading.insertBefore(executionIcon, label)
+        previousActivity = activity
+      }
+      const unread = app.threadLists.readState(id)?.firstUnread
+      if (unread && !unreadIcon) {
+        unreadIcon = statusIcon('Unread')
+        heading.prepend(unreadIcon)
+      } else if (!unread && unreadIcon) {
+        unreadIcon.remove()
+        unreadIcon = undefined
+      }
+
+      const timestamp = thread.updatedAt ?? thread.createdAt
+      const date = new Date(typeof timestamp === 'number' ? timestamp * 1000 : NaN)
+      if (typeof timestamp === 'number' && Number.isFinite(date.getTime())) {
         time.dateTime = date.toISOString()
         time.title = date.toLocaleString()
         const relative = threadTime(timestamp)
-        time.textContent = relative.text
+        setText(time, relative.text)
         time.setAttribute('aria-label', relative.label)
+      } else {
+        time.removeAttribute('datetime')
+        time.removeAttribute('title')
+        time.removeAttribute('aria-label')
+        setText(time, '')
       }
     }
-    row.append(openThread, time, menu)
-    return row
+
+    return { row, update }
   }
 
   function pageStatus(kind: ListKind, count: number) {
@@ -464,7 +506,8 @@ export function mountThreadSidebar(
     return signature
   }
 
-  function renderProjects(ids: string[]) {
+  function renderProjects(ids: string[], renderRow: (id: string, options?: { showProject?: boolean }) => HTMLElement,
+    visibleGroups: Map<string, HTMLElement>) {
     const nodes: HTMLElement[] = []
     const { projects } = app
     const grouped = new Map<string, string[]>()
@@ -489,11 +532,12 @@ export function mountThreadSidebar(
     const ordered = [...projects.records.values()]
     const canManage = app.connection === 'connected' && projects.status === 'ready' && !projects.pending
     ordered.forEach((project, index) => {
-      const group = element('section', 'project-group')
+      const group = projectGroups.get(project.id) ?? element('section', 'project-group')
+      visibleGroups.set(project.id, group)
       group.dataset.projectId = project.id
       if (app.activeId && app.threadLists.displayThread(app.activeId)?.projectId === project.id) {
         group.dataset.active = 'true'
-      }
+      } else delete group.dataset.active
       group.setAttribute('aria-label', project.name)
       const collapsed = app.projectCollapsed(project.id)
       const controlKey = (key: string) => JSON.stringify([project.id, key])
@@ -517,7 +561,7 @@ export function mountThreadSidebar(
       toggle.setAttribute('aria-expanded', String(!collapsed))
       toggle.title = `${collapsed ? 'Expand' : 'Collapse'} ${project.name}`
       header.append(toggle, projectTitle)
-      group.append(header)
+      const children: HTMLElement[] = [header]
       if (!collapsed) {
         const actions = element('div', 'project-actions')
         const create = operation(`New thread in ${project.name}`, 'new', 'plus', () => newThread(target, create))
@@ -560,10 +604,11 @@ export function mountThreadSidebar(
         if (!listStatus.textContent && !members.length && page?.loaded && page.cursor === null) {
           listStatus.textContent = 'No conversations in this project.'
         }
-        group.append(...members.map(id => renderRow(id, { showProject: false })))
-        if (listStatus.textContent) group.append(listStatus)
-        if (!page?.loaded || page.cursor !== null || page.error || page.loading) group.append(load)
+        children.push(...members.map(id => renderRow(id, { showProject: false })))
+        if (listStatus.textContent) children.push(listStatus)
+        if (!page?.loaded || page.cursor !== null || page.error || page.loading) children.push(load)
       }
+      updateChildren(group, children)
       nodes.push(group)
     })
     return nodes
@@ -574,6 +619,9 @@ export function mountThreadSidebar(
     if (endpoint !== app.connectionEndpoint) {
       endpoint = app.connectionEndpoint
       folderThreadLimits.clear()
+      rows.clear()
+      projectGroups.clear()
+      cwdGroups.clear()
       search.value = app.search.term
       scope.value = app.search.scope
     }
@@ -612,6 +660,15 @@ export function mountThreadSidebar(
     cwdOrder.value = app.cwdOrder
     const page = store.pages[kind]
     const nodes: HTMLElement[] = []
+    const visibleRows = new Map<string, ReturnType<typeof createRow>>()
+    const visibleProjects = new Map<string, HTMLElement>()
+    const visibleCwds = new Map<string, HTMLElement>()
+    function renderRow(id: string, options?: Parameters<ReturnType<typeof createRow>['update']>[0]) {
+      const view = rows.get(id) ?? createRow(id)
+      visibleRows.set(id, view)
+      view.update(options)
+      return view.row
+    }
     if (kind === 'ordinary' && app.pinnedError) {
       nodes.push(button('Retry loading Pinned', () => { void app.retryPinned() }))
     }
@@ -634,7 +691,7 @@ export function mountThreadSidebar(
       ? app.ordinaryThreadIds()
       : store.ids(kind, app.archivedView, app.pinnedAvailable).filter(id => messageSearch || app.matchesProvider(id))
     if (kind === 'ordinary' && view === 'projects') {
-      nodes.push(...renderProjects(ids))
+      nodes.push(...renderProjects(ids, renderRow, visibleProjects))
       const unassigned = []
       const unknown = []
       for (const id of ids) {
@@ -658,10 +715,12 @@ export function mountThreadSidebar(
       if (view === 'cwd') {
         const activeCwd = app.activeId ? store.displayThread(app.activeId)?.cwd : undefined
         for (const { cwd, ids } of store.groupByCwd(sorted, app.cwdOrder)) {
-          const group = element('section', 'cwd-group')
+          const group = cwdGroups.get(cwd) ?? element('section', 'cwd-group')
+          visibleCwds.set(cwd, group)
+          if (cwd && cwd === activeCwd) group.dataset.active = 'true'
+          else delete group.dataset.active
           const title = element('h3')
           if (cwd) {
-            if (cwd === activeCwd) group.dataset.active = 'true'
             const target = { cwd }
             const folder = link(newThreadHash(target), source => newThread(target, source))
             folder.title = cwd
@@ -674,7 +733,7 @@ export function mountThreadSidebar(
           } else title.textContent = 'Working directory unavailable'
           group.setAttribute('aria-label', cwd || title.textContent)
           const limit = folderThreadLimits.get(cwd) ?? folderThreadPageSize
-          group.append(title, ...ids.slice(0, limit).map(id => renderRow(id, { showCwdAndProvider: false })))
+          const children: HTMLElement[] = [title, ...ids.slice(0, limit).map(id => renderRow(id, { showCwdAndProvider: false }))]
           if (ids.length > limit) {
             const expand = groupPageButton('Show more threads', event => {
               folderThreadLimits.set(cwd, limit + folderThreadPageSize)
@@ -684,15 +743,19 @@ export function mountThreadSidebar(
               }
             })
             expand.dataset.expandCwd = cwd
-            group.append(expand)
+            children.push(expand)
           }
+          updateChildren(group, children)
           nodes.push(group)
         }
       } else nodes.push(...sorted.map(id => renderRow(id)))
     } else nodes.push(...ids.map(id => renderRow(id)))
     const status = pageStatus(kind, ids.length)
     if (status) nodes.push(status)
-    threads.replaceChildren(...nodes)
+    updateChildren(threads, nodes)
+    rows = visibleRows
+    projectGroups = visibleProjects
+    cwdGroups = visibleCwds
     const { threadId, actionThread, projectControl, expandCwd } = focus.dataset
     const folderLink = focus.matches('.cwd-group h3 a') ? focus.getAttribute('href') : null
     if (threadId || actionThread || projectControl || expandCwd !== undefined || folderLink) {
