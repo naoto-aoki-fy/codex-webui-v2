@@ -6914,14 +6914,29 @@ test('coalesces repeated file clicks and cancels at preview, operation group and
   await expect(page.locator('.conversation-file img')).toHaveCount(0)
 })
 
+async function enterStandbyFromSidebar(page: Page) {
+  const open = page.locator('#show-threads[aria-expanded="false"]')
+  if (await open.isVisible()) await open.click()
+  await page.locator('.sidebar-footer').getByRole('button', { name: 'Standby', exact: true }).click()
+}
+
 for (const width of [1280, 390]) {
-  test(`shows the sidebar Standby icon and resumes at ${width}px`, async ({ page }) => {
+  test(`enters Standby only from the sidebar and resumes at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 })
     await installFixture(page)
     await page.goto('/#/thread/alpha')
     const message = page.getByRole('textbox', { name: 'Message' })
     await expect(message).toBeEnabled()
-    if (width < 768) await page.getByRole('button', { name: 'Threads', exact: true }).click()
+    const closeThreads = page.getByRole('button', { name: 'Close threads' })
+    if (width >= 768) await closeThreads.click()
+    const standbyButtons = { name: 'Standby', exact: true, includeHidden: true }
+    await expect(page.locator('main').getByRole('button', standbyButtons)).toHaveCount(0)
+    await message.fill('Draft from expanded input')
+    await page.getByRole('button', { name: 'Expand message input' }).click()
+    await expect(page.getByRole('button', { name: 'Exit expanded input' })).toBeVisible()
+    await expect(page.getByRole('button', standbyButtons)).toHaveCount(1)
+    await page.getByRole('form', { name: 'Composer' }).getByRole('button', { name: 'Threads', exact: true }).click()
+    await expect(page.locator('#expand-composer')).toHaveAttribute('aria-expanded', 'false')
     const footer = page.locator('.sidebar-footer')
     const standby = footer.getByRole('button', { name: 'Standby', exact: true })
     const settings = footer.getByRole('button', { name: 'Connection Settings' })
@@ -6949,6 +6964,9 @@ for (const width of [1280, 390]) {
     await expect(resume).toBeHidden()
     await expect(footer).toBeVisible()
     await expect(standby).toBeFocused()
+    if (width < 768) await closeThreads.click()
+    await expect(page.getByLabel('Conversation history')).toBeVisible()
+    await expect(message).toHaveValue('Draft from expanded input')
   })
 
   test(`freezes both views during standby and restores live state at ${width}px`, async ({ page }) => {
@@ -6957,7 +6975,7 @@ for (const width of [1280, 390]) {
     const history = Array.from({ length: 40 }, (_, index) => 'Saved paragraph ' + index).join('\n\n')
     fixture.setRecentItems([{ ...agent(history), id: 'saved-response' }])
     await page.goto('/#/thread/alpha')
-    const draft = page.getByRole('textbox', { name: 'Message' })
+    const draft = page.locator('#draft')
     await expect(draft).toBeEnabled()
     await expect(page.locator('#timeline')).toContainText('Saved paragraph 39')
     await draft.fill('My unfinished message')
@@ -6965,13 +6983,13 @@ for (const width of [1280, 390]) {
     await scroll.evaluate(node => { node.scrollTop = 160 })
     const readingTop = await scroll.evaluate(node => node.scrollTop)
     expect(readingTop).toBeGreaterThan(0)
-    await page.getByRole('button', { name: 'Standby', exact: true }).click()
+    await enterStandbyFromSidebar(page)
     const resume = page.getByRole('button', { name: 'Resume' })
     await expect(resume).toBeFocused()
     await expect(page.getByRole('button')).toHaveText(['Resume'])
     const quietFrames = structuredClone(fixture.frames)
     await resume.click()
-    await page.getByRole('button', { name: 'Standby', exact: true }).click()
+    await enterStandbyFromSidebar(page)
     expect(fixture.frames).toEqual(quietFrames)
     const mutations = await page.evaluateHandle(() => {
       const records: MutationRecord[] = []
@@ -7027,7 +7045,7 @@ for (const width of [1280, 390]) {
     await approvalDialog.getByRole('button', { name: 'Close' }).click()
 
     await scroll.evaluate(node => { node.scrollTop = node.scrollHeight })
-    await page.getByRole('button', { name: 'Standby', exact: true }).click()
+    await enterStandbyFromSidebar(page)
     fixture.notify('turn/completed', {
       threadId: live.threadId, turn: turn('standby-later', 'completed', [agent('Latest response '.repeat(100))]),
     })
@@ -7039,14 +7057,14 @@ for (const width of [1280, 390]) {
     expect(operationFrames()).toEqual(afterLatest)
     expect(fixture.responses.size).toBe(0)
 
-    await page.getByRole('button', { name: 'Standby', exact: true }).click()
+    await enterStandbyFromSidebar(page)
     await fixture.sockets[0].close({ code: 1011 })
     await expect(page.locator('link[rel="icon"]')).not.toHaveAttribute('href', /-notification\.svg$/)
     await resume.click()
     await expect(page.locator('#status')).toHaveAttribute('data-state', 'disconnected')
     expect(fixture.sockets).toHaveLength(1)
     await expect(draft).toHaveValue('My unfinished message')
-    await page.getByRole('button', { name: 'Standby', exact: true }).click()
+    await enterStandbyFromSidebar(page)
     await page.reload()
     await expect(resume).toBeHidden()
     await expect(draft).toHaveValue('My unfinished message')
@@ -7177,7 +7195,7 @@ test('defers a Markdown upgrade that finishes during standby', async ({ page }) 
   await page.goto('/#/thread/alpha')
   const message = page.locator('#timeline .markdown')
   await expect(message).toHaveText('Waiting for **Markdown**')
-  await page.getByRole('button', { name: 'Standby', exact: true }).click()
+  await enterStandbyFromSidebar(page)
   const changes = await message.evaluateHandle(node => {
     const records: MutationRecord[] = []
     const observer = new MutationObserver(batch => records.push(...batch))
@@ -7211,9 +7229,10 @@ test('restores the same reading paragraph when the viewport narrows during stand
     return offset()
   })
   expect(position).toBeLessThan(0)
-  await page.getByRole('button', { name: 'Standby', exact: true }).click()
+  await enterStandbyFromSidebar(page)
   await page.setViewportSize({ width: 390, height: 720 })
   await page.getByRole('button', { name: 'Resume' }).click()
+  await expect(page.getByRole('heading', { name: 'Alpha', exact: true })).toBeFocused()
   await expect(anchor).toBeInViewport()
   await expect.poll(() => anchor.evaluate((node, original) =>
     Math.abs(node.getBoundingClientRect().top - node.closest('#scroll')!.getBoundingClientRect().top - original), position,

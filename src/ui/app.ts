@@ -27,10 +27,10 @@ import { mountRequestAutoDisplay } from './request-auto-display.ts'
 
 export function mount(app: AppState, clearFavicon?: () => void) {
   const layout = document.querySelector<HTMLElement>('.layout')!
+  const enterStandby = byId<HTMLButtonElement>('enter-standby')
   const standbyScreen = byId('standby-screen')
   const resume = byId<HTMLButtonElement>('resume')
   let standbyPosition: ReadingPosition | undefined
-  let standbyTrigger: HTMLButtonElement | undefined
   const mobile = matchMedia('(max-width: 767px)')
   const create = byId<HTMLAnchorElement>('new-thread')
   const reconnect = document.querySelectorAll<HTMLButtonElement>('[data-reconnect]')
@@ -154,6 +154,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   }
   const hideComposer = byId<HTMLButtonElement>('hide-composer')
   const expandComposer = byId<HTMLButtonElement>('expand-composer')
+  const showThreadsFromExpanded = byId<HTMLButtonElement>('show-threads-from-expanded')
   const showComposer = byId<HTMLButtonElement>('show-composer')
   let composerView: 'normal' | 'collapsed' | 'expanded' = 'normal'
   const historyPositions = new Map<string, number>()
@@ -195,6 +196,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       expandComposer.setAttribute('aria-expanded', String(expanded))
       expandComposer.setAttribute('aria-label', label)
       expandComposer.title = label
+      showThreadsFromExpanded.hidden = !expanded
       renderControls()
       resizeComposer()
     })
@@ -207,6 +209,10 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   hideComposer.onclick = () => setComposerView('collapsed')
   showComposer.onclick = () => setComposerView('normal')
   expandComposer.onclick = () => setComposerView(composerView === 'expanded' ? 'normal' : 'expanded')
+  showThreadsFromExpanded.onclick = () => {
+    setComposerView('normal', false)
+    sidebar.open()
+  }
   composer.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || event.defaultPrevented) return
     if (composerTools.open) {
@@ -835,19 +841,16 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   }
   sendNew.onclick = () => { void createFromComposer(true) }
   createEmpty.onclick = () => { void createFromComposer(false) }
-  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-standby]')) {
-    button.onclick = () => {
-      if (standby.active || document.querySelector('dialog[open]')) return
-      standbyPosition = timeline.readingPosition(conversationVisible())
-      standbyTrigger = button
-      cancelStreamingFrame()
-      completion.clear()
-      closePickers()
-      standby.enter()
-      layout.hidden = true
-      standbyScreen.hidden = false
-      resume.focus()
-    }
+  enterStandby.onclick = () => {
+    if (standby.active || document.querySelector('dialog[open]')) return
+    standbyPosition = timeline.readingPosition(conversationVisible())
+    cancelStreamingFrame()
+    completion.clear()
+    closePickers()
+    standby.enter()
+    layout.hidden = true
+    standbyScreen.hidden = false
+    resume.focus()
   }
   resume.onclick = () => {
     if (!standby.active) return
@@ -882,7 +885,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     recordResponseDom(undefined, undefined, true)
     standbyPosition = undefined
     clearFavicon?.()
-    const target = standbyTrigger?.getClientRects().length ? standbyTrigger : heading
+    const target = enterStandby.getClientRects().length && !enterStandby.closest('[inert]') ? enterStandby : heading
     target.focus({ preventScroll: true })
     scheduleRequestDisplay()
   }

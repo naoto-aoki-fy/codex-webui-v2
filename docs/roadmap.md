@@ -269,11 +269,13 @@ For the new-thread effort and response breakdown updates, type checking, all 306
 
 Desktop and mobile can enter Standby and resume the in-memory conversation, thread list, pending requests and connection state. Standby keeps the socket active and pauses application rendering. Desktop notifications and the favicon badge treat Standby like a hidden tab.
 
-The sidebar Standby button uses the Tabler outline Zzz icon and has a native tooltip and accessible name. Mocked Chrome at 1280 and 390 px verified the icon, matching settings-button styling, keyboard entry and focus returning after Resume.
+To enter Standby, select **Zzz** in the left menu. If the menu is closed, open it with **Threads**. In expanded input, **Threads** first closes the expanded view and then opens the menu, preserving the draft. The Zzz button uses the Tabler outline icon and has a native tooltip and accessible name.
 
-The Standby screen displays just **Resume** and focuses it on entry. Mocked Chrome at 1280 and 390 px verified the button's visibility, initial focus and return to the normal screen. Type checking, 306 unit tests and the production build passed.
+The Standby screen displays just **Resume** and focuses it on entry. Resume restores the conversation view and returns focus to **Zzz** when the menu is available, or to the conversation heading if the menu closed across a viewport change. Mocked Chrome at 1280 and 390 px verified that the conversation header and expanded input contain no Standby button, **Threads** exits expanded input and opens the menu, and keyboard entry and Resume preserve the draft and restore focus.
 
-Mocked Chrome at 1280 and 390 px verified that both screens' DOM stay stable while streaming, completion, approval and question events arrive and the viewport changes. It verified one copy of each resumed update, retained drafts and scroll position, following the latest end, one connection and identical sent frames during quiet toggles, and resuming disconnected. Mocked notification tests verified foreground and background delivery, selected-thread filtering, and the favicon badge with desktop notifications disabled. Mocked Chrome also verified that a Markdown load finishing during Standby left the DOM untouched until Resume, and that Resume preserved the same visible paragraph across a desktop-to-mobile resize. Type checking, unit tests and the production build passed.
+Mocked Chrome at 1280 and 390 px verified that both screens' DOM stay stable while streaming, completion, approval and question events arrive and the viewport changes. It verified one copy of each resumed update, retained drafts and scroll position, following the latest end, one connection and identical sent frames during quiet toggles, and resuming disconnected. Mocked notification tests verified foreground and background delivery, selected-thread filtering, and the favicon badge with desktop notifications disabled. Mocked Chrome also verified that a Markdown load finishing during Standby left the DOM untouched until Resume, and that Resume preserved the same visible paragraph across a desktop-to-mobile resize.
+
+Type checking, all 612 unit tests, all 247 mocked Chrome tests and the production build passed.
 
 ## Automatic questions and approvals
 

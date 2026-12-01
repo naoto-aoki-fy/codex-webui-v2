@@ -53,7 +53,7 @@ export function mountSidebarLayout(layout: HTMLElement, mobile: MediaQueryList, 
     }
   }
 
-  opener.onclick = () => {
+  function open() {
     if (mobile.matches) showDrawer(true)
     else {
       desktopOpen = true
@@ -61,6 +61,7 @@ export function mountSidebarLayout(layout: HTMLElement, mobile: MediaQueryList, 
       closer.focus({ preventScroll: true })
     }
   }
+  opener.onclick = open
   closer.onclick = close
   byId('sidebar-backdrop').onclick = close
 
@@ -113,6 +114,6 @@ export function mountSidebarLayout(layout: HTMLElement, mobile: MediaQueryList, 
 
   return {
     get drawerOpen() { return mobile.matches && drawerOpen },
-    showDrawer, update,
+    open, showDrawer, update,
   }
 }
