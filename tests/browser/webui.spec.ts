@@ -1364,7 +1364,7 @@ test('preserves the draft through composer views and can stop with the editor hi
 })
 
 for (const action of ['Send', 'Steer'] as const) {
-  test(`restores history before the server acknowledges ${action} from expanded input`, async ({ page }) => {
+  test(`restores history before the server acknowledges ${action} by Enter from expanded input`, async ({ page }) => {
     const fixture = await installFixture(page)
     await page.goto('/#/thread/alpha')
     const history = page.getByLabel('Conversation history')
@@ -1388,10 +1388,14 @@ for (const action of ['Send', 'Steer'] as const) {
     await expect(expand).toHaveAttribute('aria-expanded', 'true')
     await expect(history).toBeHidden()
 
-    await page.getByRole('button', { name: action, exact: true }).click()
+    const submit = page.getByRole('button', { name: action, exact: true })
+    await expect(submit).toBeEnabled()
+    await draft.press('Enter')
     await expect.poll(() => requests().length).toBe(1)
     await expect(previousMessage).toBeVisible()
     await expect(expand).toHaveAttribute('aria-expanded', 'false')
+    await expect(submit).toBeDisabled()
+    await draft.press('Enter')
     await expect(draft).toHaveValue('Keep this draft until acknowledgment')
     await expect(attachment).toBeVisible()
 
@@ -1549,7 +1553,7 @@ test('recovers a failed initial connection from the list and keeps it open on re
   await expect(draft).toHaveValue('Draft before disconnect')
 })
 
-test('resizes the mobile draft on newline and paste, and sends only from the button', async ({ page, context }) => {
+test('resizes the mobile draft on Shift+Enter and paste, and sends by Enter after IME confirmation', async ({ page, context }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const fixture = await installFixture(page)
@@ -1563,10 +1567,15 @@ test('resizes the mobile draft on newline and paste, and sends only from the but
   await draft.click()
   const chrome = await context.newCDPSession(page)
   await chrome.send('Input.imeSetComposition', { text: 'にほん', selectionStart: 3, selectionEnd: 3 })
-  await draft.dispatchEvent('keydown', { key: 'Enter', isComposing: true, keyCode: 229 })
+  await expect(draft).toHaveValue('にほん')
+  await expect(send).toBeEnabled()
+  await draft.dispatchEvent('keydown', { key: 'Enter' })
   await chrome.send('Input.insertText', { text: '日本' })
   await expect(draft).toHaveValue('日本')
-  await draft.press('Enter')
+  await draft.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+  await draft.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 })
+  expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
+  await draft.press('Shift+Enter')
   await expect(draft).toHaveValue('日本\n')
   expect(await height()).toBeGreaterThan(oneLine)
 
@@ -1581,7 +1590,7 @@ test('resizes the mobile draft on newline and paste, and sends only from the but
   expect(sendBox.y).toBeGreaterThanOrEqual(draftBox.y + draftBox.height)
   expect(sendBox.width).toBeGreaterThanOrEqual(44)
   expect(sendBox.height).toBeGreaterThanOrEqual(44)
-  await send.click()
+  await draft.press('Enter')
   await expect(draft).toHaveValue('')
   expect(await height()).toBe(oneLine)
   const stop = page.getByRole('button', { name: 'Stop', exact: true })
@@ -1589,7 +1598,9 @@ test('resizes the mobile draft on newline and paste, and sends only from the but
   const stopBox = (await stop.boundingBox())!
   expect(stopBox.width).toBeGreaterThanOrEqual(44)
   expect(stopBox.height).toBeGreaterThanOrEqual(44)
-  expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
+  expect(fixture.frames.filter(frame => frame.method === 'turn/start').map(frame => frame.params)).toMatchObject([
+    { threadId: 'alpha', input: [{ type: 'text', text: '日本\n' + pasted }] },
+  ])
 })
 
 test('keeps send, stop and decisions reachable with long content in the dark mobile layout', async ({ page }) => {
@@ -4539,6 +4550,28 @@ test('validates and dispatches one first Send even after rapid clicks', async ({
   expect(mutations()[2].params).toMatchObject({ threadId: 'new', input: [{ type: 'text', text: 'Send once' }] })
 })
 
+test('creates a thread and sends its first message only on unmodified Enter', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/#/new?cwd=%2Fworkspace%2Fnew')
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  const send = page.getByRole('button', { name: 'Send', exact: true })
+  const requests = () => fixture.frames.filter(frame => frame.method === 'thread/start' || frame.method === 'turn/start')
+  for (const modifier of ['Control', 'Alt', 'Meta']) {
+    await draft.fill('First message')
+    await expect(send).toBeEnabled()
+    await draft.press(`${modifier}+Enter`)
+    expect(requests()).toHaveLength(0)
+  }
+  await draft.fill('First message')
+  await draft.press('Enter')
+  await expect(page).toHaveURL(/#\/thread\/new$/)
+  await expect(page.locator('[data-type=userMessage] .markdown')).toHaveText('First message')
+  expect(requests()).toMatchObject([
+    { method: 'thread/start', params: { cwd: '/workspace/new' } },
+    { method: 'turn/start', params: { threadId: 'new', input: [{ type: 'text', text: 'First message' }] } },
+  ])
+})
+
 test('saves a late creation draft without sending after leaving the Composer', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.deferCreation()
@@ -5686,8 +5719,14 @@ test('browses server files and inserts safe path references using native search'
   await expect(completion.getByRole('button', { name: 'space é.txt' })).toBeVisible()
   fixture.releaseSearch()
   await draft.press('ArrowDown')
-  await draft.press('Enter')
+  await page.keyboard.down('Enter')
   await expect(draft).toHaveValue('Review "/workspace/alpha/space é.txt" ')
+  await expect(completion).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
+  await page.keyboard.down('Enter')
+  await page.keyboard.up('Enter')
+  await expect(draft).toHaveValue('Review "/workspace/alpha/space é.txt" ')
+  expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
   expect(fixture.frames.findLast(frame => frame.method === 'fuzzyFileSearch')?.params).toMatchObject({
     roots: ['/workspace/alpha'], query: 'spa',
   })

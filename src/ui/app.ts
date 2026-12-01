@@ -715,6 +715,18 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       renderControls()
     } else app.draft = draft.value
   }
+  let composingDraft = false
+  draft.addEventListener('compositionstart', () => { composingDraft = true })
+  draft.addEventListener('compositionend', () => { composingDraft = false })
+  // File completion handles keydown first and prevents its default when choosing a path.
+  draft.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.defaultPrevented || event.shiftKey || event.ctrlKey || event.altKey
+      || event.metaKey || composingDraft || event.isComposing || event.keyCode === 229) return
+    event.preventDefault()
+    if (event.repeat) return
+    const action = [sendNew, send, steer].find(button => !button.hidden)
+    if (action && !action.disabled) action.click()
+  })
   composer.onsubmit = event => event.preventDefault()
   send.onclick = () => {
     if (!newDraft) void app.submit()

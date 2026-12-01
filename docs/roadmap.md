@@ -152,6 +152,14 @@ Send and Steer return the composer to its normal view immediately and reveal the
 
 Mocked Chrome holds each response and verifies that saved history is visible, the expand button reports `aria-expanded="false"`, and the draft and attachments are still present. Each action issues one request and clears its submitted inputs after acknowledgment.
 
+### Composer Enter submission
+
+Plain Enter uses the visible button to create a thread and send its first message, send to an idle thread, or steer a running turn. Shift+Enter inserts a newline. Japanese IME conversion and confirmation keep their native keyboard behavior, and Enter confirms a highlighted file candidate. Ctrl, Alt and Meta combinations skip submission. Plain Enter with a disabled action and repeated Enter events preserve the draft without adding a newline.
+
+Mocked Chrome covers the first message in a new thread, Send and Steer in existing threads, Shift+Enter and paste, Japanese composition and the separate IME key flags, file candidate confirmation, and a held Enter key after completion. It also checks disabled actions and verifies that Enter from expanded input restores the history while retaining the draft and attachments until acknowledgment.
+
+Type checking, all 305 unit tests, all 234 mocked Chrome tests and the production build passed. The IME checks used simulated composition in Chrome.
+
 ## iPhone composer candidate taps
 
 Model and reasoning effort confirmation waits for the candidate click. Mocked Chrome at 390 × 760 verified both taps after a destinationless `focusout` between touch release and click delivery. Each choice was applied once and remained selected when reopened. The downloaded model trace recorded `candidate-click` with outcome `proceeded`, followed by `change` and `selection-result` with matching anonymous model numbers. Mocked Chrome also verified dismissal on outside pointer press and Tab, the corresponding diagnostic reasons, keyboard confirmation, Escape and focus restoration, and a canceled touch with no selection. Real-device iPhone Safari and its diagnostic trace are pending.
