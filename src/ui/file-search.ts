@@ -67,7 +67,7 @@ export function insertPath(draft: HTMLTextAreaElement, path: string, start = dra
   draft.focus()
 }
 
-export function mountFileCompletion(app: AppState, draft: HTMLTextAreaElement) {
+export function mountFileCompletion(app: AppState, draft: HTMLTextAreaElement, newThread: () => boolean) {
   const panel = byId('file-completion')
   const list = byId('completion-files')
   const feedback = byId('completion-status')
@@ -87,7 +87,7 @@ export function mountFileCompletion(app: AppState, draft: HTMLTextAreaElement) {
       button.onpointerdown = event => { if (event.pointerType === 'mouse') event.preventDefault() }
       button.onclick = () => {
         const target = selection
-        if (!target || app.projects !== session || workspaceScope(app) !== previousScope) return
+        if (newThread() || !target || app.projects !== session || workspaceScope(app) !== previousScope) return
         clear()
         insertPath(draft, path, target.start, target.end)
       }
@@ -107,7 +107,7 @@ export function mountFileCompletion(app: AppState, draft: HTMLTextAreaElement) {
   }
 
   function refresh() {
-    if (composing || document.activeElement !== draft || !app.canAttach || draft.selectionStart !== draft.selectionEnd) {
+    if (newThread() || composing || document.activeElement !== draft || !app.canAttach || draft.selectionStart !== draft.selectionEnd) {
       clear()
       return
     }
@@ -169,7 +169,7 @@ export function mountFileCompletion(app: AppState, draft: HTMLTextAreaElement) {
 
   return () => {
     const scope = workspaceScope(app)
-    if (scope !== previousScope || app.projects !== session || !app.canAttach) {
+    if (newThread() || scope !== previousScope || app.projects !== session || !app.canAttach) {
       previousScope = scope
       session = app.projects
       clear()

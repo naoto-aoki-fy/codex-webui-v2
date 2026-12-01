@@ -3,7 +3,7 @@ import { byId } from './elements.ts'
 import { workspaceScope } from './file-search.ts'
 import { element } from './text-block.ts'
 
-export function mountAttachments(app: AppState, composer: HTMLFormElement, draft: HTMLTextAreaElement) {
+export function mountAttachments(app: AppState, composer: HTMLFormElement, draft: HTMLTextAreaElement, newThread: () => boolean) {
   const pick = byId<HTMLButtonElement>('attach-images')
   const pickFiles = byId<HTMLButtonElement>('attach-files')
   const fileInput = byId<HTMLInputElement>('general-attachment-input')
@@ -22,13 +22,14 @@ export function mountAttachments(app: AppState, composer: HTMLFormElement, draft
 
   function mountPicker(trigger: HTMLButtonElement, field: HTMLInputElement, add: (files: FileList) => void) {
     trigger.onclick = () => {
+      if (newThread()) return
       picker = { scope: workspaceScope(app), session: app.projects }
       field.click()
     }
     field.onchange = () => {
       if (tools.contains(document.activeElement)) menuTrigger.focus({ preventScroll: true })
       tools.open = false
-      if (field.files && (!picker || (picker.session === app.projects && picker.scope === workspaceScope(app)))) add(field.files)
+      if (!newThread() && field.files && (!picker || (picker.session === app.projects && picker.scope === workspaceScope(app)))) add(field.files)
       picker = undefined
       field.value = ''
     }
@@ -39,7 +40,7 @@ export function mountAttachments(app: AppState, composer: HTMLFormElement, draft
   composer.addEventListener('dragenter', event => {
     if (!filesInDrag(event)) return
     event.preventDefault()
-    if (app.canAttach) {
+    if (!newThread() && app.canAttach) {
       depth++
       composer.dataset.fileDrag = 'true'
     }
@@ -51,16 +52,21 @@ export function mountAttachments(app: AppState, composer: HTMLFormElement, draft
   composer.addEventListener('dragover', event => {
     if (!filesInDrag(event) || !event.dataTransfer) return
     event.preventDefault()
-    event.dataTransfer.dropEffect = app.canAttach ? 'copy' : 'none'
+    event.dataTransfer.dropEffect = !newThread() && app.canAttach ? 'copy' : 'none'
   })
   composer.addEventListener('drop', event => {
     stopDrag()
     if (!filesInDrag(event) && !event.dataTransfer?.files.length) return
     event.preventDefault()
-    if (event.dataTransfer) app.dropAttachments(event.dataTransfer.files)
+    if (!newThread() && event.dataTransfer) app.dropAttachments(event.dataTransfer.files)
   })
   draft.addEventListener('paste', event => {
-    if (!app.canAttach || !event.clipboardData) return
+    if (!event.clipboardData) return
+    if (newThread()) {
+      if (event.clipboardData.files.length && !event.clipboardData.types.includes('text/plain')) event.preventDefault()
+      return
+    }
+    if (!app.canAttach) return
     const images = Array.from(event.clipboardData.files).filter(file => file.type.startsWith('image/'))
     if (!images.length) return
     if (!event.clipboardData.types.includes('text/plain')) event.preventDefault()
@@ -68,6 +74,12 @@ export function mountAttachments(app: AppState, composer: HTMLFormElement, draft
   })
 
   return () => {
+    if (newThread()) {
+      pick.disabled = pickFiles.disabled = region.hidden = true
+      signature = ''
+      stopDrag()
+      return
+    }
     const capabilities = app.workspaceFilesystem?.capabilities
     pick.disabled = !app.canAttach
     pickFiles.disabled = !app.canAttach || capabilities?.upload === false

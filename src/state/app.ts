@@ -58,6 +58,12 @@ export type ThreadAction = 'rename' | 'archive' | 'restore' | 'pin' | 'unpin' | 
 type Catalog = { status: 'loading' | 'ready' | 'error'; models: Model[]; providerError?: ProviderError }
 type ProviderDiscovery = { status: 'loading' | 'ready' | 'error' | 'unavailable'; list?: ProviderList }
 type NewThreadChoice = Pick<ComposerPreferences, 'modelId' | 'effort'> & { provider?: string }
+type FirstMessage = {
+  text: string
+  send: boolean
+  transferred: () => void
+  failed: (message: string) => void
+}
 type ForkHistoryCheck = { subscribed: boolean; cutoff?: string; newestId?: string }
 const uncertainForkMessage = 'App Server may have created the fork. Review the thread list before explicitly forking again.'
 
@@ -884,11 +890,17 @@ export class AppState {
   }
 
   set draft(value: string) {
-    if (this.activeId) {
-      this.preferences.set(this.preferenceKey(`draft.${this.activeId}`), value)
-      this.draftRevisions.set(this.activeId, (this.draftRevisions.get(this.activeId) ?? 0) + 1)
-    }
+    if (this.activeId) this.setDraft(this.activeId, value)
     this.emit({ type: 'controls' })
+  }
+
+  private setDraft(id: string, value: string) {
+    this.preferences.set(this.preferenceKey(`draft.${id}`), value)
+    this.draftRevisions.set(id, (this.draftRevisions.get(id) ?? 0) + 1)
+  }
+
+  get newThreadFeedback() {
+    return this.activeId ? this.preferences.get(this.preferenceKey(`new-thread-feedback.${this.activeId}`)) : ''
   }
 
   private draftFor(id: string) { return this.preferences.get(this.preferenceKey(`draft.${id}`)) }
@@ -2734,8 +2746,12 @@ export class AppState {
     }
   }
 
-  async create(cwd: string, projectId?: string, choice: NewThreadChoice = {}, current = () => true) {
+  async create(cwd: string, projectId?: string, choice: NewThreadChoice = {}, current = () => true, first?: FirstMessage) {
     if (this.creating || this.threadStartUnconfirmed) return
+    const failed = (error: unknown) => {
+      if (first) first.failed(this.message(error))
+      else this.report(error)
+    }
     let client: CodexClient
     try {
       client = this.directoryClient(cwd)
@@ -2743,10 +2759,11 @@ export class AppState {
         throw new Error('The selected project is no longer available.')
       }
     } catch (error) {
-      this.report(error)
+      failed(error)
       return
     }
     const originalSelection = this.activeId
+    const knownIds = new Set(this.threads.keys())
     const revision = this.threadLists.begin()
     this.creating = true
     this.error = ''
@@ -2776,6 +2793,9 @@ export class AppState {
       })
       const { thread } = result
       if (this.client !== client) return
+      if (knownIds.has(thread.id) || thread.id === originalSelection) {
+        throw new Error('App Server did not confirm a distinct new thread.')
+      }
       const conversation = this.conversation(thread.id)
       this.threadLists.merge(thread, revision)
       this.threadLists.setArchived(thread.id, false, revision)
@@ -2792,9 +2812,7 @@ export class AppState {
       conversation.historyLoaded = true
       conversation.acceptsInput = thread.canAcceptDirectInput !== false && thread.canAcceptDirectInput !== null
       conversation.ready = true
-      this.emit({ type: 'threads' })
       this.preferences.set(this.preferenceKey('workspace'), thread.cwd || cwd)
-      if (this.activeId === originalSelection && current()) this.setSelection(thread.id)
       const actualProvider = thread.modelProvider || result.modelProvider
       this.preferences.set(this.preferenceKey('new-thread-provider'), provider ?? '')
       if (expectedProvider && actualProvider === expectedProvider && (!model || model.model === result.model)) {
@@ -2809,19 +2827,54 @@ export class AppState {
       if (selectedEffort && result.reasoningEffort !== selectedEffort) {
         discrepancies.push(`App Server returned reasoning effort ${result.reasoningEffort ?? 'Automatic'}.`)
       }
-      if (projectId && thread.projectId !== projectId) {
-        discrepancies.push('The requested project was not assigned. Use Move to Project once the first turn is stored.')
+      if ((thread.projectId || undefined) !== projectId) {
+        discrepancies.push(projectId
+          ? 'The requested project was not assigned. Use Move to Project once the first turn is stored.'
+          : 'App Server assigned a project to the thread.')
       }
-      if (thread.cwd && thread.cwd !== cwd) discrepancies.push(`App Server resolved the working directory to ${thread.cwd}.`)
-      if (discrepancies.length) this.report(`Conversation created. ${discrepancies.join(' ')}`)
+      if (thread.cwd !== cwd) {
+        discrepancies.push(thread.cwd ? `App Server resolved the working directory to ${thread.cwd}.`
+          : 'App Server did not report a working directory.')
+      } else if (result.cwd !== undefined && result.cwd !== cwd) {
+        discrepancies.push('App Server reported inconsistent working directories.')
+      }
+      const destination = this.activeId === originalSelection && current()
+      if (first) {
+        this.setDraft(thread.id, first.text)
+        first.transferred()
+        if (first.send && (!conversation.acceptsInput || conversation.serverActive || conversation.running)) {
+          discrepancies.push('The new thread cannot accept direct input right now.')
+        }
+        if (first.send && !destination) discrepancies.push('Open this thread to send the saved first message.')
+        if (discrepancies.length) {
+          this.preferences.set(this.preferenceKey(`new-thread-feedback.${thread.id}`),
+            `Conversation created. ${discrepancies.join(' ')}`)
+        }
+      }
+      this.emit({ type: 'threads' })
+      if (destination) {
+        this.setSelection(thread.id)
+        if (first?.send && !discrepancies.length) {
+          if (this.client === client && this.activeId === thread.id && this.idleThread && first.text.trim()) {
+            // The start response confirmed the settings for this new thread. Inherit them on the first turn.
+            void this.submitDraft(client, thread.id, first.text, {}, [], true)
+          } else {
+            this.preferences.set(this.preferenceKey(`new-thread-feedback.${thread.id}`),
+              'Conversation created. Review the thread before sending the saved first message.')
+          }
+        }
+        if (!first && discrepancies.length) this.report(`Conversation created. ${discrepancies.join(' ')}`)
+      }
       return thread
     } catch (error) {
       if (this.client === client && (sent || current())) {
         if (sent && (!(error instanceof RpcRemoteError) || error.code === -32603)) {
           this.threadStartUnconfirmed = true
           void this.refreshThreadList('ordinary', true)
-          this.report('Could not confirm thread creation. Check the refreshed list and reconnect before creating another thread.')
-        } else this.report(error)
+          failed('Could not confirm thread creation. Check the refreshed list and reconnect before creating another thread.')
+        } else failed(error)
+      } else if (sent && first) {
+        first.failed('Could not confirm thread creation. Check the thread list before creating another thread.')
       }
     } finally {
       if (this.client === client) {
@@ -2843,8 +2896,15 @@ export class AppState {
     const draft = this.draft
     const settings = this.sendSettings
     if (!settings) return
-    const mode = settings.collaborationMode?.mode ?? this.active?.execution.mode
-    const attachments = this.attachments
+    return this.submitDraft(client, id, draft, settings, this.attachments)
+  }
+
+  private async submitDraft(client: CodexClient, id: string, draft: string,
+    settings: NonNullable<AppState['sendSettings']>, attachments: AppState['attachments'], first = false,
+  ) {
+    const mode = settings.collaborationMode?.mode ?? this.conversation(id).execution.mode
+    const feedback = this.preferenceKey(`new-thread-feedback.${id}`)
+    this.preferences.set(feedback, '')
     const attachmentKey = this.attachmentKey(id)
     const images = attachments.flatMap(entry => entry.url ? [entry.url] : [])
     const sentIds = new Set(attachments.map(entry => entry.id))
@@ -2865,16 +2925,23 @@ export class AppState {
       this.attachmentDrafts.remove(attachmentKey, sentIds)
       this.emit({ type: 'turn', threadId: id, turnId: turn.id })
     } catch (error) {
+      const admission = providerError(error)
+      const rejected = !!admission || (first && error instanceof RpcRemoteError
+        && [-32600, -32601, -32602].includes(error.code))
+      if (first) {
+        this.preferences.set(feedback, rejected ? `Could not send the first message. ${this.message(error)}`
+          : `Could not confirm the first message. ${this.message(error)} Review the conversation before sending again.`)
+      }
       if (this.client === client) {
         const conversation = this.conversation(id)
-        conversation.providerError = providerError(error)
-        if (conversation.providerError) this.preferences.set(marker, '')
+        conversation.providerError = admission
+        if (rejected) this.preferences.set(marker, '')
         else {
           conversation.ready = false
           if (this.activeId === id) this.emit({ type: 'composer' })
         }
-        if (this.activeId === id && !conversation.providerError) this.report(error)
-      }
+        if (!first && this.activeId === id && !conversation.providerError) this.report(error)
+      } else if (first) this.emit({ type: 'controls' })
     } finally {
       if (this.client === client) {
         this.submitting.delete(id)

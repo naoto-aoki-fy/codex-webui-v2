@@ -2381,3 +2381,110 @@ test('legacy reconnect retrieves a single full Turn for an older incomplete targ
   expect([...fixture.app.active!.turns.get(older.id)!.items.keys()]).toEqual(['full'])
   expect([...fixture.app.active!.turns.get(neighbor.id)!.items.keys()]).toEqual([neighbor.id])
 })
+
+const validDirectory = { isDirectory: true, isFile: false, isSymlink: false, createdAtMs: 0, modifiedAtMs: 0 }
+
+test.each(['send', 'empty', 'navigated', 'different cwd', 'read-only', 'wrong provider', 'wrong model', 'wrong effort'] as const)(
+  'handles the created draft and first-send intent for %s', async outcome => {
+    const { app, initialize } = setup()
+    const socket = await initialize()
+    const opening = app.select('a')
+    socket.reply('thread/resume', resume('a'))
+    await opening
+    app.draft = 'Original draft'
+    await vi.waitFor(() => expect(app.newThreadCatalog()?.status).toBe('ready'))
+    let current = true
+    const first = { text: 'First message', send: outcome !== 'empty', transferred: vi.fn(), failed: vi.fn() }
+    const creating = app.create('/workspace', undefined, { modelId: fastModel.id, effort: 'medium' }, () => current, first)
+    await app.create('/workspace', undefined, {}, () => true, first)
+    socket.reply('fs/getMetadata', validDirectory)
+    await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/start'))
+    if (outcome === 'navigated') current = false
+    socket.reply('thread/start', {
+      thread: { ...thread('created'), cwd: outcome === 'different cwd' ? '/other' : '/workspace',
+        canAcceptDirectInput: outcome !== 'read-only' },
+      modelProvider: outcome === 'wrong provider' ? 'other' : 'fixture-provider',
+      model: outcome === 'wrong model' ? otherModel.model : fastModel.model,
+      reasoningEffort: outcome === 'wrong effort' ? 'low' : 'medium',
+    })
+    await creating
+    expect(first.transferred).toHaveBeenCalledOnce()
+    expect(first.failed).not.toHaveBeenCalled()
+    if (outcome === 'navigated') {
+      expect(app.activeId).toBe('a')
+      expect(app.draft).toBe('Original draft')
+      await app.select('created')
+    }
+    expect(app.activeId).toBe('created')
+    expect(app.draft).toBe('First message')
+    const requests = socket.sent.filter(frame => ['fs/getMetadata', 'thread/start', 'turn/start'].includes(frame.method ?? ''))
+    if (outcome === 'send') {
+      expect(requests.map(frame => frame.method)).toEqual(['fs/getMetadata', 'thread/start', 'turn/start'])
+      expect(requests[2].params).toMatchObject({
+        threadId: 'created', input: [{ type: 'text', text: 'First message' }],
+      })
+      expect(requests[2].params).not.toHaveProperty('model')
+      socket.reply('turn/start', { turn: { id: 'first', status: 'inProgress', items: [] } })
+      await vi.waitFor(() => expect(app.draft).toBe(''))
+    } else {
+      expect(requests.map(frame => frame.method)).toEqual(['fs/getMetadata', 'thread/start'])
+      if (outcome !== 'empty') expect(app.newThreadFeedback).toContain('Conversation created.')
+    }
+    await app.select('a')
+    expect(app.draft).toBe('Original draft')
+  },
+)
+
+test.each(['directory', 'rejected creation', 'unknown creation', 'lost creation',
+  'rejected send', 'unknown send', 'lost send'] as const)(
+  'preserves the first message and prevents replay after %s', async outcome => {
+    const { app, initialize } = setup()
+    const socket = await initialize()
+    const first = { text: 'First message', send: true, transferred: vi.fn(), failed: vi.fn() }
+    const creating = app.create('/workspace', undefined, {}, () => true, first)
+    socket.reply('fs/getMetadata', { ...validDirectory, isDirectory: outcome !== 'directory' })
+    const reject = (method: string) => {
+      const id = socket.sent.findLast(frame => frame.method === method)?.id
+      socket.receive({ id, error: { code: -32602, message: 'Rejected' } })
+    }
+    const count = (method: string) => socket.sent.filter(frame => frame.method === method).length
+    if (outcome === 'directory') {
+      await creating
+      expect(first.failed).toHaveBeenCalledWith(expect.stringContaining('must be a directory'))
+      expect(count('thread/start')).toBe(0)
+    } else {
+      await vi.waitFor(() => expect(count('thread/start')).toBe(1))
+      if (outcome === 'rejected creation') reject('thread/start')
+      else if (outcome === 'unknown creation') socket.reply('thread/start', {})
+      else if (outcome === 'lost creation') socket.disconnect()
+      else socket.reply('thread/start', {
+        thread: { ...thread('created'), cwd: '/workspace' }, modelProvider: 'fixture-provider',
+      })
+      await creating
+    }
+    if (!outcome.endsWith('send')) {
+      expect(first.transferred).not.toHaveBeenCalled()
+      expect(first.failed).toHaveBeenCalledOnce()
+      expect(count('turn/start')).toBe(0)
+      if (outcome === 'unknown creation') {
+        expect(app.threadStartUnconfirmed).toBe(true)
+        await app.create('/workspace', undefined, {}, () => true, first)
+        expect(count('thread/start')).toBe(1)
+      }
+    } else {
+      expect(first.transferred).toHaveBeenCalledOnce()
+      expect(count('turn/start')).toBe(1)
+      if (outcome === 'rejected send') reject('turn/start')
+      else if (outcome === 'unknown send') socket.reply('turn/start', {})
+      else socket.disconnect()
+      await vi.waitFor(() => expect(app.newThreadFeedback).toContain(outcome === 'rejected send'
+        ? 'Could not send the first message' : 'Could not confirm the first message'))
+      expect(app.draft).toBe('First message')
+      expect(app.uncertainSubmission).toBe(outcome !== 'rejected send')
+    }
+    if (outcome.startsWith('lost') || outcome.startsWith('unknown')) {
+      const replacement = await initialize({ listed: outcome.endsWith('send') ? [thread('created')] : [] })
+      expect(replacement.sent.some(frame => frame.method === 'thread/start' || frame.method === 'turn/start')).toBe(false)
+    }
+  },
+)

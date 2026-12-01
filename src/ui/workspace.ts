@@ -22,7 +22,9 @@ function workspaceEntries(entries: FsReadDirectoryEntry[], path: string, platfor
   })
 }
 
-export function mountWorkspace(app: AppState, target: HTMLElement, input: HTMLInputElement) {
+export function mountWorkspace(app: AppState, target: HTMLElement, input: HTMLInputElement,
+  useDefault = (path: string) => { input.value = path },
+) {
   const known = element('select')
   known.setAttribute('aria-label', 'Workspace starting locations')
   const panel = element('div', 'workspace-browser')
@@ -57,6 +59,7 @@ export function mountWorkspace(app: AppState, target: HTMLElement, input: HTMLIn
         return
       }
       input.value = path
+      input.dispatchEvent(new Event('input', { bubbles: true }))
       input.focus()
       panel.hidden = true
     } catch (error) {
@@ -68,6 +71,7 @@ export function mountWorkspace(app: AppState, target: HTMLElement, input: HTMLIn
   known.onchange = () => {
     if (!known.value) return
     input.value = known.value
+    input.dispatchEvent(new Event('input', { bubbles: true }))
     if (!panel.hidden) void load(input.value)
     known.selectedIndex = 0
   }
@@ -130,7 +134,7 @@ export function mountWorkspace(app: AppState, target: HTMLElement, input: HTMLIn
     known.hidden = !choices.length
     if (discover && !choices.length && !input.value) {
       void app.initialWorkspace().then(path => {
-        if (path && owns(request) && inputRevision === originalInput && !input.value) input.value = path
+        if (path && owns(request) && inputRevision === originalInput && !input.value) useDefault(path)
       })
     }
   }
@@ -364,9 +368,9 @@ export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement) {
     inserted = false
   }
 
-  function render() {
-    opener.disabled = !app.activeId || app.connection !== 'connected'
-    if (dialog.open && !owns()) {
+  function render(newThread = false) {
+    opener.disabled = newThread || !app.activeId || app.connection !== 'connected'
+    if (dialog.open && (newThread || !owns())) {
       fileOperation?.abort()
       search.retire()
       dialog.close()

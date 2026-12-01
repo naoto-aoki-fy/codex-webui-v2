@@ -1,5 +1,6 @@
 import { providerAuthentication, providerErrorMessage } from '../codex/providers.ts'
 import type { AppState } from '../state/app.ts'
+import type { NewThreadDraft } from '../state/new-thread.ts'
 import { byId, options } from './elements.ts'
 
 function message(id: string, text: string) {
@@ -8,7 +9,7 @@ function message(id: string, text: string) {
   node.hidden = !text
 }
 
-export function mountProviderControls(app: AppState, newThread: HTMLDialogElement, updateControls: () => void) {
+export function mountProviderControls(app: AppState, newDraft: () => NewThreadDraft | undefined, updateControls: () => void) {
   const provider = byId<HTMLSelectElement>('new-thread-provider')
   const model = byId<HTMLSelectElement>('new-thread-model')
   const effort = byId<HTMLSelectElement>('new-thread-effort')
@@ -21,54 +22,52 @@ export function mountProviderControls(app: AppState, newThread: HTMLDialogElemen
   const apply = byId<HTMLButtonElement>('apply-default-provider')
   let intent: { id: string; list: NonNullable<typeof app.providers.list> } | undefined
   let serverListSignature = ''
-  let selection: string | undefined
-  let effective: string | undefined
-  let modelId: string | undefined
-  let reasoning: string | undefined
+  const selection = () => {
+    const provider = newDraft()?.provider
+    return provider === undefined ? app.preferredProvider : provider || undefined
+  }
+  const choice = () => {
+    const provider = selection()
+    return { provider, ...newDraft()?.modelChoice(app.newThreadProviderId(provider), app.newThreadPreferences(provider)) }
+  }
 
   const refreshProviders = () => { void app.refreshProviders() }
   refresh.onclick = refreshNew.onclick = refreshProviders
-  retryModels.onclick = () => { void app.loadNewThreadCatalog(selection, true) }
-
-  function restoreChoices() {
-    effective = app.newThreadProviderId(selection)
-    const saved = app.newThreadPreferences(selection)
-    modelId = saved.modelId
-    reasoning = saved.effort ?? undefined
-  }
-
-  function openNew() {
-    selection = app.preferredProvider
-    restoreChoices()
-  }
+  retryModels.onclick = () => { void app.loadNewThreadCatalog(selection(), true) }
 
   provider.onchange = () => {
-    selection = provider.value || undefined
-    restoreChoices()
+    const draft = newDraft()
+    if (app.creating || !draft) return
+    draft.provider = provider.value
     updateControls()
   }
   model.onchange = () => {
-    modelId = model.value || undefined
-    if (!newCatalog()?.models.find(model => model.id === modelId)?.supportedReasoningEfforts
-      ?.some(option => option.reasoningEffort === reasoning)) reasoning = undefined
+    const draft = newDraft()
+    if (!draft || app.creating) return
+    const { provider, effort } = choice()
+    const modelId = model.value || undefined
+    const selected = app.newThreadCatalog(provider)?.models.find(model => model.id === modelId)
+    const valid = selected?.supportedReasoningEfforts?.some(option => option.reasoningEffort === effort)
+    draft.setModelChoice(app.newThreadProviderId(provider), { modelId, effort: valid ? effort : undefined })
     updateControls()
   }
   effort.onchange = () => {
-    reasoning = effort.value || undefined
+    const draft = newDraft()
+    if (!draft || app.creating) return
+    const { provider, modelId } = choice()
+    draft.setModelChoice(app.newThreadProviderId(provider), { modelId, effort: effort.value || undefined })
     updateControls()
   }
 
-  function newCatalog() {
-    return app.newThreadCatalog(selection)
-  }
-
   function validNew() {
-    return !app.newThreadChoiceError(selection, modelId, reasoning)
+    const { provider, modelId, effort } = choice()
+    return !app.newThreadChoiceError(provider, modelId, effort)
   }
 
   function renderNew() {
     const { status, list } = app.providers
-    if (effective !== app.newThreadProviderId(selection)) restoreChoices()
+    const { provider: selection, modelId, effort: reasoning } = choice()
+    const effective = app.newThreadProviderId(selection)
     const listed = list?.data ?? []
     const defaultId = list?.defaultProviderId
     const choices = [
@@ -85,20 +84,21 @@ export function mountProviderControls(app: AppState, newThread: HTMLDialogElemen
           : !listed.length ? 'No explicit provider choices were returned.' : '')
     refreshNew.hidden = status === 'ready' && !missing
     refreshNew.disabled = status === 'loading' || app.creating || app.changingDefaultProvider
-    const catalog = newCatalog()
+    const catalog = app.newThreadCatalog(selection)
     if (!catalog && effective && status === 'ready') {
-      const selected = selection
+      const draft = newDraft()
       queueMicrotask(() => {
-        if (newThread.open && selection === selected) void app.loadNewThreadCatalog(selected)
+        if (draft === newDraft() && choice().provider === selection) void app.loadNewThreadCatalog(selection)
       })
     }
     const models = catalog?.models ?? []
-    const defaultModel = models.find(candidate => candidate.isDefault)
     const selected = models.find(candidate => candidate.id === modelId)
     const invalidModel = !!modelId && catalog?.status === 'ready' && !selected
     options(model, [
       { value: '', label: 'Automatic' },
-      ...models.map(model => ({ value: model.id, label: model.displayName })),
+      ...models.map(model => ({
+        value: model.id, label: model.isDefault ? `${model.displayName} (catalog default)` : model.displayName,
+      })),
       ...(modelId && !selected ? [{ value: modelId, label: invalidModel ? 'Selected model unavailable' : 'Selected model' }] : []),
     ], modelId)
     model.disabled = app.creating || (!models.length && !modelId)
@@ -110,22 +110,19 @@ export function mountProviderControls(app: AppState, newThread: HTMLDialogElemen
           : invalidModel ? 'Choose an available model or use Automatic.'
             : invalidEffort ? 'Choose an available reasoning effort or use Automatic.'
               : catalog && !models.length ? 'App Server listed no selectable models.'
-                : selected?.description ?? '')
-    message('new-thread-catalog-default', catalog?.status === 'ready'
-      ? `Catalog default · ${defaultModel?.displayName ?? 'Not reported'}` : '')
-    const remembered = modelId && modelId === app.newThreadPreferences(selection).modelId
-    message('new-thread-model-selection', modelId
-      ? remembered ? 'Explicit model · Remembered by this browser' : 'Explicit model'
-      : 'Automatic · App Server resolves the model')
+                : '')
     retryModels.hidden = catalog?.status !== 'error'
     retryModels.disabled = app.creating
-    byId('new-thread-effort-field').hidden = !efforts.length && !invalidEffort
-    effort.disabled = app.creating
+    effort.disabled = app.creating || (!efforts.length && !invalidEffort)
     options(effort, [
       { value: '', label: selected?.defaultReasoningEffort ? `Automatic · ${selected.defaultReasoningEffort}` : 'Automatic' },
       ...efforts.map(option => ({ value: option.reasoningEffort, label: option.reasoningEffort })),
       ...(invalidEffort ? [{ value: reasoning!, label: 'Selected effort unavailable' }] : []),
-    ], reasoning)
+    ], reasoning ?? undefined)
+    return {
+      model, effort, modelLabel: selected?.displayName ?? (modelId ? model.selectedOptions[0]?.label : 'Automatic'),
+      effortLabel: reasoning ?? 'Automatic', modelId,
+    }
   }
 
   review.onclick = () => {
@@ -191,7 +188,6 @@ export function mountProviderControls(app: AppState, newThread: HTMLDialogElemen
   }
 
   return {
-    openNew, renderNew, renderServer, validNew,
-    choice: () => ({ provider: selection, modelId, effort: reasoning }),
+    renderNew, renderServer, validNew, choice,
   }
 }
