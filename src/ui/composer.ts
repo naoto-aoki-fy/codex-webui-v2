@@ -113,9 +113,9 @@ function mountPicker(id: string, label: string, defaultSelect: HTMLSelectElement
 
   return {
     close,
-    render(value?: string, displayed?: string, source = defaultSelect) {
+    render(value?: string, displayed?: string, source = defaultSelect, titleValue = value) {
       select = source
-      const title = value ? `${label}: ${value}` : label
+      const title = titleValue ? `${label}: ${titleValue}` : label
       setText(caption, value || label)
       displayedModel = value ? displayed : undefined
       trigger.title = title
@@ -170,6 +170,8 @@ export function mountComposerSettings(app: AppState, modelLog: ModelPickerLog,
 
   const tools = byId<HTMLDetailsElement>('composer-tools')
   const toolsTrigger = tools.querySelector('summary')!
+  const providerTrigger = byId<HTMLButtonElement>('pick-provider')
+  const providerPicker = mountPicker('pick-provider', 'Model Provider', byId('new-thread-provider'), tools)
   const modelPicker = mountPicker('pick-model', 'Model', model, tools, {
     log: modelLog, readSavedModel: () => creatingThread() ? newModel() : app.composerModelPreference,
   })
@@ -190,6 +192,8 @@ export function mountComposerSettings(app: AppState, modelLog: ModelPickerLog,
   tier.onchange = () => app.updateComposer({ serviceTier: tier.value || undefined })
 
   function render() {
+    providerPicker.close('composer-view')
+    providerTrigger.hidden = true
     const active = app.active
     const enabled = !!active?.ready && app.connection === 'connected'
     trigger.disabled = !enabled
@@ -289,14 +293,23 @@ export function mountComposerSettings(app: AppState, modelLog: ModelPickerLog,
   }
 
   function renderNew(selection: {
+    provider: HTMLSelectElement; providerLabel: string; providerName: string
     model: HTMLSelectElement; effort: HTMLSelectElement; modelLabel: string
     effortLabel: string; modelId?: string
   }) {
     if (dialog.open) dialog.close()
     planLabel.hidden = true
+    providerTrigger.hidden = false
+    providerPicker.render(selection.providerLabel, undefined, selection.provider, selection.providerName)
     modelPicker.render(selection.modelLabel, selection.modelId, selection.model)
     effortPicker.render(selection.effortLabel, undefined, selection.effort)
   }
 
-  return { render, renderNew, closePickers: () => { modelPicker.close('composer-view'); effortPicker.close('composer-view') } }
+  function closePickers() {
+    providerPicker.close('composer-view')
+    modelPicker.close('composer-view')
+    effortPicker.close('composer-view')
+  }
+
+  return { render, renderNew, closePickers }
 }

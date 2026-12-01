@@ -7,7 +7,7 @@ type Conversation = {
 }
 type Frame = { id: number; method: string; params: Record<string, unknown> }
 
-async function fixture(page: Page) {
+async function fixture(page: Page, defaultProvider = 'alpha') {
   const threads = new Map<string, Conversation>()
   const frames: Frame[] = []
   const removed = new Set<string>()
@@ -21,6 +21,7 @@ async function fixture(page: Page) {
     ] },
     beta: { ...fastModel, displayName: 'Beta model', defaultReasoningEffort: 'none', serviceTiers: [],
       supportedReasoningEfforts: [{ reasoningEffort: 'none', description: 'No reasoning' }] },
+    openai: { ...fastModel, displayName: 'OpenAI model' },
   }
   const alternate = { ...otherModel, supportedReasoningEfforts: [
     fastModel.supportedReasoningEfforts[0]!, otherModel.supportedReasoningEfforts[0]!,
@@ -34,7 +35,6 @@ async function fixture(page: Page) {
   add('alpha', 'alpha', 'Alpha conversation')
   add('beta', 'beta', 'Beta conversation')
   add('archived', 'beta')
-  let defaultProvider = 'alpha'
   let releaseAlpha: (() => void) | undefined
   let holdAlpha = true
   let failProviders = false
@@ -70,13 +70,14 @@ async function fixture(page: Page) {
         case 'modelProvider/list':
           if (failProviders) return fail(-32603)
           return reply({ defaultProviderId: defaultProvider, canChangeDefault: true,
-            data: ['alpha', 'beta'].filter(id => !removed.has(id)).map(id => ({
+            data: [...(defaultProvider === 'openai' ? [{ id: 'openai', name: 'OpenAI', canEdit: false,
+              settings: { type: 'openai' } }] : []), ...['alpha', 'beta'].filter(id => !removed.has(id)).map(id => ({
               id, name: 'Same gateway', canEdit: id === 'alpha',
               baseUrl: id === 'alpha' ? 'https://gateway.example.test:8443/private-path?q=query-secret#fragment-secret'
                 : 'https://user:credential-secret@private-host.test',
               settings: { type: 'customGateway', auth: id === 'alpha'
                 ? { mode: 'none' } : { mode: 'environmentVariable', envKey: 'ENV_SECRET' } },
-            })),
+            }))],
           })
         case 'account/read': return failAccount ? fail(-32603) : reply({ account, requiresOpenaiAuth })
         case 'account/rateLimits/read': return reply({ rateLimits: {
@@ -146,12 +147,92 @@ async function fixture(page: Page) {
   }
 }
 
+async function chooseProvider(page: Page, label: string) {
+  await page.locator('#pick-provider').click()
+  await page.getByRole('group', { name: 'Model Provider choices' }).getByRole('button', { name: label, exact: true }).click()
+}
+
+for (const width of [1280, 320]) {
+  test(`places the provider before the model and distinguishes default routing at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 })
+    const server = await fixture(page, 'openai')
+    await page.goto('/#/new?cwd=%2Fteam')
+    const provider = page.locator('#pick-provider')
+    const model = page.locator('#pick-model')
+    const menu = page.getByRole('group', { name: 'Model Provider choices' })
+    const fallback = menu.getByRole('button', { name: 'OpenAI (default)', exact: true })
+    const explicit = menu.getByRole('button', { name: 'OpenAI', exact: true })
+    const create = page.getByRole('button', { name: 'Create', exact: true })
+    const starts = () => server.frames.filter(frame => frame.method === 'thread/start')
+    const checkOpenAI = async (caption: string) => {
+      await expect(provider).toHaveText(caption)
+      await expect(provider).toHaveAttribute('title', 'Model Provider: OpenAI')
+      await expect(provider).toHaveAccessibleName('Model Provider: OpenAI')
+    }
+
+    await checkOpenAI('OpenAI (default)')
+    await expect(model).toBeEnabled()
+    await expect(provider).toBeInViewport({ ratio: 1 })
+    await expect(model).toBeInViewport({ ratio: 1 })
+    const providerBox = (await provider.boundingBox())!
+    const modelBox = (await model.boundingBox())!
+    expect(providerBox.y + providerBox.height / 2).toBeCloseTo(modelBox.y + modelBox.height / 2, 0)
+    expect(providerBox.x + providerBox.width).toBeLessThanOrEqual(modelBox.x)
+    const textSize = await provider.locator('span').first().evaluate(node => ({
+      content: node.scrollWidth, available: node.clientWidth,
+    }))
+    expect(textSize.content).toBeLessThanOrEqual(textSize.available)
+    if (width === 320) {
+      await expect(page.getByRole('button', { name: 'Thread settings' })).toHaveAttribute('aria-expanded', 'false')
+    }
+
+    await provider.focus()
+    await page.keyboard.press('Enter')
+    await expect(fallback).toBeFocused()
+    await expect(fallback).toHaveAttribute('aria-pressed', 'true')
+    await expect(explicit).toHaveAttribute('aria-pressed', 'false')
+    await page.keyboard.press('Tab')
+    await expect(explicit).toBeFocused()
+    await page.keyboard.press('Space')
+    await checkOpenAI('OpenAI')
+    await expect(provider).toBeFocused()
+    await provider.press('Enter')
+    await expect(explicit).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
+    await expect(provider).toBeFocused()
+    await chooseProvider(page, 'OpenAI (default)')
+    await checkOpenAI('OpenAI (default)')
+    await create.click()
+    await expect(page).toHaveURL(/#\/thread\/new-openai-1$/)
+    expect(starts()[0]?.params).not.toHaveProperty('modelProvider')
+    await expect(provider).toBeHidden()
+
+    await page.evaluate(() => { location.hash = '#/new?cwd=%2Fteam' })
+    await checkOpenAI('OpenAI (default)')
+    await chooseProvider(page, 'OpenAI')
+    await checkOpenAI('OpenAI')
+    await create.click()
+    await expect(page).toHaveURL(/#\/thread\/new-openai-2$/)
+    expect(starts()[1]?.params).toMatchObject({ modelProvider: 'openai' })
+    await expect(provider).toBeHidden()
+
+    await page.evaluate(() => { location.hash = '#/new?cwd=%2Fteam' })
+    await checkOpenAI('OpenAI')
+    await provider.click()
+    await expect(menu).toBeVisible()
+    await page.evaluate(() => { location.hash = '#/thread/alpha' })
+    await expect(provider).toBeHidden()
+    await expect(provider).toHaveAttribute('aria-expanded', 'false')
+    await expect(menu).toBeHidden()
+  })
+}
+
 test('labels new-thread effort choices and submits only explicit overrides', async ({ page }) => {
   const server = await fixture(page)
   server.releaseAlpha()
   await page.goto('/#/new?cwd=%2Fteam')
   const composer = page.getByRole('form', { name: 'Composer' })
-  const provider = composer.getByLabel('Model provider', { exact: true })
   const model = composer.locator('#pick-model')
   const effort = composer.locator('#pick-effort')
   const menu = composer.getByRole('group', { name: 'Reasoning effort choices' })
@@ -199,7 +280,7 @@ test('labels new-thread effort choices and submits only explicit overrides', asy
 
   await newThread.click()
   await expect(effort).toHaveText('medium')
-  await provider.selectOption('beta')
+  await chooseProvider(page, 'Same gateway (beta)')
   await chooseModel('Beta model (catalog default)')
   await effort.click()
   await expect(choices).toHaveText(['Automatic', 'none'])
@@ -216,14 +297,16 @@ test('creates and continues provider-scoped conversations and changes the defaul
   const newThread = page.getByRole('link', { name: 'New thread', exact: true }).first()
   await newThread.click()
   const creation = page.getByRole('form', { name: 'Composer' })
-  const provider = creation.getByLabel('Model provider', { exact: true })
+  const provider = creation.locator('#pick-provider')
   const model = creation.locator('#pick-model')
   const effort = creation.locator('#pick-effort')
   const betaModel = creation.getByRole('button', { name: /^Beta model/ })
   const createEmpty = creation.getByRole('button', { name: 'Create', exact: true })
   const filter = page.getByLabel('Filter threads by provider')
-  await expect(provider.locator('option').first()).toHaveText('Server default · Same gateway (alpha)')
-  await provider.selectOption('beta')
+  await expect(provider).toHaveText('Same gateway (alpha) (default)')
+  await expect(provider).toHaveAttribute('title', 'Model Provider: Same gateway (alpha)')
+  await chooseProvider(page, 'Same gateway (beta)')
+  await expect(provider).toHaveAttribute('title', 'Model Provider: Same gateway (beta)')
   await expect(effort).toBeDisabled()
   await model.click()
   await expect(betaModel).toBeVisible()
@@ -239,17 +322,17 @@ test('creates and continues provider-scoped conversations and changes the defaul
     cwd: '/team', projectId: 'team',
   })
   await newThread.click()
-  await expect(provider).toHaveValue('beta')
+  await expect(provider).toHaveText('Same gateway (beta)')
   await expect(model).toHaveText('Beta model')
   await expect(effort).toHaveText('none')
-  await provider.selectOption('alpha')
+  await chooseProvider(page, 'Same gateway (alpha)')
   await model.click()
   await expect(creation.getByRole('button', { name: /^Alpha model/ })).toBeVisible()
   await page.keyboard.press('Escape')
-  await provider.selectOption('beta')
+  await chooseProvider(page, 'Same gateway (beta)')
   await expect(model).toHaveText('Beta model')
   await expect(effort).toHaveText('none')
-  await provider.selectOption('alpha')
+  await chooseProvider(page, 'Same gateway (alpha)')
   await page.getByLabel('Project', { exact: true }).selectOption('team')
   await createEmpty.click()
   await expect(page.locator('#conversation-provider')).toHaveText('Same gateway (alpha)')
@@ -300,7 +383,7 @@ test('creates and continues provider-scoped conversations and changes the defaul
   await page.reload()
   await expect(page.locator('#conversation-provider')).toHaveText('Same gateway (beta)')
   await newThread.click()
-  await expect(provider).toHaveValue('alpha')
+  await expect(provider).toHaveText('Same gateway (alpha)')
 })
 
 test('recovers provider discovery and catalog failures and opens unavailable-provider history on mobile', async ({ page }) => {
@@ -310,12 +393,16 @@ test('recovers provider discovery and catalog failures and opens unavailable-pro
   await page.goto('/')
   const trigger = page.getByRole('link', { name: 'New thread', exact: true }).first()
   await trigger.click()
-  await page.getByRole('button', { name: 'Thread settings' }).click()
+  await expect(page.getByRole('button', { name: 'Thread settings' })).toHaveAttribute('aria-expanded', 'false')
+  const provider = page.locator('#pick-provider')
+  await expect(provider).toHaveText('Server default')
+  await expect(provider).toHaveAttribute('title', 'Model Provider: Server default')
   await expect(page.locator('#new-thread-provider-status')).toContainText('discovery is unavailable')
   server.failProviders(false)
   await page.getByRole('button', { name: 'Refresh providers' }).click()
   server.failBetaCatalog(true)
-  await page.getByLabel('Model provider', { exact: true }).selectOption('beta')
+  await expect(provider).toHaveText('Same gateway (alpha) (default)')
+  await chooseProvider(page, 'Same gateway (beta)')
   await expect(page.locator('#new-thread-model-status')).toContainText('Model catalog unavailable')
   server.failBetaCatalog(false)
   await page.getByRole('button', { name: 'Retry model catalog' }).click()

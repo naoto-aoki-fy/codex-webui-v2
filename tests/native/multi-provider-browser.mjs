@@ -23,11 +23,18 @@ await verifyInChrome(nativeUrl, async (page, origin) => {
   }
   await settings.getByRole('button', { name: 'Cancel' }).click()
   const creation = page.getByRole('form', { name: 'Composer' })
+  const providerPicker = creation.locator('#pick-provider')
+  const providerChoices = creation.getByRole('group', { name: 'Model Provider choices' })
   const newThread = page.getByRole('link', { name: 'New thread', exact: true }).first()
   for (const [provider, effort] of [['alpha', 'low'], ['beta', 'high']]) {
     await newThread.click()
     await creation.getByLabel('Working directory on the App Server host').fill(workspace)
-    await creation.getByLabel('Model provider').selectOption(provider)
+    await providerPicker.click()
+    const name = `Fixture gateway (${provider})`
+    const choice = providerChoices.getByRole('button', { name: provider === 'beta' ? `${name} (default)` : name, exact: true })
+    await choice.click()
+    await expect(providerPicker).toHaveText(provider === 'beta' ? `${name} (default)` : name)
+    await expect(providerPicker).toHaveAttribute('title', `Model Provider: ${name}`)
     await creation.locator('#pick-model').click()
     await creation.getByRole('button', { name: `Shared on ${provider} (catalog default)`, exact: true }).click()
     await creation.locator('#pick-effort').click()
@@ -40,19 +47,25 @@ await verifyInChrome(nativeUrl, async (page, origin) => {
       await creation.getByRole('button', { name: 'Create', exact: true }).click()
       await expect(page.locator('#conversation-provider')).toHaveText('Fixture gateway (beta)')
       await expect(draft).toHaveValue('Chrome beta')
-      expect(mutations.slice(start)).toEqual(['thread/start'])
+      expect(mutations.slice(start)).toEqual([{ method: 'thread/start', provider: undefined }])
     }
     await page.getByRole('button', { name: 'Send', exact: true }).click()
     await expect(page.getByText('Fixture response', { exact: true })).toBeVisible()
     await expect(page.locator('#conversation-provider')).toHaveText(`Fixture gateway (${provider})`)
-    expect(mutations.slice(start)).toEqual(['thread/start', 'turn/start'])
+    await expect(providerPicker).toBeHidden()
+    expect(mutations.slice(start)).toEqual([
+      { method: 'thread/start', provider: provider === 'beta' ? undefined : provider },
+      { method: 'turn/start', provider: undefined },
+    ])
   }
   const storage = await page.evaluate(() => JSON.stringify(localStorage))
   expect(storage).not.toMatch(/test-alpha|test-beta/)
 }, {
   onFrame(direction, frame) {
     expect(String(frame)).not.toMatch(/test-alpha|test-beta/)
-    const { method } = JSON.parse(String(frame))
-    if (direction === 'sent' && (method === 'thread/start' || method === 'turn/start')) mutations.push(method)
+    const { method, params } = JSON.parse(String(frame))
+    if (direction === 'sent' && (method === 'thread/start' || method === 'turn/start')) {
+      mutations.push({ method, provider: params.modelProvider })
+    }
   },
 })

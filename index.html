@@ -157,15 +157,12 @@
                 <input id="directory" name="directory" placeholder="/path/to/workspace" autocomplete="off" spellcheck="false" aria-required="true">
                 <div id="thread-workspace"></div>
               </div>
-              <div class="new-thread-provider-field">
-                <label for="new-thread-provider">Model provider</label>
-                <select id="new-thread-provider" aria-describedby="new-thread-provider-status"></select>
-                <p id="new-thread-provider-status" role="status" hidden></p>
-                <button id="new-thread-refresh-providers" type="button" hidden>Refresh providers</button>
-              </div>
             </fieldset>
+            <select id="new-thread-provider" hidden></select>
             <select id="new-thread-model" hidden></select>
             <select id="new-thread-effort" hidden></select>
+            <p id="new-thread-provider-status" role="status" hidden></p>
+            <button id="new-thread-refresh-providers" type="button" hidden>Refresh providers</button>
             <p id="new-thread-model-status" role="status" hidden></p>
             <button id="new-thread-retry-models" type="button" hidden>Retry model catalog</button>
             <p id="new-thread-error" class="error" role="alert" hidden></p>
@@ -197,7 +194,6 @@
             <button id="confirm-history" type="button" hidden>I reviewed the history</button>
           </div>
           <div class="composer-actions">
-            <button id="create-empty-thread" type="button" title="Create an empty thread to add attachments or use @ file search before sending." hidden disabled>Create</button>
             <details id="composer-tools" class="composer-tools">
               <summary aria-label="Attachments" title="Attachments, thread goal and execution settings"><span class="ui-icon icon-plus" aria-hidden="true"></span></summary>
               <div class="attachment-menu">
@@ -213,6 +209,10 @@
               </div>
             </details>
             <span id="composer-plan-label" hidden>Plan mode</span>
+            <button id="pick-provider" class="composer-picker" type="button" aria-label="Model Provider" aria-controls="provider-choices" aria-describedby="new-thread-provider-status" aria-expanded="false" hidden disabled>
+              <span>Server default</span><span class="ui-icon icon-chevron" aria-hidden="true"></span>
+            </button>
+            <div id="provider-choices" class="composer-picker-menu" role="group" aria-label="Model Provider choices" hidden></div>
             <button id="pick-model" class="composer-picker" type="button" aria-label="Model" aria-controls="model-choices" aria-expanded="false" disabled>
               <span>Model</span><span class="ui-icon icon-chevron" aria-hidden="true"></span>
             </button>
@@ -221,6 +221,7 @@
               <span>Reasoning effort</span><span class="ui-icon icon-chevron" aria-hidden="true"></span>
             </button>
             <div id="effort-choices" class="composer-picker-menu" role="group" aria-label="Reasoning effort choices" hidden></div>
+            <button id="create-empty-thread" type="button" title="Create an empty thread to add attachments or use @ file search before sending." hidden disabled>Create</button>
             <button id="steer" type="button" class="primary" hidden>Steer</button>
             <button id="stop" type="button" class="primary round-action" aria-label="Stop" title="Stop" hidden><span class="ui-icon icon-stop" aria-hidden="true"></span></button>
             <button id="send-new-thread" type="button" class="primary round-action" aria-label="Send" title="Send" hidden disabled><span class="ui-icon icon-send" aria-hidden="true"></span></button>
