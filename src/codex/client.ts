@@ -1,4 +1,5 @@
 import { CommandExecution, type ClientParams } from './command-exec.ts'
+import { initializeParams } from './initialize.ts'
 import { gatewayAuthMode, providerOrigin } from './providers.ts'
 import type {
   ServerRequestResults, ClientRequest, Results, ServerNotification, ServerRequest,
@@ -16,7 +17,7 @@ import { isThreadId, validServerRequest, validNotification, validResult } from '
 
 type Events = {
   notification(event: ServerNotification): void
-  request(request: ServerRequest): void
+  request(request: ServerRequest, restored?: true): void
   disconnected(error: Error): void
   warning(message: string): void
   responseTime?(): void
@@ -87,12 +88,12 @@ export class CodexClient {
         if (valid) events.notification(event as ServerNotification)
         else if (valid === false) events.warning('App Server sent an invalid notification. Check the Codex version.')
       },
-      request: request => {
+      request: (request, restored) => {
         const { method, params, id } = request
         const supported = method === 'item/commandExecution/requestApproval'
           || method === 'item/fileChange/requestApproval' || method === 'item/tool/requestUserInput'
         if (supported && validServerRequest(method, params)) {
-          events.request(request as ServerRequest)
+          events.request(request as ServerRequest, restored)
           return
         }
         try {
@@ -121,10 +122,7 @@ export class CodexClient {
   async connect(onOpen: () => void) {
     await this.rpc.connect()
     onOpen()
-    const result = await this.call('initialize', {
-      clientInfo: { name: 'codex_webui', title: 'Codex WebUI', version: '0.1.0' },
-      capabilities: { experimentalApi: true, requestAttestation: false },
-    })
+    const result = await this.call('initialize', initializeParams)
     this.rpc.notify('initialized')
     // The native user agent starts with originator/build_version. Retain the numeric version only.
     this.version = /^[\w.-]{1,64}\/(\d{1,4}\.\d{1,4}\.\d{1,4})(?:[-+][\w.+-]{1,64})?(?=\s|$)/.exec(result.userAgent)?.[1]

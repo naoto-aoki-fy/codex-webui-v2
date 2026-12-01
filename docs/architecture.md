@@ -5,6 +5,7 @@ Codex WebUI is a static vanilla TypeScript application. The browser speaks direc
 | Module | Responsibility |
 | --- | --- |
 | `src/transport/websocket.ts` | Endpoint parsing, WebSocket subprotocol negotiation, socket opening deadline and handler cleanup. |
+| `src/transport/browser-connection.ts`, `src/transport/shared-worker.ts` | Tab participation over MessagePorts, one physical session per normalized target, and routing between the tabs and the native socket. |
 | `src/transport/zstd.ts` | Per-connection WebSocket compression streams, UTF-8 conversion and decompressed message limits. |
 | `src/transport/zstd-binding.ts` | Lazy CDN download, integrity verification and initialization of the patched WASM binding. |
 | `src/rpc/client.ts` | Per-connection request IDs, response correlation and timing, timeouts, frame validation and retirement. |
@@ -19,7 +20,13 @@ Reconnect to the same endpoint and SQLite history source keeps loaded sidebar li
 
 Each list keeps its previous rows through the last page of a refresh. Success replaces its row order and cursor together while preserving newer notifications. Failure retains the rows until an explicit retry. Surviving rows keep their DOM elements and the sidebar restores focus and anchors scrolling to a visible row. Management actions require current server state. Rows leaving a list do not discard their open conversations or drafts.
 
-A normal page load or back/forward cache restore creates a fresh connection. After a network failure the user can use **Reconnect**. Manual recovery avoids a retry loop against an invalid endpoint or an unavailable proxy. A browser can suspend a healthy connection or delay reporting that it has died. If updates stall after waking the device, reconnect and inspect the refreshed thread. On mobile, use **Connection Settings → Save and Connect** while the socket still appears connected. Mutations always require user action.
+## Shared connections
+
+Tabs in the same browser sharing context and running the same build join one SharedWorker. It opens one native WebSocket per normalized target URL. The worker performs one initialization per physical session and supplies its result and negotiated protocol to each tab. Tabs keep their own selected thread, history view, controls and drafts. Reload and back/forward cache restoration renew the tab's participation. Changing the target moves only that tab. When the last tab leaves a target, the worker closes that socket. Browsers that cannot launch the worker connect directly from each tab. [SharedWorker sharing conditions](https://html.spec.whatwg.org/multipage/workers.html#shared-workers-and-the-sharedworker-interface)
+
+The worker remaps request IDs for response delivery and command process IDs for output, stdin and termination. It delivers detailed conversation events to tabs that subscribed through native thread operations. Sidebar lifecycle and connection-wide notifications reach all participating tabs. Pending approvals and questions are available to late joiners. The worker forwards the first response for a pending native request and reports its resolution to every tab.
+
+After a failure, the tabs retire pending operations for the old socket. **Reconnect** replaces the physical session for that target and coalesces concurrent requests to replace the same session. Every participating tab refreshes its current thread and outstanding native requests. A tab returning after suspension can also rejoin or start recovery. If updates stall after waking the device, use **Reconnect** and inspect the refreshed thread. Sends with uncertain acknowledgments preserve the draft and require history review. Mutations always require user action.
 
 A custom endpoint scopes selection, composer preferences, drafts and unconfirmed-send state. The same-origin endpoint retains its original browser keys. Local storage is readable by scripts on the same browser origin. In a shared browser profile, use a dedicated trusted origin and avoid storing credentials in endpoint URLs or drafts.
 

@@ -12,6 +12,7 @@ import {
 import { HistoryLoading } from '../history/loading.ts'
 import { timestampMs, unavailableInProgressMetadata } from '../history/metadata.ts'
 import { isThreadId } from '../codex/wire.ts'
+import type { ConnectionIntent } from '../transport/shared-messages.ts'
 import { SqliteSidebar, type SqliteThreadFilters } from '../codex/sqlite-thread-list.ts'
 import type { RequestId, ServerNotification, ServerRequest } from '../protocol/generated/mvp.ts'
 import type { CollaborationModeMask } from '../protocol/generated/v2/CollaborationModeMask.ts'
@@ -149,7 +150,7 @@ export class AppState {
   private destinationRevision = 0
 
   constructor(
-    private readonly transport: (endpoint: string, useCompression: boolean) => Transport,
+    private readonly transport: (endpoint: string, useCompression: boolean, intent: ConnectionIntent) => Transport,
     private readonly preferences = new Preferences(),
     private readonly defaultEndpoint = '/codex/ws',
   ) {
@@ -233,9 +234,9 @@ export class AppState {
     if (historyDirectory !== undefined) this.preferences.set(this.preferenceKey('history-directory'), historyDirectory)
     if (goalTextDirectory !== undefined) this.preferences.set(this.preferenceKey('goal-text-directory'), goalTextDirectory)
     if (useCompression !== undefined) {
-      this.preferences.set(this.preferenceKey('websocket-compression'), useCompression ? '' : 'disabled')
+      this.preferences.setShared(this.preferenceKey('websocket-compression'), useCompression ? '' : 'disabled')
     }
-    return this.connect()
+    return this.connect('settings')
   }
 
   private savedSelection() {
@@ -1049,7 +1050,7 @@ export class AppState {
     this.emit({ type: 'controls' })
   }
 
-  async connect() {
+  async connect(intent: ConnectionIntent = 'join') {
     let endpoint: string
     try {
       endpoint = this.endpoint ? parseWebSocketEndpoint(this.endpoint) : this.defaultEndpoint
@@ -1149,9 +1150,9 @@ export class AppState {
     this.modesStatus = 'unavailable'
     this.interrupting.clear()
     let initializing = false
-    const client = new CodexClient(this.transport(endpoint, this.useCompression(endpoint)), {
+    const client = new CodexClient(this.transport(endpoint, this.useCompression(endpoint), intent), {
       notification: event => { if (this.client === client) this.notify(event) },
-      request: request => {
+      request: (request, restored) => {
         if (this.client !== client) return
         const settled = this.settledRequests.get(request.id)
         if (settled === null || settled === request.params.threadId) return
@@ -1168,7 +1169,7 @@ export class AppState {
         const question = request.method === 'item/tool/requestUserInput'
         const { threadId } = request.params
         const conversation = this.conversations.get(threadId)
-        if (!conversation?.resumingRequests
+        if (!restored && !conversation?.resumingRequests
           && !conversation?.restoredRequestFlags?.includes(question ? 'waitingOnUserInput' : 'waitingOnApproval')) {
           this.emit({ type: 'notification', threadId, kind: question ? 'question' : 'approval' })
         }

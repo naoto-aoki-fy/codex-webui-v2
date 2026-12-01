@@ -281,3 +281,47 @@ test('falls back to text before RPC when the CDN codec fails integrity verificat
   expect(sessions[1].types.every(binary => !binary)).toBe(true)
   expect(failures).toEqual([])
 })
+
+test.describe('shared compression', () => {
+  test.use({ sharedWorker: true })
+
+  test('negotiates zstd in the worker and defers a saved change until the next shared connection', async ({
+    page, context, compressionServer,
+  }) => {
+    const { endpoint, upgrades, sessions, failures } = compressionServer
+    await context.addInitScript(url => localStorage.setItem('codex-webui.v2.endpoint', url), `${endpoint}/compressed`)
+    const other = await context.newPage()
+    const tabs = [page, other]
+    const settings = (tab: typeof page) => tab.getByRole('button', { name: 'Connection Settings', exact: true })
+    async function expectMethod(tab: typeof page, method: string) {
+      await settings(tab).click()
+      const diagnostics = tab.locator('#connection-diagnostics')
+      if (await diagnostics.getAttribute('open') === null) await diagnostics.locator('summary').click()
+      await expect(diagnostics.locator('#diagnostic-method')).toHaveText(method)
+      await tab.getByRole('button', { name: 'Cancel', exact: true }).click()
+    }
+
+    await Promise.all(tabs.map(tab => tab.goto('/#/thread/alpha')))
+    for (const tab of tabs) await expect(tab.locator('#status')).toHaveText('Connected')
+    expect(upgrades).toEqual([['/compressed', offers]])
+    expect(sessions[0].methods.slice(0, 2)).toEqual(['initialize', 'initialized'])
+    expect(sessions[0].types.every(Boolean)).toBe(true)
+    await expectMethod(page, zstd)
+
+    await settings(page).click()
+    await page.getByRole('checkbox', { name: 'Use zstd compression when available' }).uncheck()
+    await page.getByRole('button', { name: 'Save and Connect' }).click()
+    await expect(page.locator('#status')).toHaveText('Connected')
+    expect(upgrades).toHaveLength(1)
+    for (const tab of tabs) await expectMethod(tab, zstd)
+
+    await other.locator('#reconnect').click()
+    await expect.poll(() => sessions.length).toBe(2)
+    for (const tab of tabs) await expect(tab.locator('#status')).toHaveText('Connected')
+    expect(upgrades).toEqual([['/compressed', offers], ['/compressed', undefined]])
+    expect(sessions[1].methods.slice(0, 2)).toEqual(['initialize', 'initialized'])
+    expect(sessions[1].types.every(binary => !binary)).toBe(true)
+    for (const tab of tabs) await expectMethod(tab, 'JSON without subprotocol')
+    expect(failures).toEqual([])
+  })
+})

@@ -11,7 +11,16 @@ export function markedBrowserBuild() {
   return browserBuild ??= readFile(new URL('./marked.umd.js', import.meta.resolve('marked')))
 }
 
-export const test = base.extend<{ mockMarked: void }>({
+export const test = base.extend<{ mockMarked: void; sharedWorker: boolean; configureConnection: void }>({
+  sharedWorker: [false, { option: true }],
+  configureConnection: [async ({ context, sharedWorker }, use) => {
+    // Playwright page WebSocket routes cover the direct connection. Shared
+    // connection tests opt in and serve a real loopback WebSocket instead.
+    if (!sharedWorker) await context.addInitScript(() => {
+      Object.defineProperty(window, 'SharedWorker', { configurable: true, value: undefined })
+    })
+    await use()
+  }, { auto: true }],
   mockMarked: [async ({ context }, use) => {
     await context.route(markedUrl, async route => {
       await route.fulfill({ headers: markedHeaders, body: await markedBrowserBuild() })

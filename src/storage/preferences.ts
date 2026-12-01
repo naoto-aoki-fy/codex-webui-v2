@@ -28,4 +28,8 @@ export class Preferences {
       return false
     }
   }
+
+  setShared(key: string, value: string) {
+    if (this.set(key, value)) this.memory.delete(key)
+  }
 }

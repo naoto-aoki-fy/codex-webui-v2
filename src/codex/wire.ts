@@ -203,6 +203,11 @@ function appsEntry(value: unknown) {
     && Array.isArray(value.pluginDisplayNames) && value.pluginDisplayNames.every(entry => typeof entry === 'string')
 }
 
+export function validInitializeResult(value: unknown) {
+  return isRecord(value) && id(value.userAgent) && optionalText(value.platformFamily)
+    && optionalText(value.platformOs) && optionalText(value.codexHome)
+}
+
 // Check fields consumed by the application. Generated types define the full wire contract.
 export function validResult(method: string, value: unknown) {
   if (!isRecord(value)) return false
@@ -215,8 +220,7 @@ export function validResult(method: string, value: unknown) {
     case 'command/exec': return Number.isSafeInteger(value.exitCode) && value.stdout === '' && value.stderr === ''
     case 'command/exec/write':
     case 'command/exec/terminate': return Object.keys(value).length === 0
-    case 'initialize': return id(value.userAgent) && optionalText(value.platformFamily)
-      && optionalText(value.platformOs) && optionalText(value.codexHome)
+    case 'initialize': return validInitializeResult(value)
     case 'fs/getMetadata': return typeof value.isDirectory === 'boolean'
       && typeof value.isFile === 'boolean' && typeof value.isSymlink === 'boolean'
       && typeof value.createdAtMs === 'number' && Number.isFinite(value.createdAtMs)

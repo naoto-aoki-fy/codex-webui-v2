@@ -201,7 +201,7 @@ export function mountApprovals(
     }
     if (!dialog.open) return
     if (app.connection !== 'connected' || (!first && confirming && selected === confirming)
-      || (automatic && selected && app.requests.get(selected.id) !== selected && app.requests.size > 0)) {
+      || (automatic && selected && app.requests.get(selected.id) !== selected)) {
       dialog.close()
       return
     }

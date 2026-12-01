@@ -7,7 +7,7 @@ type RpcErrorBody = { code: number; message: string; data?: unknown }
 
 type Events = {
   notification(event: RpcNotification): void
-  request(event: RpcRequest): void
+  request(event: RpcRequest, restored?: true): void
   disconnected(error: Error): void
   protocolError(error: RpcProtocolError): void
   responseTime?(): void
@@ -76,14 +76,14 @@ export class RpcClient {
   async connect(): Promise<void> {
     if (this.retired) throw new TransportError('RPC session is closed.')
     await this.transport.connect({
-      message: raw => { if (!this.retired) this.receive(raw) },
+      message: (raw, restored) => { if (!this.retired) this.receive(raw, restored) },
       disconnected: error => this.retire(error),
     })
     if (this.retired) throw new TransportError('RPC session is closed.')
     this.connected = true
   }
 
-  private receive(raw: string): void {
+  private receive(raw: string, restored?: true): void {
     let value: unknown
     try { value = JSON.parse(raw) } catch {
       this.invalid('App Server sent an invalid JSON message.')
@@ -99,8 +99,11 @@ export class RpcClient {
     if ('method' in value) {
       if (typeof method !== 'string' || !method || hasResult || hasError || ('id' in value && !isRpcId(id))) {
         this.invalid()
-      } else if (isRpcId(id)) this.events.request({ id, method, params })
-      else this.events.notification({ method, params })
+      } else if (isRpcId(id)) {
+        const request = { id, method, params }
+        if (restored) this.events.request(request, restored)
+        else this.events.request(request)
+      } else this.events.notification({ method, params })
       return
     }
     if (!isRpcId(id)) {
@@ -152,9 +155,13 @@ export class RpcClient {
     if (signal?.aborted) return Promise.reject(signal.reason)
     const id = ++this.nextId
     return new Promise((resolve, reject) => {
-      const abort = () => this.finish(id, pending).reject(signal?.reason)
+      const forget = () => {
+        this.transport.forget?.(id)
+        return this.finish(id, pending)
+      }
+      const abort = () => forget().reject(signal?.reason)
       const timer = timeoutMs === null ? undefined : setTimeout(() => {
-        this.finish(id, pending).reject(new RpcTimeout(`${method} timed out. Check the server state before repeating an action.`))
+        forget().reject(new RpcTimeout(`${method} timed out. Check the server state before repeating an action.`))
       }, timeoutMs)
       const pending: Pending = { method, timer, timeoutMs, validateResult, sentAt: performance.now(), resolve, reject }
       if (signal) {

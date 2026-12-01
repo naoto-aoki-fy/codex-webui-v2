@@ -19,6 +19,9 @@ export async function verifyInChrome(nativeUrl, verify, { outDir = 'dist', netwo
     try {
       const page = await browser.newPage()
       page.setDefaultTimeout(8_000)
+      await page.addInitScript(() => {
+        Object.defineProperty(window, 'SharedWorker', { configurable: true, value: undefined })
+      })
       // Match the deployment proxy's treatment of Origin while forwarding native frames.
       await page.routeWebSocket('**/codex/ws', route => {
         const native = new WebSocket(nativeUrl)
