@@ -42,7 +42,7 @@ import { validGoalDirectory, validGoalText } from '../goals/goal-texts.ts'
 type Status = 'disconnected' | 'connecting' | 'connected'
 type Change =
   | { type: 'controls' | 'threads' | 'selection' | 'requests' | 'composer' | 'metadata' | 'diagnostics' }
-  | { type: 'browserNotification'; kind: 'completed' | 'failed' | 'interrupted' | 'approval' | 'question' }
+  | { type: 'browserNotification'; threadId: string; kind: 'completed' | 'failed' | 'interrupted' | 'approval' | 'question' }
   | { type: 'history'; threadId: string; pageTurnIds?: string[] }
   | { type: 'reconnecting'; retiredReads: ReadonlyMap<string, readonly string[]> }
   | { type: 'historySync'; threadId: string; itemsByTurn: ReadonlyMap<string, readonly string[]> }
@@ -1153,10 +1153,11 @@ export class AppState {
         this.requests.set(request.id, request)
         this.emit({ type: 'requests' })
         const question = request.method === 'item/tool/requestUserInput'
-        const conversation = this.conversations.get(request.params.threadId)
+        const { threadId } = request.params
+        const conversation = this.conversations.get(threadId)
         if (this.browserNotifications && !conversation?.resumingRequests
           && !conversation?.restoredRequestFlags?.includes(question ? 'waitingOnUserInput' : 'waitingOnApproval')) {
-          this.emit({ type: 'browserNotification', kind: question ? 'question' : 'approval' })
+          this.emit({ type: 'browserNotification', threadId, kind: question ? 'question' : 'approval' })
         }
       },
       disconnected: error => {
@@ -3250,7 +3251,7 @@ export class AppState {
           const key = JSON.stringify([threadId, turn.id])
           if (turn.status !== 'inProgress' && !this.completedTurnEvents.has(key)) {
             this.completedTurnEvents.add(key)
-            if (this.browserNotifications) this.emit({ type: 'browserNotification', kind: turn.status })
+            if (this.browserNotifications) this.emit({ type: 'browserNotification', threadId, kind: turn.status })
           }
           if (this.interrupting.get(threadId) === turn.id) this.interrupting.delete(threadId)
           if (updated.reviewRoot) {

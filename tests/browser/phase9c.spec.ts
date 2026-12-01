@@ -2,19 +2,24 @@ import { expect, test, type Page, type WebSocketRoute } from '../fixtures/browse
 
 const remote = 'wss://destination-secret.example/codex/ws?token=url-secret'
 const thread = { id: 'thread-secret', name: 'Fixture thread', cwd: '/path-secret', createdAt: 1, status: { type: 'idle' } }
+const otherThread = { ...thread, id: 'other-thread', name: 'Other fixture thread', cwd: '/other-path' }
 const waiting = { ...thread, status: { type: 'active', activeFlags: ['waitingOnApproval'] } }
 const pageOf = (data: unknown[]) => ({ data, nextCursor: null })
 const turn = (id: string, status = 'completed') => ({
   id, status, error: null, items: [{ id: 'item-secret', type: 'agentMessage', text: 'conversation-secret' }],
 })
-const approval = (id: string) => ({
+const approval = (id: string, threadId = thread.id) => ({
   id, method: 'item/commandExecution/requestApproval',
-  params: { threadId: thread.id, turnId: 'turn-secret', itemId: 'item-secret', command: 'command-secret' },
+  params: { threadId, turnId: 'turn-secret', itemId: 'item-secret', command: 'command-secret' },
 })
-const question = (id: string) => ({
+const fileApproval = (id: string, threadId: string) => ({
+  id, method: 'item/fileChange/requestApproval',
+  params: { threadId, turnId: 'turn-secret', itemId: 'file-item', reason: 'File change fixture' },
+})
+const question = (id: string, threadId = thread.id) => ({
   id, method: 'item/tool/requestUserInput',
   params: {
-    threadId: thread.id, turnId: 'turn-secret', itemId: 'item-secret', isBlocking: true,
+    threadId, turnId: 'turn-secret', itemId: 'item-secret', isBlocking: true,
     questions: [{ id: 'question-secret', header: 'header-secret', question: 'body-secret',
       options: null, isOther: false, isSecret: true }],
   },
@@ -37,6 +42,7 @@ async function fixture(page: Page, restore = false) {
       if (!method) return
       methods.push(method)
       const reply = (result: unknown) => send(socket, { id, result })
+      const requestedThread = () => params?.threadId === otherThread.id ? otherThread : restore ? waiting : thread
       switch (method) {
         case 'initialize': {
           const respond = () => reply({ userAgent: `codex_cli_rs/${isRemote ? '0.172.0' : '0.171.0'} (user-agent-secret)`,
@@ -45,12 +51,12 @@ async function fixture(page: Page, restore = false) {
           else respond()
           return
         }
-        case 'thread/list': return reply(pageOf([thread]))
+        case 'thread/list': return reply(pageOf([thread, otherThread]))
         case 'project/list': return reply(pageOf([]))
         case 'thread/loaded/list': return reply(pageOf(restore ? [thread.id] : []))
-        case 'thread/read': return reply({ thread: restore ? waiting : thread })
+        case 'thread/read': return reply({ thread: requestedThread() })
         case 'thread/resume': return reply({
-          thread: restore ? waiting : thread, initialTurnsPage: pageOf([turn('history-secret')]),
+          thread: requestedThread(), initialTurnsPage: pageOf([turn('history-secret')]),
         })
         case 'command/exec': {
           expect(params.command[3]).toContain('sys.version_info')
@@ -85,8 +91,8 @@ async function fixture(page: Page, restore = false) {
     holdRuntime() { holdRuntime = true },
     releaseRuntime() { holdRuntime = false; releaseRuntime?.() },
     send: (value: object) => send(sessions.at(-1)!.socket, value),
-    complete(id: string, status?: string) {
-      this.send({ method: 'turn/completed', params: { threadId: thread.id, turn: turn(id, status) } })
+    complete(id: string, status?: string, threadId = thread.id) {
+      this.send({ method: 'turn/completed', params: { threadId, turn: turn(id, status) } })
     },
   }
 }
@@ -130,7 +136,7 @@ const notifications = (page: Page) => page.locator('#toggle-browser-notification
 test('requests permission on enable and delivers only new hidden-page events with fixed text', async ({ page }) => {
   await mockNotifications(page)
   const server = await fixture(page, true)
-  await page.goto('/')
+  await page.goto(`/#/thread/${thread.id}`)
   await expect.poll(() => server.sessions[0]?.methods.includes('thread/resume')).toBe(true)
   await settings(page)
   await expect(notifications(page)).toHaveText('Enable browser notifications')
@@ -179,6 +185,123 @@ test('requests permission on enable and delivers only new hidden-page events wit
   ])
 })
 
+test('delivers all eligible event types only for the hidden tab’s selected thread', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await mockNotifications(page)
+  await page.addInitScript(() => localStorage.setItem('codex-webui.v2.browser-notifications', 'enabled'))
+  const server = await fixture(page)
+  await page.goto('/')
+  await expect(page.locator('#status')).toHaveText('Connected')
+  await page.evaluate(() => {
+    window.notificationMock.permission = 'granted'
+    window.notificationMock.hidden = true
+  })
+
+  const pending = page.locator('#user-input-summary')
+  const approvals = page.getByRole('region', { name: 'Pending approvals' })
+  const messages = async () => (await page.evaluate(mock)).messages
+  const select = async ({ id, name }: typeof thread) => {
+    await page.locator(`#threads [data-thread-id="${id}"]`).click()
+    await expect(page.locator('#title')).toHaveText(name)
+    await expect(page.locator('#timeline')).toContainText('conversation-secret')
+  }
+  const receiveEvents = (threadId: string, key: string) => {
+    for (const status of ['completed', 'failed', 'interrupted']) server.complete(`${key}-${status}`, status, threadId)
+    server.send(approval(`${key}-command`, threadId))
+    server.send(fileApproval(`${key}-file`, threadId))
+    server.send(question(`${key}-question`, threadId))
+  }
+  const expected = [
+    'Codex WebUI A turn completed.',
+    'Codex WebUI A turn failed.',
+    'Codex WebUI A turn was interrupted.',
+    'Codex WebUI An approval is required.',
+    'Codex WebUI An approval is required.',
+    'Codex WebUI A question needs your answer.',
+  ]
+
+  receiveEvents(thread.id, 'no-selection')
+  await expect(pending).toHaveText('1 pending question request')
+  await expect(approvals.getByRole('article')).toHaveCount(2)
+  expect(await messages()).toEqual([])
+
+  await select(thread)
+  // Replayed events received with no selection stay silent after selecting their thread.
+  receiveEvents(thread.id, 'no-selection')
+  receiveEvents(thread.id, 'selected-first')
+  const otherRow = page.locator(`#threads [data-thread-id="${otherThread.id}"]`)
+  server.send({ method: 'turn/started', params: {
+    threadId: otherThread.id, turn: turn('unselected-running', 'inProgress'),
+  } })
+  await expect(otherRow.getByAltText('Running', { exact: true })).toBeVisible()
+  server.complete('unselected-running', 'completed', otherThread.id)
+  await expect(otherRow.getByAltText('Running', { exact: true })).toHaveCount(0)
+  receiveEvents(otherThread.id, 'unselected-first')
+  await expect(pending).toHaveText('3 pending question requests')
+  expect(await messages()).toEqual(expected)
+  await expect(approvals.getByRole('button', { name: `Open thread · ${otherThread.name}` })).toHaveCount(2)
+
+  await select(otherThread)
+  await pending.click()
+  const dialog = page.getByRole('dialog', { name: 'Pending questions' })
+  await expect(dialog.getByRole('heading', { name: `${otherThread.name} · Waiting for answers` })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  expect(await messages()).toEqual(expected)
+  receiveEvents(otherThread.id, 'unselected-first')
+  receiveEvents(thread.id, 'unselected-second')
+  receiveEvents(otherThread.id, 'selected-second')
+  await expect(pending).toHaveText('5 pending question requests')
+  await expect(approvals.getByRole('article')).toHaveCount(10)
+  expect(await messages()).toEqual([...expected, ...expected])
+
+  await page.evaluate(() => { window.notificationMock.hidden = false })
+  receiveEvents(otherThread.id, 'visible')
+  await expect(pending).toHaveText('6 pending question requests')
+  expect(await messages()).toEqual([...expected, ...expected])
+})
+
+test('uses each hidden tab’s selection independently, including when both select the same thread', async ({ page, context }) => {
+  const second = await context.newPage()
+  await context.addInitScript(() => localStorage.setItem('codex-webui.v2.browser-notifications', 'enabled'))
+  const tabs = [{ page, initial: thread }, { page: second, initial: otherThread }]
+  const sessions = await Promise.all(tabs.map(async ({ page, initial }) => {
+    await mockNotifications(page)
+    const server = await fixture(page)
+    await page.goto(`/#/thread/${initial.id}`)
+    await expect(page.locator('#title')).toHaveText(initial.name)
+    await expect(page.locator('#status')).toHaveText('Connected')
+    await page.evaluate(() => {
+      window.notificationMock.permission = 'granted'
+      window.notificationMock.hidden = true
+    })
+    return { page, server }
+  }))
+
+  for (const { server } of sessions) {
+    server.complete('first', 'completed')
+    server.complete('second', 'interrupted', otherThread.id)
+    server.send(question('processed', otherThread.id))
+  }
+  for (const { page } of sessions) {
+    await expect(page.locator('#user-input-summary')).toHaveText('1 pending question request')
+  }
+  const firstCompletion = 'Codex WebUI A turn completed.'
+  const secondCompletion = 'Codex WebUI A turn was interrupted.'
+  expect((await page.evaluate(mock)).messages).toEqual([firstCompletion])
+  expect((await second.evaluate(mock)).messages).toEqual([
+    secondCompletion, 'Codex WebUI A question needs your answer.',
+  ])
+
+  await second.locator(`#threads [data-thread-id="${thread.id}"]`).click()
+  await expect(second.locator('#title')).toHaveText(thread.name)
+  for (const { server } of sessions) server.complete('same-selection', 'failed')
+  const failure = 'Codex WebUI A turn failed.'
+  await expect.poll(async () => (await page.evaluate(mock)).messages).toEqual([firstCompletion, failure])
+  await expect.poll(async () => (await second.evaluate(mock)).messages).toEqual([
+    secondCompletion, 'Codex WebUI A question needs your answer.', failure,
+  ])
+})
+
 test('ignores late permission results across destination switches and keeps settings per destination', async ({ page }) => {
   await mockNotifications(page)
   const server = await fixture(page)
@@ -207,6 +330,9 @@ test('ignores late permission results across destination switches and keeps sett
   await page.evaluate(() => window.notificationMock.resolve?.('denied'))
   await expect(page.locator('#browser-notification-status')).toContainText('permission is blocked')
   await closeSettings(page)
+  await page.locator(`#threads [data-thread-id="${thread.id}"]`).click()
+  await expect(page.locator('#title')).toHaveText(thread.name)
+  await expect(page.locator('#timeline')).toContainText('conversation-secret')
   await page.evaluate(() => { window.notificationMock.hidden = true })
   server.send(question('after-denial'))
   await expect(page.getByRole('button', { name: '1 pending question request' })).toBeVisible()
