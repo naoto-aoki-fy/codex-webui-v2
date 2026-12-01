@@ -3533,6 +3533,68 @@ test('creates, edits and reorders native projects with a browsable server worksp
   expect(fixture.frames.filter(frame => frame.method === 'thread/readState/update')).toHaveLength(0)
 })
 
+test('centers Tabler menu icons in both themes and opens the corresponding actions', async ({ page }) => {
+  await installFixture(page, '**/codex/ws', false, true)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const svg = page.waitForResponse(response => new URL(response.url()).pathname === '/icons/dots.svg')
+  await page.goto('/#/thread/alpha')
+  expect((await svg).ok()).toBe(true)
+  const listOptions = page.getByLabel('List options', { exact: true })
+  const view = page.getByRole('radiogroup', { name: 'Sidebar view' })
+  const dialog = page.locator('#thread-actions-dialog')
+  const rowAction = (id: string) => page.locator('.thread-row')
+    .filter({ has: page.locator(`[data-thread-id=${id}]`) }).getByRole('button', { name: 'Thread actions', exact: true })
+  const actions = [
+    { trigger: page.getByRole('button', { name: 'Conversation actions' }), name: 'Alpha' },
+    { trigger: rowAction('alpha'), name: 'Alpha' },
+    { trigger: rowAction('beta'), name: 'Beta' },
+  ]
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme })
+    for (const trigger of [listOptions, ...actions.map(({ trigger }) => trigger)]) {
+      const icon = trigger.locator('.ui-icon.icon-dots[aria-hidden=true]')
+      await expect(icon).toBeVisible()
+      await expect(icon).toHaveCSS('mask-image', /icons\/dots\.svg/)
+      await expect(icon).toHaveCSS('width', '16px')
+      await expect(icon).toHaveCSS('height', '16px')
+      const layout = await icon.evaluate(node => {
+        const parent = node.parentElement!
+        const glyph = node.getBoundingClientRect()
+        const control = parent.getBoundingClientRect()
+        return {
+          dx: glyph.left + glyph.width / 2 - (control.left + control.width / 2),
+          dy: glyph.top + glyph.height / 2 - (control.top + control.height / 2),
+          iconColor: getComputedStyle(node).backgroundColor,
+          textColor: getComputedStyle(parent).color,
+        }
+      })
+      expect(layout.dx).toBeCloseTo(0, 0)
+      expect(layout.dy).toBeCloseTo(0, 0)
+      expect(layout.iconColor).toBe(layout.textColor)
+    }
+
+    for (const activate of [(trigger: Locator) => trigger.click(), (trigger: Locator) => trigger.press('Enter')]) {
+      await activate(listOptions)
+      await expect(view).toBeVisible()
+      await listOptions.press('Escape')
+      await expect(view).toBeHidden()
+      for (const { trigger, name } of actions) {
+        await activate(trigger)
+        await expect(dialog.getByRole('heading', { name, exact: true })).toBeVisible()
+        // Wait for the dialog's close handler to restore focus before activating another trigger.
+        await Promise.all([
+          dialog.evaluate(node => new Promise<void>(resolve => {
+            node.addEventListener('close', () => resolve(), { once: true })
+          })),
+          dialog.getByRole('button', { name: 'Close', exact: true }).click(),
+        ])
+        await expect(dialog).toBeHidden()
+        await expect(trigger).toBeFocused()
+      }
+    }
+  }
+})
+
 test('preserves project thread history, draft, and cwd through moves, pinning, archive and project deletion', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   await page.goto('/')

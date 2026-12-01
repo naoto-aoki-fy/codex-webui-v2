@@ -404,7 +404,10 @@ export function mountThreadSidebar(
       details.append(...detailItems)
       openThread.append(details)
     }
-    const menu = button('⋯', () => open(id, menu))
+    const menu = button('', () => open(id, menu))
+    const menuIcon = element('span', 'ui-icon icon-dots')
+    menuIcon.setAttribute('aria-hidden', 'true')
+    menu.append(menuIcon)
     menu.className = 'thread-actions'
     menu.dataset.actionThread = id
     menu.setAttribute('aria-label', 'Thread actions')
