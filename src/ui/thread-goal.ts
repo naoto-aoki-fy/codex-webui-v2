@@ -9,7 +9,8 @@ const statuses = {
   budgetLimited: 'Budget limited', complete: 'Complete',
 }
 
-export function mountThreadGoal(app: AppState) {
+export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBottom: (update: () => void) => void) {
+  const summary = byId<HTMLButtonElement>('thread-goal-summary')
   const dialog = byId<HTMLDialogElement>('thread-goal-dialog')
   const form = byId<HTMLFormElement>('thread-goal-form')
   const objective = byId<HTMLTextAreaElement>('goal-objective')
@@ -24,12 +25,10 @@ export function mountThreadGoal(app: AppState) {
   const apply = byId<HTMLButtonElement>('apply-goal-clear')
   const management = byId<HTMLDetailsElement>('manage-goal-texts')
   const close = byId<HTMLButtonElement>('close-thread-goal')
-  let opening: { id: string; endpoint: string; directory: string } | undefined
+  let opening: { id: string; endpoint: string; directory: string; fromSummary: boolean } | undefined
   let signature = ''
   let baselineObjective = ''
   let baselineBudget = ''
-  let reconnecting = false
-  let needsGoalRefresh = false
   const hasUnsavedObjective = () => objective.value !== baselineObjective
   const library = mountGoalTexts(app, dialog, objective, hasUnsavedObjective, text => {
     objective.value = text
@@ -37,20 +36,32 @@ export function mountThreadGoal(app: AppState) {
     render()
   }, render)
 
-  function open(threadId: string) {
+  function open(threadId: string, fromSummary = false) {
     if (threadId !== app.activeId || app.connection !== 'connected') return
-    opening = { id: threadId, endpoint: app.connectionEndpoint, directory: app.goalTextDirectory }
+    opening = { id: threadId, endpoint: app.connectionEndpoint, directory: app.goalTextDirectory, fromSummary }
     signature = ''
-    reconnecting = needsGoalRefresh = false
     confirmation.hidden = true
     management.inert = false
     dialog.showModal()
-    void app.readGoal(threadId)
     library.open()
     render()
   }
 
+  summary.onclick = () => {
+    if (!app.activeId || summary.hidden) return
+    summary.focus({ preventScroll: true })
+    open(app.activeId, true)
+  }
+
   function render() {
+    const currentGoal = app.activeId ? app.threadGoal(app.activeId) : undefined
+    const shown = currentGoal?.read === 'ready' ? currentGoal.value : undefined
+    const hidden = !shown
+    if (summary.hidden !== hidden) preserveBottom(() => {
+      if (hidden && document.activeElement === summary) scroll.focus({ preventScroll: true })
+      summary.hidden = hidden
+    })
+    setText(summary, shown ? `Goal · ${statuses[shown.status]} · ${shown.objective.replace(/\s+/g, ' ').trim()}` : '')
     if (!dialog.open || !opening) return
     const { id } = opening
     const connected = app.connection === 'connected'
@@ -61,22 +72,11 @@ export function mountThreadGoal(app: AppState) {
       dialog.close()
       return
     }
-    if (!connected && !reconnecting) {
-      reconnecting = true
-      needsGoalRefresh ||= state?.mutation === 'pending' || state?.mutation === 'unconfirmed'
-    }
-    if (connected && reconnecting) {
-      reconnecting = false
-      if (!needsGoalRefresh) {
-        void app.readGoal(id)
-        return
-      }
-    }
     const goal = state?.value
     const ready = state?.read === 'ready'
-    const editable = !needsGoalRefresh && app.canEditGoal(id)
+    const editable = app.canEditGoal(id)
     const current = JSON.stringify([goal?.createdAt, goal?.objective, goal?.tokenBudget, goal?.status])
-    if (current !== signature && (!signature || (ready && !preserveInput && !needsGoalRefresh))) {
+    if (current !== signature && (!signature || (ready && !preserveInput))) {
       const nextObjective = normalizeObjective(goal?.objective ?? '')
       const nextBudget = goal?.tokenBudget == null ? '' : String(goal.tokenBudget)
       if (!signature || !hasUnsavedObjective()) {
@@ -100,10 +100,9 @@ export function mountThreadGoal(app: AppState) {
     const feedback = byId('thread-goal-feedback')
     const activationIssue = app.uncertainSubmission ? 'Review the previous submission before activating a goal.'
       : app.activeProviderIssue
-    const pendingMessage = connected ? 'Saving goal change…'
-      : 'Goal change unconfirmed. Reconnect in Manage saved texts and refresh the goal before trying again.'
-    const message = needsGoalRefresh ? connected ? 'Goal change unconfirmed. Refresh the goal before trying again.' : pendingMessage
-      : state?.mutation === 'pending' ? pendingMessage
+    const message = state?.mutation && !connected
+      ? 'Goal change unconfirmed. Reconnect in Manage saved texts and refresh the goal before trying again.'
+      : state?.mutation === 'pending' ? 'Saving goal change…'
         : state?.feedback || (editable && goal?.status !== 'complete' ? activationIssue : '')
     feedback.hidden = !message
     setText(feedback, message ?? '')
@@ -132,16 +131,11 @@ export function mountThreadGoal(app: AppState) {
     render()
   }
   budget.oninput = render
-  refresh.onclick = async () => {
-    const requested = opening
-    if (!requested) return
+  refresh.onclick = () => {
+    if (!opening) return
     confirmation.hidden = true
     library.cancelCopy()
-    await app.readGoal(requested.id)
-    if (opening === requested && app.threadGoal(requested.id)?.read === 'ready') {
-      needsGoalRefresh = false
-      render()
-    }
+    void app.readGoal(opening.id)
   }
   form.onsubmit = async event => {
     event.preventDefault()
@@ -202,7 +196,13 @@ export function mountThreadGoal(app: AppState) {
     })
     byId('thread-goal-heading').focus()
   }
-  dialog.onclose = () => { if (!dialog.open) opening = undefined }
+  dialog.onclose = () => {
+    if (dialog.open) return
+    if (opening?.fromSummary && opening.id === app.activeId && summary.hidden && document.activeElement === document.body) {
+      scroll.focus({ preventScroll: true })
+    }
+    opening = undefined
+  }
   close.onclick = () => { if (library.checkClose()) dialog.close() }
   dialog.oncancel = event => { if (!library.checkClose()) event.preventDefault() }
   return { open, render }

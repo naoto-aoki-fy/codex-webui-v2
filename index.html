@@ -132,6 +132,7 @@
             <p id="empty" class="empty">Select or create a thread.</p>
           </div>
           <div id="timeline"></div>
+          <button id="thread-goal-summary" type="button" aria-haspopup="dialog" hidden></button>
         </div>
         <section id="approvals" aria-label="Pending approvals" hidden></section>
         <button id="approval-summary" class="mobile-only" type="button" aria-haspopup="dialog" hidden>
@@ -211,6 +212,7 @@
                 <button id="composer-settings" type="button" aria-haspopup="dialog" disabled>Execution settings</button>
               </div>
             </details>
+            <span id="composer-plan-label" hidden>Plan mode</span>
             <button id="pick-model" class="composer-picker" type="button" aria-label="Model" aria-controls="model-choices" aria-expanded="false" disabled>
               <span>Model</span><span class="ui-icon icon-chevron" aria-hidden="true"></span>
             </button>

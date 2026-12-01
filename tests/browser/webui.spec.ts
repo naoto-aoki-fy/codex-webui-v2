@@ -490,6 +490,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
           }
           break
         }
+        case 'thread/goal/get': reply({ goal: null }); break
         case 'turn/start': {
           if (disconnectSubmit) {
             void socket.close({ code: 1011, reason: 'fixture disconnected during submit' })
@@ -3153,6 +3154,7 @@ test('toggles Plan mode from the composer menu and sends the selected per-conver
 
   const tools = page.getByLabel('Attachments', { exact: true })
   const plan = page.getByRole('button', { name: 'Plan mode', exact: true })
+  const planLabel = page.locator('#composer-plan-label')
   const settings = page.getByRole('button', { name: 'Execution settings', exact: true })
   const dialog = page.getByRole('dialog', { name: 'Execution settings' })
   const mode = dialog.getByLabel('Collaboration mode')
@@ -3167,6 +3169,7 @@ test('toggles Plan mode from the composer menu and sends the selected per-conver
   fixture.releaseAlpha()
   await expect(plan).toBeEnabled()
   await expect(plan).toHaveAttribute('aria-pressed', 'false')
+  await expect(planLabel).toBeHidden()
   await expect(plan.locator('+ button')).toHaveText('Thread goal…')
   await expect(page.locator('#composer-thread-goal + button')).toHaveText('Execution settings')
   await tools.click()
@@ -3174,6 +3177,7 @@ test('toggles Plan mode from the composer menu and sends the selected per-conver
   await tools.click()
   await plan.click()
   await expect(plan).toBeHidden()
+  await expect(planLabel).toBeVisible()
   await expect(tools).toBeFocused()
   await expect(dialog).toBeHidden()
   await expect(draft).toHaveValue('Draft for Alpha')
@@ -3188,6 +3192,7 @@ test('toggles Plan mode from the composer menu and sends the selected per-conver
   await tools.click()
   await expect(plan).toHaveAttribute('aria-pressed', 'false')
   await expect(plan.locator('.icon-check[aria-hidden=true]')).toBeHidden()
+  await expect(planLabel).toBeHidden()
   await plan.click()
 
   await page.locator('#threads [data-thread-id=beta]').click()
@@ -3195,12 +3200,14 @@ test('toggles Plan mode from the composer menu and sends the selected per-conver
   await tools.click()
   await expect(plan).toBeEnabled()
   await expect(plan).toHaveAttribute('aria-pressed', 'true')
+  await expect(planLabel).toBeVisible()
   await settings.click()
   await expect(mode.locator('option:checked')).toHaveText('Automatic (Plan)')
   await done.click()
   await tools.click()
   await plan.click()
   await expect(tools).toBeFocused()
+  await expect(planLabel).toBeHidden()
   await expect(draft).toHaveValue('Draft for Beta')
   await tools.click()
   await expect(plan).toHaveAttribute('aria-pressed', 'false')
@@ -3375,6 +3382,7 @@ for (const { method, loading, failure } of [
     const fixture = await installFixture(page)
     const tools = page.getByLabel('Attachments', { exact: true })
     const plan = page.getByRole('button', { name: 'Plan mode', exact: true })
+    const planLabel = page.locator('#composer-plan-label')
     const settings = page.getByRole('button', { name: 'Execution settings', exact: true })
     const done = page.getByRole('button', { name: 'Done', exact: true })
     const mode = page.getByLabel('Collaboration mode', { exact: true })
@@ -3392,6 +3400,7 @@ for (const { method, loading, failure } of [
     await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
     await expect(feedback).toContainText(`Plan selected. ${loading}`)
     await expect(send).toBeDisabled()
+    await expect(planLabel).toBeVisible()
     await tools.click()
     await expect(plan).toHaveAttribute('aria-pressed', 'true')
     await settings.click()
@@ -3403,6 +3412,7 @@ for (const { method, loading, failure } of [
     await expect(page.locator('#composer-mode-info')).toContainText(failure)
     await expect(mode).toHaveValue('plan')
     await expect(send).toBeDisabled()
+    await expect(planLabel).toBeVisible()
     expect(starts()).toHaveLength(0)
     if (method === 'model/list') {
       await page.getByRole('button', { name: 'Retry model catalog' }).click()
@@ -3666,12 +3676,14 @@ test('keeps optional Plan answer details when changing options and correlates th
 
 test('operates Plan mode and compact execution settings by keyboard at a narrow viewport', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 })
-  await installFixture(page)
+  const fixture = await installFixture(page)
   await page.goto('/')
   await page.locator('#threads [data-thread-id=alpha]').click()
   const settings = page.getByRole('button', { name: 'Execution settings', exact: true })
   const tools = page.getByLabel('Attachments', { exact: true })
   const plan = page.getByRole('button', { name: 'Plan mode', exact: true })
+  const planLabel = page.locator('#composer-tools + #composer-plan-label')
+  const send = page.getByRole('button', { name: 'Send', exact: true })
   const draft = page.getByRole('textbox', { name: 'Message' })
   await draft.fill('Mobile draft')
   await tools.press('Enter')
@@ -3683,11 +3695,15 @@ test('operates Plan mode and compact execution settings by keyboard at a narrow 
   }
   await page.keyboard.press('Enter')
   await expect(plan).toBeHidden()
+  await expect(planLabel).toHaveText('Plan mode')
+  await expect(planLabel).toBeInViewport()
+  await expect(send).toBeInViewport()
   await expect(tools).toBeFocused()
   await page.keyboard.press('Space')
   await expect(plan).toHaveAttribute('aria-pressed', 'true')
   await plan.click()
   await expect(plan).toBeHidden()
+  await expect(planLabel).toBeHidden()
   await expect(tools).toBeFocused()
   await tools.press('Enter')
   await expect(plan).toHaveAttribute('aria-pressed', 'false')
@@ -3705,6 +3721,15 @@ test('operates Plan mode and compact execution settings by keyboard at a narrow 
   await expect(tools).toBeFocused()
   await expect(draft).toBeInViewport()
   await expect(draft).toHaveValue('Mobile draft')
+  await tools.press('Enter')
+  await plan.press('Enter')
+  const labelBox = (await planLabel.boundingBox())!
+  const sendBox = (await send.boundingBox())!
+  expect(labelBox.x + labelBox.width).toBeLessThan(sendBox.x)
+  expect(sendBox.x + sendBox.width).toBeLessThanOrEqual(320)
+  await send.click()
+  await expect.poll(() => fixture.frames.filter(frame => frame.method === 'turn/start').map(frame => frame.params))
+    .toMatchObject([{ collaborationMode: { mode: 'plan' }, input: [{ text: 'Mobile draft' }] }])
 })
 
 test('manages names, native pins, receipts and archived history without losing the draft', async ({ page }) => {
