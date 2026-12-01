@@ -1530,7 +1530,7 @@ test('supports the selection clipboard fallback and reports when copying is unav
 
   const source = '**Response**\r\n\r\n> [Quote](https://example.org)\r\n'
   fixture.notify('item/completed', { threadId: 'alpha', turnId: 'copy', item: agent(source) })
-  const responseBar = page.locator('[data-turn-id=copy] [data-type=agentMessage] > .text-block-bar')
+  const responseBar = page.locator('[data-turn-id=copy] [data-type=agentMessage] > .message-footer')
   const copyResponse = responseBar.getByRole('button', { name: 'Copy response' })
   await copyResponse.click()
   await expect(responseBar.getByRole('status')).toHaveText('Copied')
@@ -1580,7 +1580,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
     const send = page.getByRole('button', { name: 'Send', exact: true })
     const copy = page.getByRole('button', { name: 'Copy code (sh)' })
     const link = page.getByRole('link', { name: 'setup guide' })
-    const bubble = page.locator('[data-type="userMessage"]')
+    const bubble = page.locator('[data-type="userMessage"] > .user-content')
     const userMarkdown = bubble.locator('.user-text')
     const selectedThread = sidebar.locator('.thread-row[data-active]')
     const otherThread = sidebar.locator('.thread-row').filter({ hasText: 'Beta' })
@@ -1888,7 +1888,7 @@ test('copies each Codex response as Markdown while streaming, after completion a
     await expect(heading).toHaveText('Codex')
     await expect(heading).toHaveCSS('position', 'static')
     await expect(response.getByRole('button', { name: 'Copy response', exact: true })).toHaveCount(1)
-    const bar = response.locator(':scope > .markdown + .text-block-bar')
+    const bar = response.locator(':scope > .markdown + .message-footer')
     const button = bar.getByRole('button', { name: 'Copy response', exact: true })
     await expect(button).toHaveText('Copy')
     await button.click()
@@ -1961,7 +1961,7 @@ test('copies Markdown from individual inputs, nested quotes, code and current pl
   const path = '/work/files/0123456789abcdef0123456789abcdef-note.txt'
   const first = `# First input\n\n${quoted}\n\nUploaded server file (path reference): "${path}"`
   const second = 'Second **input** with `inline code` [bad](javascript:alert) <img src=x onerror="window.unsafe=true">'
-  fixture.setRecentItems([{ id: 'prompt', type: 'userMessage', content: [
+  fixture.setRecentItems([{ id: 'prompt', type: 'userMessage', startedAtMs: 1795916535492, content: [
     { type: 'text', text: first },
     { type: 'localImage', path: '/work/screenshot.png' },
     { type: 'text', text: second },
@@ -1972,8 +1972,6 @@ test('copies Markdown from individual inputs, nested quotes, code and current pl
   await expect(inputs).toHaveCount(3)
   await expect(inputs.nth(0).getByRole('heading', { name: 'First input' })).toBeVisible()
   await expect(inputs.nth(0).getByRole('button', { name: /Inspect uploaded file/ })).toBeVisible()
-  await expect(inputs.nth(0).locator(':scope > button + .text-block-bar').getByRole('button', { name: 'Copy message text' }))
-    .toBeVisible()
   await expect(inputs.nth(1)).toHaveText(/screenshot.png/)
   await expect(inputs.nth(2).locator('strong')).toHaveText('input')
   await expect(inputs.nth(2).locator('code')).toHaveCSS('color', 'rgb(13, 13, 13)')
@@ -1986,8 +1984,12 @@ test('copies Markdown from individual inputs, nested quotes, code and current pl
     await button.click()
     await expect.poll(() => page.evaluate(() => Reflect.get(window, 'lastMarkdownCopy'))).toBe(expected)
   }
-  await copy(inputs.nth(0).getByRole('button', { name: 'Copy message text' }), first)
-  await copy(inputs.nth(2).getByRole('button', { name: 'Copy message text' }), second)
+  const footer = page.locator('.user-content + .message-footer')
+  const copyInput = (number: number) => footer.getByRole('button', { name: `Copy message text ${number}`, exact: true })
+  await expect(footer.locator('time')).toHaveCount(1)
+  await expect(footer.getByRole('button')).toHaveText(['Copy 1', 'Copy 2', /.+/])
+  await copy(copyInput(1), first)
+  await copy(copyInput(2), second)
   const outer = user.locator('.user-text > div > .quote-block')
   const inner = outer.locator('blockquote .quote-block')
   const copyQuote = (quote: Locator) => quote.locator(':scope > .text-block-bar').getByRole('button', { name: 'Copy quote' })
@@ -2045,6 +2047,9 @@ test('copies Markdown from individual inputs, nested quotes, code and current pl
   await copy(plan.getByRole('button', { name: 'Copy execution plan' }),
     '1. [Completed] Review *change*\n\n   ```diff\n   -old\n   +new\n   ```\n2. [In progress]\n\n   > **Verified**')
   expect(await page.evaluate(() => Reflect.get(window, 'unsafe'))).toBeUndefined()
+  await page.reload()
+  await copy(copyInput(2), second)
+  await copy(copyInput(1), first)
 })
 
 for (const width of [1440, 360]) {
@@ -2065,7 +2070,7 @@ for (const width of [1440, 360]) {
     ])
     await page.goto('/#/thread/alpha')
     const user = page.locator('[data-type=userMessage]')
-    await expectCopyAfter(user.locator('.user-text'), user.getByRole('button', { name: 'Copy message text' }))
+    await expect(user.locator('.user-content + .message-footer').getByRole('button', { name: 'Copy message text' })).toBeVisible()
 
     const answer = page.locator('[data-type=agentMessage]')
     const outer = answer.locator('.markdown > div > .quote-block')
@@ -2079,7 +2084,7 @@ for (const width of [1440, 360]) {
     await expectCopyAfter(pre, copyCode)
     await expectCopyAfter(inner.locator(':scope > blockquote'), copyQuote(inner))
     await expectCopyAfter(outer.locator(':scope > blockquote'), copyQuote(outer))
-    await expectCopyAfter(answer.locator(':scope > .markdown'), copyAnswer)
+    await expect(answer.locator(':scope > .markdown + .message-footer').getByRole('button', { name: 'Copy response' })).toBeVisible()
     await pre.evaluate(node => { node.scrollLeft = node.scrollWidth })
     expect(await pre.evaluate(node => node.scrollLeft)).toBeGreaterThan(0)
     for (const [button, payload] of [

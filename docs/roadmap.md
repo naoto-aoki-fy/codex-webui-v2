@@ -138,13 +138,13 @@ Unit regressions cover final-answer-only, question-and-final-answer and empty co
 
 Type checking, all 247 unit tests, all 129 mocked Chrome tests and the production build passed.
 
-### Copy actions below their targets
+### Message footers and copy actions
 
-Copy actions follow their content in DOM and reading order and align to its right edge. Each Codex response copies its full Markdown source, and individual code blocks and quotes copy their own content. Code language and output labels stay above the scrollable text. File preview and path actions share wrapping rows for each target. Thread links and connection diagnostics use their panel's bottom action row.
+User and Codex messages share a wrapping footer directly below and aligned to the left edge of the message body. User messages remain right-aligned speech bubbles. A message with multiple text inputs has a numbered copy button for each original input and one timestamp when available. Codex responses copy their Markdown source as it streams and place available timestamps, model, effort and inheritance details alongside the copy control. Individual code blocks and quotes retain dedicated copy buttons directly below their content. Code language and output labels stay above the scrollable text. File preview and path actions share wrapping rows for each target. Thread links and connection diagnostics use their panel's bottom action row.
 
-Mocked Chrome checks copy placement at 1440 px and 360 px, including wrapping panel actions, copying after horizontal code scrolling, and exact clipboard payloads for nested quotes, code and the full response. Clipboard coverage also includes streaming, completion, saved history, fallback copying and failure feedback.
+Mocked Chrome checks footer placement and same-line alignment at 1440 px, plus wrapping with a detailed timestamp and long model name at 360 px without horizontal page or history scrolling. Clipboard checks cover numbered inputs, in-progress responses, saved history, nested quotes, copying after horizontal code scrolling, fallback copying and failure feedback. Panel actions have separate wrapping checks.
 
-Type checking, all 226 unit tests, all 111 mocked Chrome tests and the production build passed.
+Type checking, all 247 unit tests, all 129 mocked Chrome tests and the production build passed.
 
 ## Remaining Phase 9 and 9B work
 

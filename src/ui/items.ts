@@ -50,11 +50,14 @@ function sameUserInput(before: UserInput, after: UserInput) {
   return fields.every(field => old[field] === next[field])
 }
 
-function userMessage(node: HTMLElement, signal: AbortSignal,
+function userMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal,
   inspectFile?: (path: string, trigger: HTMLButtonElement) => void, files?: ConversationFiles): Renderer {
   titled(node, 'You')
   const content = element('div', 'user-content')
-  node.append(content)
+  const copies = element('div', 'message-copy-actions')
+  copies.hidden = true
+  footer.append(copies)
+  node.append(content, footer)
   let previous: ItemView['item']
   let inputs: AbortController | undefined
   return ({ item }) => {
@@ -65,6 +68,12 @@ function userMessage(node: HTMLElement, signal: AbortSignal,
     inputs?.abort()
     inputs = new AbortController()
     const inputLifetime = AbortSignal.any([signal, inputs.signal])
+    const textInputs = item.content.filter(input => input.type === 'text')
+    copies.replaceChildren(...textInputs.map((input, index) => {
+      const number = textInputs.length > 1 ? ` ${index + 1}` : ''
+      return copyAction(`Copy message text${number}`, () => input.text, inputLifetime, `Copy${number}`)
+    }))
+    copies.hidden = !textInputs.length
     content.replaceChildren(...item.content.map(input => {
       if (input.type === 'text') {
         const text = element('div', 'markdown user-text')
@@ -80,7 +89,6 @@ function userMessage(node: HTMLElement, signal: AbortSignal,
           inspect.onclick = () => inspectFile?.(path, inspect)
           group.append(inspect)
         }
-        group.append(copyAction('Copy message text', () => input.text, inputLifetime))
         return group
       }
       if (input.type === 'image' && 'url' in input && typeof input.url === 'string' && input.url.startsWith('data:')) {
@@ -135,11 +143,12 @@ function userMessage(node: HTMLElement, signal: AbortSignal,
   }
 }
 
-function agentMessage(node: HTMLElement, signal: AbortSignal, files?: ConversationFiles): Renderer {
+function agentMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal, files?: ConversationFiles): Renderer {
   titled(node, 'Codex')
   const body = element('div', 'markdown')
   let source = ''
-  node.append(body, copyAction('Copy response', () => source, signal))
+  footer.append(copyAction('Copy response', () => source, signal))
+  node.append(body, footer)
   const render = markdownRenderer(body, signal, files)
   return ({ item, delta }) => {
     source = (item?.type === 'agentMessage' ? item.text : '') + delta
@@ -470,6 +479,15 @@ export class ItemElement {
       this.groupDetails = undefined
       const { signal } = this.events
       switch (type) {
+        case 'userMessage':
+        case 'agentMessage': {
+          const footer = element('footer', 'message-footer')
+          this.renderer = type === 'userMessage'
+            ? userMessage(this.node, footer, signal, this.inspectFile, this.files)
+            : agentMessage(this.node, footer, signal, this.files)
+          this.metadata = new ResponseMetadata(footer)
+          break
+        }
         case 'contextCompaction':
           titled(this.node, view.completed ? 'Context compacted' : 'Compacting context')
           this.renderer = current => {
@@ -482,8 +500,6 @@ export class ItemElement {
           titled(this.node, type === 'enteredReviewMode' ? 'Code review' : 'Review ended')
           this.renderer = () => {}
           break
-        case 'userMessage': this.renderer = userMessage(this.node, signal, this.inspectFile, this.files); break
-        case 'agentMessage': this.renderer = agentMessage(this.node, signal, this.files); break
         case 'imageView': this.renderer = imageView(this.node, signal, this.files); break
         case 'plan': this.renderer = proposedPlan(this.node, signal); break
         case 'reasoning': this.renderer = reasoning(this.node, signal); break
@@ -503,10 +519,6 @@ export class ItemElement {
               this.groupDetails.hidden = !text
             }
           }
-      }
-      if (type === 'userMessage' || type === 'agentMessage') {
-        this.metadata = new ResponseMetadata()
-        this.node.append(this.metadata.node)
       }
     }
     this.renderer(view)

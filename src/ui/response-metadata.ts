@@ -29,16 +29,15 @@ function label(field?: Field) {
 }
 
 export class ResponseMetadata {
-  readonly node = element('div', 'response-metadata')
   private readonly time = element('time')
-  private readonly timeButton = element('button')
+  private readonly timeButton = element('button', 'message-time')
   private expanded = false
   private readonly model = element('span')
   private readonly effort = element('span')
   private readonly inherited = element('span')
   private lastTime?: number
 
-  constructor() {
+  constructor(footer: HTMLElement) {
     this.inherited.textContent = 'Inherited'
     this.timeButton.type = 'button'
     this.timeButton.setAttribute('aria-pressed', 'false')
@@ -48,7 +47,7 @@ export class ResponseMetadata {
       this.timeButton.setAttribute('aria-pressed', String(this.expanded))
       this.presentTime()
     }
-    this.node.append(this.timeButton, this.model, this.effort, this.inherited)
+    footer.append(this.timeButton, this.model, this.effort, this.inherited)
   }
 
   update(view: ItemView, recovered?: ItemMetadata, inherited?: boolean, conflict?: boolean, live?: InProgressMetadata | null) {
@@ -66,7 +65,6 @@ export class ResponseMetadata {
     this.timeButton.hidden = timestamp === undefined
     this.model.hidden = this.effort.hidden = !showAttribution
     this.inherited.hidden = !inherited
-    this.node.hidden = timestamp === undefined && !showAttribution && !inherited
     if (assistant && live) {
       setText(this.model, `Turn model: ${label(live.model)}`)
       setText(this.effort, `Turn effort: ${label(live.effort)}`)
