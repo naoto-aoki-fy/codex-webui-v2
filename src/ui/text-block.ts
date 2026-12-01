@@ -54,7 +54,7 @@ export async function copyText(text: string, container?: HTMLElement) {
   }
 }
 
-export function copyAction(actionLabel: string, value: () => string, signal: AbortSignal) {
+export function copyAction(actionLabel: string, value: () => string, signal: AbortSignal, buttonText = 'Copy') {
   const bar = element('div', 'text-block-bar')
   const feedback = element('span')
   const button = element('button')
@@ -62,7 +62,7 @@ export function copyAction(actionLabel: string, value: () => string, signal: Abo
   button.type = 'button'
   const icon = element('span', 'ui-icon icon-copy')
   icon.setAttribute('aria-hidden', 'true')
-  button.append(icon, 'Copy')
+  button.append(icon, buttonText)
   button.setAttribute('aria-label', actionLabel)
   button.onclick = async () => {
     const copied = await copyText(value())

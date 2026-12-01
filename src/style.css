@@ -262,17 +262,20 @@ main { display: flex; flex-direction: column; min-height: 0; min-width: 0; backg
   border-radius: .5rem;
   padding: .65rem .8rem;
 }
+.item[data-type="userMessage"], .item[data-type="agentMessage"] { background: transparent; border: 0; }
 .item[data-type="userMessage"] {
   justify-self: end;
-  max-width: min(35rem, 100%);
-  background: var(--bubble);
-  color: var(--bubble-text);
-  border: 0;
-  border-radius: 1rem;
-  padding: .75rem 1rem;
+  max-width: min(35rem, calc(100% - .5rem));
+  padding: 0;
   margin-inline-end: .5rem;
 }
-.item[data-type="agentMessage"] { background: transparent; border: 0; padding-inline: 0; }
+.user-content {
+  background: var(--bubble);
+  color: var(--bubble-text);
+  border-radius: 1rem;
+  padding: .75rem 1rem;
+}
+.item[data-type="agentMessage"] { padding-inline: 0; }
 .item[data-type="userMessage"] > h4,
 .turn[data-status="completed"] > h3 { position: absolute; clip-path: inset(50%); }
 .item[data-type="commandExecution"] {
@@ -1036,17 +1039,25 @@ dialog :is(select, summary):focus-visible {
 }
 .history-metadata-details { display: grid; justify-items: start; gap: .3rem; padding: .3rem 0; }
 .history-metadata-details p { overflow-wrap: anywhere; }
-.response-metadata {
+.message-footer {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: .15rem .65rem;
-  margin-top: .4rem;
+  align-items: center;
+  gap: .25rem .65rem;
   color: var(--muted);
   font-size: .75rem;
-  overflow-wrap: anywhere;
 }
-.response-metadata button {
+.message-footer:has(> :not([hidden])) { margin-block-start: .4rem; }
+.message-copy-actions { display: contents; }
+.message-footer .text-block-bar {
+  justify-content: flex-start;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+}
+.message-footer .text-block-bar button { order: -1; }
+.message-time {
+  min-width: 0;
   border: 0;
   padding: 0;
   background: none;
@@ -1054,6 +1065,8 @@ dialog :is(select, summary):focus-visible {
   text-decoration: underline dotted;
   text-underline-offset: .2em;
   font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
 }
 
 

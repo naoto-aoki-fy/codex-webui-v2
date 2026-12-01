@@ -1,11 +1,45 @@
 import { replySqlite, replyToThreadCandidates } from '../fixtures/thread-candidates.ts'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
 import { fastModel, modes, otherModel } from '../fixtures/composer.ts'
+
+async function expectFooterPosition(message: Locator, bodySelector: string, singleLine: boolean) {
+  await expect(message.locator('.message-footer')).toBeVisible()
+  const layout = await message.evaluate((node, bodySelector) => {
+    const body = node.querySelector(bodySelector)!
+    const footer = node.querySelector('.message-footer')!
+    const { left, right, top } = footer.getBoundingClientRect()
+    const bounds = body.getBoundingClientRect()
+    const controls = [...footer.querySelectorAll('button, :scope > span')].filter(control => control.getClientRects().length)
+    return {
+      outside: body.nextElementSibling === footer && top >= bounds.bottom,
+      leftOffset: left - bounds.left,
+      controls: controls.map(control => {
+        const rect = control.getBoundingClientRect()
+        return { left: rect.left - left, right: right - rect.right, center: (rect.top + rect.bottom) / 2 }
+      }),
+    }
+  }, bodySelector)
+  expect(layout.outside).toBe(true)
+  expect(layout.leftOffset).toBeCloseTo(0)
+  const [copy, ...metadata] = layout.controls
+  expect(copy!.left).toBeCloseTo(0)
+  expect(metadata.length).toBeGreaterThan(0)
+  for (const control of layout.controls) expect(control.right).toBeGreaterThanOrEqual(-1)
+  if (singleLine) {
+    for (const [index, control] of metadata.entries()) {
+      expect(control.center).toBeCloseTo(copy!.center, 0)
+      expect(control.left).toBeGreaterThan(layout.controls[index]!.left)
+    }
+  } else {
+    expect(metadata.some(control => control.center > copy!.center + 10)).toBe(true)
+  }
+}
 
 test('shows native item times while recovery runs and keeps historical attribution separate', async ({ page }) => {
   const id = '00000000-0000-4000-a000-000000000001'
   const sourceId = '00000000-0000-4000-a000-000000000002'
   const ms = 1795916535492
+  const longModel = 'very-long-historical-model-'.repeat(4)
   const thread = { id, name: 'Metadata fixture', cwd: '/workspace', status: { type: 'idle' },
     path: '/history/rollout.jsonl', historyMode: 'paginated', forkedFromId: sourceId }
   const visit = (id: string, text: string, start: number) =>
@@ -56,7 +90,7 @@ test('shows native item times while recovery runs and keeps historical attributi
               turns: args.turns.map((turn: { id: string; items: Record<string, string> }) => ({
                 id: turn.id, ownerId: sourceId, inherited: true,
                 items: Object.keys(turn.items).filter(id => id !== 'user').map(id => ({
-                  id, timestamp: null, model: { status: 'recorded', value: '<historical-model>' },
+                  id, timestamp: null, model: { status: 'recorded', value: id === 'intermediate' ? longModel : '<historical-model>' },
                   effort: id === 'reply' ? { status: 'recorded', value: 'none' } : { status: 'unavailable' },
                 })),
               })) }
@@ -75,14 +109,15 @@ test('shows native item times while recovery runs and keeps historical attributi
     })
   })
 
-  await page.setViewportSize({ width: 400, height: 800 })
+  await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
   await page.getByRole('link', { name: /^Metadata fixture/ }).click()
   await expect(page.getByText('Recovering historical metadata…')).toBeVisible()
   const draft = page.getByRole('textbox', { name: 'Message' })
   await draft.fill('Draft while recovering')
   await expect(draft).toBeFocused()
-  const user = page.locator('[data-type=userMessage] time')
+  const userMessage = page.locator('[data-type=userMessage]')
+  const user = userMessage.locator('time')
   await expect(user).toHaveAttribute('datetime', new Date(ms).toISOString())
   const replies = page.locator('[data-type=agentMessage]')
   await expect(replies.nth(0).locator('time')).toHaveAttribute('datetime', new Date(ms + 2).toISOString())
@@ -94,6 +129,11 @@ test('shows native item times while recovery runs and keeps historical attributi
   await expect(replies.nth(1)).toContainText('Effort: none')
   await expect(replies.nth(1)).toContainText('Recorded model: <historical-model>')
   await expect(replies.nth(1)).toContainText('Inherited')
+  await expectFooterPosition(userMessage, '.user-content', true)
+  await expectFooterPosition(replies.nth(1), ':scope > .markdown', true)
+  const bubble = (await userMessage.locator('.user-content').boundingBox())!
+  const lane = (await page.locator('.turn-items').boundingBox())!
+  expect(lane.x + lane.width - (bubble.x + bubble.width)).toBeCloseTo(8)
   const metadata = page.locator('#history-metadata-summary')
   await expect(metadata).toHaveText('Historical metadata unavailable')
   await expect(page.getByText('Some inherited history could not be read.')).toBeHidden()
@@ -107,13 +147,31 @@ test('shows native item times while recovery runs and keeps historical attributi
   await settings.getByRole('button', { name: 'Done' }).click()
   await expect(replies.nth(1)).toContainText('Recorded model: <historical-model>')
   await expect(replies.nth(1)).toContainText('Effort: none')
-  const timeButton = replies.nth(1).locator('.response-metadata button')
+  const timeButton = replies.nth(1).locator('.message-time')
   await timeButton.click()
   await expect(timeButton).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('button', { name: 'Load older turns' }).click()
   await expect(page.getByText('Older reply')).toBeVisible()
   await expect.poll(() => requests.at(-1)).toEqual(['older'])
-  await expect(page.locator('[data-type=agentMessage]').last().locator('.response-metadata button')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('[data-type=agentMessage]').last().locator('.message-time')).toHaveAttribute('aria-pressed', 'true')
+
+  await page.setViewportSize({ width: 360, height: 800 })
+  const intermediate = replies.filter({ hasText: 'Intermediate reply' })
+  await expect(intermediate).toContainText(longModel)
+  for (const message of [userMessage, intermediate]) {
+    const time = message.locator('.message-time')
+    const clock = await time.innerText()
+    await time.click()
+    await expect(time).toHaveAttribute('aria-pressed', 'true')
+    await expect(time).toHaveText((await time.getAttribute('aria-label'))!)
+    await expect(time).not.toHaveText(clock)
+  }
+  await expectFooterPosition(userMessage, '.user-content', true)
+  await expectFooterPosition(intermediate, ':scope > .markdown', false)
+  expect(await page.evaluate(() => {
+    const history = document.querySelector('.scroll')!
+    return [document.documentElement, history].map(node => node.scrollWidth - node.clientWidth)
+  })).toEqual([0, 0])
 
   reject = true
   requests = []
