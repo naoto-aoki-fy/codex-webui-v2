@@ -8,6 +8,7 @@ import type { ThreadItemEntry } from '../protocol/generated/v2/ThreadItemEntry.t
 import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
 import type { ThreadStatus } from '../protocol/generated/v2/ThreadStatus.ts'
 import type { ThreadActiveFlag } from '../protocol/generated/v2/ThreadActiveFlag.ts'
+import type { TurnsPage } from '../protocol/generated/v2/TurnsPage.ts'
 import type { Turn } from '../protocol/generated/v2/Turn.ts'
 import { structuredTurnErrorMessage } from '../codex/turn-errors.ts'
 import type { TurnPlanUpdatedNotification } from '../protocol/generated/v2/TurnPlanUpdatedNotification.ts'
@@ -24,6 +25,7 @@ export type ItemView = {
   summaryDeltas?: Map<number, string>
   changes?: FileUpdateChange[]
   live: boolean
+  retainedPartial?: boolean
   completed: boolean
   startedAtMs?: number
   completedAtMs?: number
@@ -36,7 +38,7 @@ function withItemTimes(item: ThreadItem, startedAtMs = item.startedAtMs, complet
   return { ...item, startedAtMs, completedAtMs }
 }
 
-export type HistoryPage = { cursor: string | null }
+export type HistoryPage = { cursor: string | null; sortDirection?: 'asc' | 'desc'; reconnect?: true }
 
 export type TurnView = {
   modelRerouted?: boolean
@@ -51,7 +53,10 @@ export type TurnView = {
   failed?: boolean
   items: Map<string, ItemView>
   itemOrderConfirmed?: boolean
-  savedHistory?: { page: HistoryPage; status: Turn['status'] }
+  savedItemAnchor?: string
+  savedStatus?: Turn['status']
+  reconnectItems?: boolean
+  savedHistory?: { page: HistoryPage; index?: number; status: Turn['status'] }
   itemsRead?: ReadStatus | 'queued' | 'loaded'
   plan?: TurnPlanUpdatedNotification
 }
@@ -79,12 +84,16 @@ export class Conversation {
   private readonly failedReads = new Set<string>()
   private readonly retainedOutputs = new Map<string, Map<string, ThreadItem | null>>()
   cursor: string | null = null
+  latestHistory?: { id?: string; cursor: string | null }
+  reconnectingHistory = false
+  rewindRevision = 0
   ready = false
   historyLoaded = false
   loading = false
   serverActive = false
   acceptsInput = true
   statusRevision = 0
+  activityRevision = 0
   resumingRequests = false
   restoredRequestFlags?: ThreadActiveFlag[]
   readonly goal: GoalState = { read: 'unread', revision: 0 }
@@ -103,6 +112,37 @@ export class Conversation {
   fastModeEnabled?: boolean
   steerUnconfirmed = false
   status?: ThreadStatus
+
+  retainDisplayedHistory(previous: Conversation) {
+    this.historyLoaded = true
+    this.latestHistory = previous.latestHistory
+    this.cursor = previous.cursor
+    this.reconnectingHistory = true
+    this.rewindRevision = previous.rewindRevision
+    const retiredReads = new Map<string, string[]>()
+    for (const [id, turn] of previous.turns) {
+      const interrupted = [...turn.items.values()].filter(view => view.outputRead === 'loading').map(view => view.id)
+      const pending = turn.itemsRead === 'loading' || turn.itemsRead === 'queued'
+      if (pending || interrupted.length) retiredReads.set(id, interrupted)
+      const items = new Map([...turn.items].map(([itemId, view]) => [itemId, {
+        ...view, live: false, retainedPartial: !view.completed,
+        outputRead: view.outputRead === 'loading' ? 'error' as const : view.outputRead,
+      }]))
+      const reconnectItems = turn.reconnectItems || !turn.savedStatus || turn.savedStatus === 'inProgress'
+        || !isTerminalTurn(turn.status) || [...items.values()].some(item => item.retainedPartial)
+      this.turns.set(id, {
+        ...turn, items, reconnectItems, savedHistory: turn.savedHistory && { ...turn.savedHistory }, observed: false, started: false, terminalEventObserved: false,
+        itemsRead: pending ? 'error' : turn.itemsRead,
+      })
+    }
+    return retiredReads
+  }
+
+  saveLatestHistory(page: TurnsPage) {
+    const newest = page.data[0]
+    this.latestHistory = page.backwardsCursor === undefined ? undefined
+      : { id: newest?.id, cursor: page.backwardsCursor }
+  }
 
   retainHistoryReads(previous: Conversation) {
     for (const id of previous.failedReads) this.failedReads.add(id)
@@ -123,7 +163,7 @@ export class Conversation {
   get running(): TurnView | undefined {
     let running: TurnView | undefined
     for (const turn of this.turns.values()) {
-      if (turn.status !== 'inProgress') continue
+      if (turn.status !== 'inProgress' || (this.reconnectingHistory && !turn.started)) continue
       if (turn.reviewRoot && running?.rootTurnId === turn.id) continue
       running = turn
     }
@@ -163,7 +203,7 @@ export class Conversation {
     for (const item of snapshot.items) {
       const view = turn.items.get(item.id) ?? newItem(item.id)
       const previous = view.item?.type === item.type ? view.item : undefined
-      const preserveLive = source === 'history' && !full && view.live
+      const preserveLive = source === 'history' && (view.retainedPartial || (!full && view.live))
       if (!preserveLive && (!view.completed || (full && view.outputDeferred)
         || (source === 'event' && terminal && !view.live))) {
         const finished = item.completedAtMs != null || (terminal && (source === 'event' || full || !view.live))
@@ -176,9 +216,13 @@ export class Conversation {
             view.outputRead = undefined
           }
         }
-        if (finished) view.completed = true
+        if (finished) {
+          view.completed = true
+          view.retainedPartial = undefined
+          if (source === 'event') view.live = true
+        }
       }
-      if (view.item?.type === item.type) {
+      if (!preserveLive && view.item?.type === item.type) {
         view.item = withItemTimes(view.item, item.startedAtMs ?? previous?.startedAtMs,
           item.completedAtMs ?? previous?.completedAtMs)
       }
@@ -201,22 +245,35 @@ export class Conversation {
     return turn
   }
 
-  mergeSavedItems(turn: TurnView, entries: ThreadItemEntry[], status: Turn['status']) {
-    if (!turn.itemOrderConfirmed) {
+  mergeSavedItems(turn: TurnView, entries: ThreadItemEntry[], status: Turn['status'], reconnect?: { after?: string }) {
+    if (!reconnect && !turn.itemOrderConfirmed && status !== 'inProgress') {
       const ids = new Set(entries.map(entry => entry.item.id))
       for (const view of turn.items.values()) {
         if (!view.live && !ids.has(view.id)) throw new Error('The saved item order changed. Retry loading these items.')
       }
     }
     const ordered = new Map<string, ItemView>()
+    if (reconnect?.after) {
+      for (const [id, view] of turn.items) {
+        ordered.set(id, view)
+        if (id === reconnect.after) break
+      }
+    }
+    const prefixSize = ordered.size
+    let anchor = reconnect?.after
+    let continuous = true
     for (const { item, outputDeferred, startedAtMs, completedAtMs } of entries) {
+      const finished = completedAtMs != null || item.completedAtMs != null || status !== 'inProgress'
       const view = turn.items.get(item.id) ?? newItem(item.id)
       const previous = view.item?.type === item.type ? view.item : undefined
-      if (!view.live && (!turn.itemOrderConfirmed || !view.item || (view.outputDeferred && !outputDeferred))) {
+      if (!(view.live && (!reconnect || view.completed || !finished))
+        && (reconnect || !turn.itemOrderConfirmed || !view.item || (view.outputDeferred && !outputDeferred))) {
         const retained = view.fetchedOutput ? view.item : this.retainedOutputs.get(turn.id)?.get(item.id)
         if (!previous) view.startedAtMs = view.completedAtMs = undefined
+        if (reconnect) clearStream(view)
         view.item = item
-        view.completed ||= completedAtMs != null || item.completedAtMs != null || status !== 'inProgress'
+        view.completed = (reconnect ? false : view.completed) || finished
+        if (reconnect) view.retainedPartial = !finished
         view.outputDeferred = outputDeferred || undefined
         if (outputDeferred && retained?.type === item.type) {
           view.item = retained
@@ -230,16 +287,21 @@ export class Conversation {
         view.item = withItemTimes(view.item, startedAtMs ?? item.startedAtMs ?? previous?.startedAtMs,
           completedAtMs ?? item.completedAtMs ?? previous?.completedAtMs)
       }
+      // A stored completion cannot anchor a body that still shows an unfinished live stream.
+      continuous &&= finished && view.completed
+      if (continuous) anchor = item.id
       ordered.set(item.id, view)
       if (turn.itemOrderConfirmed) turn.items.set(item.id, view)
     }
-    if (!turn.itemOrderConfirmed) {
-      for (const [id, view] of turn.items) if (!ordered.has(id)) ordered.set(id, view)
+    if (reconnect || !turn.itemOrderConfirmed) {
+      for (const [id, view] of turn.items) {
+        if (!ordered.has(id) && (!reconnect || view.live || status === 'inProgress')) ordered.set(id, view)
+      }
       turn.items = ordered
     }
-    if (!turn.itemOrderConfirmed && status !== 'inProgress') {
-      turn.itemOrderConfirmed = true
-    }
+    turn.savedItemAnchor = anchor
+    if (reconnect) turn.itemOrderConfirmed = status !== 'inProgress' && ordered.size === entries.length + prefixSize
+    else if (status !== 'inProgress') turn.itemOrderConfirmed = true
     turn.itemsRead = 'loaded'
     this.retainedOutputs.delete(turn.id)
     this.failedReads.delete(turn.id)
@@ -250,6 +312,7 @@ export class Conversation {
     const current = new Set(currentIds)
     const olderIds = [...newestFirst].reverse().map(snapshot => {
       const turn = this.updateTurn(snapshot, 'history')
+      turn.savedStatus = snapshot.status
       if (page && snapshot.itemsView === 'summary') {
         if (turn.savedHistory?.status === 'inProgress' && turn.status !== 'inProgress' && turn.itemsRead === 'loaded') {
           turn.itemsRead = undefined
@@ -293,10 +356,11 @@ export class Conversation {
     if (item.type === 'enteredReviewMode' || item.type === 'exitedReviewMode') {
       this.getOrCreateTurn(turnId).reviewRoot = true
     }
-    if (completed || !view.completed) {
+    if (completed || (!view.completed && !view.retainedPartial)) {
       const previous = view.item?.type === item.type ? view.item : undefined
       if (!previous) view.startedAtMs = view.completedAtMs = undefined
       if (completed || (view.stream && view.stream !== item.type)) clearStream(view)
+      if (completed) view.retainedPartial = undefined
       view.item = withItemTimes(item, item.startedAtMs ?? previous?.startedAtMs, item.completedAtMs ?? previous?.completedAtMs)
       view.live = true
       view.outputDeferred = undefined
@@ -348,7 +412,7 @@ export class Conversation {
     const turn = this.turns.get(turnId)
     const existing = turn?.items.get(itemId)
     const type = existing?.item?.type ?? existing?.stream
-    if (existing?.completed || (type && type !== stream) || (!existing && turn && turn.status !== 'inProgress')) return
+    if (existing?.completed || existing?.retainedPartial || (type && type !== stream) || (!existing && turn && turn.status !== 'inProgress')) return
     const view = this.item(turnId, itemId)
     view.live = true
     view.stream = stream

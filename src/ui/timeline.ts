@@ -138,8 +138,8 @@ class TurnElement {
     this.renderPlan(turn.plan)
   }
 
-  updateItems(turn: TurnView, ids?: Iterable<string>) {
-    let arrange = ids === undefined
+  updateItems(turn: TurnView, ids?: Iterable<string>, reconcile = false) {
+    let arrange = reconcile || ids === undefined
     if (arrange) {
       for (const [id, view] of this.items) {
         if (turn.items.has(id)) continue
@@ -209,10 +209,10 @@ class TurnElement {
     }
   }
 
-  update(turn: TurnView) {
+  update(turn: TurnView, changedItems?: readonly string[]) {
     this.updateHeader(turn)
     this.updatePlan(turn)
-    this.updateItems(turn)
+    this.updateItems(turn, changedItems, true)
   }
 
   updateMetadata(turn: TurnView, metadata: TurnMetadata | undefined, conflict: boolean, live?: InProgressMetadata) {
@@ -288,10 +288,12 @@ export class Timeline {
   }
 
   metadata(conversation: Conversation | undefined, snapshot?: Snapshot) {
+    const previous = this.snapshot
     this.snapshot = snapshot
     for (const turn of conversation?.turns.values() ?? []) {
       const view = this.turns.get(turn.id)
-      if (view) this.updateMetadata(view, turn)
+      if (view && (turn.status === 'inProgress'
+        || previous?.turns.get(turn.id) !== snapshot?.turns.get(turn.id))) this.updateMetadata(view, turn)
     }
   }
 
@@ -320,6 +322,18 @@ export class Timeline {
   history(conversation: Conversation | undefined, keepPosition = false, updateControls?: () => void) {
     const previousHeight = this.scroll.scrollHeight
     const previousTop = this.scroll.scrollTop
+    this.renderHistory(conversation)
+    updateControls?.()
+    this.scroll.scrollTop = keepPosition
+      ? previousTop + this.scroll.scrollHeight - previousHeight
+      : this.scroll.scrollHeight
+  }
+
+  reconcileHistory(conversation: Conversation | undefined, changed: ReadonlyMap<string, readonly string[]>, follow: boolean) {
+    this.preserveReadingPosition(() => this.renderHistory(conversation, changed), follow)
+  }
+
+  private renderHistory(conversation: Conversation | undefined, changed?: ReadonlyMap<string, readonly string[]>) {
     for (const [id, view] of this.turns) {
       if (!conversation?.turns.has(id)) {
         view.dispose()
@@ -331,20 +345,35 @@ export class Timeline {
     }
     let cursor = this.root.firstElementChild
     for (const turn of conversation?.turns.values() ?? []) {
+      const existed = this.turns.has(turn.id)
       const view = this.turn(turn)
-      view.update(turn)
-      this.updateMetadata(view, turn)
+      if (!changed || changed.has(turn.id) || !existed) {
+        view.update(turn, existed ? changed?.get(turn.id) : undefined)
+        this.updateMetadata(view, turn)
+        view.updateFork(this.forksAvailable)
+      }
       if (view.node !== cursor) this.root.insertBefore(view.node, cursor)
       cursor = view.node.nextElementSibling
-      view.updateFork(this.forksAvailable)
     }
-    updateControls?.()
-    this.scroll.scrollTop = keepPosition
-      ? previousTop + this.scroll.scrollHeight - previousHeight
-      : this.scroll.scrollHeight
   }
 
-  updateSavedItems(turn: TurnView, itemId?: string) {
+  updateSavedItems(turn: TurnView, itemId?: string, follow = false) {
+    this.preserveReadingPosition(() => {
+      const view = this.turn(turn)
+      if (itemId === undefined) {
+        view.update(turn)
+        this.updateMetadata(view, turn)
+      } else view.updateItems(turn, [itemId])
+      view.updateFork(this.forksAvailable)
+    }, follow)
+  }
+
+  private preserveReadingPosition(update: () => void, follow = false) {
+    if (follow && this.nearBottom()) {
+      update()
+      this.scroll.scrollTop = this.scroll.scrollHeight
+      return
+    }
     const { top, bottom } = this.scroll.getBoundingClientRect()
     const reading = this.root.querySelectorAll(
       '.markdown > *, .user-content > *, .operation-group > summary,'
@@ -356,12 +385,7 @@ export class Timeline {
       return rect.bottom > top && rect.top < bottom && rect.height > 0
     })
     const offset = anchor?.getBoundingClientRect().top
-    const view = this.turn(turn)
-    if (itemId === undefined) {
-      view.update(turn)
-      this.updateMetadata(view, turn)
-    } else view.updateItems(turn, [itemId])
-    view.updateFork(this.forksAvailable)
+    update()
     if (anchor?.isConnected && offset !== undefined) {
       const collapsed = anchor.closest('.operation-group:not([open])')
       const visible = collapsed?.querySelector(':scope > summary') ?? anchor
@@ -407,7 +431,7 @@ export class Timeline {
     if (stickToBottom) this.scroll.scrollTop = this.scroll.scrollHeight
   }
 
-  private nearBottom() {
+  nearBottom() {
     return this.scroll.scrollHeight - this.scroll.scrollTop - this.scroll.clientHeight < 80
   }
 

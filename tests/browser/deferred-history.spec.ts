@@ -29,11 +29,12 @@ const full = entries.map(item => item.id === 'saved-command' ? command(item.id, 
 const makeTurn = (id: string, items: object[], itemsView = 'summary') =>
   ({ id, status: 'completed', error: null, items, itemsView })
 const turn = makeTurn('latest', brief)
+const offlineTurn = makeTurn('offline', [agent('offline-reply', 'Completed while offline')])
 const older = makeTurn('older', [agent('old-reply', 'Archived previous history')])
 const makePage = (data: object[], nextCursor: string | null = null) => ({ data, nextCursor })
 type Frame = { method: string; params: Record<string, any> }
 
-async function install(page: Page, { archive = false, compatibility = false, short = false } = {}) {
+async function install(page: Page, { archive = false, compatibility = false, short = false, differential = false, additions = false } = {}) {
   const frames: Frame[] = []
   const incoming: string[] = []
   const pendingItems = new Map<string, (errorCode?: number) => void>()
@@ -74,6 +75,14 @@ async function install(page: Page, { archive = false, compatibility = false, sho
         case 'thread/list': return reply(makePage(frame.params.archived === archive ? [thread] : []))
         case 'thread/read': return reply({ thread: current, readState: null })
         case 'thread/resume':
+          if (differential) {
+            const reconnecting = frames.filter(frame => frame.method === 'thread/resume').length > 1
+            expect(frame.params).toMatchObject({ excludeTurns: true,
+              initialTurnsPage: { limit: reconnecting ? 1 : 25, sortDirection: 'desc', itemsView: 'summary' } })
+            const newest = reconnecting && additions ? offlineTurn : turn
+            return reply({ thread: current,
+              initialTurnsPage: { ...makePage([newest], 'previous'), backwardsCursor: newest.id } })
+          }
           expect(frame.params.initialTurnsPage).toEqual({ limit: 25, sortDirection: 'desc', itemsView: 'summary' })
           if (archive) return reject(-32600)
           return reply({ thread: current, initialTurnsPage: makePage(short
@@ -81,6 +90,10 @@ async function install(page: Page, { archive = false, compatibility = false, sho
             : [turn], 'previous') })
         case 'thread/turns/list': {
           expect(frame.params.limit).toBe(25)
+          if (additions && sortDirection === 'asc') {
+            expect({ cursor, itemsView }).toEqual({ cursor: 'latest', itemsView: 'summary' })
+            return reply(makePage([turn, offlineTurn]))
+          }
           if (itemsView === 'full') {
             expect(compatibility).toBe(true)
             return reply(cursor ? makePage([makeTurn('older', older.items, 'full')])
@@ -96,7 +109,8 @@ async function install(page: Page, { archive = false, compatibility = false, sho
           if (cursor === 'items-next') return reply(itemPage(entries.slice(4)))
           const respond = () => turnId === 'latest' ? reply(itemPage(entries.slice(0, 4), 'items-next'))
             : turnId === 'older' ? reply(itemPage(older.items))
-              : reply(itemPage([agent(turnId, `Reply ${turnId}`)]))
+              : turnId === 'offline' ? reply(itemPage(offlineTurn.items))
+                : reply(itemPage([agent(turnId, `Reply ${turnId}`)]))
           pendingItems.set(`${threadId}:${turnId}`, errorCode => errorCode ? reject(errorCode) : respond())
           break
         }
@@ -321,4 +335,73 @@ test('enables a pending mobile approval after deferred history reveals the comma
   await confirm.click()
   await expect.poll(() => fixture.frames.filter(frame => 'id' in frame && frame.id === 'deferred-approval'))
     .toEqual([{ id: 'deferred-approval', result: { decision: 'accept' } }])
+})
+
+for (const additions of [false, true]) {
+  test(`keeps reading position and open output on reconnect ${additions ? 'with additional turns' : 'with unchanged history'}`, async ({ page }) => {
+    const fixture = await install(page, { differential: true, additions })
+    await page.goto(`/#/thread/${source}`)
+    await expect.poll(() => fixture.pendingItems.has('source:latest')).toBe(true)
+    fixture.releaseItems()
+    const command = page.locator('[data-type=commandExecution]').first()
+    await command.locator('summary').click()
+    await expect.poll(() => fixture.runs('thread/items/read')).toHaveLength(1)
+    fixture.releaseOutput()
+    const output = command.getByLabel('Command output', { exact: true })
+    await expect(output).toContainText('End of saved output')
+    await output.evaluate(node => { node.scrollTop = 140 })
+
+    const loadOlder = page.getByRole('button', { name: 'Load older turns' })
+    await loadOlder.click()
+    const older = page.getByText('Archived previous history', { exact: true })
+    await older.evaluate(node => node.scrollIntoView({ block: 'center' }))
+    await expect.poll(() => fixture.pendingItems.has('source:older')).toBe(true)
+    fixture.releaseItems(source, 'older')
+    await expect(older).toBeInViewport()
+    const checkpoints = () => page.evaluate(() => ({
+      top: document.querySelector('#scroll')!.scrollTop,
+      outputTop: document.querySelector('[data-type=commandExecution] [aria-label="Command output"]')!.scrollTop,
+    }))
+    const before = await checkpoints()
+    const conversationCalls = () => fixture.frames.filter(({ method }) =>
+      method === 'thread/resume' || method.startsWith('thread/turns/') || method.startsWith('thread/items/'))
+    const count = conversationCalls().length
+    const oldNode = await older.elementHandle()
+    const outputNode = await output.elementHandle()
+    await fixture.disconnect()
+    await expect(older).toBeInViewport()
+    await page.getByRole('button', { name: 'Reconnect', exact: true }).filter({ visible: true }).click()
+    await expect(page.locator('#status')).toHaveText('Connected')
+    await expect(older).toBeInViewport()
+    expect(await oldNode!.evaluate(node => node.isConnected)).toBe(true)
+    expect(await outputNode!.evaluate(node => node.isConnected)).toBe(true)
+    await expect(command.locator('details')).toHaveAttribute('open')
+    await expect(output).toContainText('End of saved output')
+    expect(await checkpoints()).toEqual(before)
+    await expect(page.getByText('Completed while offline', { exact: true })).toHaveCount(additions ? 1 : 0)
+    expect(conversationCalls().slice(count)).toMatchObject([
+      { method: 'thread/resume', params: { threadId: source, excludeTurns: true, initialTurnsPage: { limit: 1 } } },
+      ...(additions ? [{ method: 'thread/turns/list', params: { threadId: source, cursor: 'latest', sortDirection: 'asc' } }] : []),
+    ])
+  })
+}
+
+test('follows a new summary and lazy Items when reconnect starts at the end', async ({ page }) => {
+  const fixture = await install(page, { differential: true, additions: true })
+  await page.goto(`/#/thread/${source}`)
+  await expect.poll(() => fixture.pendingItems.has('source:latest')).toBe(true)
+  fixture.releaseItems()
+  const scroll = page.locator('#scroll')
+  await expect(page.getByText('Intermediate instruction')).toBeAttached()
+  await scroll.evaluate(node => { node.scrollTop = node.scrollHeight })
+  await fixture.disconnect()
+  await page.getByRole('button', { name: 'Reconnect', exact: true }).filter({ visible: true }).click()
+  await expect(page.locator('#status')).toHaveText('Connected')
+  const reply = page.getByText('Completed while offline', { exact: true })
+  await expect(reply).toBeInViewport()
+  await expect.poll(() => fixture.pendingItems.has('source:offline')).toBe(true)
+  fixture.releaseItems(source, 'offline')
+  await expect.poll(() => scroll.evaluate(node => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThan(2)
+  await expect(reply).toBeInViewport()
+  expect(fixture.runs('thread/items/list').map(frame => frame.params.turnId)).toEqual(['latest', 'latest', 'offline'])
 })
