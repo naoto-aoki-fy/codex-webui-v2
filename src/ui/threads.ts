@@ -9,6 +9,8 @@ import { byId, options } from './elements.ts'
 import { copyText, element, setText } from './text-block.ts'
 import { mountProjectDialog, projectOptions } from './projects.ts'
 
+const folderThreadPageSize = 5
+
 const actions: Record<ThreadAction, string> = {
   rename: 'Rename', archive: 'Archive', restore: 'Restore', pin: 'Pin', unpin: 'Unpin',
   read: 'Mark as read', unread: 'Mark as unread', project: 'Move to Project',
@@ -40,7 +42,7 @@ function statusIcon(status: keyof typeof statusIcons) {
   return picture
 }
 
-function button(label: string, click: () => void) {
+function button(label: string, click: (event: MouseEvent) => void) {
   const node = element('button')
   node.type = 'button'
   node.textContent = label
@@ -125,6 +127,7 @@ export function mountThreadSidebar(
   let trigger: HTMLElement | undefined
   let currentLists = app.threadLists
   let endpoint = app.connectionEndpoint
+  const folderThreadLimits = new Map<string, number>()
   let confirmation: ThreadAction | undefined
   let message = ''
   let menuSignature = ''
@@ -556,6 +559,7 @@ export function mountThreadSidebar(
     const scrollTop = sidebar.scrollTop
     if (endpoint !== app.connectionEndpoint) {
       endpoint = app.connectionEndpoint
+      folderThreadLimits.clear()
       search.value = app.search.term
       scope.value = app.search.scope
     }
@@ -655,7 +659,19 @@ export function mountThreadSidebar(
             title.append(folder)
           } else title.textContent = 'Working directory unavailable'
           group.setAttribute('aria-label', cwd || title.textContent)
-          group.append(title, ...ids.map(id => renderRow(id, { showCwdAndProvider: false })))
+          const limit = folderThreadLimits.get(cwd) ?? folderThreadPageSize
+          group.append(title, ...ids.slice(0, limit).map(id => renderRow(id, { showCwdAndProvider: false })))
+          if (ids.length > limit) {
+            const expand = button('Show more threads', event => {
+              folderThreadLimits.set(cwd, limit + folderThreadPageSize)
+              renderThreads()
+              if (event.detail === 0) {
+                threads.querySelector<HTMLElement>(`[data-thread-id="${CSS.escape(ids[limit])}"]`)?.focus()
+              }
+            })
+            expand.dataset.expandCwd = cwd
+            group.append(expand)
+          }
           nodes.push(group)
         }
       } else nodes.push(...sorted.map(id => renderRow(id)))
@@ -663,13 +679,14 @@ export function mountThreadSidebar(
     const status = pageStatus(kind, ids.length)
     if (status) nodes.push(status)
     threads.replaceChildren(...nodes)
-    const { threadId, actionThread, projectControl } = focus.dataset
+    const { threadId, actionThread, projectControl, expandCwd } = focus.dataset
     const folderLink = focus.matches('.cwd-group h3 a') ? focus.getAttribute('href') : null
-    if (threadId || actionThread || projectControl || folderLink) {
+    if (threadId || actionThread || projectControl || expandCwd !== undefined || folderLink) {
       const controls = [...threads.querySelectorAll<HTMLElement>('a, button')]
       controls.find(node => threadId ? node.dataset.threadId === threadId
         : actionThread ? node.dataset.actionThread === actionThread
-          : projectControl ? node.dataset.projectControl === projectControl : node.getAttribute('href') === folderLink)
+          : projectControl ? node.dataset.projectControl === projectControl
+            : expandCwd !== undefined ? node.dataset.expandCwd === expandCwd : node.getAttribute('href') === folderLink)
         ?.focus({ preventScroll: true })
     }
     more.hidden = page.cursor === null && !page.loading
