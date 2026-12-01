@@ -69,7 +69,7 @@ export function mount(app: AppState) {
   }))
   let forkIntent: {
     id: string; trigger: HTMLButtonElement; owner: AppState['threadLists']
-    cutoff?: { turnId: string; itemId: string }; repeat: boolean
+    cutoff?: string; repeat: boolean
   } | undefined
   const older = byId<HTMLButtonElement>('older')
   const empty = byId('empty')
@@ -105,7 +105,7 @@ export function mount(app: AppState) {
   let conversationFilesystem = app.workspaceFilesystem
   let fileSession = new AbortController()
   const timeline = new Timeline(byId('timeline'), scroll,
-    (trigger, turnId, itemId) => openFork(trigger, { turnId, itemId }),
+    openFork,
     (path, trigger) => workspaceFiles.open(path, trigger),
     (owner, turnId) => app.historicalModelConflict(owner ?? app.activeId ?? '', turnId),
     turnId => app.inProgressMetadata(turnId),
@@ -291,11 +291,12 @@ export function mount(app: AppState) {
     projectLabel.hidden = !projectLabel.textContent
     const forkAvailable = app.canFork
     forkButton.hidden = !forkAvailable || mobile.matches
-    timeline.setForkAvailable(forkAvailable)
+    timeline.setForkAvailable(app.canForkFromTurn)
     const sourceId = thread?.forkedFromId
     forkSource.hidden = !sourceId || sourceId === id
     if (sourceId) forkSource.href = threadHash(sourceId)
-    if (forkDialog.open && (!forkAvailable || forkIntent?.id !== id || forkIntent.owner !== app.threadLists)) {
+    if (forkDialog.open && (!forkIntent || forkIntent.id !== id || forkIntent.owner !== app.threadLists
+      || !app.forkAvailable(forkIntent.cutoff))) {
       forkDialog.close('cancel')
     }
     for (const { region, status, link } of forkFeedback) {
@@ -506,14 +507,14 @@ export function mount(app: AppState) {
     }
     renderControls()
   })
-  function openFork(trigger: HTMLButtonElement, cutoff?: { turnId: string; itemId: string }) {
+  function openFork(trigger: HTMLButtonElement, cutoff?: string) {
     const id = app.activeId
-    if (!id || !app.canFork || forkDialog.open) return
+    if (!id || !app.forkAvailable(cutoff) || forkDialog.open) return
     const repeat = app.forkUnconfirmed(id)
     forkIntent = { id, trigger, owner: app.threadLists, cutoff, repeat }
     byId('fork-heading').textContent = cutoff ? 'Fork from Here' : 'Fork conversation'
     byId('fork-description').textContent = cutoff
-      ? 'Create a separate conversation with history through this response. The original conversation will remain unchanged.'
+      ? 'Create a separate conversation that includes history up to the selected turn. Any pending work stays in the original conversation.'
       : 'Create a separate conversation with the current conversation history. The original conversation will remain unchanged.'
     forkWarning.hidden = !repeat
     forkWarning.textContent = repeat ? 'App Server may have created an earlier fork. Check the thread list before creating another.' : ''
