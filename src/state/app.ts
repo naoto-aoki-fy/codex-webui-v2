@@ -42,7 +42,7 @@ import { validGoalDirectory, validGoalText } from '../goals/goal-texts.ts'
 type Status = 'disconnected' | 'connecting' | 'connected'
 type Change =
   | { type: 'controls' | 'threads' | 'selection' | 'requests' | 'composer' | 'metadata' | 'diagnostics' }
-  | { type: 'browserNotification'; threadId: string; kind: 'completed' | 'failed' | 'interrupted' | 'approval' | 'question' }
+  | { type: 'notification'; threadId: string; kind: 'completed' | 'failed' | 'interrupted' | 'approval' | 'question' }
   | { type: 'history'; threadId: string; pageTurnIds?: string[] }
   | { type: 'reconnecting'; retiredReads: ReadonlyMap<string, readonly string[]> }
   | { type: 'historySync'; threadId: string; itemsByTurn: ReadonlyMap<string, readonly string[]> }
@@ -1155,9 +1155,9 @@ export class AppState {
         const question = request.method === 'item/tool/requestUserInput'
         const { threadId } = request.params
         const conversation = this.conversations.get(threadId)
-        if (this.browserNotifications && !conversation?.resumingRequests
+        if (!conversation?.resumingRequests
           && !conversation?.restoredRequestFlags?.includes(question ? 'waitingOnUserInput' : 'waitingOnApproval')) {
-          this.emit({ type: 'browserNotification', threadId, kind: question ? 'question' : 'approval' })
+          this.emit({ type: 'notification', threadId, kind: question ? 'question' : 'approval' })
         }
       },
       disconnected: error => {
@@ -3251,7 +3251,7 @@ export class AppState {
           const key = JSON.stringify([threadId, turn.id])
           if (turn.status !== 'inProgress' && !this.completedTurnEvents.has(key)) {
             this.completedTurnEvents.add(key)
-            if (this.browserNotifications) this.emit({ type: 'browserNotification', threadId, kind: turn.status })
+            this.emit({ type: 'notification', threadId, kind: turn.status })
           }
           if (this.interrupting.get(threadId) === turn.id) this.interrupting.delete(threadId)
           if (updated.reviewRoot) {

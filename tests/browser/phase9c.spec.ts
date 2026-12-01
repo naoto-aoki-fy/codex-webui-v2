@@ -4,6 +4,7 @@ const remote = 'wss://destination-secret.example/codex/ws?token=url-secret'
 const thread = { id: 'thread-secret', name: 'Fixture thread', cwd: '/path-secret', createdAt: 1, status: { type: 'idle' } }
 const otherThread = { ...thread, id: 'other-thread', name: 'Other fixture thread', cwd: '/other-path' }
 const waiting = { ...thread, status: { type: 'active', activeFlags: ['waitingOnApproval'] } }
+const waitingForQuestion = { ...thread, status: { type: 'active', activeFlags: ['waitingOnUserInput'] } }
 const pageOf = (data: unknown[]) => ({ data, nextCursor: null })
 const turn = (id: string, status = 'completed') => ({
   id, status, error: null, items: [{ id: 'item-secret', type: 'agentMessage', text: 'conversation-secret' }],
@@ -25,7 +26,7 @@ const question = (id: string, threadId = thread.id) => ({
   },
 })
 
-async function fixture(page: Page, restore = false) {
+async function fixture(page: Page, restore: boolean | 'question' = false) {
   const sessions: { socket: WebSocketRoute; methods: string[] }[] = []
   const send = (socket: WebSocketRoute, value: object) => socket.send(JSON.stringify(value))
   let holdInitialize = false
@@ -42,7 +43,8 @@ async function fixture(page: Page, restore = false) {
       if (!method) return
       methods.push(method)
       const reply = (result: unknown) => send(socket, { id, result })
-      const requestedThread = () => params?.threadId === otherThread.id ? otherThread : restore ? waiting : thread
+      const restoredThread = restore === 'question' ? waitingForQuestion : restore ? waiting : thread
+      const requestedThread = () => params?.threadId === otherThread.id ? otherThread : restoredThread
       switch (method) {
         case 'initialize': {
           const respond = () => reply({ userAgent: `codex_cli_rs/${isRemote ? '0.172.0' : '0.171.0'} (user-agent-secret)`,
@@ -107,11 +109,14 @@ type NotificationMock = {
 }
 const mock = () => (window as Window & { notificationMock: NotificationMock }).notificationMock
 
-async function mockNotifications(page: Page) {
-  await page.addInitScript(() => {
-    const state: NotificationMock = { hidden: false, permission: 'default', prompts: 0, messages: [], fail: false }
+async function mockNotifications(page: Page, {
+  hidden = false, permission = 'default', available = true,
+}: { hidden?: boolean; permission?: NotificationPermission; available?: boolean } = {}) {
+  await page.addInitScript(({ hidden, permission, available }) => {
+    const state: NotificationMock = { hidden, permission, prompts: 0, messages: [], fail: false }
     Object.assign(window, { notificationMock: state })
     Object.defineProperty(document, 'hidden', { get: () => state.hidden })
+    Object.defineProperty(document, 'visibilityState', { get: () => state.hidden ? 'hidden' : 'visible' })
     class BrowserNotification {
       static get permission() { return state.permission }
       static requestPermission() {
@@ -125,9 +130,19 @@ async function mockNotifications(page: Page) {
         state.messages.push(title + ' ' + options.body)
       }
     }
-    Object.defineProperty(window, 'Notification', { value: BrowserNotification, configurable: true })
-  })
+    if (available) Object.defineProperty(window, 'Notification', { value: BrowserNotification, configurable: true })
+    else Reflect.deleteProperty(window, 'Notification')
+  }, { hidden, permission, available })
 }
+
+async function setHidden(page: Page, hidden: boolean) {
+  await page.evaluate(hidden => {
+    window.notificationMock.hidden = hidden
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, hidden)
+}
+
+const favicon = (page: Page) => page.locator('link[rel="icon"]')
 
 const settings = (page: Page) => page.locator('#connection-settings').click()
 const closeSettings = (page: Page) => page.getByRole('button', { name: 'Cancel', exact: true }).click()
@@ -169,9 +184,13 @@ test('requests permission on enable and delivers only new hidden-page events wit
   ])
   await expect(page.getByRole('button', { name: '2 pending question requests' })).toBeVisible()
 
+  await setHidden(page, false)
+  await expect(favicon(page)).toHaveAttribute('href', './favicon-light.svg')
   await page.evaluate(() => { window.notificationMock.fail = true })
+  await setHidden(page, true)
   server.send(question('delivery-failure'))
   await expect(page.getByRole('button', { name: '3 pending question requests' })).toBeVisible()
+  await expect(favicon(page)).toHaveAttribute('href', './favicon-light-notification.svg')
   expect((await page.evaluate(mock)).messages).toHaveLength(3)
 
   await page.evaluate(() => { window.notificationMock.fail = false })
@@ -355,6 +374,139 @@ test('ignores late permission results across destination switches and keeps sett
   await closeSettings(page)
   server.send(question('without-api'))
   await expect(page.getByRole('button', { name: '1 pending question request' })).toBeVisible()
+})
+
+for (const scenario of [
+  { name: 'desktop notifications disabled', enabled: false, permission: 'granted', available: true },
+  { name: 'desktop permission denied', enabled: true, permission: 'denied', available: true },
+  { name: 'the Notification API unavailable', enabled: true, permission: 'default', available: false },
+] as const) {
+  test(`lights the favicon for every eligible event with ${scenario.name}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'light' })
+    await mockNotifications(page, scenario)
+    if (scenario.enabled) {
+      await page.addInitScript(() => localStorage.setItem('codex-webui.v2.browser-notifications', 'enabled'))
+    }
+    const server = await fixture(page)
+    await page.goto(`/#/thread/${thread.id}`)
+    await expect(page.locator('#timeline')).toContainText('conversation-secret')
+    const icon = favicon(page)
+    const normal = './favicon-light.svg'
+    const lit = './favicon-light-notification.svg'
+    await expect(icon).toHaveAttribute('href', normal)
+    if (!scenario.available) expect(await page.evaluate(() => typeof Notification)).toBe('undefined')
+
+    server.complete('foreground')
+    server.send(question('foreground-question'))
+    await expect(page.locator('#user-input-summary')).toHaveText('1 pending question request')
+    await expect(icon).toHaveAttribute('href', normal)
+
+    for (const deliver of [
+      () => server.complete('live-completed'),
+      () => server.complete('live-failed', 'failed'),
+      () => server.complete('live-interrupted', 'interrupted'),
+      () => server.send(approval('live-command')),
+      () => server.send(fileApproval('live-file', thread.id)),
+      () => server.send(question('live-question')),
+    ]) {
+      await setHidden(page, true)
+      deliver()
+      await expect(icon).toHaveAttribute('href', lit)
+      await setHidden(page, false)
+      await expect(icon).toHaveAttribute('href', normal)
+    }
+    await setHidden(page, true)
+    server.complete('foreground')
+    server.send(question('foreground-question'))
+    server.complete('live-completed')
+    server.send(approval('live-command'))
+    server.send(fileApproval('live-file', thread.id))
+    server.send(question('live-question'))
+    server.send({ method: 'thread/name/updated', params: { threadId: thread.id, threadName: 'Processed duplicates' } })
+    await expect(page.locator('#title')).toHaveText('Processed duplicates')
+    await expect(icon).toHaveAttribute('href', normal)
+    expect(await page.evaluate(() => window.notificationMock.messages)).toEqual([])
+  })
+}
+
+for (const replay of ['approvals', 'question'] as const) {
+  test(`keeps the hidden favicon clear for history and restored ${replay}`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'light' })
+    await mockNotifications(page, { hidden: true })
+    const server = await fixture(page, replay === 'question' ? replay : true)
+    await page.goto(`/#/thread/${thread.id}`)
+    await expect(page.locator('#timeline')).toContainText('conversation-secret')
+    await expect(favicon(page)).toHaveAttribute('href', './favicon-light.svg')
+    if (replay === 'question') {
+      server.send(question('restored-question'))
+      await expect(page.locator('#user-input-summary')).toHaveText('1 pending question request')
+    } else {
+      server.send(approval('restored-command'))
+      server.send(fileApproval('restored-file', thread.id))
+      await expect(page.getByRole('region', { name: 'Pending approvals' }).getByRole('article')).toHaveCount(2)
+    }
+    await expect(favicon(page)).toHaveAttribute('href', './favicon-light.svg')
+    server.complete('live-result')
+    await expect(favicon(page)).toHaveAttribute('href', './favicon-light-notification.svg')
+  })
+}
+
+test('preserves the lit favicon through theme changes and reconnect and clears it on destination change and reload', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' })
+  await mockNotifications(page, { hidden: true })
+  const server = await fixture(page)
+  await page.goto(`/#/thread/${thread.id}`)
+  await expect(page.locator('#timeline')).toContainText('conversation-secret')
+  const icon = favicon(page)
+  server.complete('before-theme')
+  await expect(icon).toHaveAttribute('href', './favicon-light-notification.svg')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(icon).toHaveAttribute('href', './favicon-dark-notification.svg')
+  server.send(question('coalesced'))
+  await expect(page.locator('#user-input-summary')).toHaveText('1 pending question request')
+  await expect(icon).toHaveCount(1)
+  await expect(icon).toHaveAttribute('href', './favicon-dark-notification.svg')
+
+  await server.sessions[0].socket.close({ code: 1011 })
+  await expect(page.locator('#status')).toHaveText('Disconnected')
+  await expect(icon).toHaveAttribute('href', './favicon-dark-notification.svg')
+  await page.locator('#reconnect').click()
+  await expect(page.locator('#status')).toHaveText('Connected')
+  expect(server.sessions).toHaveLength(2)
+  await expect(icon).toHaveAttribute('href', './favicon-dark-notification.svg')
+
+  await settings(page)
+  await page.getByLabel('WebSocket URL').fill(remote)
+  await page.getByRole('button', { name: 'Save and Connect' }).click()
+  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(icon).toHaveAttribute('href', './favicon-dark.svg')
+  server.complete('new-connection')
+  await expect(icon).toHaveAttribute('href', './favicon-dark-notification.svg')
+  await page.reload()
+  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(icon).toHaveAttribute('href', './favicon-dark.svg')
+})
+
+test('tracks favicon activity in the tab that receives it', async ({ page, context }) => {
+  const second = await context.newPage()
+  const servers = await Promise.all([page, second].map(async page => {
+    await page.emulateMedia({ colorScheme: 'light' })
+    await mockNotifications(page, { hidden: true })
+    const server = await fixture(page)
+    await page.goto('/')
+    await expect(page.locator('#status')).toHaveText('Connected')
+    return server
+  }))
+  // Each tab has no thread selected. Favicon activity follows the events the tab receives.
+  servers[0].complete('only-first-tab')
+  await expect(favicon(page)).toHaveAttribute('href', './favicon-light-notification.svg')
+  await expect(favicon(second)).toHaveAttribute('href', './favicon-light.svg')
+
+  await setHidden(page, false)
+  await expect(favicon(page)).toHaveAttribute('href', './favicon-light.svg')
+  servers[1].send(question('only-second-tab', otherThread.id))
+  await expect(favicon(second)).toHaveAttribute('href', './favicon-light-notification.svg')
+  await expect(favicon(page)).toHaveAttribute('href', './favicon-light.svg')
 })
 
 declare global {

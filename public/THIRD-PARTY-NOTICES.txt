@@ -12,7 +12,7 @@ Files in icons/:
   refresh.svg, search.svg, settings.svg, trash.svg, x.svg
 
 icons/loader-2.svg uses loader-2 with a fixed stroke color and added animation.
-favicon-light.svg and favicon-dark.svg are derivatives of cloud and prompt.
+The light and dark favicons, including their notification variants, are derivatives of cloud and prompt.
 
 MIT License
 

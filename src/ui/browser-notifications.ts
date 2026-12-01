@@ -53,7 +53,8 @@ export function mountBrowserNotifications(app: AppState) {
 
   app.subscribe(change => {
     if (change.type === 'selection') render()
-    if (change.type !== 'browserNotification' || !document.hidden || change.threadId !== app.activeId) return
+    if (change.type !== 'notification' || !document.hidden || change.threadId !== app.activeId
+      || !app.browserNotifications) return
     try {
       if (typeof Notification === 'function' && Notification.permission === 'granted') {
         new Notification('Codex WebUI', { body: messages[change.kind] })
