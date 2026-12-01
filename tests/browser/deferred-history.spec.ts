@@ -323,7 +323,6 @@ test('enables a pending mobile approval after deferred history reveals the comma
     id: 'deferred-approval', method: 'item/commandExecution/requestApproval',
     params: { threadId: source, turnId: 'latest', itemId: 'saved-command', availableDecisions: ['accept'] },
   })
-  await page.locator('#approval-summary').click()
   const dialog = page.getByRole('dialog', { name: 'Command approval' })
   const approve = dialog.getByRole('radio', { name: 'Approve once' })
   const confirm = dialog.getByRole('button', { name: 'Confirm decision' })

@@ -147,6 +147,8 @@ const favicon = (page: Page) => page.locator('link[rel="icon"]')
 const settings = (page: Page) => page.locator('#connection-settings').click()
 const closeSettings = (page: Page) => page.getByRole('button', { name: 'Cancel', exact: true }).click()
 const notifications = (page: Page) => page.locator('#toggle-browser-notifications')
+const closeQuestion = (page: Page) => page.locator('#user-input-dialog').getByRole('button', { name: 'Close' }).click()
+const closeApproval = (page: Page) => page.locator('#approval-dialog').getByRole('button', { name: 'Close' }).click()
 
 test('requests permission on enable and delivers only new hidden-page events with fixed text', async ({ page }) => {
   await mockNotifications(page)
@@ -194,6 +196,13 @@ test('requests permission on enable and delivers only new hidden-page events wit
   expect((await page.evaluate(mock)).messages).toHaveLength(3)
 
   await page.evaluate(() => { window.notificationMock.fail = false })
+  for (const requestId of ['foreground-question', 'new-question', 'delivery-failure', 'restored-approval', 'new-approval']) {
+    server.send({ method: 'serverRequest/resolved', params: { threadId: thread.id, requestId } })
+  }
+  await expect(page.locator('#user-input-summary')).toBeHidden()
+  await expect(page.locator('#approvals')).toBeHidden()
+  await expect(page.locator('#user-input-dialog')).toBeHidden()
+  if (await page.locator('#approval-dialog').isVisible()) await closeApproval(page)
   await settings(page)
   await page.getByRole('button', { name: 'Save and Connect' }).click()
   await expect.poll(() => server.sessions[1]?.methods.includes('thread/resume')).toBe(true)
@@ -260,8 +269,9 @@ test('delivers all eligible event types only for the hidden tab’s selected thr
   expect(await messages()).toEqual(expected)
   await expect(approvals.getByRole('button', { name: `Open thread · ${otherThread.name}` })).toHaveCount(2)
 
+  for (let index = 0; index < 2; index++) await closeQuestion(page)
+  for (let index = 0; index < 4; index++) await closeApproval(page)
   await select(otherThread)
-  await pending.click()
   const dialog = page.getByRole('dialog', { name: 'Pending questions' })
   await expect(dialog.getByRole('heading', { name: `${otherThread.name} · Waiting for answers` })).toBeVisible()
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
@@ -311,6 +321,7 @@ test('uses each hidden tab’s selection independently, including when both sele
     secondCompletion, 'Codex WebUI A question needs your answer.',
   ])
 
+  await closeQuestion(second)
   await second.locator(`#threads [data-thread-id="${thread.id}"]`).click()
   await expect(second.locator('#title')).toHaveText(thread.name)
   for (const { server } of sessions) server.complete('same-selection', 'failed')
@@ -356,6 +367,7 @@ test('ignores late permission results across destination switches and keeps sett
   server.send(question('after-denial'))
   await expect(page.getByRole('button', { name: '1 pending question request' })).toBeVisible()
   expect((await page.evaluate(mock)).messages).toEqual([])
+  await closeQuestion(page)
 
   await settings(page)
   await page.getByLabel('WebSocket URL').fill(remote)
@@ -649,6 +661,7 @@ test('uses standby as a notification condition and retains the badge on tab retu
   await expect(favicon(page)).toHaveAttribute('href', './favicon-light-notification.svg')
   await page.getByRole('button', { name: 'Resume' }).click()
   await expect(favicon(page)).toHaveAttribute('href', './favicon-light.svg')
+  await closeQuestion(page)
 
   await settings(page)
   await notifications(page).click()

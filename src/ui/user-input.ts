@@ -1,9 +1,9 @@
 import type { UserInputRequest } from '../codex/client.ts'
 import type { AppState } from '../state/app.ts'
 import { byId } from './elements.ts'
-import { element } from './items.ts'
+import { element, setText } from './text-block.ts'
 
-export function mountUserInput(app: AppState) {
+export function mountUserInput(app: AppState, displayed: (request: UserInputRequest) => void) {
   const trigger = byId<HTMLButtonElement>('user-input-summary')
   const sidebar = byId<HTMLButtonElement>('sidebar-questions')
   const dialog = byId<HTMLDialogElement>('user-input-dialog')
@@ -12,13 +12,27 @@ export function mountUserInput(app: AppState) {
 
   let opener: HTMLButtonElement | undefined
   for (const button of [trigger, sidebar]) button.onclick = () => {
-    opener = button
+    const request = [...forms.keys()].find(request => request.params.threadId === app.activeId)
+      ?? forms.keys().next().value
+    if (request) open(request, button)
+  }
+
+  function open(request: UserInputRequest, source = trigger) {
+    const target = forms.get(request)
+    if (!target) return
+    opener = source
+    if (list.firstElementChild !== target.form) list.prepend(target.form)
     dialog.showModal()
+    target.title.focus({ preventScroll: true })
+    dialog.scrollTop = 0
+    displayed(request)
   }
 
   function createForm(request: UserInputRequest) {
     const form = element('form', 'user-input-request')
     const title = element('h3')
+    title.tabIndex = -1
+    form.addEventListener('focusin', () => displayed(request))
     form.append(title)
     const fields = request.params.questions.map(question => {
       const field = element('fieldset')
@@ -91,7 +105,7 @@ export function mountUserInput(app: AppState) {
     return result
   }
 
-  return function render() {
+  function render() {
     const pending = [...app.requests.values()].filter(request => request.method === 'item/tool/requestUserInput')
     const live = new Set(pending)
     const removedFocused = [...forms].some(([request, { form }]) =>
@@ -111,8 +125,10 @@ export function mountUserInput(app: AppState) {
       const { submit, title } = forms.get(request) ?? createForm(request)
       const { threadId, isBlocking } = request.params
       const thread = app.threadLists.displayThread(threadId)?.title ?? threadId
-      title.textContent = isBlocking ? `${thread} · Waiting for answers` : thread
+      setText(title, isBlocking ? `${thread} · Waiting for answers` : thread)
       submit.disabled = app.connection !== 'connected'
     }
   }
+
+  return { render, open }
 }

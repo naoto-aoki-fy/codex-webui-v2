@@ -43,6 +43,7 @@ function approvalDetails(app: AppState, approval: Approval, includeReason = true
 
 export function mountApprovals(
   app: AppState, mobile: MediaQueryList, conversationHeading: HTMLElement, selectThread: (id: string) => void,
+  displayed: (request: Approval) => void,
 ) {
   const approvals = byId('approvals')
   const summary = byId<HTMLButtonElement>('approval-summary')
@@ -61,6 +62,7 @@ export function mountApprovals(
   const navigation = byId('approval-navigation')
   const position = byId('approval-index')
   let opener: HTMLButtonElement | undefined
+  let automatic = false
   let selected: Approval | undefined
   let decision: ApprovalDecision | undefined
   let confirming: Approval | undefined
@@ -102,7 +104,11 @@ export function mountApprovals(
       open.onclick = () => selectThread(threadId)
       controls.append(open)
     }
-    controls.append(...buttons(approval))
+    const review = element('button')
+    review.type = 'button'
+    review.textContent = 'Review approval'
+    review.onclick = () => open(approval, review)
+    controls.append(review, ...buttons(approval))
     card.append(label, targetLabel, text, controls)
     return card
   }
@@ -142,6 +148,7 @@ export function mountApprovals(
     const lostFocus = actions.contains(focused) || focused === cancelTurn || focused === confirm
       || (navigation.contains(focused) && count < 2)
     selected = approval
+    displayed(approval)
     expired.hidden = true
     setText(heading, approvalTitle(approval))
     setText(thread, target(approval))
@@ -193,7 +200,8 @@ export function mountApprovals(
       summaryThread.textContent = target(first)
     }
     if (!dialog.open) return
-    if (!mobile.matches || (!first && confirming && selected === confirming)) {
+    if (app.connection !== 'connected' || (!first && confirming && selected === confirming)
+      || (automatic && selected && app.requests.get(selected.id) !== selected && app.requests.size > 0)) {
       dialog.close()
       return
     }
@@ -205,7 +213,7 @@ export function mountApprovals(
       return
     }
 
-    let index = pending.findIndex(approval => approval.id === selected?.id)
+    let index = pending.findIndex(approval => approval === selected)
     if (index === -1) {
       // Keep the current request through arrivals and advance only when it is resolved.
       const resolved = previousOrder.findIndex(id => id === selected?.id)
@@ -216,15 +224,21 @@ export function mountApprovals(
     showRequest(pending[index]!, index, pending.length)
   }
 
-  for (const button of [summary, sidebar]) button.onclick = () => {
+  function open(request: Approval, source?: HTMLButtonElement) {
     const pending = Array.from(app.approvals.values())
-    if (!pending.length) return
-    opener = button
+    const index = pending.indexOf(request)
+    if (index < 0) return
+    opener = source ?? (mobile.matches ? summary : undefined)
+    automatic = !source
     selected = undefined
     previousOrder = pending.map(approval => approval.id)
-    showRequest(pending[0]!, 0, pending.length)
+    showRequest(request, index, pending.length)
     dialog.showModal()
     details.scrollTop = 0
+  }
+  for (const button of [summary, sidebar]) button.onclick = () => {
+    const first = app.approvals.values().next().value
+    if (first) open(first, button)
   }
   byId('close-approval').onclick = () => dialog.close()
   dialog.addEventListener('close', () => {
@@ -243,5 +257,5 @@ export function mountApprovals(
   byId('previous-approval').onclick = () => move(-1)
   byId('next-approval').onclick = () => move(1)
 
-  return render
+  return { render, open }
 }
