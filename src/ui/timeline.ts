@@ -97,15 +97,15 @@ class TurnElement {
     const summary = element('summary')
     summary.textContent = 'Model and effort by response'
     this.breakdown.append(summary, this.responses)
-    this.attribution.append(this.model, this.effort, this.inherited, this.breakdown)
-    this.footer.append(this.attribution, this.fork)
+    this.attribution.append(this.model, this.effort, this.inherited)
+    this.footer.append(this.attribution, this.fork, this.breakdown)
     this.loading.setAttribute('role', 'status')
     this.retry.type = 'button'
     this.retry.textContent = 'Retry saved items'
     this.retry.onclick = onRetry
     this.node.append(this.heading, this.error, this.plan, this.content, this.loading, this.retry, this.footer)
     this.fork.type = 'button'
-    this.fork.textContent = 'Fork from Here'
+    this.fork.textContent = 'Fork'
     this.fork.setAttribute('aria-haspopup', 'dialog')
     this.fork.onclick = () => onFork(this.fork)
   }

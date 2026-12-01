@@ -541,9 +541,9 @@ export function mount(app: AppState) {
     if (!id || !app.forkAvailable(cutoff) || forkDialog.open) return
     const repeat = app.forkUnconfirmed(id)
     forkIntent = { id, trigger, owner: app.threadLists, cutoff, repeat }
-    byId('fork-heading').textContent = cutoff ? 'Fork from Here' : 'Fork conversation'
+    byId('fork-heading').textContent = cutoff ? 'Fork' : 'Fork conversation'
     byId('fork-description').textContent = cutoff
-      ? 'Create a separate conversation that includes history up to the selected turn. Any pending work stays in the original conversation.'
+      ? 'Create a separate conversation with this history, including up to the selected Turn. Any pending work stays in the original conversation.'
       : 'Create a separate conversation with the current conversation history. The original conversation will remain unchanged.'
     forkWarning.hidden = !repeat
     forkWarning.textContent = repeat ? 'App Server may have created an earlier fork. Check the thread list before creating another.' : ''
