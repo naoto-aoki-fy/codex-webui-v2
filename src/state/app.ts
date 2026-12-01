@@ -494,12 +494,35 @@ export class AppState {
   private get composerPreferences() {
     if (!this.activeId) return {}
     const saved = readComposerPreferences(this.preferences.get(this.preferenceKey(`composer.${this.activeId}`)))
-    return saved.modelProvider && saved.modelProvider !== this.activeProvider ? {} : saved
+    if (saved.modelProvider && saved.modelProvider !== this.activeProvider) {
+      // A provider change invalidates model preferences but still requires an explicit Plan selection to be honored.
+      return saved.mode === 'plan' ? { mode: saved.mode } : {}
+    }
+    return saved
   }
 
   get composerSettings() {
-    return resolveComposer(this.composerPreferences, this.active?.execution ?? {},
-      this.catalog?.models ?? [], this.modes, this.active?.fastModeEnabled ?? false)
+    const saved = this.composerPreferences
+    const catalog = this.catalog
+    const resolved = resolveComposer(saved, this.active?.execution ?? {},
+      catalog?.models ?? [], this.modes, this.active?.fastModeEnabled ?? false)
+    const planAdvertised = this.modes.some(mode => mode.mode === 'plan')
+    const planNeedsModel = saved.mode === 'plan' && catalog?.status === 'ready' && this.modesStatus === 'ready'
+      && planAdvertised && resolved.settings.collaborationMode?.mode !== 'plan'
+    let planIssue = ''
+    if (saved.mode === 'plan') {
+      if (this.connection === 'disconnected') planIssue = 'Reconnect to check whether Plan can be applied.'
+      else if (catalog?.status === 'error') planIssue = 'Model catalog unavailable. Retry it in Execution settings.'
+      else if (this.modesStatus === 'unavailable' && this.initialized) {
+        planIssue = 'Collaboration modes could not be loaded. Reconnect to retry.'
+      } else if (!catalog || catalog.status === 'loading') planIssue = 'Loading model catalog…'
+      else if (this.modesStatus !== 'ready') planIssue = 'Loading collaboration modes…'
+      else if (!planAdvertised) planIssue = 'App Server did not advertise Plan mode. Reconnect to refresh modes.'
+      else if (planNeedsModel) {
+        planIssue = 'No compatible model for Plan. Change or refetch models in Execution settings.'
+      }
+    }
+    return { ...resolved, selectedMode: saved.mode, planIssue, planNeedsModel }
   }
 
   get composerModelPreference() { return this.composerPreferences.modelId }
@@ -519,11 +542,11 @@ export class AppState {
 
   retryModels() { return this.refreshModels(this.activeProvider, true) }
 
-  private async refreshModels(provider?: string, retry = false) {
+  private async refreshModels(provider?: string, refetch = false) {
     const client = this.client
     if (!client || !this.initialized) return
     const existing = this.catalogs.get(provider)
-    if (existing && !(retry && existing.status === 'error')) return
+    if (existing && (!refetch || existing.status === 'loading')) return
     const pending: Catalog = { status: 'loading', models: [], providerError: existing?.providerError }
     this.catalogs.set(provider, pending)
     const current = () => this.client === client && this.catalogs.get(provider) === pending
@@ -924,8 +947,20 @@ export class AppState {
         && this.active?.fastModeEnabled === undefined && this.composerSettings.advertisedFastTier))
   }
 
-  get canSend() {
-    return this.idleThread && !this.activeProviderIssue && !this.uncertainSubmission && !this.checkingComposerSettings && this.preparedInput
+  private get sendSettings() {
+    if (!this.idleThread || this.activeProviderIssue || this.uncertainSubmission
+      || this.checkingComposerSettings || !this.preparedInput) return
+    const { settings, planIssue } = this.composerSettings
+    if (!planIssue) return settings
+  }
+
+  get canSend() { return this.sendSettings !== undefined }
+
+  get planReservedForNextTurn() {
+    const active = this.active
+    const running = active?.running
+    return this.composerPreferences.mode === 'plan' && !!(running || active?.serverActive)
+      && (running?.mode ?? active?.execution.mode) !== 'plan'
   }
 
   get canSteer() {
@@ -933,7 +968,7 @@ export class AppState {
     const active = this.active
     return !!id && this.connection === 'connected' && !!active?.ready && !this.activeProviderIssue && !this.inputLocked(id) && active.acceptsInput
       && !!active.running?.started && !this.interrupting.has(id) && !this.submitting.has(id)
-      && !this.steering.has(id) && !this.uncertainSubmission && this.preparedInput
+      && !this.steering.has(id) && !this.uncertainSubmission && !this.planReservedForNextTurn && this.preparedInput
       && this.attachments.every(entry => entry.kind === 'image')
   }
 
@@ -2621,13 +2656,13 @@ export class AppState {
     const id = this.activeId
     const client = this.client
     const draft = this.draft
-    if (!id || !client || !this.canSend) return
+    const settings = this.sendSettings
+    if (!id || !client || !settings) return
     const attachments = this.attachments
     const attachmentKey = this.attachmentKey(id)
     const images = attachments.flatMap(entry => entry.url ? [entry.url] : [])
     const sentIds = new Set(attachments.map(entry => entry.id))
     const revision = this.draftRevisions.get(id)
-    const settings = this.composerSettings.settings
     const marker = this.preferenceKey(`unconfirmed.${id}`)
     this.preferences.set(marker, 'true')
     this.submitting.add(id)
@@ -2638,7 +2673,7 @@ export class AppState {
       const text = [draft, ...paths].filter(Boolean).join('\n')
       const { turn } = await client.startTurn(id, text, settings, images)
       if (this.client !== client) return
-      this.conversation(id).updateTurn(turn)
+      this.conversation(id).updateTurn(turn).mode = settings.collaborationMode?.mode
       this.preferences.set(marker, '')
       this.clearSentDraft(id, draft, revision)
       this.attachmentDrafts.remove(attachmentKey, sentIds)

@@ -42,6 +42,7 @@ export type HistoryPage = { cursor: string | null; sortDirection?: 'asc' | 'desc
 
 export type TurnView = {
   modelRerouted?: boolean
+  mode?: EffectiveSettings['mode']
   id: string
   status: Turn['status']
   rootTurnId?: string
@@ -131,7 +132,7 @@ export class Conversation {
       const reconnectItems = turn.reconnectItems || !turn.savedStatus || turn.savedStatus === 'inProgress'
         || !isTerminalTurn(turn.status) || [...items.values()].some(item => item.retainedPartial)
       this.turns.set(id, {
-        ...turn, items, reconnectItems, savedHistory: turn.savedHistory && { ...turn.savedHistory }, observed: false, started: false, terminalEventObserved: false,
+        ...turn, mode: undefined, items, reconnectItems, savedHistory: turn.savedHistory && { ...turn.savedHistory }, observed: false, started: false, terminalEventObserved: false,
         itemsRead: pending ? 'error' : turn.itemsRead,
       })
     }
