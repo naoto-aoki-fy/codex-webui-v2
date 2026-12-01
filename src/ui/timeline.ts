@@ -73,7 +73,7 @@ class TurnElement {
   private groups = new Map<string, OperationGroup>()
   private readonly loading = element('p', 'execution-metadata')
   private readonly retry = element('button')
-  private readonly fork = element('button', 'fork-turn')
+  private readonly fork = element('button', 'icon-button')
   private readonly footer = element('footer', 'turn-footer')
   private readonly attribution = element('div', 'turn-attribution')
   private readonly model = element('span')
@@ -105,8 +105,12 @@ class TurnElement {
     this.retry.onclick = onRetry
     this.node.append(this.heading, this.error, this.plan, this.content, this.loading, this.retry, this.footer)
     this.fork.type = 'button'
-    this.fork.textContent = 'Fork'
+    this.fork.title = 'Fork'
+    this.fork.setAttribute('aria-label', 'Fork')
     this.fork.setAttribute('aria-haspopup', 'dialog')
+    const forkIcon = element('span', 'ui-icon icon-git-fork')
+    forkIcon.setAttribute('aria-hidden', 'true')
+    this.fork.append(forkIcon)
     this.fork.onclick = () => onFork(this.fork)
   }
 

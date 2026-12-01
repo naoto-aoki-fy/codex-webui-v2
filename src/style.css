@@ -190,6 +190,8 @@ button:hover:not(:disabled) { background: var(--highlight); }
 .icon-plus { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14M12 5v14'/%3E%3C/svg%3E"); }
 .icon-chevron { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
 .icon-copy { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='8' y='4' width='12' height='12' rx='2'/%3E%3Cpath d='M16 18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2'/%3E%3C/svg%3E"); }
+.icon-git-fork { --icon: url('/icons/git-fork.svg'); }
+.icon-check { --icon: url('/icons/check.svg'); }
 .execution-status[data-status="completed"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 4 4L19 6'/%3E%3C/svg%3E"); }
 .execution-status[data-status="inProgress"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E"); }
 .execution-status[data-status="failed"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8'/%3E%3Cpath d='M12 8v4m0 4h.01'/%3E%3C/svg%3E"); }
@@ -236,12 +238,6 @@ main { display: flex; flex-direction: column; min-height: 0; min-width: 0; backg
 .conversation-heading a, .fork-feedback { overflow-wrap: anywhere; }
 .fork-feedback { padding: .4rem .85rem; }
 .fork-feedback a { display: inline-block; padding-block: .3rem; }
-.fork-turn {
-  border: 0;
-  padding: .15rem .25rem;
-  color: var(--muted);
-  font-size: .75rem;
-}
 [data-connection-status] { display: inline-flex; align-items: center; font-size: .8rem; }
 [data-connection-status][data-state="connected"] { color: var(--accent); --icon: url('/icons/cloud-check.svg'); }
 [data-connection-status][data-state="disconnected"] { --icon: url('/icons/cloud-off.svg'); }
@@ -322,11 +318,6 @@ main { display: flex; flex-direction: column; min-height: 0; min-width: 0; backg
   max-width: 100%;
   border-radius: .65rem;
 }
-.markdown .text-block-bar button {
-  border-radius: 2rem;
-  font-size: .75rem;
-  padding-inline: .5rem;
-}
 .item > h4, .approval h3 { margin-block-end: .35rem; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .approval pre { font: .83rem/1.5 ui-monospace, monospace; }
@@ -403,16 +394,13 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
   border-block-start: 1px solid var(--line);
   padding-inline: .65rem;
 }
-.text-block-bar button {
-  display: inline-flex;
-  align-items: center;
-  gap: .25rem;
-  min-height: 2rem;
-  background: var(--surface);
-  padding: .2rem .7rem;
+.copy-action { color: inherit; }
+.copy-action .ui-icon {
+  grid-area: 1 / 1;
+  width: .85rem;
+  height: .85rem;
 }
-.text-block-bar .ui-icon { width: .85rem; height: .85rem; }
-.text-block-bar [role="status"]:empty { position: absolute; }
+.copy-action .icon-check { opacity: 0; }
 .scrollable-text {
   max-width: 100%;
   max-height: 24rem;
@@ -431,7 +419,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .diff-hunk, .diff-header { color: var(--accent); font-weight: 600; }
 .clipboard-field { position: fixed; inset: 0 auto auto 0; width: 1px; height: 1px; opacity: 0; }
 @media (pointer: coarse) {
-  :is(.item-details, .operation-group) > summary, .text-block-bar button { min-height: 2.75rem; }
+  :is(.item-details, .operation-group) > summary, .copy-action { min-height: 2.75rem; }
+  .copy-action { min-width: 2.75rem; }
 }
 #composer {
   position: relative;

@@ -71,7 +71,7 @@ function userMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal
     const textInputs = item.content.filter(input => input.type === 'text')
     copies.replaceChildren(...textInputs.map((input, index) => {
       const number = textInputs.length > 1 ? ` ${index + 1}` : ''
-      return copyAction(`Copy message text${number}`, () => input.text, inputLifetime, `Copy${number}`)
+      return copyAction(`Copy message text${number}`, () => input.text, inputLifetime)
     }))
     copies.hidden = !textInputs.length
     content.replaceChildren(...item.content.map(input => {
