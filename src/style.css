@@ -190,6 +190,7 @@ button:hover:not(:disabled) { background: var(--highlight); }
 .icon-editor { --icon: url('/icons/layout-bottombar.svg'); }
 .icon-plus { --icon: url('/icons/plus.svg'); }
 .icon-chevron { --icon: url('/icons/chevron-down.svg'); }
+.icon-chevrons-down { --icon: url('/icons/chevrons-down.svg'); }
 .icon-copy { --icon: url('/icons/copy.svg'); }
 .icon-git-fork { --icon: url('/icons/git-fork.svg'); }
 .icon-check { --icon: url('/icons/check.svg'); }
@@ -204,6 +205,8 @@ button:hover:not(:disabled) { background: var(--highlight); }
 .execution-status[data-status="inProgress"] { --icon: url('/icons/clock.svg'); }
 .execution-status[data-status="failed"] { --icon: url('/icons/exclamation-circle.svg'); }
 #threads { display: grid; align-content: start; gap: .125rem; }
+.group-page-button { justify-self: end; }
+#more-threads.icon-button { align-self: center; }
 #threads-heading { font-size: .875rem; font-weight: 500; color: var(--muted); }
 .thread {
   width: 100%;

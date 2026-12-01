@@ -205,3 +205,9 @@ The favicon follows the browser color scheme at startup and updates while the pa
 The sidebar, project actions, composer, Copy controls and command summaries use Tabler Icons v3.54.0. The 10 existing icon paths matched the pinned upstream reference. All icons and both favicon derivatives carry their source references and the complete MIT license, also distributed in `THIRD-PARTY-NOTICES.txt`.
 
 Mocked Chrome verified the project actions' accessible names, disabled move control, keyboard activation and focus, and disclosure chevrons in light and dark mode at 390 × 760. It also checked the running, completed and failed command icons, the Copy mask, and the Plan mode check against `aria-pressed`. Type checking, all 284 unit tests and the production build passed. The local build served all 29 SVGs and the notices file with the complete upstream license under `/codex-webui/`. Production Chrome loaded the sidebar masks from that subpath in both themes at 390 × 760. Hosted deployment verification is pending.
+
+### Sidebar thread pagination
+
+Project and folder paging use right-aligned single chevrons. Regular thread paging uses a centered double chevron. The icon buttons have matching tooltips and accessible names for their current state. Search and archive paging still display button text.
+
+Mocked Chrome verified the three buttons' masks, alignment, borders and labels, the project button's 44 px mobile target, project paging through loading and retry, and the regular button's loading state and next page. It also verified the focus outline and focus moving to the first newly revealed thread after keyboard expansion of a folder. Type checking, all 284 unit tests, all 169 mocked Chrome tests and the production build passed. The final local build served all 30 SVGs and the complete notices file under `/codex-webui/`.
