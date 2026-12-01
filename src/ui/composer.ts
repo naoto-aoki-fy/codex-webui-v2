@@ -13,6 +13,69 @@ function mountPicker(id: string, label: string, select: HTMLSelectElement, tools
   log?.observe(trigger, trigger, menu)
   let choices = ''
   let displayedModel: string | undefined
+  let layoutFrame: number | undefined
+  const actions = menu.parentElement!
+  const composer = actions.closest('form')!
+  const main = actions.closest('main')!
+
+  function layoutMenu() {
+    const viewport = window.visualViewport
+    const container = main.getBoundingClientRect()
+    const origin = actions.getBoundingClientRect().left
+    const gutter = 8
+    const left = Math.max(container.left, viewport?.offsetLeft ?? 0) + gutter
+    const right = Math.min(container.right, (viewport?.offsetLeft ?? 0) + (viewport?.width ?? window.innerWidth)) - gutter
+    const maxWidth = Math.max(1, Math.floor(right - left))
+    const maxHeight = Math.max(1, Math.floor(menu.getBoundingClientRect().bottom - (viewport?.offsetTop ?? 0) - gutter))
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
+    const singleWidth = Math.min(maxWidth, 20 * rem)
+    const maxColumns = Math.max(1, Math.min(menu.childElementCount, Math.floor(maxWidth / (7.5 * rem))))
+    const scrollTop = menu.scrollTop
+    menu.style.maxHeight = `${maxHeight}px`
+    menu.style.overflowY = 'hidden'
+
+    function place(columns: number, width: number) {
+      menu.style.width = `${width}px`
+      menu.style.left = `${Math.max(left, Math.min(origin, right - width)) - origin}px`
+      menu.style.setProperty('--picker-columns', String(columns))
+      return menu.scrollHeight - menu.clientHeight
+    }
+
+    let best = { columns: 1, width: singleWidth, overflow: Infinity }
+    for (let columns = 1; columns <= maxColumns; columns++) {
+      const width = columns === 1 ? singleWidth : Math.min(maxWidth, Math.max(singleWidth, columns * 16 * rem))
+      const overflow = place(columns, width)
+      if (overflow < best.overflow) best = { columns, width, overflow }
+      if (overflow <= 1) break
+      if (width < maxWidth) {
+        const wideOverflow = place(columns, maxWidth)
+        if (wideOverflow < best.overflow) best = { columns, width: maxWidth, overflow: wideOverflow }
+        if (wideOverflow <= 1) break
+      }
+    }
+    place(best.columns, best.width)
+    if (best.overflow > 1) {
+      menu.style.overflowY = 'auto'
+      menu.scrollTop = scrollTop
+      const focused = document.activeElement
+      if (focused instanceof HTMLElement && menu.contains(focused)) focused.scrollIntoView({ block: 'nearest' })
+    }
+  }
+
+  function scheduleLayout() {
+    if (menu.hidden || layoutFrame !== undefined) return
+    layoutFrame = requestAnimationFrame(() => {
+      layoutFrame = undefined
+      if (!menu.hidden) layoutMenu()
+    })
+  }
+
+  const observer = new ResizeObserver(scheduleLayout)
+  observer.observe(actions)
+  observer.observe(composer)
+  window.addEventListener('resize', scheduleLayout)
+  window.visualViewport?.addEventListener('resize', scheduleLayout)
+  window.visualViewport?.addEventListener('scroll', scheduleLayout)
 
   function close(reason: MenuCloseReason, focus = false) {
     if (menu.hidden) return
@@ -26,6 +89,7 @@ function mountPicker(id: string, label: string, select: HTMLSelectElement, tools
     if (!menu.hidden) return close('button-click')
     tools.open = false
     menu.hidden = false
+    layoutMenu()
     trigger.setAttribute('aria-expanded', 'true')
     log?.opened(select.value, displayedModel)
     const choice = menu.querySelector<HTMLButtonElement>('[aria-pressed="true"]') ?? menu.querySelector('button')
