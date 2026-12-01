@@ -145,30 +145,29 @@ export class Conversation {
 
   updateTurn(snapshot: Turn, source: 'ack' | 'event' | 'history' = 'ack') {
     const turn = this.getOrCreateTurn(snapshot.id)
+    const terminal = snapshot.status !== 'inProgress'
     turn.rootTurnId = snapshot.rootTurnId ?? turn.rootTurnId
     turn.started ||= source !== 'ack'
     turn.observed ||= source !== 'history'
     // A delayed turn/start reply may still say inProgress after turn/completed.
     if (turn.status === 'inProgress'
-      || (source === 'event' && snapshot.status !== 'inProgress' && !turn.terminalEventObserved)) {
+      || (source === 'event' && terminal && !turn.terminalEventObserved)) {
       turn.status = snapshot.status
       if (snapshot.error) {
         turn.failed = true
         turn.error = structuredTurnErrorMessage(snapshot.error.codexErrorInfo) ?? turn.error
       }
     }
-    turn.terminalEventObserved ||= source === 'event' && snapshot.status !== 'inProgress'
-    const full = snapshot.itemsView === 'full'
-      && (snapshot.status !== 'inProgress' || turn.status === 'inProgress')
-    // Pages can supply missing earlier items while later ones are already streaming.
+    turn.terminalEventObserved ||= source === 'event' && terminal
+    const full = snapshot.itemsView === 'full' && (terminal || turn.status === 'inProgress')
+    const knownItemCount = turn.items.size
     const ordered = new Map<string, ItemView>()
     for (const item of snapshot.items) {
       const view = turn.items.get(item.id) ?? newItem(item.id)
       const preserveLive = source === 'history' && !full && view.live
       if (!preserveLive && (!view.completed || (full && view.outputDeferred)
-        || (source === 'event' && snapshot.status !== 'inProgress' && !view.live))) {
-        const finished = item.completedAtMs != null || (snapshot.status !== 'inProgress'
-          && (source === 'event' || full || !view.live))
+        || (source === 'event' && terminal && !view.live))) {
+        const finished = item.completedAtMs != null || (terminal && (source === 'event' || full || !view.live))
         if (finished || !view.live || !view.item || (view.stream && view.stream !== item.type)) {
           if (finished || (view.stream && view.stream !== item.type)) clearStream(view)
           view.item = item
@@ -179,18 +178,23 @@ export class Conversation {
         }
         if (finished) view.completed = true
       }
+      turn.items.set(item.id, view)
       ordered.set(item.id, view)
     }
-    if (full || (!turn.itemOrderConfirmed && !turn.savedHistory)) {
-      for (const [id, item] of turn.items) if (!ordered.has(id)) ordered.set(id, item)
+
+    // A completion can omit known items even when it is marked full.
+    if (terminal && full && ordered.size === turn.items.size) {
       turn.items = ordered
-    } else {
-      for (const [id, view] of ordered) turn.items.set(id, view)
-    }
-    if (full && snapshot.status !== 'inProgress') {
       turn.itemOrderConfirmed = true
       turn.lastConfirmedFinalResponseId = snapshot.status === 'completed' ? finalResponseId(snapshot.items.at(-1)) : undefined
       turn.itemsRead = undefined
+    } else if (terminal && (source === 'event' || turn.items.size !== knownItemCount)) {
+      turn.itemOrderConfirmed = undefined
+      turn.lastConfirmedFinalResponseId = undefined
+    } else if (!terminal && turn.status === 'inProgress' && (full || (!turn.itemOrderConfirmed && !turn.savedHistory))) {
+      // A running snapshot can supply earlier history while later items are streaming.
+      for (const [id, item] of turn.items) if (!ordered.has(id)) ordered.set(id, item)
+      turn.items = ordered
     }
     return turn
   }
