@@ -6,6 +6,8 @@ Use the path field to open an absolute server path. Open directory rows to navig
 
 ## Finding and referencing files
 
+On the **New thread** screen, select **Create** to open an empty thread with your draft. Then use the **+** menu for attachments or type `@` to search for files before sending.
+
 The workspace dialog searches the conversation cwd using native `fuzzyFileSearch`. In the composer, type `@` at the beginning of a token, then type part of a filename. Use the arrow keys and Enter, or select a result directly. Escape closes the suggestions. **Insert path reference** in the workspace dialog inserts at the current cursor or replaces selected text. Paths with whitespace, backslashes, quotes or control characters are represented as quoted strings with escapes.
 
 Both actions insert ordinary prompt text containing the absolute server path. Codex can resolve that path according to its execution environment and permissions. The native search decides relevance and ignore behavior. The browser debounces searches, uses the same native cancellation token for successive queries within each search control, and retires late responses when the query, endpoint, connection or conversation changes. Searches display up to 30 file matches.

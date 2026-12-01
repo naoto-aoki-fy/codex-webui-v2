@@ -36,8 +36,7 @@ await verifyInChrome(nativeUrl, async (page, origin) => {
     await draft.fill(`Chrome ${provider}`)
     const start = mutations.length
     if (provider === 'beta') {
-      await creation.getByLabel('Composer menu', { exact: true }).click()
-      await creation.getByRole('button', { name: 'Create empty thread' }).click()
+      await creation.getByRole('button', { name: 'Create', exact: true }).click()
       await expect(page.locator('#conversation-provider')).toHaveText('Fixture gateway (beta)')
       await expect(draft).toHaveValue('Chrome beta')
       expect(mutations.slice(start)).toEqual(['thread/start'])

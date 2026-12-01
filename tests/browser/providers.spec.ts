@@ -144,10 +144,7 @@ test('creates and continues provider-scoped conversations and changes the defaul
   const model = creation.locator('#pick-model')
   const effort = creation.locator('#pick-effort')
   const betaModel = creation.getByRole('button', { name: /^Beta model/ })
-  const createEmpty = async () => {
-    await creation.getByLabel('Composer menu', { exact: true }).click()
-    await creation.getByRole('button', { name: 'Create empty thread' }).click()
-  }
+  const createEmpty = creation.getByRole('button', { name: 'Create', exact: true })
   const filter = page.getByLabel('Filter threads by provider')
   await expect(provider.locator('option').first()).toHaveText('Server default · Same gateway (alpha)')
   await provider.selectOption('beta')
@@ -159,7 +156,7 @@ test('creates and continues provider-scoped conversations and changes the defaul
   await page.getByLabel('Project', { exact: true }).selectOption('team')
   await effort.click()
   await creation.getByRole('button', { name: 'none', exact: true }).click()
-  await createEmpty()
+  await createEmpty.click()
   await expect(page.locator('#conversation-provider')).toHaveText('Same gateway (beta)')
   expect(server.frames.findLast(frame => frame.method === 'thread/start')?.params).toMatchObject({
     modelProvider: 'beta', model: fastModel.model, config: { model_reasoning_effort: 'none' },
@@ -178,7 +175,7 @@ test('creates and continues provider-scoped conversations and changes the defaul
   await expect(effort).toHaveText('none')
   await provider.selectOption('alpha')
   await page.getByLabel('Project', { exact: true }).selectOption('team')
-  await createEmpty()
+  await createEmpty.click()
   await expect(page.locator('#conversation-provider')).toHaveText('Same gateway (alpha)')
   await page.getByRole('button', { name: 'Search and filters', exact: true }).click()
   await filter.selectOption('beta')

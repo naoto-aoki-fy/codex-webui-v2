@@ -97,7 +97,6 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const newSettings = byId('new-thread-settings')
   const newFields = byId<HTMLFieldSetElement>('new-thread-settings-fields')
   const toggleNewSettings = byId<HTMLButtonElement>('toggle-new-settings')
-  const newMenu = byId('new-thread-menu')
   const backFromNew = byId<HTMLButtonElement>('back-from-new')
   const workspace = mountWorkspace(app, byId('thread-workspace'), directory, path => {
     if (!newDraft) return
@@ -576,10 +575,9 @@ export function mount(app: AppState, clearFavicon?: () => void) {
         newDrafts.set(key, newDraft)
       }
       layout.toggleAttribute('data-new-thread', !!newDraft)
-      newSettings.hidden = newMenu.hidden = sendNew.hidden = backFromNew.hidden = !newDraft
+      newSettings.hidden = createEmpty.hidden = sendNew.hidden = backFromNew.hidden = !newDraft
       composerTools.open = false
-      composerToolsTrigger.setAttribute('aria-label', newDraft ? 'Composer menu' : 'Attachments')
-      composerToolsTrigger.title = newDraft ? 'Composer menu' : 'Attachments, thread goal and execution settings'
+      composerTools.hidden = !!newDraft
       toggleNewSettings.setAttribute('aria-expanded', 'false')
       closePickers()
     }
@@ -822,7 +820,6 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     const current = () => !cancelingNewThread && app.connectionEndpoint === endpoint && newThreadRoute === route
       && !!route && location.hash === route.hash
     if (!body || !current() || (send ? sendNew.disabled : createEmpty.disabled)) return
-    composerTools.open = false
     body.error = ''
     await app.create(directory.value, body.project || undefined, providers.choice(), current, {
       text: body.body, send,
