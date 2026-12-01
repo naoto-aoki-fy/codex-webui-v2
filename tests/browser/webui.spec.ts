@@ -1684,6 +1684,136 @@ test('supports the selection clipboard fallback and reports when copying is unav
   expect(await execution.getByLabel('Command output', { exact: true }).textContent()).toBe(output)
 })
 
+test('crossfades only the copied button after clipboard success and restarts on re-copy', async ({ page }) => {
+  const fixture = await installFixture(page)
+  const source = 'Answer with a [reference](https://example.org)\n\n```ts\nconst value = 1\n```'
+  fixture.setRecentItems([agent(source)])
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.addInitScript(() => {
+    const writes: { text: string; resolve: () => void; reject: () => void }[] = []
+    Reflect.set(window, 'clipboardWrites', writes)
+    Object.defineProperty(navigator, 'clipboard', { value: {
+      writeText: (text: string) => new Promise<void>((resolve, reject) => {
+        writes.push({ text, resolve, reject })
+      }),
+    } })
+    Object.defineProperty(document, 'execCommand', { value: () => false })
+  })
+  await page.goto('/#/thread/alpha')
+  const code = page.getByRole('button', { name: 'Copy code (ts)', exact: true })
+  const response = page.getByRole('button', { name: 'Copy response', exact: true })
+  const status = response.locator('..').getByRole('status')
+  for (const [button, label] of [[code, 'Copy code (ts)'], [response, 'Copy response']] as const) {
+    await expect(button).toHaveAttribute('title', label)
+    await expect(button).toHaveAttribute('aria-label', label)
+    await expect(button).toHaveText('')
+    await expect(button).toHaveCSS('border-top-width', '0px')
+    await expect(button.locator('.icon-copy[aria-hidden=true]')).toHaveCSS('mask-image', /^url\("data:image\/svg\+xml/)
+    await expect(button.locator('.icon-check[aria-hidden=true]')).toHaveCSS('mask-image', /\/icons\/check\.svg/)
+  }
+  expect(await page.request.get('/icons/check.svg')).toBeOK()
+
+  await page.getByLabel('ts code', { exact: true }).focus()
+  await page.keyboard.press('Tab')
+  await expect(code).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(response).toBeFocused()
+  await expect(response).toHaveCSS('outline-style', 'solid')
+  const bounds = await response.boundingBox()
+
+  const opacities = (button: Locator, time?: number) => button.evaluate(async (node, time) => {
+    if (time !== undefined) {
+      const animations = node.getAnimations({ subtree: true })
+      if (animations.length !== 2) throw new Error('Expected an opacity animation for each icon')
+      for (const animation of animations) animation.pause()
+      await Promise.all(animations.map(animation => animation.ready))
+      // Read exact animation times without relying on when the test runner wakes up.
+      for (const animation of animations) animation.currentTime = time
+    }
+    return Array.from(node.querySelectorAll('.ui-icon'), icon => Number(getComputedStyle(icon).opacity))
+  }, time)
+  const completeWrite = (index: number, outcome: 'resolve' | 'reject' = 'resolve') =>
+    page.evaluate(({ index, outcome }) => {
+      const write = Reflect.get(window, 'clipboardWrites')[index]
+      write[outcome]()
+      return write.text
+    }, { index, outcome })
+
+  await page.keyboard.press('Enter')
+  expect(await opacities(response)).toEqual([1, 0])
+  await expect(status).toBeEmpty()
+  expect(await completeWrite(0)).toBe(source)
+  expect(await opacities(response)).toEqual([0, 1])
+  await expect(status).toHaveText('Copied')
+  await expect(status).toHaveClass('visually-hidden')
+  expect(await opacities(response, 1000)).toEqual([0, 1])
+  expect(await opacities(response, 1100)).toEqual([expect.closeTo(1 / 30), expect.closeTo(29 / 30)])
+  expect(await opacities(response, 2500)).toEqual([0.5, 0.5])
+  expect(await opacities(code)).toEqual([1, 0])
+  expect(await response.boundingBox()).toEqual(bounds)
+  expect(await response.locator('.icon-copy').boundingBox()).toEqual(await response.locator('.icon-check').boundingBox())
+
+  await response.press('Space')
+  expect(await opacities(response)).toEqual([0.5, 0.5])
+  expect(await completeWrite(1)).toBe(source)
+  expect(await opacities(response)).toEqual([0, 1])
+  expect(await opacities(response, 1000)).toEqual([0, 1])
+  expect(await opacities(response, 3999)).toEqual([expect.closeTo(0.999667, 5), expect.closeTo(0.000333, 5)])
+  expect(await opacities(response, 4000)).toEqual([1, 0])
+  expect(await response.boundingBox()).toEqual(bounds)
+
+  await response.press('Enter')
+  await completeWrite(2)
+  expect(await opacities(response)).toEqual([0, 1])
+  await response.press('Enter')
+  await completeWrite(3, 'reject')
+  await expect(status).toHaveText('Could not copy. Select the text to copy manually.')
+  await expect(status).toBeVisible()
+  expect(await opacities(response)).toEqual([1, 0])
+  expect(await opacities(code)).toEqual([1, 0])
+  await expect(response).toBeFocused()
+})
+
+test.describe('touch copy feedback with reduced motion', () => {
+  test.use({ viewport: { width: 390, height: 760 }, hasTouch: true, reducedMotion: 'reduce' })
+
+  test('shows the check for one second and switches back without fading', async ({ page }) => {
+    const fixture = await installFixture(page)
+    fixture.setRecentItems([agent('Copy on touch')])
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', { value: {
+        writeText: () => new Promise<void>(resolve => Reflect.set(window, 'finishCopy', resolve)),
+      } })
+    })
+    await page.goto('/#/thread/alpha')
+    const button = page.getByRole('button', { name: 'Copy response', exact: true })
+    const bounds = (await button.boundingBox())!
+    expect(bounds.width).toBeGreaterThanOrEqual(44)
+    expect(bounds.height).toBeGreaterThanOrEqual(44)
+    await button.tap()
+    const check = button.locator('.icon-check')
+    const copy = button.locator('.icon-copy')
+    await expect(copy).toHaveCSS('opacity', '1')
+    await expect(check).toHaveCSS('opacity', '0')
+    await page.evaluate(() => Reflect.get(window, 'finishCopy')())
+    const timing = await button.evaluate(async node => {
+      const animations = node.getAnimations({ subtree: true })
+      const timing = animations.map(animation => animation.effect!.getTiming())
+      const opacities = () => Array.from(node.querySelectorAll('.ui-icon'), icon => getComputedStyle(icon).opacity)
+      const before = opacities()
+      await Promise.all(animations.map(animation => animation.finished))
+      return { timing, before, after: opacities() }
+    })
+    expect(timing).toEqual({
+      timing: Array(2).fill(expect.objectContaining({ delay: 1000, duration: 0 })),
+      before: ['0', '1'],
+      after: ['1', '0'],
+    })
+    expect(await button.boundingBox()).toEqual(bounds)
+    await expect(button.locator('..').getByRole('status')).toHaveText('Copied')
+  })
+})
+
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 }]) {
   test(`follows OS palette changes at ${viewport.width}×${viewport.height}`, async ({ page }, testInfo) => {
     await page.setViewportSize(viewport)
@@ -1783,11 +1913,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
       await expect(page.locator('main')).toHaveCSS('background-color', palette.canvas)
       await expect(page.locator('[data-type=agentMessage] .markdown')).toHaveCSS('color', palette.text)
       await expectUserPalette(palette)
-      for (const element of [code, copy]) {
-        await expect(element).toHaveCSS('background-color', palette.surface)
-        await expect(element).toHaveCSS('color', palette.text)
-        await expect(element).toHaveCSS('border-top-color', palette.line)
-      }
+      await expect(code).toHaveCSS('background-color', palette.surface)
+      await expect(code).toHaveCSS('color', palette.text)
+      await expect(code).toHaveCSS('border-top-color', palette.line)
+      await expect(copy).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await expect(copy).toHaveCSS('color', palette.text)
+      await expect(copy).toHaveCSS('border-top-width', '0px')
       await expect(link).toHaveCSS('color', palette.link)
       await expect(composer).toHaveCSS('background-color', palette.panel)
       await expect(composer).toHaveCSS('border-top-color', palette.line)
@@ -2029,7 +2160,7 @@ test('copies each Codex response as Markdown while streaming, after completion a
     await expect(response.getByRole('button', { name: 'Copy response', exact: true })).toHaveCount(1)
     const bar = response.locator(':scope > .markdown + .message-footer')
     const button = bar.getByRole('button', { name: 'Copy response', exact: true })
-    await expect(button).toHaveText('Copy')
+    await expect(button).toHaveAttribute('title', 'Copy response')
     await button.click()
     await expect(bar.getByRole('status')).toHaveText('Copied')
   }
@@ -2126,7 +2257,9 @@ test('copies Markdown from individual inputs, nested quotes, code and current pl
   const footer = page.locator('.user-content + .message-footer')
   const copyInput = (number: number) => footer.getByRole('button', { name: `Copy message text ${number}`, exact: true })
   await expect(footer.locator('time')).toHaveCount(1)
-  await expect(footer.getByRole('button')).toHaveText(['Copy 1', 'Copy 2', /.+/])
+  await expect(footer.getByRole('button')).toHaveText(['', '', /.+/])
+  await expect(copyInput(1)).toHaveAttribute('title', 'Copy message text 1')
+  await expect(copyInput(2)).toHaveAttribute('title', 'Copy message text 2')
   await copy(copyInput(1), first)
   await copy(copyInput(2), second)
   const outer = user.locator('.user-text > div > .quote-block')
@@ -3910,6 +4043,32 @@ test('limits fetched threads independently per working directory and resets expa
   await expect(expand(folderB)).toHaveCount(0)
 })
 
+test('uses the fork icon in the header and turn and preserves dialog keyboard focus', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.enableForks()
+  await page.goto('/#/thread/alpha')
+  const header = page.locator('main > header').getByRole('button', { name: 'Fork', exact: true })
+  const turn = page.locator('[data-turn-id=middle]').getByRole('button', { name: 'Fork', exact: true })
+  expect(await page.request.get('/icons/git-fork.svg')).toBeOK()
+
+  for (const [button, dialogName, key] of [[header, 'Fork conversation', 'Enter'], [turn, 'Fork', 'Space']] as const) {
+    await expect(button).toBeVisible()
+    await expect(button).toHaveText('')
+    await expect(button).toHaveAttribute('title', 'Fork')
+    await expect(button).toHaveAttribute('aria-label', 'Fork')
+    await expect(button).toHaveAttribute('aria-haspopup', 'dialog')
+    const icon = button.locator('.ui-icon[aria-hidden=true]')
+    await expect(icon).toBeVisible()
+    await expect(icon).toHaveCSS('mask-image', /\/icons\/git-fork\.svg/)
+    await button.press(key)
+    const dialog = page.getByRole('dialog', { name: dialogName, exact: true })
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(button).toBeFocused()
+  }
+})
+
 test('forks full native history into its project and preserves back, forward, reload, and source composer preferences', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks()
@@ -4663,7 +4822,9 @@ test('focuses sidebar search and exposes full conversation Fork from the mobile 
   await page.goto('/#/thread/alpha')
   const threadActions = page.getByRole('button', { name: 'Conversation actions' })
   await threadActions.click()
-  await page.locator('#fork-thread-menu').click()
+  const menuFork = page.locator('#fork-thread-menu')
+  await expect(menuFork).toHaveText('Fork')
+  await menuFork.click()
   await expect(page.getByRole('dialog', { name: 'Fork conversation' })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(threadActions).toBeFocused()

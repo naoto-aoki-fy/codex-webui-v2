@@ -54,21 +54,36 @@ export async function copyText(text: string, container?: HTMLElement) {
   }
 }
 
-export function copyAction(actionLabel: string, value: () => string, signal: AbortSignal, buttonText = 'Copy') {
+export function copyAction(actionLabel: string, value: () => string, signal: AbortSignal) {
   const bar = element('div', 'text-block-bar')
-  const feedback = element('span')
-  const button = element('button')
+  const feedback = element('span', 'visually-hidden')
+  const button = element('button', 'icon-button copy-action')
+  const copyIcon = element('span', 'ui-icon icon-copy')
+  const checkIcon = element('span', 'ui-icon icon-check')
+  let animations: Animation[] = []
   feedback.setAttribute('role', 'status')
   button.type = 'button'
-  const icon = element('span', 'ui-icon icon-copy')
-  icon.setAttribute('aria-hidden', 'true')
-  button.append(icon, buttonText)
+  copyIcon.setAttribute('aria-hidden', 'true')
+  checkIcon.setAttribute('aria-hidden', 'true')
+  button.append(copyIcon, checkIcon)
+  button.title = actionLabel
   button.setAttribute('aria-label', actionLabel)
   button.onclick = async () => {
     const copied = await copyText(value())
-    if (!signal.aborted && bar.isConnected) {
-      feedback.textContent = copied ? 'Copied' : 'Could not copy. Select the text to copy manually.'
-    }
+    if (signal.aborted || !bar.isConnected) return
+
+    for (const animation of animations) animation.cancel()
+    animations = []
+    feedback.classList.toggle('visually-hidden', copied)
+    feedback.textContent = copied ? 'Copied' : 'Could not copy. Select the text to copy manually.'
+    if (!copied) return
+
+    const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 3000
+    const timing = { delay: 1000, duration, fill: 'backwards' } as const
+    animations = [
+      copyIcon.animate({ opacity: [0, 1] }, timing),
+      checkIcon.animate({ opacity: [1, 0] }, timing),
+    ]
   }
   bar.append(feedback, button)
   return bar
