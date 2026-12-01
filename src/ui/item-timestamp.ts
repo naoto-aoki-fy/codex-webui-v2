@@ -2,8 +2,8 @@ import { timestampMs, type ItemMetadata } from '../history/metadata.ts'
 import type { ItemView } from '../state/conversation.ts'
 import { element, setText } from './text-block.ts'
 
-const localTime = new Intl.DateTimeFormat(undefined, {
-  hour: 'numeric', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3,
+const localTime = new Intl.DateTimeFormat(navigator.languages, {
+  dateStyle: 'long', timeStyle: 'medium',
 })
 const fullTime = new Intl.DateTimeFormat(undefined, {
   year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',

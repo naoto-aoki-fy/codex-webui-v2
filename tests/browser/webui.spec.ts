@@ -2229,6 +2229,49 @@ test('copies each Codex response as Markdown while streaming, after completion a
   expect(await copies()).toEqual([secondFinal.text, firstFinal.text])
 })
 
+for (const [locale, normalTime] of [
+  ['ja-JP', '2026年12月1日 14:23:07'],
+  ['en-US', /December 1, 2026.*2:23:07\sPM/],
+] as const) {
+  test.describe(`Item timestamps in ${locale}`, () => {
+    test.use({ locale, timezoneId: 'Asia/Tokyo', viewport: { width: 320, height: 780 } })
+
+    test('shows dates through seconds and toggles precise details without overflow', async ({ page }) => {
+      const fixture = await installFixture(page)
+      const iso = '2026-12-01T05:23:07.492Z'
+      const ms = Date.parse(iso)
+      fixture.setRecentItems([
+        { id: 'prompt', type: 'userMessage', startedAtMs: ms, content: [{ type: 'text', text: 'Prompt' }] },
+        { ...agent('Response'), startedAtMs: ms - 1, completedAtMs: ms },
+        { id: 'plan', type: 'plan', text: 'Plan', completedAtMs: ms },
+        { id: 'search', type: 'webSearch', query: 'Search', completedAtMs: ms },
+      ])
+      await page.goto('/#/thread/alpha')
+      const scroll = page.locator('#scroll')
+      for (const type of ['userMessage', 'agentMessage', 'plan', 'webSearch']) {
+        const button = scroll.locator(`[data-type=${type}] .message-time`)
+        const time = button.locator('time')
+        await expect(button).toHaveAttribute('aria-pressed', 'false')
+        await expect(time).toHaveText(normalTime)
+        await expect(time).toHaveAttribute('datetime', iso)
+        expect(await scroll.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0)
+        expect(await button.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0)
+
+        await button.click()
+        await expect(button).toHaveAttribute('aria-pressed', 'true')
+        await expect(time).toHaveText(/\.492.*(?:GMT\+9|JST)/)
+        await expect(time).toHaveAttribute('datetime', iso)
+        expect(await scroll.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0)
+        expect(await button.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0)
+
+        await button.press('Enter')
+        await expect(button).toHaveAttribute('aria-pressed', 'false')
+        await expect(time).toHaveText(normalTime)
+      }
+    })
+  })
+}
+
 test('copies Markdown from individual inputs, nested quotes, code and current plans', async ({ page }) => {
   const fixture = await installFixture(page)
   await page.addInitScript(() => {
