@@ -4251,6 +4251,75 @@ test('shows sidebar status icons in order and updates them as execution and read
   await expect(running).toHaveCount(0)
 })
 
+for (const view of ['Threads', 'Projects', 'Working directories', 'Pinned'] as const) {
+  test(`keeps the running loader connected in ${view} through sidebar updates`, async ({ page }) => {
+    const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+    fixture.populateSidebarViews()
+    const id = view === 'Pinned' ? 'pinned-sidebar' : 'alpha'
+    fixture.seedUnread(id)
+    await page.goto('/')
+    const sidebar = page.locator('#threads')
+    if (view !== 'Projects' && view !== 'Pinned') {
+      await page.locator('#history-options summary').click()
+      await page.getByRole('radio', { name: view, exact: true }).check()
+    }
+    const link = sidebar.locator(`[data-thread-id=${id}]`)
+    const other = sidebar.locator('[data-thread-id=beta]')
+    await expect(link).toBeVisible()
+    fixture.notify('thread/status/changed', { threadId: id, status: { type: 'active', activeFlags: [] } })
+    const running = link.getByAltText('Running', { exact: true })
+    await expect(running).toBeVisible()
+    await expect(link.getByAltText('Unread')).toBeVisible()
+    const loader = await running.evaluateHandle(image => {
+      const ancestors = new Set<Node>()
+      for (let node: Node | null = image; node && node !== document.body; node = node.parentNode) {
+        ancestors.add(node)
+      }
+      const picture = image.parentElement
+      const row = image.closest('.thread-row')
+      const removals: string[] = []
+      const record = (records: MutationRecord[]) => {
+        for (const entry of records) {
+          if (entry.type === 'attributes') removals.push(entry.attributeName!)
+          for (const node of entry.removedNodes) {
+            if (ancestors.has(node)) removals.push(node.nodeName)
+          }
+        }
+      }
+      const observer = new MutationObserver(record)
+      observer.observe(document.body, { childList: true, subtree: true })
+      observer.observe(image, { attributes: true, attributeFilter: ['src'] })
+      return {
+        check(current: HTMLElement) {
+          record(observer.takeRecords())
+          observer.disconnect()
+          return {
+            same: current === image && current.parentElement === picture && current.closest('.thread-row') === row,
+            removals,
+          }
+        },
+      }
+    })
+    await other.press('Enter')
+    await expect(other).toHaveAttribute('aria-current', 'true')
+    await expect(other).toBeFocused()
+
+    const menu = sidebar.locator(`[data-action-thread=${id}]`)
+    await menu.click()
+    const actions = page.locator('#thread-actions-dialog')
+    await actions.getByRole('button', { name: 'Mark as read', exact: true }).click()
+    await expect(link.getByAltText('Unread')).toHaveCount(0)
+    await actions.getByRole('button', { name: 'Close' }).click()
+    await expect(menu).toBeFocused()
+    fixture.notify('thread/name/updated', { threadId: id, threadName: 'Updated running thread' })
+    await expect(link).toHaveAttribute('title', 'Updated running thread')
+    await expect(menu).toHaveAccessibleDescription('Updated running thread')
+    await expect(menu).toBeFocused()
+    expect(await running.evaluate((image, saved) => saved.check(image), loader)).toEqual({ same: true, removals: [] })
+    await loader.dispose()
+  })
+}
+
 test('switches regular sidebar views and opens threads from projects, the flat list and exact cwd groups', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.populateSidebarViews()
