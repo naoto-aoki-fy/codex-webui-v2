@@ -465,18 +465,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 }
 #draft:focus-visible { outline-offset: -2px; }
 textarea { width: 100%; min-height: 3.5rem; max-height: 25dvh; resize: vertical; }
-.composer-footer { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
-.composer-actions { position: relative; flex: 1 1 auto; min-width: 0; gap: .35rem; }
-.composer-feedback {
-  flex: 1 1 min(100%, 22rem);
-  min-width: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .35rem;
-}
-.composer-feedback p { flex: 1 1 8rem; min-width: 0; overflow-wrap: anywhere; }
-.composer-feedback button { flex: none; max-width: 100%; overflow-wrap: anywhere; }
+.composer-actions { position: relative; flex: none; gap: .35rem; }
+.composer-feedback { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.composer-feedback p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .round-action { display: grid; place-items: center; flex: none; border-radius: 50%; width: 2.25rem; height: 2.25rem; padding: 0; }
 #send, #steer { margin-inline-start: auto; }
 .layout[data-composer="collapsed"] .composer-actions { justify-content: flex-end; }
@@ -941,7 +932,7 @@ dialog :is(select, summary):focus-visible {
 #workspace-detail:empty { display: none; }
 .workspace-file-actions:empty { display: none; }
 #workspace-path, #workspace-shortcuts, #workspace-search { width: 100%; min-width: 0; }
-.composer-tools { flex: none; }
+.composer-tools { position: relative; flex: none; }
 .composer-tools summary {
   display: grid;
   place-items: center;
@@ -966,8 +957,7 @@ dialog :is(select, summary):focus-visible {
 .attachment-menu {
   display: grid;
   gap: .2rem;
-  inset-inline-start: 0;
-  width: min(16rem, 75vw, 100%);
+  width: min(16rem, 75vw);
 }
 .attachment-menu button { background: transparent; border-color: transparent; text-align: start; }
 #attachment-memory { color: var(--muted); padding: .2rem .45rem; }
