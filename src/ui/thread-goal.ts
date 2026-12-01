@@ -1,6 +1,8 @@
 import type { AppState } from '../state/app.ts'
 import { byId } from './elements.ts'
 import { setText } from './text-block.ts'
+import { validGoalText } from '../goals/goal-texts.ts'
+import { mountGoalTexts } from './goal-texts.ts'
 
 const statuses = {
   active: 'Active', paused: 'Paused', blocked: 'Blocked', usageLimited: 'Usage limited',
@@ -20,13 +22,25 @@ export function mountThreadGoal(app: AppState) {
   const confirmation = byId('confirm-goal-clear')
   const cancel = byId<HTMLButtonElement>('cancel-goal-clear')
   const apply = byId<HTMLButtonElement>('apply-goal-clear')
-  let opening: { id: string; owner: AppState['threadLists'] } | undefined
+  const openTexts = byId<HTMLButtonElement>('open-goal-texts')
+  let opening: { id: string; owner: AppState['threadLists']; endpoint: string; directory: string } | undefined
   let signature = ''
+  let preserveLibraryDraft = false
+  let refreshAfterReconnect = false
+  const library = mountGoalTexts(app, objective, () => !objective.disabled,
+    () => objective.value !== (app.active?.goal.value?.objective ?? ''),
+    text => {
+      preserveLibraryDraft = true
+      objective.value = text
+      objective.setCustomValidity('')
+      render()
+    })
 
   function open(threadId: string) {
     if (threadId !== app.activeId || app.connection !== 'connected') return
-    opening = { id: threadId, owner: app.threadLists }
+    opening = { id: threadId, owner: app.threadLists, endpoint: app.connectionEndpoint, directory: app.goalTextDirectory }
     signature = ''
+    preserveLibraryDraft = refreshAfterReconnect = false
     confirmation.hidden = true
     dialog.showModal()
     void app.readGoal(threadId)
@@ -39,15 +53,27 @@ export function mountThreadGoal(app: AppState) {
     const connected = app.connection === 'connected'
     const state = app.active?.goal
     const preserveInput = !!(state?.mutation || state?.feedback)
-    if (id !== app.activeId || owner !== app.threadLists || (!connected && !preserveInput)) {
+    const sameDestination = opening.endpoint === app.connectionEndpoint && opening.directory === app.goalTextDirectory
+    if (id !== app.activeId || !sameDestination
+      || (!library.opened && (owner !== app.threadLists || (!connected && !preserveInput)))) {
+      if (library.opened) library.close()
       dialog.close()
+      return
+    }
+    if (owner !== app.threadLists) {
+      opening.owner = app.threadLists
+      refreshAfterReconnect = true
+    }
+    if (connected && refreshAfterReconnect) {
+      refreshAfterReconnect = false
+      void app.readGoal(id)
       return
     }
     const goal = state?.value
     const ready = state?.read === 'ready'
     const editable = app.canEditGoal(id)
     const current = JSON.stringify([goal?.createdAt, goal?.objective, goal?.tokenBudget, goal?.status])
-    if (current !== signature && (!signature || !preserveInput)) {
+    if (current !== signature && (!signature || (!preserveInput && !preserveLibraryDraft && !library.opened))) {
       signature = current
       objective.value = goal?.objective ?? ''
       objective.setCustomValidity('')
@@ -72,6 +98,7 @@ export function mountThreadGoal(app: AppState) {
     setText(feedback, message ?? '')
     refresh.disabled = !connected || state?.read === 'loading' || state?.mutation === 'pending'
     objective.disabled = budget.disabled = !editable || !confirmation.hidden
+    openTexts.disabled = !connected || !confirmation.hidden || state?.read === 'loading' || state?.mutation === 'pending'
     const text = objective.value.trim()
     const nextBudget = budget.value === '' ? null : budget.valueAsNumber
     const dirty = !!text && (text !== goal?.objective || nextBudget !== (goal?.tokenBudget ?? null))
@@ -84,11 +111,13 @@ export function mountThreadGoal(app: AppState) {
     clear.hidden = !goal
     clear.disabled = !editable || !confirmation.hidden
     apply.disabled = !editable || !goal || confirmation.hidden
+    library.render()
   }
 
   objective.oninput = budget.oninput = render
   refresh.onclick = () => {
     confirmation.hidden = true
+    preserveLibraryDraft = false
     if (opening) void app.readGoal(opening.id)
   }
   form.onsubmit = async event => {
@@ -98,7 +127,7 @@ export function mountThreadGoal(app: AppState) {
     const { id } = submitted
     const goal = app.threadGoal(id)?.value
     const text = objective.value.trim()
-    if ([...text].length > 4000) {
+    if (!validGoalText(text)) {
       objective.setCustomValidity('Use at most 4,000 characters.')
       objective.reportValidity()
       return
@@ -108,6 +137,10 @@ export function mountThreadGoal(app: AppState) {
       objective: text === goal?.objective ? undefined : text,
       tokenBudget: amount === (goal?.tokenBudget ?? null) ? undefined : amount,
     })
+    if (saved && opening === submitted) {
+      preserveLibraryDraft = false
+      render()
+    }
     if (saved && event.submitter === saveClose && opening === submitted && dialog.open) dialog.close()
   }
   objective.addEventListener('input', () => objective.setCustomValidity(''))
@@ -131,10 +164,17 @@ export function mountThreadGoal(app: AppState) {
     const id = opening?.id
     if (!id || apply.disabled) return
     confirmation.hidden = true
+    preserveLibraryDraft = false
     void app.changeGoal(id, 'clear')
     byId('thread-goal-heading').focus()
   }
   dialog.onclose = () => { if (!dialog.open) opening = undefined }
   byId('close-thread-goal').onclick = () => dialog.close()
+  openTexts.onclick = () => {
+    const goal = app.active?.goal.value
+    preserveLibraryDraft = objective.value !== (goal?.objective ?? '')
+      || budget.value !== (goal?.tokenBudget == null ? '' : String(goal.tokenBudget))
+    library.open()
+  }
   return { open, render }
 }

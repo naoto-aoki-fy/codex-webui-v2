@@ -11,20 +11,27 @@ const turn = (id: string, status = 'inProgress', rootTurnId: string | null = nul
 const configuration = { sandbox: { type: 'workspaceWrite' }, approvalPolicy: 'on-request',
   activePermissionProfile: { id: ':workspace', extends: null } }
 
-async function fixture(page: Page, { supportsGoals = true, delayGoalSave = false } = {}) {
+async function fixture(page: Page, { supportsGoals = true, delayGoalSave = false, goalTexts = false } = {}) {
   const frames: Frame[] = []
   const records = [
     { id: 'alpha', name: 'Alpha', canAcceptDirectInput: true },
     { id: 'readonly', name: 'Read-only', canAcceptDirectInput: false },
     { id: 'archived', name: 'Archived fixture', canAcceptDirectInput: true },
   ].map(thread => ({ ...thread, cwd: '/fixture', status: { type: 'idle' }, modelProvider: 'gateway' }))
+  if (goalTexts) records.push({ ...records[0]!, id: 'beta', name: 'Beta' })
   let emit = (_method: string, _params: object) => {}
   let compactComplete = () => {}
   let disconnect = () => {}
   let finishGoalSave = (_outcome: 'saved' | 'rejected' | 'malformed') => {}
   const goals = new Map<string, Goal>()
+  const files = new Map<string, { text: string; revision: string }>()
+  let dropFileWrite = false
+  let denyFileWrite = false
+  let revision = 0
+  const storeFile = (name: string, text: string) => files.set(name, { text, revision: (++revision).toString(16).padStart(64, '0') })
 
   await page.routeWebSocket('**/codex/ws', socket => {
+    const writes = new Map<unknown, { text: string; finish: (text: string) => void }>()
     disconnect = () => { void socket.close({ code: 1011 }) }
     emit = (method, params) => socket.send(JSON.stringify({ method, params }))
     socket.onMessage(raw => {
@@ -36,6 +43,59 @@ async function fixture(page: Page, { supportsGoals = true, delayGoalSave = false
       const reply = (result: unknown) => socket.send(JSON.stringify({ id: frame.id, result }))
       const error = (code: number) => socket.send(JSON.stringify({ id: frame.id, error: { code, message: 'fixture' } }))
       switch (frame.method) {
+        case 'command/exec': {
+          const argv = params.command
+          if (!goalTexts || !Array.isArray(argv) || !String(argv[3]).includes('reusable Goal texts')) return error(-32601)
+          expect(argv.slice(0, 3)).toEqual(['python3', '-I', '-c'])
+          expect(params.sandboxPolicy).toBeUndefined()
+          expect(params.permissionProfile).toBeUndefined()
+          const request = JSON.parse(argv[4])
+          const { action, name, revision: expected } = request
+          expect(request.text).toBeUndefined()
+          const output = (data: string) => emit('command/exec/outputDelta', {
+            processId: params.processId, stream: 'stdout', capReached: false,
+            deltaBase64: Buffer.from(data).toString('base64'),
+          })
+          const finish = (text: string) => {
+            const current = files.get(name)
+            let result: object = {}
+            if (action === 'list') result = { names: [...files.keys()].sort() }
+            else if (action === 'read') result = current ?? { error: 'missing' }
+            else if (denyFileWrite) result = { error: 'permission' }
+            else if (action === 'create' && current) result = { error: 'exists' }
+            else if (action !== 'create' && current?.revision !== expected) result = { error: 'changed' }
+            else {
+              if (action === 'delete') files.delete(name)
+              else storeFile(name, text)
+              if (dropFileWrite) {
+                dropFileWrite = false
+                disconnect()
+                return
+              }
+            }
+            output(JSON.stringify(result))
+            reply({ exitCode: 0, stdout: '', stderr: '' })
+          }
+          if (action === 'create' || action === 'update') {
+            expect(params.streamStdin).toBe(true)
+            writes.set(params.processId, { text: '', finish })
+            output('R\n')
+          } else finish('')
+          return
+        }
+        case 'command/exec/write': {
+          const pending = writes.get(params.processId)
+          if (!pending) return error(-32601)
+          if (typeof params.deltaBase64 === 'string') {
+            pending.text += Buffer.from(params.deltaBase64, 'base64').toString('utf8')
+          }
+          reply({})
+          if (params.closeStdin) {
+            writes.delete(params.processId)
+            pending.finish(pending.text)
+          }
+          return
+        }
         case 'initialize': return reply({ userAgent: 'fixture/0.171.0' })
         case 'initialized': return
         case 'modelProvider/list':
@@ -123,6 +183,9 @@ async function fixture(page: Page, { supportsGoals = true, delayGoalSave = false
       tokensUsed: 0, timeUsedSeconds: 0, createdAt: 0, updatedAt: 0,
     }),
     disconnect: () => disconnect(),
+    dropFileWrite: () => { dropFileWrite = true },
+    denyFileWrite: (deny: boolean) => { denyFileWrite = deny },
+    storeFile,
     finishGoalSave: (outcome: 'saved' | 'rejected' | 'malformed') => finishGoalSave(outcome),
   }
 }
@@ -534,4 +597,172 @@ test('sends the selected native uncommitted, branch and commit review targets', 
     await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
     if (target !== choices.at(-1)?.target) await page.reload()
   }
+})
+
+async function openGoalLibrary(page: Page, thread = 'alpha') {
+  await page.locator(`[data-action-thread="${thread}"]`).click()
+  await page.getByRole('button', { name: 'Thread goal', exact: true }).click()
+  const goal = page.getByRole('dialog', { name: 'Thread goal', exact: true })
+  await goal.getByRole('button', { name: 'Saved Goal texts…' }).click()
+  return { goal, library: page.getByRole('dialog', { name: 'Saved Goal texts' }) }
+}
+
+test('saves, reuses, edits and deletes Goal texts independently of thread Goals', async ({ page }) => {
+  const server = await fixture(page, { goalTexts: true })
+  const goalWrites = () => server.phaseFrames().filter(frame => /^thread\/goal\/(set|clear)$/.test(frame.method))
+  await page.goto('/#/thread/alpha')
+  let { goal, library } = await openGoalLibrary(page)
+  await expect(library.getByRole('option', { name: 'No saved texts' })).toBeAttached()
+  await library.getByRole('button', { name: 'Close', exact: true }).click()
+  await goal.getByLabel('Objective').fill('# 日本語の目標\n\n保存する')
+  await goal.getByRole('button', { name: 'Saved Goal texts…' }).click()
+  const name = library.getByLabel('New Markdown file name')
+  await name.fill('目標')
+  await library.getByRole('button', { name: 'Save Objective as new text' }).click()
+  await expect(library.getByLabel('Edit saved text')).toHaveValue('# 日本語の目標\n\n保存する')
+  expect(goalWrites()).toHaveLength(0)
+  await library.getByRole('button', { name: 'Close', exact: true }).click()
+  await goal.getByRole('button', { name: 'Close', exact: true }).click()
+
+  await page.getByRole('dialog', { name: 'Alpha', exact: true }).getByRole('button', { name: 'Close', exact: true }).click()
+  await page.getByRole('link', { name: /^Beta / }).click()
+  await expect(page.locator('#title')).toHaveText('Beta')
+  ;({ goal, library } = await openGoalLibrary(page, 'beta'))
+  await library.getByRole('button', { name: 'Close', exact: true }).click()
+  const objective = goal.getByLabel('Objective')
+  const budget = goal.getByLabel('Token budget (optional)')
+  await objective.fill('Unsaved Objective')
+  await budget.fill('500')
+  await goal.getByRole('button', { name: 'Saved Goal texts…' }).click()
+  await library.getByLabel('Saved text', { exact: true }).selectOption('目標.md')
+  page.once('dialog', async prompt => {
+    expect(prompt.message()).toContain('Replace the unsaved Objective')
+    await prompt.dismiss()
+  })
+  const use = library.getByRole('button', { name: 'Use this text' })
+  await use.click()
+  await expect(library).toBeVisible()
+  await expect(objective).toHaveValue('Unsaved Objective')
+  page.once('dialog', prompt => prompt.accept())
+  await use.click()
+  await expect(objective).toHaveValue('# 日本語の目標\n\n保存する')
+  await expect(budget).toHaveValue('500')
+  expect(goalWrites()).toHaveLength(0)
+  await goal.getByRole('button', { name: 'Save goal', exact: true }).click()
+  await expect(goal.getByText('Active · 0 tokens used', { exact: false })).toBeVisible()
+  expect(goalWrites()).toMatchObject([{ method: 'thread/goal/set', params: {
+    threadId: 'beta', objective: '# 日本語の目標\n\n保存する', tokenBudget: 500,
+  } }])
+
+  await goal.getByRole('button', { name: 'Saved Goal texts…' }).click()
+  const select = library.getByLabel('Saved text', { exact: true })
+  const editor = library.getByLabel('Edit saved text')
+  const reload = library.getByRole('button', { name: 'Reload saved texts' })
+  const save = library.getByRole('button', { name: 'Save text changes' })
+  await select.selectOption('目標.md')
+  await editor.fill('Draft edit')
+  server.denyFileWrite(true)
+  await save.click()
+  await expect(library).toContainText('permissions do not allow')
+  await expect(editor).toHaveValue('Draft edit')
+  server.denyFileWrite(false)
+  server.storeFile('目標.md', 'External edit')
+  server.storeFile('a.md', 'Another text')
+  await save.click()
+  await expect(library).toContainText('file changed since it was read')
+  await expect(editor).toHaveValue('Draft edit')
+  await reload.click()
+  await expect(library.getByLabel('Latest server text')).toHaveValue('External edit')
+  await expect(select.getByRole('option')).toHaveText(['Choose a saved text', 'a.md', '目標.md'])
+  await save.click()
+  await expect(save).toBeDisabled()
+  await expect(editor).toHaveValue('Draft edit')
+  page.once('dialog', async prompt => {
+    expect(prompt.message()).toContain('目標.md')
+    await prompt.accept()
+  })
+  await library.getByRole('button', { name: 'Delete text…' }).click()
+  await expect(select.getByRole('option')).toHaveText(['Choose a saved text', 'a.md'])
+  await library.getByRole('button', { name: 'Close', exact: true }).click()
+  await goal.getByRole('button', { name: 'Refresh goal' }).click()
+  await expect(objective).toHaveValue('# 日本語の目標\n\n保存する')
+  expect(goalWrites()).toHaveLength(1)
+})
+
+test('keeps the editor through disconnect and verifies an unconfirmed save by reloading', async ({ page }) => {
+  const server = await fixture(page, { goalTexts: true })
+  server.storeFile('goal.md', 'Original text')
+  await page.goto('/#/thread/alpha')
+  const { goal, library } = await openGoalLibrary(page)
+  await library.getByRole('button', { name: 'Close', exact: true }).click()
+  await goal.getByLabel('Objective').fill('Separate Objective draft')
+  await goal.getByLabel('Token budget (optional)').fill('200')
+  await goal.getByRole('button', { name: 'Saved Goal texts…' }).click()
+  await library.getByLabel('Saved text', { exact: true }).selectOption('goal.md')
+  const editor = library.getByLabel('Edit saved text')
+  const save = library.getByRole('button', { name: 'Save text changes' })
+  const reload = library.getByRole('button', { name: 'Reload saved texts' })
+  await expect(editor).toHaveValue('Original text')
+  await editor.fill('Saved before acknowledgement')
+  server.dropFileWrite()
+  await save.click()
+  await expect(library).toContainText('File change unconfirmed for goal.md')
+  await expect(editor).toHaveValue('Saved before acknowledgement')
+  await expect(reload).toBeDisabled()
+  await library.getByRole('button', { name: 'Reconnect' }).click()
+  await expect(reload).toBeEnabled()
+  await expect(save).toBeDisabled()
+  await reload.click()
+  await expect(library).toContainText('Loaded the current server text for goal.md')
+  await expect(save).toBeDisabled()
+  await expect(editor).toHaveValue('Saved before acknowledgement')
+  await library.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(goal.getByLabel('Objective')).toHaveValue('Separate Objective draft')
+  await expect(goal.getByLabel('Token budget (optional)')).toHaveValue('200')
+  const actions = server.frames.filter(frame => frame.method === 'command/exec' && Array.isArray(frame.params?.command)
+    && String(frame.params.command[3]).includes('reusable Goal texts')).map(frame => JSON.parse(
+    (frame.params?.command as string[])[4]).action)
+  expect(actions).toEqual(['list', 'list', 'read', 'update', 'list', 'read'])
+  expect(server.phaseFrames().filter(frame => /^thread\/goal\/(set|clear)$/.test(frame.method))).toHaveLength(0)
+})
+
+test('remembers the absolute Goal text directory per connection and uses the server default when blank', async ({ page }) => {
+  const server = await fixture(page, { goalTexts: true })
+  await page.goto('/#/thread/alpha')
+  const openSettings = () => page.getByRole('button', { name: 'Connection Settings' }).click()
+  const settings = page.getByRole('dialog', { name: 'Connection Settings' })
+  const directory = settings.getByLabel('Goal text directory on App Server')
+  const endpoint = settings.getByLabel('WebSocket URL')
+  const connect = settings.getByRole('button', { name: 'Save and Connect' })
+  await openSettings()
+  await directory.fill('relative/goals')
+  await connect.click()
+  await expect(settings.getByRole('alert')).toContainText('Use an absolute Linux path for the Goal text directory.')
+  await directory.fill('/srv/目標/')
+  await connect.click()
+  await expect(settings).toBeHidden()
+  const { goal, library } = await openGoalLibrary(page)
+  await expect(library.getByRole('option', { name: 'No saved texts' })).toBeAttached()
+  await library.getByRole('button', { name: 'Close', exact: true }).click()
+  await goal.getByRole('button', { name: 'Close', exact: true }).click()
+
+  await page.reload()
+  await openSettings()
+  await expect(directory).toHaveValue('/srv/目標/')
+  const alternate = new URL('/alternate/codex/ws', page.url())
+  alternate.protocol = 'ws:'
+  await endpoint.fill(alternate.href)
+  await expect(directory).toHaveValue('')
+  await connect.click()
+  await expect(settings).toBeHidden()
+  await page.evaluate(() => { location.hash = '/thread/beta' })
+  await expect(page.locator('#title')).toHaveText('Beta')
+  await openGoalLibrary(page, 'beta')
+  await expect(library.getByRole('option', { name: 'No saved texts' })).toBeAttached()
+  const requests = server.frames.filter(frame => frame.method === 'command/exec' && Array.isArray(frame.params?.command)
+    && String(frame.params.command[3]).includes('reusable Goal texts'))
+  expect(requests.map(frame => JSON.parse((frame.params?.command as string[])[4]))).toEqual([
+    { action: 'list', directory: '/srv/目標/' },
+    { action: 'list', directory: '' },
+  ])
 })

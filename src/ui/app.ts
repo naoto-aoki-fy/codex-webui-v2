@@ -47,6 +47,7 @@ export function mount(app: AppState) {
   const endpoint = byId<HTMLInputElement>('endpoint')
   const useCompression = byId<HTMLInputElement>('websocket-compression')
   const attachmentDirectory = byId<HTMLInputElement>('attachment-directory')
+  const goalTextDirectory = byId<HTMLInputElement>('goal-text-directory')
   const endpointError = byId('endpoint-error')
   const historyDirectory = byId<HTMLInputElement>('history-directory')
   const metadataControls = byId<HTMLDetailsElement>('history-metadata-controls')
@@ -585,6 +586,7 @@ export function mount(app: AppState) {
     endpoint.removeAttribute('aria-invalid')
     attachmentDirectory.removeAttribute('aria-invalid')
     historyDirectory.removeAttribute('aria-invalid')
+    goalTextDirectory.removeAttribute('aria-invalid')
   }
   for (const button of settings) {
     button.onclick = () => {
@@ -593,6 +595,7 @@ export function mount(app: AppState) {
       useCompression.checked = app.useCompressionFor(endpoint.value)
       attachmentDirectory.value = app.attachmentDirectory
       historyDirectory.value = app.historyDirectory
+      goalTextDirectory.value = app.goalTextDirectory
       clearEndpointError()
       showSettingsCategory('connection')
       connectionDialog.showModal()
@@ -612,17 +615,21 @@ export function mount(app: AppState) {
     useCompression.checked = app.useCompressionFor(endpoint.value)
     attachmentDirectory.value = app.attachmentDirectoryFor(endpoint.value)
     historyDirectory.value = app.historyDirectoryFor(endpoint.value)
+    goalTextDirectory.value = app.goalTextDirectoryFor(endpoint.value)
   }
   attachmentDirectory.oninput = historyDirectory.oninput = clearEndpointError
+  goalTextDirectory.oninput = clearEndpointError
   connectionForm.onsubmit = event => {
     event.preventDefault()
     try {
-      void app.saveEndpoint(endpoint.value, attachmentDirectory.value, historyDirectory.value, useCompression.checked)
+      void app.saveEndpoint(endpoint.value, attachmentDirectory.value, historyDirectory.value,
+        useCompression.checked, goalTextDirectory.value)
       connectionDialog.close()
     } catch (error) {
       endpointError.textContent = error instanceof Error ? error.message : String(error)
       const field = endpointError.textContent.includes('SQLite history directory') ? historyDirectory
-        : endpointError.textContent.includes('attachment directory') ? attachmentDirectory : endpoint
+        : endpointError.textContent.includes('attachment directory') ? attachmentDirectory
+          : endpointError.textContent.includes('Goal text directory') ? goalTextDirectory : endpoint
       if (mobile.matches) showSettingsCategory(field === endpoint ? 'connection' : 'history')
       field.setAttribute('aria-invalid', 'true')
       field.focus()

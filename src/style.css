@@ -1192,4 +1192,9 @@ dialog :is(select, summary):focus-visible {
 .thread-goal-management { flex-wrap: wrap; }
 .thread-goal-management:not(:has(button:not([hidden]))) { display: none; }
 
+.goal-text-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+#goal-texts-dialog > :is(h2, p, label, select, input, textarea, div) { margin-block-end: .45rem; }
+#goal-texts-dialog :is(label, textarea, select, input) { display: block; width: 100%; }
+#goal-texts-dialog [hidden] { display: none; }
+
 .mcp-server > p { margin: .25rem .6rem; }
