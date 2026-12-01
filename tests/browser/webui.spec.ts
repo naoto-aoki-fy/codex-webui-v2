@@ -594,7 +594,7 @@ test('switches servers, restores endpoint-specific drafts and recovers from a fa
     .toEqual([awaitingApproval.id])
   await expect(page.getByRole('heading', { name: 'Conversation' })).toBeVisible()
   await expect(draft).toBeDisabled()
-  await page.getByRole('link', { name: /^Remote Alpha/ }).click()
+  await page.getByRole('link', { name: /^(?:Unread )?Remote Alpha/ }).click()
   await expect(draft).toHaveValue('')
   await draft.fill('Remote draft for the same thread ID')
 
@@ -915,7 +915,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }
     const paragraph = history.getByText(readingParagraph, { exact: true })
     const draft = page.getByRole('textbox', { name: 'Message' })
     const showThreads = page.getByRole('button', { name: 'Threads', exact: true })
-    const alphaButton = list.getByRole('link', { name: /^Alpha / })
+    const alphaButton = list.locator('[data-thread-id=alpha]')
 
     async function expectNoHorizontalScroll(selectors: string) {
       const sizes = await page.locator(selectors).evaluateAll(nodes => nodes.map(
@@ -1223,7 +1223,7 @@ test('recovers a failed initial connection from the list and keeps it open on re
   await expect(dialog.getByRole('heading')).toBeFocused()
   await dialog.getByLabel('WebSocket URL').fill(remoteEndpoint)
   await dialog.getByRole('button', { name: 'Save and Connect' }).click()
-  const alphaButton = page.getByRole('link', { name: /^Alpha / })
+  const alphaButton = page.locator('#threads [data-thread-id=alpha]')
   await alphaButton.click()
   const draft = page.getByRole('textbox', { name: 'Message' })
   await draft.fill('Draft before disconnect')
@@ -1245,7 +1245,7 @@ test('resizes the mobile draft on newline and paste, and sends only from the but
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const fixture = await installFixture(page)
   await page.goto('/')
-  await page.getByRole('link', { name: /^Alpha / }).click()
+  await page.locator('#threads [data-thread-id=alpha]').click()
   await expect(page.getByText('Recent history')).toBeVisible()
   const draft = page.getByRole('textbox', { name: 'Message' })
   const send = page.getByRole('button', { name: 'Send' })
@@ -1322,7 +1322,7 @@ test('keeps mobile approval details and decision destinations aligned through qu
   const fixture = await installFixture(page)
   fixture.populateLongLists()
   await page.goto('/')
-  await page.getByRole('link', { name: /^Alpha / }).click()
+  await page.locator('#threads [data-thread-id=alpha]').click()
   const title = page.getByRole('heading', { name: /^Alpha / })
   const base = { threadId: 'beta', turnId: 'other-turn' }
   const requestCommand = (id: string, availableDecisions: string[]) => {
@@ -2418,7 +2418,7 @@ test('configures native execution, restores per-thread settings, and isolates se
   const remoteEndpoint = 'wss://composer.example.test/codex/ws'
   await installFixture(page, remoteEndpoint, true)
   await page.goto('/')
-  await page.getByRole('link', { name: /^Alpha / }).click()
+  await page.locator('#threads [data-thread-id=alpha]').click()
 
   const settings = page.getByRole('button', { name: 'Execution settings', exact: true })
   const dialog = page.getByRole('dialog', { name: 'Execution settings' })
@@ -2448,14 +2448,14 @@ test('configures native execution, restores per-thread settings, and isolates se
   await draft.fill('Keep this draft')
   expect(local.frames.some(frame => frame.method === 'turn/start')).toBe(false)
 
-  await page.getByRole('link', { name: /^Beta / }).click()
+  await page.locator('#threads [data-thread-id=beta]').click()
   await page.getByLabel('Attachments', { exact: true }).click()
   await settings.click()
   await expect(modelSelector).toHaveValue('')
   await modelSelector.selectOption(otherModel.id)
   await effort.selectOption({ label: 'high' })
   await done.click()
-  await page.getByRole('link', { name: /^Alpha / }).click()
+  await page.locator('#threads [data-thread-id=alpha]').click()
   await expect(draft).toHaveValue('Keep this draft')
   await page.reload()
   await expect(draft).toHaveValue('Keep this draft')
@@ -2482,7 +2482,7 @@ test('configures native execution, restores per-thread settings, and isolates se
   await page.getByRole('button', { name: 'Connection Settings' }).click()
   await page.getByLabel('WebSocket URL').fill(remoteEndpoint)
   await page.getByRole('button', { name: 'Save and Connect' }).click()
-  await page.getByRole('link', { name: /^Remote Alpha / }).click()
+  await page.getByRole('link', { name: /^(?:Unread )?Remote Alpha / }).click()
   await page.getByLabel('Attachments', { exact: true }).click()
   await settings.click()
   await expect(modelSelector.locator('option')).toHaveText([
@@ -2499,7 +2499,7 @@ test('toggles Plan mode from the composer menu and sends the selected per-conver
   fixture.deferAlpha()
   fixture.inheritPlan('beta')
   await page.goto('/')
-  await page.getByRole('link', { name: /^Alpha / }).click()
+  await page.locator('#threads [data-thread-id=alpha]').click()
 
   const tools = page.getByLabel('Attachments', { exact: true })
   const plan = page.getByRole('button', { name: 'Plan mode', exact: true })
@@ -2540,7 +2540,7 @@ test('toggles Plan mode from the composer menu and sends the selected per-conver
   await expect(plan.getByText('✓')).toBeHidden()
   await plan.click()
 
-  await page.getByRole('link', { name: /^Beta / }).click()
+  await page.locator('#threads [data-thread-id=beta]').click()
   await draft.fill('Draft for Beta')
   await tools.click()
   await expect(plan).toBeEnabled()
@@ -2563,7 +2563,7 @@ test('toggles Plan mode from the composer menu and sends the selected per-conver
     { threadId: 'beta', collaborationMode: { mode: 'default' } },
   ])
 
-  await page.getByRole('link', { name: /^Alpha / }).click()
+  await page.locator('#threads [data-thread-id=alpha]').click()
   await expect(draft).toHaveValue('Draft for Alpha')
   await tools.click()
   await expect(plan).toHaveAttribute('aria-pressed', 'true')
@@ -2587,7 +2587,7 @@ for (const inherited of [false, true]) {
     fixture.setModes(inherited ? modes.filter(mode => mode.mode === 'plan')
       : modes.map(mode => mode.mode === 'plan' ? { ...mode, model: 'unavailable-model' } : mode))
     await page.goto('/')
-    await page.getByRole('link', { name: /^Alpha / }).click()
+    await page.locator('#threads [data-thread-id=alpha]').click()
     await page.getByLabel('Attachments', { exact: true }).click()
     await page.getByRole('button', { name: 'Execution settings', exact: true }).click()
     const mode = page.getByRole('dialog').getByLabel('Collaboration mode')
@@ -2605,7 +2605,7 @@ test('retries a failed catalog while ordinary execution remains available', asyn
   const fixture = await installFixture(page)
   fixture.failNextCatalog()
   await page.goto('/')
-  await page.getByRole('link', { name: /^Alpha / }).click()
+  await page.locator('#threads [data-thread-id=alpha]').click()
   const settings = page.getByRole('button', { name: 'Execution settings', exact: true })
   await page.getByLabel('Attachments', { exact: true }).click()
   await settings.click()
@@ -2625,7 +2625,7 @@ test('retries a failed catalog while ordinary execution remains available', asyn
 test('steers the current turn and retains the draft after a late rejection', async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/')
-  await page.getByRole('link', { name: /^Alpha / }).click()
+  await page.locator('#threads [data-thread-id=alpha]').click()
   const draft = page.getByRole('textbox', { name: 'Message' })
   const send = page.getByRole('button', { name: 'Send', exact: true })
   const steer = page.getByRole('button', { name: 'Steer', exact: true })
@@ -2659,7 +2659,7 @@ test('steers the current turn and retains the draft after a late rejection', asy
 test('answers multiple pending native requests across threads while preserving approvals', async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/')
-  await page.getByRole('link', { name: /^Alpha / }).click()
+  await page.locator('#threads [data-thread-id=alpha]').click()
   const sendRequest = (id: string, threadId: string) => fixture.request(id, 'item/tool/requestUserInput', {
     threadId, turnId: 'turn', itemId: 'questions', isBlocking: true, autoResolutionMs: null,
     questions: [
@@ -2673,7 +2673,7 @@ test('answers multiple pending native requests across threads while preserving a
   fixture.request('approval', 'item/commandExecution/requestApproval', {
     threadId: 'alpha', turnId: 'turn', itemId: 'cmd', command: 'echo fixture',
   })
-  await page.getByRole('link', { name: /^Beta / }).click()
+  await page.getByRole('link', { name: /^Waiting for input Beta / }).click()
   const approval = page.getByRole('region', { name: 'Pending approvals' })
   await expect(approval).toContainText('echo fixture')
   await page.getByRole('button', { name: '2 pending question requests' }).click()
@@ -2707,7 +2707,7 @@ test('operates Plan mode and compact execution settings by keyboard at a narrow 
   await page.setViewportSize({ width: 320, height: 568 })
   await installFixture(page)
   await page.goto('/')
-  await page.getByRole('link', { name: /^Alpha / }).click()
+  await page.locator('#threads [data-thread-id=alpha]').click()
   const settings = page.getByRole('button', { name: 'Execution settings', exact: true })
   const tools = page.getByLabel('Attachments', { exact: true })
   const plan = page.getByRole('button', { name: 'Plan mode', exact: true })
@@ -2771,16 +2771,16 @@ test('manages names, native pins, receipts and archived history without losing t
   await actions.getByRole('button', { name: 'Save name' }).click()
   await expect(page.locator('#title')).toHaveText('Renamed <thread>')
   await expect(page).toHaveTitle('Renamed <thread> - alpha - Codex WebUI')
-  await expect(alphaRow.locator('.thread')).toContainText('Unread')
+  await expect(alphaRow.getByAltText('Unread', { exact: true })).toBeVisible()
   await actions.getByRole('button', { name: 'Mark as read' }).click()
-  await expect(alphaRow.locator('.thread')).not.toContainText('Unread')
+  await expect(alphaRow.getByAltText('Unread', { exact: true })).toHaveCount(0)
   await actions.getByRole('button', { name: 'Pin', exact: true }).click()
   await expect(page.locator('#threads > h3 + .thread-row [data-thread-id=alpha]')).toBeVisible()
   await actions.getByRole('button', { name: 'Close' }).click()
   await page.reload()
   await expect(page.locator('#title')).toHaveText('Renamed <thread>')
   await expect(page.locator('#threads > h3 + .thread-row [data-thread-id=alpha]')).toBeVisible()
-  await expect(alphaRow).not.toContainText('Unread')
+  await expect(alphaRow.getByAltText('Unread', { exact: true })).toHaveCount(0)
   await open.click()
   await actions.getByRole('button', { name: 'Unpin' }).click()
   await expect(actions.getByRole('button', { name: 'Pin', exact: true })).toBeVisible()
@@ -3354,7 +3354,8 @@ test('keeps a running thread and pending requests reachable during project navig
   await search.fill('Alpha')
   await expect(page.getByText('No matching threads.')).toBeVisible()
   await filter.selectOption('project-a')
-  await expect(page.locator('[data-thread-id=alpha]')).toContainText('Waiting for approval')
+  await expect(page.locator('[data-thread-id=alpha]').getByAltText('Waiting for approval', { exact: true }))
+    .toBeVisible()
   await page.getByLabel('Search scope').selectOption('messages')
   await search.fill('message needle')
   await expect(filter).toBeHidden()
@@ -3388,6 +3389,82 @@ test('uses endpoint-scoped project collapse preferences on a connection change',
   expect(newFixture.frames.filter(frame => frame.method === 'project/list')).toHaveLength(2)
 })
 
+test('shows sidebar status icons in order and updates them as execution and read state change', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  const fixture = await installFixture(page, '**/codex/ws', false, true)
+  await page.goto('/')
+  await page.locator('#history-options summary').click()
+  await page.getByRole('radio', { name: 'Threads', exact: true }).check()
+  await page.getByRole('separator', { name: 'Resize sidebar' }).press('Home')
+  await expect(page.locator('#sidebar')).toHaveCSS('width', '260px')
+
+  const row = page.locator('#threads [data-thread-id=alpha]')
+  const title = row.locator('.thread-title')
+  const unread = row.getByAltText('Unread', { exact: true })
+  const running = row.getByAltText('Running', { exact: true })
+  const updateStatus = (activeFlags: string[]) => fixture.notify('thread/status/changed', {
+    threadId: 'alpha', status: { type: 'active', activeFlags },
+  })
+  await expect(unread).toBeVisible()
+  fixture.notify('thread/name/updated', { threadId: 'alpha', threadName: 'A long thread title '.repeat(12).trim() })
+  updateStatus([])
+  await expect(running).toBeVisible()
+  await expect.poll(() => running.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
+  const unreadBox = (await unread.boundingBox())!
+  const runningBox = (await running.boundingBox())!
+  const titleBox = (await title.boundingBox())!
+  for (const box of [unreadBox, runningBox]) {
+    expect(box.width).toBe(16)
+    expect(box.height).toBe(16)
+    expect(box.y + box.height / 2).toBeCloseTo(titleBox.y + titleBox.height / 2)
+  }
+  expect(unreadBox.x + unreadBox.width).toBeLessThan(runningBox.x)
+  expect(runningBox.x + runningBox.width).toBeLessThan(titleBox.x)
+  expect(titleBox.width).toBeGreaterThan(0)
+  await expect(title).toHaveCSS('text-overflow', 'ellipsis')
+  await expect(title).toHaveCSS('white-space', 'nowrap')
+  expect(await title.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true)
+  await expect(row.locator('.thread-details small')).toHaveText(['/workspace/alpha'])
+
+  const firstFrame = await running.screenshot()
+  await expect.poll(async () => (await running.screenshot()).equals(firstFrame)).toBe(false)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect.poll(() => running.evaluate((image: HTMLImageElement) => image.currentSrc))
+    .toContain('?motion=reduce')
+  const stillFrame = await running.screenshot()
+  // Compare frames far enough apart for the spinner to have moved under normal motion settings.
+  await page.waitForTimeout(300)
+  expect((await running.screenshot()).equals(stillFrame)).toBe(true)
+
+  for (const [flag, label] of [
+    ['waitingOnUserInput', 'Waiting for input'], ['waitingOnApproval', 'Waiting for approval'],
+  ]) {
+    updateStatus([flag])
+    const waiting = row.getByAltText(label, { exact: true })
+    await expect(waiting).toBeVisible()
+    await expect(waiting).toHaveAttribute('title', label)
+    await expect(waiting).toHaveAttribute('src', /\/exclamation-circle\.svg$/)
+    await expect(running).toHaveCount(0)
+    await expect(unread).toBeVisible()
+  }
+  updateStatus([])
+  await expect(running).toBeVisible()
+  await page.locator('#threads [data-action-thread=alpha]').click()
+  const actions = page.locator('#thread-actions-dialog')
+  await actions.getByRole('button', { name: 'Mark as read', exact: true }).click()
+  await expect(unread).toHaveCount(0)
+  await expect(running).toBeVisible()
+  await actions.getByRole('button', { name: 'Close' }).click()
+  fixture.notify('thread/status/changed', { threadId: 'alpha', status: { type: 'idle' } })
+  await expect(row.getByRole('img')).toHaveCount(0)
+  await expect(row.locator('.thread-heading > :first-child')).toHaveClass('thread-title')
+
+  fixture.notify('turn/started', { threadId: 'alpha', turn: turn('sidebar-turn', 'inProgress') })
+  await expect(running).toBeVisible()
+  fixture.notify('turn/completed', { threadId: 'alpha', turn: turn('sidebar-turn', 'completed') })
+  await expect(running).toHaveCount(0)
+})
+
 test('switches regular sidebar views and opens threads from projects, the flat list and exact cwd groups', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.populateSidebarViews()
@@ -3402,7 +3479,9 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   const cwdOrder = page.getByLabel('Working directory sort order')
   const groups = threads.locator('.cwd-group h3')
   const pinned = threads.locator('[data-thread-id=pinned-sidebar]')
-  const middle = threads.locator('[data-thread-id=delta] .thread-details small')
+  const middleRow = threads.locator('[data-thread-id=delta]')
+  const middle = middleRow.locator('.thread-details small')
+  const middleIcons = middleRow.getByRole('img')
   const aardvark = threads.locator('[data-thread-id=beta]')
 
   await expect(view.getByRole('radio', { name: 'Projects' })).toBeChecked()
@@ -3412,14 +3491,18 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   await page.getByRole('region', { name: 'Project B' }).getByRole('button', { name: 'Load project threads' }).click()
   await expect(rows).toHaveText(['Pinned conversation', 'Alpha', 'Middle', 'Member', 'Aardvark'])
   fixture.notify('thread/status/changed', { threadId: 'delta', status: { type: 'active', activeFlags: [] } })
-  await expect(middle).toHaveText(['/workspace/a/repo', 'fixture-provider', 'Unread · Running'])
+  await expect(middle).toHaveText(['/workspace/a/repo', 'fixture-provider'])
+  await expect(middleIcons.nth(0)).toHaveAccessibleName('Unread')
+  await expect(middleIcons.nth(1)).toHaveAccessibleName('Running')
 
   await listOptions.click()
   await view.getByRole('radio', { name: 'Threads' }).check()
   await expect(sort).toHaveValue('updated-desc')
   await sort.selectOption({ label: 'Title A–Z' })
   await expect(rows).toHaveText(['Pinned conversation', 'Aardvark', 'Alpha', 'Member', 'Middle'])
-  await expect(middle).toHaveText(['/workspace/a/repo', 'fixture-provider', 'Project A', 'Unread · Running'])
+  await expect(middle).toHaveText(['/workspace/a/repo', 'fixture-provider', 'Project A'])
+  await expect(middleIcons.nth(0)).toHaveAccessibleName('Unread')
+  await expect(middleIcons.nth(1)).toHaveAccessibleName('Running')
   await threads.locator('[data-thread-id=project-member]').click()
   await expect(title).toHaveText('Member')
   await expect(page.getByRole('button', { name: 'More threads', exact: true })).toBeHidden()
@@ -3432,7 +3515,9 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   await expect(pinned).toHaveCount(1)
   await expect(pinned.locator('.thread-details small')).toHaveText(['/workspace/a/repo', 'fixture-provider', 'Project A'])
   await expect(threads.locator('.cwd-group [data-thread-id=pinned-sidebar]')).toHaveCount(0)
-  await expect(middle).toHaveText(['Project A', 'Unread · Running'])
+  await expect(middle).toHaveText(['Project A'])
+  await expect(middleIcons.nth(0)).toHaveAccessibleName('Unread')
+  await expect(middleIcons.nth(1)).toHaveAccessibleName('Running')
   const b = threads.getByRole('region', { name: '/workspace/b/repo' })
   await expect(b.locator('h3')).toBeVisible()
   await expect(b.locator('[data-thread-id=beta]')).toBeVisible()
@@ -3930,7 +4015,7 @@ test('isolates pending images across threads and endpoints and preserves uncerta
   await settings.click()
   await url.fill(remoteEndpoint)
   await save.click()
-  await page.getByRole('link', { name: /^Remote Alpha/ }).click()
+  await page.getByRole('link', { name: /^(?:Unread )?Remote Alpha/ }).click()
   await expect(attachments).toBeHidden()
   await settings.click()
   await url.fill('')
@@ -4129,7 +4214,7 @@ test('keeps transfer operations in their originating draft and reports cancellat
   await page.getByLabel('WebSocket URL').fill(remote)
   await expect(page.getByLabel('Attachment directory on App Server')).toHaveValue('')
   await save.click()
-  await page.getByRole('link', { name: /^Remote Alpha/ }).click()
+  await page.getByRole('link', { name: /^(?:Unread )?Remote Alpha/ }).click()
   await expect(attachments).toBeHidden()
   expect(remoteFixture.frames.some(frame => frame.method === 'command/exec/write')).toBe(false)
   await settings.click()

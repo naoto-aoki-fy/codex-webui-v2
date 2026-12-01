@@ -13,6 +13,32 @@ const actions: Record<ThreadAction, string> = {
   read: 'Mark as read', unread: 'Mark as unread', project: 'Move to Project',
 }
 
+const statusIcons = {
+  Unread: 'circle-dot',
+  Running: 'loader-2',
+  'Waiting for input': 'exclamation-circle',
+  'Waiting for approval': 'exclamation-circle',
+}
+
+function statusIcon(status: keyof typeof statusIcons) {
+  const icon = element('img')
+  icon.alt = status
+  icon.title = status
+  const src = `${import.meta.env.BASE_URL}icons/${statusIcons[status]}.svg`
+  icon.src = src
+  if (status !== 'Running') {
+    icon.className = 'thread-status-icon'
+    return icon
+  }
+  const picture = element('picture', 'thread-status-icon')
+  const still = element('source')
+  // Select the stationary view when the browser does not pass the page preference to the SVG.
+  still.media = '(prefers-reduced-motion: reduce)'
+  still.srcset = `${src}?motion=reduce#still`
+  picture.append(still, icon)
+  return picture
+}
+
 function button(label: string, click: () => void) {
   const node = element('button')
   node.type = 'button'
@@ -364,12 +390,11 @@ export function mountThreadSidebar(
       : requests.length || flags.includes('waitingOnApproval') ? 'Waiting for approval'
       : thread.status.type === 'active' || app.isRunning(id) ? 'Running' : ''
     const unread = app.threadLists.readState(id)?.firstUnread
-    if (activity || unread) {
-      const state = element('small', 'thread-activity')
-      state.textContent = [unread ? 'Unread' : '', activity].filter(Boolean).join(' · ')
-      detailItems.push(state)
-    }
-    openThread.append(label)
+    const heading = element('span', 'thread-heading')
+    if (unread) heading.append(statusIcon('Unread'))
+    if (activity) heading.append(statusIcon(activity))
+    heading.append(label)
+    openThread.append(heading)
     if (detailItems.length) {
       const details = element('span', 'thread-details')
       details.append(...detailItems)

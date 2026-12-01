@@ -298,7 +298,7 @@ test('shares live turn evidence across streaming responses and retires it on nav
   await expect(replies.first()).not.toContainText('gpt-6.2-astra')
 
   hold = false
-  await page.getByRole('link', { name: /^Live conversation/ }).click()
+  await page.getByRole('link', { name: /^Running Live conversation/ }).click()
   await expect(replies.nth(1)).toContainText('Turn model: conflicting evidence')
   await page.reload()
   await expect(replies.nth(1)).toContainText('Turn model: gpt-6.2-astra')
