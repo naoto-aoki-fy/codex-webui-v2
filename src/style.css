@@ -138,7 +138,6 @@ button:hover:not(:disabled) { background: var(--highlight); }
   background: transparent;
 }
 .sidebar-footer button:hover:not(:disabled), .sidebar-title button:hover:not(:disabled) { background: var(--highlight); }
-#connection-settings { font-size: 1rem; }
 #reconnect { margin-inline-start: auto; }
 #sidebar-backdrop { display: none; }
 #sidebar-resize {
@@ -177,6 +176,7 @@ button:hover:not(:disabled) { background: var(--highlight); }
   background: currentColor;
   mask: var(--icon) center / contain no-repeat;
 }
+.icon-settings { --icon: url('/icons/settings.svg'); }
 .icon-refresh { --icon: url('/icons/refresh.svg'); }
 .icon-search { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='m16 16 4.5 4.5'/%3E%3C/svg%3E"); }
 .icon-compose { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 20 4.5-1 11-11a2.5 2.5 0 0 0-3.5-3.5l-11 11L4 20Zm10-13 3.5 3.5'/%3E%3C/svg%3E"); }

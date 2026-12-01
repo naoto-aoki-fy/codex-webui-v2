@@ -1282,7 +1282,14 @@ test('recovers a failed initial connection from the list and keeps it open on re
   await expect(reconnect).toBeInViewport({ ratio: 1 })
   await expect(settings).toHaveAttribute('title', 'Connection Settings')
   await expect(reconnect).toHaveAttribute('title', 'Reconnect')
-  await expect(reconnect.locator('.ui-icon')).toHaveCSS('mask-image', /icons\/refresh\.svg/)
+  const settingsIcon = settings.locator('.ui-icon[aria-hidden=true]')
+  const reconnectIcon = reconnect.locator('.ui-icon')
+  await expect(settingsIcon).toHaveCSS('mask-image', /icons\/settings\.svg/)
+  await expect(reconnectIcon).toHaveCSS('mask-image', /icons\/refresh\.svg/)
+  for (const property of ['width', 'height', 'background-color']) {
+    await expect(settingsIcon).toHaveCSS(property,
+      await reconnectIcon.evaluate((icon, property) => getComputedStyle(icon).getPropertyValue(property), property))
+  }
   await expect(status).toHaveAttribute('role', 'status')
   await expect(status).toHaveAttribute('title', 'Disconnected')
   await expect(status).toHaveText('Disconnected')
