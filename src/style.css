@@ -1171,7 +1171,7 @@ dialog :is(select, summary):focus-visible {
 [data-new-thread] :is(.conversation-context, .toolbar-actions, #conversation-project, #scroll,
   main > .fork-feedback, #approvals, #approval-summary, #user-input-summary, .composer-feedback, .composer-view-actions),
 [data-new-thread] .attachment-menu > :not(#new-thread-menu) { display: none; }
-[data-new-thread] #composer { margin-block: auto; }
+[data-new-thread] #composer { margin-block-start: auto; }
 [data-new-thread] #draft { min-height: 5rem; padding-inline-end: .5rem; }
 #new-thread-settings {
   max-height: 48dvh;
