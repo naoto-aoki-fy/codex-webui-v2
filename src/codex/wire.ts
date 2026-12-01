@@ -92,7 +92,7 @@ function turn(value: unknown) {
 }
 
 function page(value: unknown, entry: (entry: unknown) => boolean) {
-  return isRecord(value) && optionalText(value.nextCursor) && Array.isArray(value.data) && value.data.every(entry)
+  return isRecord(value) && optionalText(value.nextCursor) && optionalText(value.backwardsCursor) && Array.isArray(value.data) && value.data.every(entry)
 }
 
 function model(value: unknown) {

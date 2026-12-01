@@ -28,6 +28,9 @@ import {
   type CwdOrder, type ListKind, type SearchScope, type SidebarView, type ThreadOrder,
 } from './thread-lists.ts'
 import { Conversation, isTerminalTurn, type Compaction, type GoalState, type HistoryPage, type TurnView } from './conversation.ts'
+import { readReconnectHistory } from './reconnect-history.ts'
+import type { TurnsPage } from '../protocol/generated/v2/TurnsPage.ts'
+import type { ThreadItemEntry } from '../protocol/generated/v2/ThreadItemEntry.ts'
 import { absoluteCommandPath, WorkspaceFilesystem } from '../workspace/filesystem.ts'
 import { uploadedPathReference } from '../codex/workspace-path.ts'
 import { Attachments } from './attachments.ts'
@@ -40,6 +43,8 @@ type Change =
   | { type: 'controls' | 'threads' | 'selection' | 'requests' | 'composer' | 'metadata' | 'diagnostics' }
   | { type: 'browserNotification'; kind: 'completed' | 'failed' | 'interrupted' | 'approval' | 'question' }
   | { type: 'history'; threadId: string; pageTurnIds?: string[] }
+  | { type: 'reconnecting'; retiredReads: ReadonlyMap<string, readonly string[]> }
+  | { type: 'historySync'; threadId: string; itemsByTurn: ReadonlyMap<string, readonly string[]> }
   | { type: 'historyItems'; threadId: string; turnId: string; itemId?: string }
   | { type: 'turn'; threadId: string; turnId: string }
   | { type: 'plan'; threadId: string; turnId: string }
@@ -275,7 +280,7 @@ export class AppState {
     if (change.type === 'history' && change.threadId === this.activeId && change.pageTurnIds === undefined) {
       this.responseLog.reset('history-reload', change.threadId)
     }
-    if (change.type === 'selection' || ((change.type === 'turn' || change.type === 'history')
+    if (change.type === 'selection' || ((change.type === 'turn' || change.type === 'history' || change.type === 'historySync')
       && change.threadId === this.activeId)) this.syncInProgressMetadata()
     for (const listener of this.listeners) listener(change)
     if (change.type === 'selection' || (change.type === 'history' && change.threadId === this.activeId)) {
@@ -283,13 +288,13 @@ export class AppState {
     }
   }
 
-  refreshHistoricalMetadata(invalidate = false, pageTurnIds?: string[]) {
+  refreshHistoricalMetadata(invalidate = false, pageTurnIds?: string[], onlyTargets = false) {
     if (invalidate) {
       this.historyMetadata?.clear()
       this.syncInProgressMetadata()
       this.emit({ type: 'metadata' })
     }
-    if (this.activeId && this.active) this.historyMetadata?.request(this.activeId, this.active, this.historyDirectory, pageTurnIds)
+    if (this.activeId && this.active) this.historyMetadata?.request(this.activeId, this.active, this.historyDirectory, pageTurnIds, onlyTargets)
   }
 
   private syncInProgressMetadata() {
@@ -972,13 +977,16 @@ export class AppState {
     this.mcpReload = sameEndpoint && (this.mcpReload === 'pending' || this.mcpReload === 'unconfirmed')
       ? 'unconfirmed' : undefined
     const previousHistory = sameEndpoint ? this.active : undefined
+    const retainDisplay = !!previousHistory?.latestHistory && !this.verifyingForkHistory
+    const previousMetadata = retainDisplay ? this.historyMetadata : undefined
     this.historyEndpoint = endpoint
     this.client = undefined
     this.connectionDetails?.resetAuthentication()
     this.connectionDetails?.providerCapabilities.reset()
     this.filesystem = undefined
-    this.historyMetadata?.clear()
-    this.historyMetadata = undefined
+    if (retainDisplay) this.historyMetadata?.suspend()
+    else this.historyMetadata?.clear()
+    this.historyMetadata = previousMetadata
     this.reroutes.clear()
     this.reroutesOverflowed = false
     previous?.close()
@@ -1006,10 +1014,15 @@ export class AppState {
     this.acknowledgedSectionMoves.clear()
     this.blockedThreadActions.clear()
     this.conversations.clear()
-    if (this.activeId && previousHistory) this.conversation(this.activeId).retainHistoryReads(previousHistory)
+    let retiredReads: ReadonlyMap<string, readonly string[]> | undefined
+    if (this.activeId && previousHistory) {
+      const conversation = this.conversation(this.activeId)
+      conversation.retainHistoryReads(previousHistory)
+      if (retainDisplay) retiredReads = conversation.retainDisplayedHistory(previousHistory)
+    }
     this.savedItemReads.clear()
     this.fullHistoryReads = new WeakMap()
-    this.visibleHistoryTurns = []
+    if (!retainDisplay) this.visibleHistoryTurns = []
     this.requests.clear()
     this.settledRequests.clear()
     this.completedTurnEvents.clear()
@@ -1067,9 +1080,7 @@ export class AppState {
         this.terminals?.list.reset()
         this.terminals = undefined
         this.filesystem = undefined
-        this.historyMetadata?.clear()
-        this.historyMetadata = undefined
-        this.emit({ type: 'metadata' })
+        this.historyMetadata?.suspend()
         this.connection = 'disconnected'
         const executing = this.submitting.size || this.steering.size || this.active?.serverActive || this.active?.running
           || [...this.conversations.values()].some(thread => thread.compacting || thread.reviewStatus === 'unconfirmed')
@@ -1120,7 +1131,7 @@ export class AppState {
       if (this.client === client) this.emit({ type: 'controls' })
     })
     this.emit({ type: 'threads' })
-    this.emit({ type: 'selection' })
+    this.emit(retiredReads ? { type: 'reconnecting', retiredReads } : { type: 'selection' })
     try {
       const info = await client.connect(() => {
         initializing = true
@@ -1135,7 +1146,8 @@ export class AppState {
         this.historyMetadata = new HistoryLoading(client, info.codexHome, () => {
           if (this.client === client) this.emit({ type: 'metadata' })
         })
-      }
+        if (this.active?.reconnectingHistory) this.historyMetadata.retain(previousMetadata)
+      } else this.historyMetadata = undefined
     } catch (error) {
       if (this.client === client) {
         client.close()
@@ -1924,10 +1936,12 @@ export class AppState {
       || this.threadLists.isDeleted(id)) return
     const revision = this.threadLists.begin()
     const statusRevision = conversation.statusRevision
+    const activityRevision = conversation.activityRevision
     const executionRevision = conversation.executionRevision
     const fork = this.forkHistoryChecks.get(id)
     // A started notification can expose the fork before its cutoff is known here.
     if (!fork && this.forking && this.threads.get(id)?.forkedFromId === this.forking) return
+    const differential = !fork && conversation.reconnectingHistory
     const subscribed = fork?.subscribed
     const retryingBoundary = conversation.historyLoaded
     conversation.loading = true
@@ -1939,7 +1953,7 @@ export class AppState {
       if (!subscribed && !this.threadLists.archiveState(id)) {
         conversation.resumingRequests = true
         try {
-          result = await client.resumeThread(id)
+          result = await client.resumeThread(id, differential)
           // The server replays pending requests after sending the resume response.
           const status = conversation.statusRevision === statusRevision ? result.thread.status : conversation.status
           conversation.restoredRequestFlags = status?.type === 'active' ? status.activeFlags : undefined
@@ -1968,9 +1982,11 @@ export class AppState {
           this.report(`Could not resume the thread. ${this.message(resumeError)}`)
         }
       }
-      if (!result && !subscribed && conversation.historyLoaded) return
+      if (!result && !subscribed && conversation.historyLoaded
+        && (!differential || !this.threadLists.archiveState(id))) return
       if (fork && result) fork.subscribed = true
-      const page = result?.initialTurnsPage ?? await client.listTurns(id, null)
+      const resumePage = result?.initialTurnsPage
+      const page = resumePage ?? await client.listTurns(id, null, 'desc', differential)
       if (this.client !== client || this.conversations.get(id) !== conversation || this.threadLists.isDeleted(id)) return
       if (result && !this.threadLists.archiveState(id)) {
         if (conversation.executionRevision === executionRevision) {
@@ -1982,7 +1998,7 @@ export class AppState {
         }
         void this.refreshFastMode(client, id, conversation)
         if (conversation.statusRevision === statusRevision) {
-          conversation.serverActive = result.thread.status.type === 'active'
+          if (!differential || conversation.activityRevision === activityRevision) conversation.serverActive = result.thread.status.type === 'active'
           conversation.status = result.thread.status
         }
         conversation.acceptsInput = result.thread.canAcceptDirectInput !== false
@@ -1998,7 +2014,17 @@ export class AppState {
         fork.newestId = newest.id
       }
       // The fresh page and its cursor must stay together when resuming after a read-only view.
-      conversation.refreshHistory(page.data, page.nextCursor)
+      let historyChanged = false
+      if (differential) {
+        do {
+          const changed = await this.synchronizeDisplayedHistory(client, id, conversation, page, !resumePage)
+          if (this.client !== client || this.conversations.get(id) !== conversation || this.threadLists.isDeleted(id)) return
+          historyChanged ||= changed
+        } while (conversation.reconnectingHistory)
+      } else {
+        conversation.refreshHistory(page.data, page.nextCursor)
+        conversation.saveLatestHistory(page)
+      }
       let showedSummary = false
       if (fork) {
         const boundary = conversation.turns.get(fork.newestId!)!
@@ -2020,7 +2046,8 @@ export class AppState {
         && this.threadLists.readState(id) === undefined) {
         void this.refreshThread(client, id).catch(() => {})
       }
-      if (!showedSummary) this.emit({ type: 'history', threadId: id })
+      if (!differential && !showedSummary) this.emit({ type: 'history', threadId: id })
+      if (historyChanged) this.loadVisibleHistoryItems()
       if (this.readOnOpen?.id === id) {
         this.readOnOpen.displayed = true
         void this.markOpenedThreadRead()
@@ -2041,6 +2068,119 @@ export class AppState {
           && this.threadLists.archiveEventAfter(id, revision)) void this.resume(id)
       }
     }
+  }
+
+  private async synchronizeDisplayedHistory(
+    client: CodexClient, id: string, conversation: Conversation, page: TurnsPage, latestFromList: boolean,
+  ) {
+    const revision = conversation.rewindRevision
+    const current = () => this.client === client && this.conversations.get(id) === conversation
+      && !this.threadLists.isDeleted(id) && revision === conversation.rewindRevision
+    const history = await readReconnectHistory(client, id, conversation, page, current, latestFromList)
+    if (!current()) return false
+    const changed = new Map<string, readonly string[]>()
+    for (const turnId of history.removed) {
+      if (!conversation.turns.get(turnId)?.observed && conversation.turns.delete(turnId)) changed.set(turnId, [])
+    }
+    if (id === this.activeId) this.historyMetadata?.remove([...changed.keys()])
+    if (history.olderCursor !== undefined) conversation.cursor = history.olderCursor
+
+    const priorOrder = new Set(conversation.turns.keys())
+    for (const { turn: snapshot, page, index } of history.snapshots) {
+      const turn = conversation.updateTurn(snapshot, 'history')
+      turn.savedStatus = snapshot.status
+      if (snapshot.itemsView === 'summary') turn.savedHistory = { page, index, status: turn.status }
+      if (priorOrder.has(turn.id) && snapshot.status === 'inProgress') turn.reconnectItems = true
+      changed.set(turn.id, snapshot.items.map(item => item.id))
+    }
+    if (changed.size && history.order.length) {
+      // Saved order takes precedence. Keep notifications for turns beyond the read.
+      const verified = new Set(history.order)
+      const before = [...priorOrder]
+      const first = before.findIndex(id => verified.has(id))
+      const prefix = first < 0 ? [] : before.slice(0, first)
+      const order = new Set([...prefix, ...history.order, ...conversation.turns.keys()])
+      const ordered = [...order].map(id => conversation.turns.get(id)!).filter(Boolean)
+      conversation.turns.clear()
+      for (const turn of ordered) conversation.turns.set(turn.id, turn)
+    }
+    if (changed.size) this.emit({ type: 'historySync', threadId: id, itemsByTurn: changed })
+
+    for (const { turn: snapshot } of history.snapshots) {
+      if (!current()) return false
+      const turn = conversation.turns.get(snapshot.id)!
+      if (!turn.reconnectItems) continue
+      let status = turn.terminalEventObserved ? turn.status : snapshot.status
+      let entries = await this.readReconnectItems(client, id, turn)
+      if (!current()) return false
+      if (status === 'inProgress' && turn.terminalEventObserved) {
+        status = turn.status
+        entries = await this.readReconnectItems(client, id, turn)
+        if (!current()) return false
+      }
+      status = entries.status ?? status
+      conversation.mergeSavedItems(turn, entries.data, status, entries)
+      turn.reconnectItems = status === 'inProgress'
+      turn.savedStatus = status
+      if (turn.savedHistory) turn.savedHistory.status = status
+      this.emit({ type: 'historySync', threadId: id,
+        itemsByTurn: new Map([[turn.id, entries.data.map(entry => entry.item.id)]]) })
+    }
+    conversation.saveLatestHistory(history.latest)
+    conversation.reconnectingHistory = false
+    conversation.rewindRevision = 0
+    if (id === this.activeId && changed.size) this.refreshHistoricalMetadata(false, [...changed.keys()], true)
+    return changed.size > 0
+  }
+
+  private async readReconnectItems(client: CodexClient, id: string, turn: TurnView): Promise<{
+    data: ThreadItemEntry[]; after?: string; status?: TurnView['status']
+  }> {
+    const after = turn.savedItemAnchor
+    if (after) {
+      try {
+        const data = await client.listTurnItems(id, turn.id, undefined, after)
+        if (!data.some(entry => entry.item.id === after)) return { after, data }
+      } catch (error) {
+        if (!(error instanceof RpcRemoteError) || (!error.invalidHistoryCursor && !error.methodNotFound)) throw error
+      }
+    }
+    try {
+      return { data: await client.listTurnItems(id, turn.id) }
+    } catch (error) {
+      if (!(error instanceof RpcRemoteError) || !error.methodNotFound) throw error
+      return this.readLegacyReconnectItems(client, id, turn)
+    }
+  }
+
+  private async readLegacyReconnectItems(client: CodexClient, id: string, turn: TurnView) {
+    // Legacy Item listing is unavailable. Locate the target with summaries and
+    // reverse from its inclusive cursor so the full response contains only it.
+    const source = turn.savedHistory
+    const direction = source?.page.sortDirection ?? 'desc'
+    let cursor = source?.page.cursor ?? null
+    if (source?.index) {
+      const skipped = await client.listTurns(id, cursor, direction, true, source.index)
+      cursor = skipped.nextCursor
+      if (!cursor) throw new Error('The requested turn was missing from saved history.')
+    }
+    const seen = new Set<string | null>()
+    do {
+      if (seen.has(cursor)) throw new Error('App Server repeated a history cursor.')
+      seen.add(cursor)
+      const page = await client.listTurns(id, cursor, direction, true, 1)
+      if (page.data[0]?.id === turn.id && page.backwardsCursor) {
+        const full = await client.listTurns(id, page.backwardsCursor, direction === 'asc' ? 'desc' : 'asc', false, 1)
+        const snapshot = full.data[0]
+        if (snapshot?.id === turn.id && snapshot.itemsView === 'full') return {
+          status: snapshot.status,
+          data: snapshot.items.map(item => ({ turnId: turn.id, item, startedAtMs: null, completedAtMs: null })),
+        }
+        break
+      }
+      cursor = page.nextCursor
+    } while (cursor)
+    throw new Error('The requested turn was missing from saved history.')
   }
 
   async loadOlder() {
@@ -2068,6 +2208,7 @@ export class AppState {
   }
 
   setVisibleHistoryTurns(ids: string[]) {
+    if (ids.length === this.visibleHistoryTurns.length && ids.every((id, index) => id === this.visibleHistoryTurns[index])) return
     this.visibleHistoryTurns = ids
     this.loadVisibleHistoryItems()
   }
@@ -2076,12 +2217,13 @@ export class AppState {
     const id = this.activeId
     const conversation = this.active
     const client = this.client
-    if (!id || !conversation || !client) return
+    if (!id || !conversation || !client || conversation.reconnectingHistory) return
     const queued = [...conversation.turns.values()].filter(turn => turn.itemsRead === 'queued').map(turn => turn.id)
     for (const turnId of new Set([...queued, ...this.visibleHistoryTurns])) {
       if (this.savedItemReads.size >= 2) break
       const turn = conversation.turns.get(turnId)
-      if (!turn?.savedHistory || turn.itemOrderConfirmed || (turn.itemsRead && turn.itemsRead !== 'queued')) continue
+      if (!turn?.savedHistory || (turn.itemOrderConfirmed && !turn.reconnectItems)
+        || (turn.itemsRead && turn.itemsRead !== 'queued')) continue
       void this.loadSavedItems(client, id, conversation, turn)
     }
   }
@@ -2118,17 +2260,28 @@ export class AppState {
     turn.itemsRead = 'loading'
     const request = (async () => {
       try {
-        let entries
+        let entries: Awaited<ReturnType<AppState['readReconnectItems']>> | undefined
         try {
-          entries = await client.listTurnItems(id, turn.id)
+          entries = turn.reconnectItems
+            ? await this.readReconnectItems(client, id, turn)
+            : { data: await client.listTurnItems(id, turn.id) }
         } catch (error) {
           if (!(error instanceof RpcRemoteError) || !error.methodNotFound) throw error
-          if (current()) await this.loadFullHistoryPage(client, id, conversation, history.page)
+          if (current()) {
+            if (history.page.reconnect) entries = await this.readLegacyReconnectItems(client, id, turn)
+            else await this.loadFullHistoryPage(client, id, conversation, history.page)
+          }
         }
         if (entries && current()) {
-          const restoredMessages = entries.some(({ item }) => isNewHistoryMessage(turn, item))
-          conversation.mergeSavedItems(turn, entries, history.status)
-          if (id === this.activeId && restoredMessages) this.refreshHistoricalMetadata(false, [turn.id])
+          const differential = !!(turn.reconnectItems || history.page.reconnect)
+          const restoredMessages = entries.data.some(({ item }) => isNewHistoryMessage(turn, item))
+          const status = entries.status ?? history.status
+          conversation.mergeSavedItems(turn, entries.data, status, turn.reconnectItems ? entries : undefined)
+          if (turn.reconnectItems && status !== 'inProgress') {
+            turn.reconnectItems = false
+            turn.savedStatus = status
+          }
+          if (id === this.activeId && restoredMessages) this.refreshHistoricalMetadata(false, [turn.id], differential)
           if (history.status === 'inProgress' && turn.savedHistory?.status !== 'inProgress' && !turn.itemOrderConfirmed) {
             turn.itemsRead = undefined
           }
@@ -2140,7 +2293,7 @@ export class AppState {
         this.savedItemReads.delete(turn)
         if (this.conversations.get(id) === conversation) this.emit({ type: 'historyItems', threadId: id, turnId: turn.id })
         // Let a fork waiting on a slot take it before starting another visible turn.
-        setTimeout(() => this.loadVisibleHistoryItems(), 0)
+        setTimeout(() => { if (current()) this.loadVisibleHistoryItems() }, 0)
       }
     })()
     this.savedItemReads.set(turn, request)
@@ -2151,7 +2304,7 @@ export class AppState {
   private loadFullHistoryPage(client: CodexClient, id: string, conversation: Conversation, history: HistoryPage) {
     const pending = this.fullHistoryReads.get(history)
     if (pending) return pending
-    const reading = client.listTurns(id, history.cursor).then(page => {
+    const reading = client.listTurns(id, history.cursor, history.sortDirection).then(page => {
       if (this.client !== client || this.conversations.get(id) !== conversation) return
       const restoredTurns = []
       for (const snapshot of page.data) {
@@ -2168,7 +2321,7 @@ export class AppState {
         }
         this.emit({ type: 'historyItems', threadId: id, turnId: turn.id })
       }
-      if (id === this.activeId && restoredTurns.length) this.refreshHistoricalMetadata(false, restoredTurns)
+      if (id === this.activeId && restoredTurns.length) this.refreshHistoricalMetadata(false, restoredTurns, history.reconnect)
     }).finally(() => this.fullHistoryReads.delete(history))
     this.fullHistoryReads.set(history, reading)
     return reading
@@ -2647,6 +2800,17 @@ export class AppState {
       }
       case 'thread/reverted': {
         const { threadId } = event.params
+        const conversation = this.conversations.get(threadId)
+        if (conversation?.reconnectingHistory) {
+          conversation.rewindRevision++
+          for (const turn of conversation.turns.values()) {
+            turn.observed = false
+            turn.terminalEventObserved = false
+            for (const item of turn.items.values()) item.live = false
+          }
+          if (!conversation.loading && threadId === this.activeId) void this.resume(threadId)
+          break
+        }
         this.conversations.delete(threadId)
         if (this.activeId === threadId) {
           this.historyMetadata?.clear()
@@ -2755,10 +2919,10 @@ export class AppState {
           && conversation.compacting && compact.status !== 'completed') {
           compact.status = 'ended'
         }
-        if (event.method === 'turn/completed' && updated.savedHistory && !updated.itemOrderConfirmed) {
+        if (event.method === 'turn/completed' && updated.savedHistory && (!updated.itemOrderConfirmed || updated.reconnectItems)) {
           updated.savedHistory = { ...updated.savedHistory, status: updated.status }
-          if (updated.itemsRead === 'loaded') updated.itemsRead = undefined
-          this.loadVisibleHistoryItems()
+          if (updated.reconnectItems && updated.itemsRead !== 'loading') updated.itemsRead = 'queued'
+          else if (updated.itemsRead === 'loaded') updated.itemsRead = undefined
         }
         if (event.method === 'turn/completed') {
           const key = JSON.stringify([threadId, turn.id])
@@ -2773,16 +2937,25 @@ export class AppState {
               if (delegate.id === turn.id || delegate.rootTurnId !== turn.id || delegate.status !== 'inProgress') continue
               delegate.status = updated.status
               delegate.terminalEventObserved = true
+              if (delegate.reconnectItems && delegate.savedHistory) {
+                delegate.savedHistory = { ...delegate.savedHistory, status: delegate.status }
+                if (delegate.itemsRead !== 'loading') delegate.itemsRead = 'queued'
+              }
               if (this.interrupting.get(threadId) === delegate.id) this.interrupting.delete(threadId)
               this.emit({ type: 'turn', threadId, turnId: delegate.id })
             }
           }
         }
+        if (event.method === 'turn/completed' && this.activeId === threadId) this.loadVisibleHistoryItems()
+        conversation.activityRevision++
         conversation.serverActive = updated.status === 'inProgress' || !!conversation.running
         this.emit({ type: 'turn', threadId, turnId: turn.id })
         if (this.activeId === threadId) {
           this.emit({ type: 'controls' })
-          if (event.method === 'turn/completed') this.refreshHistoricalMetadata()
+          if (event.method === 'turn/completed') {
+            const differential = !!(conversation.reconnectingHistory || updated.reconnectItems || updated.savedHistory?.page.reconnect)
+            this.refreshHistoricalMetadata(false, [turn.id], differential)
+          }
         }
         break
       }

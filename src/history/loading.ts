@@ -14,11 +14,11 @@ type LiveRead = {
   result?: InProgressMetadata
 }
 
-export function metadataBatches(conversation: Conversation, priority: readonly string[] = []) {
+export function metadataBatches(conversation: Conversation, priority: readonly string[] = [], onlyTargets = false) {
   const batches: Target[][] = []
   let batch: Target[] = []
   let count = 0
-  for (const id of new Set([...priority, ...[...conversation.turns.keys()].reverse()])) {
+  for (const id of new Set(onlyTargets ? priority : [...priority, ...[...conversation.turns.keys()].reverse()])) {
     const turn = conversation.turns.get(id)
     if (!turn || turn.status === 'inProgress' || encoder.encode(turn.id).length > 256) continue
     let items: Target['items'] = Object.create(null)
@@ -52,7 +52,7 @@ export class HistoryLoading {
   snapshot?: Snapshot
   status = ''
   private cachedTargets = new Map<string, string>()
-  private pending?: { threadId: string; batches: Target[][]; sqliteHome: string; priority: string[] }
+  private pending?: { threadId: string; batches: Target[][]; sqliteHome: string; priority: string[]; onlyTargets: boolean }
   private running?: AbortController
   private timer?: ReturnType<typeof setTimeout>
   private readonly liveReads = new Map<string, LiveRead>()
@@ -61,12 +61,31 @@ export class HistoryLoading {
 
   constructor(private readonly client: CodexClient, private readonly codexHome: string, private readonly changed: () => void) {}
 
-  clear() {
+  retain(previous: HistoryLoading | undefined) {
+    if (!previous || previous.codexHome !== this.codexHome) return
+    this.snapshot = previous.snapshot
+    this.cachedTargets = new Map(previous.cachedTargets)
+    this.status = previous.status
+  }
+
+  remove(turnIds: string[]) {
+    for (const id of turnIds) {
+      this.snapshot?.turns.delete(id)
+      this.cachedTargets.delete(id)
+    }
+  }
+
+  suspend() {
     for (const [id, read] of this.liveReads) this.retireLive(id, read)
     clearTimeout(this.timer)
     this.timer = undefined
     this.pending = undefined
     this.running?.abort()
+    if (this.running) this.status = this.snapshot?.incompleteLineage ? 'Some inherited history could not be read.' : ''
+  }
+
+  clear() {
+    this.suspend()
     this.snapshot = undefined
     this.cachedTargets.clear()
     this.status = ''
@@ -84,7 +103,7 @@ export class HistoryLoading {
     }
     if (!threadId || !conversation) return
     for (const turn of conversation.turns.values()) {
-      if (turn.status !== 'inProgress' || turn.failed || this.liveReads.has(turn.id)) continue
+      if (turn.status !== 'inProgress' || (conversation.reconnectingHistory && !turn.started) || turn.failed || this.liveReads.has(turn.id)) continue
       const read = { threadId, controller: new AbortController() }
       this.liveReads.set(turn.id, read)
       void this.readLive(turn.id, read, sqliteHome, 0)
@@ -116,12 +135,14 @@ export class HistoryLoading {
     this.changed()
   }
 
-  request(threadId: string, conversation: Conversation, sqliteHome: string, priority?: readonly string[]) {
-    const queued = this.pending?.threadId === threadId ? this.pending.priority : []
+  request(threadId: string, conversation: Conversation, sqliteHome: string, priority?: readonly string[], onlyTargets = false) {
+    const pending = this.pending?.threadId === threadId ? this.pending : undefined
+    const queued = pending?.priority ?? []
+    onlyTargets &&= pending?.onlyTargets !== false
     const order = [...new Set([...(priority ?? []), ...queued])].slice(0, 100)
-    const batches = metadataBatches(conversation, order)
+    const batches = metadataBatches(conversation, order, onlyTargets)
     if (!batches.length) return
-    this.pending = { threadId, batches, sqliteHome, priority: order }
+    this.pending = { threadId, batches, sqliteHome, priority: order, onlyTargets }
     if (this.running || this.timer !== undefined) return
     this.timer = setTimeout(() => {
       this.timer = undefined
@@ -138,15 +159,26 @@ export class HistoryLoading {
     this.status = 'Recovering historical metadata…'
     this.changed()
     try {
-      const { threadId, batches, sqliteHome } = next
+      const { threadId, batches, sqliteHome, onlyTargets } = next
       const targets = new Map(batches.flat().map(target => [target.id, JSON.stringify(target.items)]))
       const missing = batches.map(batch => batch.filter(target => this.cachedTargets.get(target.id) !== targets.get(target.id)))
         .filter(batch => batch.length)
       const previous = this.snapshot
+      if (onlyTargets && !missing.length) {
+        this.status = previous?.incompleteLineage ? 'Some inherited history could not be read.' : ''
+        this.changed()
+        return
+      }
       let result = await recoverMetadata(this.client, this.codexHome, sqliteHome, threadId,
         missing.length ? missing : batches, controller.signal)
       controller.signal.throwIfAborted()
-      if (previous && missing.length) {
+      if (previous && onlyTargets) {
+        // The saved Turn IDs verified by reconciliation remain valid across an append.
+        const recovered = new Set(missing.flat().map(target => target.id))
+        for (const [turnId, turn] of previous.turns) {
+          if (!recovered.has(turnId)) result.turns.set(turnId, turn)
+        }
+      } else if (previous && missing.length) {
         if (previous.source === result.source) {
           for (const [turnId, turn] of previous.turns) {
             if (!result.turns.has(turnId) && this.cachedTargets.get(turnId) === targets.get(turnId)
@@ -161,13 +193,16 @@ export class HistoryLoading {
       }
       if (!controller.signal.aborted) {
         this.snapshot = result
-        this.cachedTargets = targets
+        this.cachedTargets = onlyTargets
+          ? new Map([...this.cachedTargets, ...targets]) : targets
         this.status = result.incompleteLineage ? 'Some inherited history could not be read.' : ''
       }
     } catch (error) {
       if (!controller.signal.aborted) {
-        this.snapshot = undefined
-        this.cachedTargets.clear()
+        if (!next.onlyTargets) {
+          this.snapshot = undefined
+          this.cachedTargets.clear()
+        }
         this.status = error instanceof SyntaxError ? 'App Server returned invalid historical metadata.'
           : error instanceof Error ? error.message : 'Historical metadata is unavailable.'
       }

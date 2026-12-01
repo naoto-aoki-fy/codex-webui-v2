@@ -289,23 +289,32 @@ export class CodexClient {
 
   // Resuming subscribes this connection to a thread. The application retains opened
   // subscriptions for the session so running turns and approvals survive navigation.
-  resumeThread(threadId: string) {
-    return this.call('thread/resume', { threadId, excludeTurns: true, initialTurnsPage: { ...history, itemsView: this.historyView() } })
+  resumeThread(threadId: string, latestOnly = false) {
+    return this.call('thread/resume', {
+      threadId, excludeTurns: true,
+      initialTurnsPage: latestOnly ? { ...history, limit: 1, itemsView: 'summary' }
+        : { ...history, itemsView: this.historyView() },
+    })
   }
 
   private historyView() {
     return this.itemsUnsupported ? 'full' : 'summary'
   }
 
-  listTurns(threadId: string, cursor: string | null) {
-    return this.call('thread/turns/list', { threadId, cursor, ...history, itemsView: this.historyView() })
+  listTurns(
+    threadId: string, cursor: string | null, sortDirection: 'asc' | 'desc' = history.sortDirection,
+    summaries = false, limit: number = history.limit,
+  ) {
+    return this.call('thread/turns/list', {
+      threadId, cursor, limit, sortDirection, itemsView: summaries ? 'summary' : this.historyView(),
+    })
   }
 
-  async listTurnItems(threadId: string, turnId: string, signal?: AbortSignal) {
+  async listTurnItems(threadId: string, turnId: string, signal?: AbortSignal, afterItemId?: string) {
     const entries: Results['thread/items/list']['data'] = []
     const ids = new Set<string>()
     for await (const page of this.pages(cursor => this.itemHistory(() => this.call('thread/items/list', {
-      threadId, turnId, cursor, sortDirection: 'asc',
+      threadId, turnId, cursor: cursor ?? (afterItemId ? { type: 'item', itemId: afterItemId } : null), sortDirection: 'asc',
       deferOutput: { commandExecution: true, mcpToolCall: true },
     }, signal)))) {
       for (const entry of page.data) {

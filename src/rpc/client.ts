@@ -28,6 +28,7 @@ export class RpcTimeout extends Error {}
 export class RpcProtocolError extends Error {}
 export class RpcRemoteError extends Error {
   readonly methodNotFound: boolean
+  readonly invalidHistoryCursor: boolean
   readonly permissionDenied: boolean
   readonly commandStartFailed: boolean
 
@@ -37,6 +38,8 @@ export class RpcRemoteError extends Error {
       : `App Server rejected ${method} (RPC code ${code}).`)
     this.methodNotFound = code === -32601 || (code === -32600
       && message.startsWith(`Invalid request: unknown variant \`${method}\`,`))
+    this.invalidHistoryCursor = (method === 'thread/turns/list' && code === -32600 && message.startsWith('invalid cursor'))
+      || (method === 'thread/items/list' && code === -32602 && message.startsWith('cursor.itemId'))
     this.commandStartFailed = method === 'command/exec' && message.startsWith('failed to spawn command:')
     this.permissionDenied = method.startsWith('fs/') && /permission denied|access is denied|operation not permitted/i.test(message)
   }

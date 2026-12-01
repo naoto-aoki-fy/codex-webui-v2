@@ -19,10 +19,10 @@ function setup(preferences?: Preferences) {
     return socket
   }, preferences)
   async function initialize({
-    endpoint, deferCatalog = false, deferProjects = false, loaded: loadedIds = [] as string[],
+    endpoint, resumed, deferCatalog = false, deferProjects = false, loaded: loadedIds = [] as string[],
     demandCatalog = true, listed = [thread('a'), { ...thread('b'), canAcceptDirectInput: null }], nextCursor = null,
   }: {
-    endpoint?: string; deferCatalog?: boolean; deferProjects?: boolean; loaded?: string[];
+    endpoint?: string; resumed?: object; deferCatalog?: boolean; deferProjects?: boolean; loaded?: string[];
     demandCatalog?: boolean; listed?: object[]; nextCursor?: string | null
   } = {}) {
     const connecting = endpoint === undefined ? app.connect() : app.saveEndpoint(endpoint)
@@ -37,11 +37,12 @@ function setup(preferences?: Preferences) {
     socket.reply('thread/list', {
       data: listed, nextCursor, readStates: null,
     })
-    if (app.activeId) socket.reply('thread/resume', resume(app.activeId))
+    if (app.activeId) socket.reply('thread/resume', resumed ?? resume(app.activeId))
     socket.reply('thread/loaded/list', { data: loadedIds, nextCursor: null })
     socket.reply('collaborationMode/list', { data: modes })
     socket.reply('modelProvider/list', { data: [], defaultProviderId: 'fixture-provider', canChangeDefault: false })
     await connecting
+    if (sockets.at(-1) !== socket || app.connection !== 'connected') return socket
     if (demandCatalog) {
       void app.loadNewThreadCatalog()
       if (!deferCatalog) socket.reply('model/list', { data: [fastModel, otherModel], nextCursor: null })
@@ -1985,4 +1986,318 @@ test('scopes live reroutes to the exact turn after the historical reroute cache 
   expect(app.inProgressMetadata(turn.id)).toEqual({
     id: turn.id, model: { status: 'conflict' }, effort: { status: 'unavailable' },
   })
+})
+
+const savedAgent = (id: string, text = id) => ({ id, type: 'agentMessage', text })
+const savedTurn = (id: string, status = 'completed', items = [savedAgent(id)], rootTurnId?: string) =>
+  ({ id, status, items, itemsView: 'summary', error: null, rootTurnId })
+const savedPage = (data: ReturnType<typeof savedTurn>[], backwardsCursor: string | null, nextCursor: string | null = null) =>
+  ({ data, nextCursor, backwardsCursor })
+const withHistory = (initialTurnsPage: ReturnType<typeof savedPage>, active = false) => ({
+  ...resume('a'), initialTurnsPage, thread: active ? { ...thread('a'), status: { type: 'active', activeFlags: [] } } : thread('a'),
+})
+const itemPage = (turnId: string, items: ReturnType<typeof savedAgent>[], complete = true) => ({
+  data: items.map(item => ({ turnId, item, startedAtMs: null, completedAtMs: complete ? Date.now() : null })),
+  nextCursor: null,
+})
+const historyCalls = (socket: MockTransport) => socket.sent.filter(frame =>
+  frame.method === 'thread/resume' || frame.method?.startsWith('thread/turns/') || frame.method?.startsWith('thread/items/'))
+const called = (socket: MockTransport, method: string, count = 1) =>
+  vi.waitFor(() => expect(socket.sent.filter(frame => frame.method === method)).toHaveLength(count))
+const emitItem = (socket: MockTransport, turnId: string, item: ReturnType<typeof savedAgent>) =>
+  socket.receive({ method: 'item/completed', params: { threadId: 'a', turnId, item } })
+const emitTurn = (socket: MockTransport, turn: ReturnType<typeof savedTurn>) =>
+  socket.receive({ method: 'turn/completed', params: { threadId: 'a', turn } })
+
+async function openHistory(fixture: ReturnType<typeof setup>, page: ReturnType<typeof savedPage>) {
+  const socket = await fixture.initialize()
+  const opening = fixture.app.select('a')
+  socket.reply('thread/resume', withHistory(page))
+  await opening
+  return socket
+}
+
+test('uses only the reconnect summary when unchanged after loading older history', async () => {
+  const fixture = setup()
+  const newest = savedTurn('newest')
+  const socket = await openHistory(fixture, savedPage([newest], 'latest-boundary', 'older-page'))
+  const older = fixture.app.loadOlder()
+  socket.reply('thread/turns/list', savedPage([savedTurn('older')], 'different-boundary', 'oldest-page'))
+  await older
+  fixture.app.draft = 'Retained draft'
+  socket.disconnect()
+
+  const reconnected = await fixture.initialize({ resumed: withHistory(savedPage([newest], 'new-boundary', 'older-page')) })
+  expect(historyCalls(reconnected)).toMatchObject([{
+    method: 'thread/resume', params: { threadId: 'a', excludeTurns: true,
+      initialTurnsPage: { limit: 1, sortDirection: 'desc', itemsView: 'summary' } },
+  }])
+  expect([...fixture.app.active!.turns.keys()]).toEqual(['older', 'newest'])
+  expect(fixture.app.active?.latestHistory?.cursor).toBe('new-boundary')
+  expect(fixture.app.active?.cursor).toBe('oldest-page')
+  expect(fixture.app.draft).toBe('Retained draft')
+})
+
+test('verifies the saved boundary and paginates more than 25 additional turns in ascending order', async () => {
+  const fixture = setup()
+  const boundary = savedTurn('saved')
+  const socket = await openHistory(fixture, savedPage([boundary], 'boundary', 'past'))
+  socket.disconnect()
+  const newTurns = Array.from({ length: 28 }, (_, index) => savedTurn(`new-${index}`))
+  const connecting = fixture.initialize({ resumed: withHistory(savedPage([newTurns[27]], 'new-boundary', 'new-past')) })
+  const replacement = fixture.sockets.at(-1)!
+  await called(replacement, 'thread/turns/list')
+  replacement.reply('thread/turns/list', savedPage([boundary, ...newTurns.slice(0, 24)], null, 'continuation'))
+  await called(replacement, 'thread/turns/list', 2)
+  emitItem(replacement, 'arrived-live', savedAgent('live', 'Live after summary'))
+  emitTurn(replacement, savedTurn('arrived-live'))
+  replacement.reply('thread/turns/list', savedPage(newTurns.slice(23), null))
+  await connecting
+
+  expect(historyCalls(replacement).slice(1)).toMatchObject([
+    { method: 'thread/turns/list', params: { cursor: 'boundary', sortDirection: 'asc', itemsView: 'summary' } },
+    { method: 'thread/turns/list', params: { cursor: 'continuation', sortDirection: 'asc', itemsView: 'summary' } },
+  ])
+  expect([...fixture.app.active!.turns.keys()]).toEqual(['saved', ...newTurns.map(turn => turn.id), 'arrived-live'])
+  expect(fixture.app.active?.cursor).toBe('past')
+  expect(fixture.app.active?.latestHistory?.id).toBe('new-27')
+})
+
+test.each(['history first', 'completion first', 'invalid item anchor'] as const)(
+  'reconciles body replacements from the last saved Item when %s', async order => {
+    const fixture = setup()
+    const partial = savedTurn('running', 'inProgress', [savedAgent('A'), savedAgent('C', 'Old summary')])
+    const socket = await openHistory(fixture, savedPage([partial], 'boundary'))
+    fixture.app.setVisibleHistoryTurns(['running'])
+    socket.receive({ method: 'item/agentMessage/delta', params: { threadId: 'a', turnId: 'running', itemId: 'C', delta: ' old fragment' } })
+    // The list sees C's saved completion before the browser receives the completion event.
+    socket.reply('thread/items/list', itemPage('running', [savedAgent('A'), savedAgent('B'), savedAgent('C', 'Saved body')]))
+    await vi.waitFor(() => expect(fixture.app.active?.turns.get('running')?.savedItemAnchor).toBe('B'))
+    emitItem(socket, 'running', savedAgent('live-only'))
+    socket.disconnect()
+
+    const result = savedTurn('running', 'completed', [savedAgent('A'), savedAgent('D')])
+    const connecting = fixture.initialize({ resumed: withHistory(savedPage([result], 'confirmed')) })
+    const replacement = fixture.sockets.at(-1)!
+    await called(replacement, 'thread/items/list')
+    expect(fixture.app.active?.turns.get('running')?.items.get('C')?.delta).toBe(' old fragment')
+    const item = savedAgent('C', 'Completed body')
+    if (order === 'completion first') {
+      emitItem(replacement, 'running', item)
+      emitTurn(replacement, result)
+    }
+    if (order === 'invalid item anchor') {
+      replacement.receive({ id: historyCalls(replacement).at(-1)!.id,
+        error: { code: -32602, message: 'cursor.itemId does not identify an item in the requested history scope' } })
+      await called(replacement, 'thread/items/list', 2)
+    }
+    replacement.reply('thread/items/list', itemPage('running', [
+      ...(order === 'invalid item anchor' ? [savedAgent('A')] : []),
+      order === 'completion first' ? savedAgent('C', 'Slower saved body') : item,
+      savedAgent('D'),
+    ]))
+    await connecting
+    if (order === 'history first') emitItem(replacement, 'running', item)
+
+    const calls = historyCalls(replacement).slice(1)
+    expect(calls).toMatchObject([
+      { method: 'thread/items/list', params: { turnId: 'running', cursor: { type: 'item', itemId: 'B' } } },
+      ...(order === 'invalid item anchor' ? [{ method: 'thread/items/list', params: { turnId: 'running', cursor: null } }] : []),
+    ])
+    const items = fixture.app.active!.turns.get('running')!.items
+    expect([...items.keys()]).toEqual(order === 'invalid item anchor' ? ['A', 'C', 'D'] : ['A', 'B', 'C', 'D'])
+    expect(items.get('C')).toMatchObject({ delta: '', completed: true, item: { text: 'Completed body' } })
+  },
+)
+
+test('verifies older review parents and children without fetching surrounding completed Items', async () => {
+  const fixture = setup()
+  const newest = savedTurn('latest')
+  const parent = savedTurn('review', 'inProgress')
+  const child = savedTurn('delegate', 'inProgress', [], parent.id)
+  const surrounding = savedTurn('surrounding')
+  const socket = await openHistory(fixture, savedPage([newest, surrounding, child, parent], 'boundary'))
+  socket.disconnect()
+  const connecting = fixture.initialize({ resumed: withHistory(savedPage([newest], 'new-boundary', 'older-targets')) })
+  const replacement = fixture.sockets.at(-1)!
+  await called(replacement, 'thread/turns/list')
+  replacement.reply('thread/turns/list', savedPage([
+    surrounding, { ...child, status: 'completed' }, { ...parent, status: 'completed' },
+  ], 'irrelevant'))
+  await called(replacement, 'thread/items/list')
+  replacement.reply('thread/items/list', itemPage('delegate', [savedAgent('findings')]))
+  await called(replacement, 'thread/items/list', 2)
+  replacement.reply('thread/items/list', itemPage('review', [savedAgent('review-ended')]))
+  await connecting
+
+  expect(historyCalls(replacement).slice(1)).toMatchObject([
+    { method: 'thread/turns/list', params: { cursor: 'older-targets', sortDirection: 'desc', itemsView: 'summary' } },
+    { method: 'thread/items/list', params: { turnId: 'delegate', cursor: null } },
+    { method: 'thread/items/list', params: { turnId: 'review', cursor: null } },
+  ])
+  expect([...fixture.app.active!.turns.values()].map(turn => [turn.id, turn.status, [...turn.items.keys()]])).toEqual([
+    ['review', 'completed', ['review-ended']], ['delegate', 'completed', ['findings']],
+    ['surrounding', 'completed', ['surrounding']], ['latest', 'completed', ['latest']],
+  ])
+})
+
+test.each(['invalid cursor', 'mismatched boundary'])('recovers a rewind after a %s', async reason => {
+  const fixture = setup()
+  const retained = savedTurn('retained')
+  const socket = await openHistory(fixture, savedPage([savedTurn('discarded'), retained], 'removed-cursor', 'past'))
+  socket.disconnect()
+  const connecting = fixture.initialize({ resumed: withHistory(savedPage([retained], 'rewound')) })
+  const replacement = fixture.sockets.at(-1)!
+  await called(replacement, 'thread/turns/list')
+  if (reason === 'invalid cursor') replacement.receive({ id: historyCalls(replacement).at(-1)!.id,
+    error: { code: -32600, message: 'invalid cursor: position outside thread lineage' } })
+  else replacement.reply('thread/turns/list', savedPage([retained], 'rewound'))
+  await called(replacement, 'thread/turns/list', 2)
+  replacement.reply('thread/turns/list', savedPage([retained], 'recovered', 'past'))
+  await connecting
+
+  expect(historyCalls(replacement).slice(1)).toMatchObject([
+    { method: 'thread/turns/list', params: { cursor: 'removed-cursor', sortDirection: 'asc' } },
+    { method: 'thread/turns/list', params: { cursor: null, sortDirection: 'desc' } },
+  ])
+  expect([...fixture.app.active!.turns.keys()]).toEqual(['retained'])
+  expect(fixture.app.active?.latestHistory?.cursor).toBe('recovered')
+})
+
+test('re-disconnection during synchronization retains the checkpoint, body and draft for retry', async () => {
+  const fixture = setup()
+  const partial = savedTurn('running', 'inProgress', [savedAgent('partial', 'Text before disconnect')])
+  const socket = await openHistory(fixture, savedPage([partial], 'old-boundary'))
+  fixture.app.draft = 'Preserved'
+  socket.disconnect()
+  const newer = savedTurn('more')
+  const answered = savedTurn('running', 'completed', [savedAgent('answer', 'Final answer')])
+  const resumed = withHistory(savedPage([newer], 'new-boundary', 'past'))
+  const connecting = fixture.initialize({ resumed, demandCatalog: false })
+  const interrupted = fixture.sockets.at(-1)!
+  await called(interrupted, 'thread/turns/list')
+  interrupted.reply('thread/turns/list', savedPage([answered, newer], null))
+  await called(interrupted, 'thread/items/list')
+  // Start replacement before the earlier connection's history reply.
+  interrupted.disconnect()
+  const retrying = fixture.initialize({ resumed })
+  const retry = fixture.sockets.at(-1)!
+  await called(retry, 'thread/turns/list')
+  expect(fixture.app.active?.latestHistory?.cursor).toBe('old-boundary')
+  expect(fixture.app.active?.turns.get('running')?.items.get('partial')?.item).toMatchObject({ text: 'Text before disconnect' })
+  retry.reply('thread/turns/list', savedPage([answered, newer], null))
+  await called(retry, 'thread/items/list')
+  retry.reply('thread/items/list', itemPage('running', answered.items))
+  await retrying
+  await connecting
+
+  expect(historyCalls(retry).slice(1)).toMatchObject([
+    { method: 'thread/turns/list', params: { cursor: 'old-boundary', sortDirection: 'asc' } },
+    { method: 'thread/items/list', params: { turnId: 'running', cursor: null } },
+  ])
+  expect([...fixture.app.active!.turns.get('running')!.items.keys()]).toEqual(['answer'])
+  expect(fixture.app.active?.latestHistory?.cursor).toBe('new-boundary')
+  expect(fixture.app.draft).toBe('Preserved')
+})
+
+test('keeps a streamed body until delayed saved Items are available after completion', async () => {
+  const fixture = setup()
+  const running = savedTurn('running', 'inProgress', [savedAgent('A')])
+  const socket = await openHistory(fixture, savedPage([running], 'old-cursor'))
+  fixture.app.setVisibleHistoryTurns(['running'])
+  socket.reply('thread/items/list', itemPage('running', running.items))
+  await vi.waitFor(() => expect(fixture.app.active?.turns.get('running')?.savedItemAnchor).toBe('A'))
+  const delta = (on: MockTransport, text: string) => on.receive({
+    method: 'item/agentMessage/delta', params: { threadId: 'a', turnId: 'running', itemId: 'B', delta: text },
+  })
+  delta(socket, 'Before the drop')
+  socket.disconnect()
+
+  const connecting = fixture.initialize({ resumed: withHistory(savedPage([running], 'same-turn'), true) })
+  const replacement = fixture.sockets.at(-1)!
+  await called(replacement, 'thread/items/list')
+  fixture.app.setVisibleHistoryTurns([])
+  delta(replacement, 'After the drop')
+  replacement.reply('thread/items/list', itemPage('running', []))
+  await connecting
+  expect(fixture.app.active?.turns.get('running')?.items.get('B')?.delta).toBe('Before the drop')
+
+  emitTurn(replacement, savedTurn('running', 'completed', []))
+  await called(replacement, 'thread/items/list', 2)
+  replacement.reply('thread/items/list', itemPage('running', [savedAgent('B', 'Canonical body')]))
+  await vi.waitFor(() => expect(fixture.app.active?.turns.get('running')?.items.get('B')?.item)
+    .toMatchObject({ text: 'Canonical body' }))
+  expect(historyCalls(replacement).slice(1)).toMatchObject([1, 2].map(() => ({
+    method: 'thread/items/list', params: { turnId: 'running', cursor: { type: 'item', itemId: 'A' } },
+  })))
+  expect(fixture.app.active?.turns.get('running')?.items.get('B')?.delta).toBe('')
+})
+
+test('keeps the saved checkpoint after a history timeout and retries from the same cursor', async () => {
+  const fixture = setup()
+  const boundary = savedTurn('saved')
+  const socket = await openHistory(fixture, savedPage([boundary], 'old-cursor'))
+  fixture.app.draft = 'Keep my draft'
+  socket.disconnect()
+  vi.useFakeTimers()
+  try {
+    const newest = savedTurn('newest')
+    const resumed = withHistory(savedPage([newest], 'new-cursor'))
+    const connecting = fixture.initialize({ resumed, demandCatalog: false })
+    const replacement = fixture.sockets.at(-1)!
+    await vi.advanceTimersByTimeAsync(50)
+    expect(historyCalls(replacement).at(-1)?.params).toMatchObject({ cursor: 'old-cursor' })
+    await vi.advanceTimersByTimeAsync(30_000)
+    await connecting
+    expect(fixture.app.active?.ready).toBe(false)
+    expect(fixture.app.active?.latestHistory?.cursor).toBe('old-cursor')
+    expect([...fixture.app.active!.turns.keys()]).toEqual(['saved'])
+    expect(fixture.app.draft).toBe('Keep my draft')
+
+    const retry = fixture.app.select('a')
+    replacement.reply('thread/resume', resumed)
+    await vi.advanceTimersByTimeAsync(50)
+    expect(historyCalls(replacement).at(-1)?.params).toMatchObject({ cursor: 'old-cursor' })
+    replacement.reply('thread/turns/list', savedPage([boundary, newest], null))
+    await retry
+    expect(fixture.app.active?.ready).toBe(true)
+    expect(fixture.app.active?.latestHistory?.cursor).toBe('new-cursor')
+    expect([...fixture.app.active!.turns.keys()]).toEqual(['saved', 'newest'])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('legacy reconnect retrieves a single full Turn for an older incomplete target', async () => {
+  const fixture = setup()
+  const latest = savedTurn('latest')
+  const neighbor = savedTurn('neighbor')
+  const older = savedTurn('older-running', 'inProgress', [])
+  const completed = savedTurn(older.id)
+  const socket = await openHistory(fixture, savedPage([latest, neighbor, older], 'boundary'))
+  socket.disconnect()
+  const connecting = fixture.initialize({ resumed: withHistory(savedPage([latest], 'confirmed', 'older-page')) })
+  const replacement = fixture.sockets.at(-1)!
+  await called(replacement, 'thread/turns/list')
+  replacement.reply('thread/turns/list', savedPage([neighbor, completed], null))
+  await called(replacement, 'thread/items/list')
+  replacement.receive({ id: historyCalls(replacement).at(-1)!.id,
+    error: { code: -32601, message: 'thread/items/list is not supported yet' } })
+  await called(replacement, 'thread/turns/list', 2)
+  replacement.reply('thread/turns/list', savedPage([neighbor], null, 'target'))
+  await called(replacement, 'thread/turns/list', 3)
+  replacement.reply('thread/turns/list', savedPage([completed], 'exact'))
+  await called(replacement, 'thread/turns/list', 4)
+  replacement.reply('thread/turns/list', savedPage([{ ...completed, itemsView: 'full', items: [savedAgent('full')] }], null))
+  await connecting
+
+  expect(historyCalls(replacement).slice(1)).toMatchObject([
+    { method: 'thread/turns/list', params: { cursor: 'older-page', limit: 25, itemsView: 'summary' } },
+    { method: 'thread/items/list', params: { turnId: older.id } },
+    { method: 'thread/turns/list', params: { cursor: 'older-page', limit: 1, itemsView: 'summary' } },
+    { method: 'thread/turns/list', params: { cursor: 'target', limit: 1, itemsView: 'summary' } },
+    { method: 'thread/turns/list', params: { cursor: 'exact', sortDirection: 'asc', limit: 1, itemsView: 'full' } },
+  ])
+  expect([...fixture.app.active!.turns.get(older.id)!.items.keys()]).toEqual(['full'])
+  expect([...fixture.app.active!.turns.get(neighbor.id)!.items.keys()]).toEqual([neighbor.id])
 })

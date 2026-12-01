@@ -372,11 +372,16 @@ export function mount(app: AppState) {
     app.responseLog.rendered(app.activeId, turnId, itemId, (turn, item) => timeline.responseDom(turn, item), changesOnly)
   }
 
+  let followReconnect = false
+  let followAfterDisconnect: boolean | undefined
+  let lastConnection = app.connection
+  const followConversation = () => conversationVisible() && (!app.active?.reconnectingHistory || followReconnect)
+
   function renderStreamingItems() {
     if (streamingFrame !== undefined) cancelAnimationFrame(streamingFrame)
     streamingFrame = undefined
     if (!streamingItems.size) return
-    timeline.stream(app.active, streamingItems, conversationVisible())
+    timeline.stream(app.active, streamingItems, followConversation())
     if (app.responseLog.recording) {
       for (const [turnId, items] of streamingItems) {
         for (const itemId of items) recordResponseDom(turnId, itemId, true)
@@ -387,13 +392,26 @@ export function mount(app: AppState) {
   }
 
   app.subscribe(change => {
+    if (app.connection === 'disconnected' && lastConnection !== 'disconnected') {
+      followAfterDisconnect = conversationVisible() && timeline.nearBottom()
+    }
+    lastConnection = app.connection
     if (conversationFilesystem !== app.workspaceFilesystem) {
       fileSession.abort()
       fileSession = new AbortController()
       conversationFilesystem = app.workspaceFilesystem
     }
     switch (change.type) {
+      case 'reconnecting':
+        followReconnect = followAfterDisconnect ?? (conversationVisible() && timeline.nearBottom())
+        followAfterDisconnect = undefined
+        cancelStreamingFrame()
+        metadataControls.open = false
+        if (change.retiredReads.size) timeline.reconcileHistory(app.active, change.retiredReads, followReconnect)
+        break
       case 'selection':
+        followReconnect = false
+        followAfterDisconnect = undefined
         cancelStreamingFrame()
         if (mobile.matches && renderedThread && restoreTop === undefined) {
           historyPositions.set(renderedThread, scroll.scrollTop)
@@ -446,13 +464,24 @@ export function mount(app: AppState) {
           restoreHistoryPosition()
         }
         break
+      case 'historySync':
+        if (change.threadId === app.activeId) {
+          renderStreamingItems()
+          timeline.reconcileHistory(app.active, change.itemsByTurn, followReconnect && conversationVisible())
+          for (const id of change.itemsByTurn.keys()) recordResponseDom(id, undefined, true)
+          renderApprovals()
+          renderControls()
+        }
+        break
       case 'historyItems': {
         if ([...app.approvals.values()].some(({ params }) => params.threadId === change.threadId
           && params.turnId === change.turnId && (change.itemId === undefined || params.itemId === change.itemId))) renderApprovals()
         if (change.threadId !== app.activeId) break
         const turn = app.active?.turns.get(change.turnId)
         if (turn) {
-          timeline.updateSavedItems(turn, change.itemId)
+          const follow = change.itemId === undefined && !!turn.savedHistory?.page.reconnect
+            && followReconnect && conversationVisible()
+          timeline.updateSavedItems(turn, change.itemId, follow)
           recordResponseDom(change.turnId, change.itemId, true)
         }
         break
@@ -460,7 +489,7 @@ export function mount(app: AppState) {
       case 'plan': {
         if (change.threadId !== app.activeId) break
         const turn = app.active?.turns.get(change.turnId)
-        if (turn) timeline.updatePlan(turn, conversationVisible())
+        if (turn) timeline.updatePlan(turn, followConversation())
         if (!empty.hidden) renderControls()
         break
       }
@@ -483,7 +512,7 @@ export function mount(app: AppState) {
         renderStreamingItems()
         const itemId = change.type === 'item' ? change.itemId : undefined
         if (turn) {
-          timeline.update(turn, itemId, conversationVisible())
+          timeline.update(turn, itemId, followConversation())
           recordResponseDom(change.turnId, itemId)
         }
         if (change.type === 'turn' || !empty.hidden) renderControls()
