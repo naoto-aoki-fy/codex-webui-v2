@@ -98,7 +98,7 @@ class TurnElement {
     summary.textContent = 'Model and effort by response'
     this.breakdown.append(summary, this.responses)
     this.attribution.append(this.model, this.effort, this.inherited)
-    this.footer.append(this.attribution, this.fork, this.breakdown)
+    this.footer.append(this.fork, this.attribution, this.breakdown)
     this.loading.setAttribute('role', 'status')
     this.retry.type = 'button'
     this.retry.textContent = 'Retry saved items'
