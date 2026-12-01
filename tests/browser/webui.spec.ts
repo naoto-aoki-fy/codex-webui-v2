@@ -657,8 +657,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
 }
 
 async function createEmptyThread(page: Page) {
-  await page.getByLabel('Composer menu', { exact: true }).click()
-  await page.getByRole('button', { name: 'Create empty thread', exact: true }).click()
+  await page.getByRole('button', { name: 'Create', exact: true }).click()
 }
 
 test('switches servers, restores endpoint-specific drafts and recovers from a failed URL', async ({ page, baseURL }) => {
@@ -4566,26 +4565,46 @@ test('isolates the new draft from a running conversation across Back, tabs and r
     'turn/steer'].includes(frame.method ?? ''))).toBe(false)
 })
 
-test('transfers the draft on empty creation and enables attachments and @ search', async ({ page }) => {
+test('creates an empty thread with one click and carries the draft into the full composer', async ({ page }) => {
   const fixture = await installFixture(page)
+  fixture.deferCreation()
   await page.setViewportSize({ width: 390, height: 720 })
   await page.goto('/#/new?cwd=%2Fworkspace%2Fnew')
   const draft = page.getByRole('textbox', { name: 'Message' })
+  const create = page.getByRole('button', { name: 'Create', exact: true })
+  const send = page.getByRole('button', { name: 'Send', exact: true })
+  const attachments = page.getByLabel('Attachments', { exact: true })
+  const mutations = () => fixture.frames.filter(frame => frame.method === 'thread/start' || frame.method === 'turn/start')
   await expect(page.getByLabel('Working directory on the App Server host', { exact: true })).toBeVisible()
   await expect(page.getByLabel('Model provider')).toBeHidden()
+  await expect(create).toHaveAttribute('title', 'Create an empty thread to add attachments or use @ file search before sending.')
+  await expect(create).toBeInViewport({ ratio: 1 })
+  await expect(create).toBeEnabled()
+  await expect(send).toBeDisabled()
+  await expect(attachments).toBeHidden()
   await draft.fill('New draft')
-  await createEmptyThread(page)
+  expect(mutations()).toHaveLength(0)
+  await create.click()
+  await expect(create).toBeDisabled()
+  await expect.poll(() => mutations().map(frame => frame.method)).toEqual(['thread/start'])
+  fixture.releaseCreation()
   await expect(page).toHaveURL(/#\/thread\/new$/)
   await expect(draft).toHaveValue('New draft')
-  await page.getByLabel('Attachments', { exact: true }).click()
+  await expect(create).toBeHidden()
+  await attachments.click()
   await expect(page.getByRole('button', { name: 'Attach images' })).toBeEnabled()
   await page.locator('#attachment-input').setInputFiles({ name: 'new.png', mimeType: 'image/png', buffer: png })
   await expect(page.getByRole('region', { name: 'Draft attachments' })).toContainText('new.png')
   await draft.fill('New draft @space')
   await page.getByRole('button', { name: 'space é.txt' }).click()
   await expect(draft).toHaveValue(/New draft .*space é\.txt/)
-  expect(fixture.frames.filter(frame => ['thread/start', 'turn/start'].includes(frame.method ?? '')).map(frame => frame.method))
-    .toEqual(['thread/start'])
+  expect(mutations().map(frame => frame.method)).toEqual(['thread/start'])
+  await send.click()
+  await expect.poll(() => mutations().map(frame => frame.method)).toEqual(['thread/start', 'turn/start'])
+  expect(mutations()[1].params).toMatchObject({ threadId: 'new', input: [
+    { type: 'text', text: expect.stringMatching(/New draft .*space é\.txt/) },
+    { type: 'image' },
+  ] })
 })
 
 test('validates and dispatches one first Send even after rapid clicks', async ({ page }) => {

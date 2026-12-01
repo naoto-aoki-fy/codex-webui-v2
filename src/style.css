@@ -1189,8 +1189,7 @@ dialog :is(select, summary):focus-visible {
 }
 #new-thread-model-status, #new-thread-provider-status, #composer-provider { overflow-wrap: anywhere; }
 [data-new-thread] :is(.conversation-context, .toolbar-actions, #conversation-project, #scroll,
-  main > .fork-feedback, #approvals, #approval-summary, #user-input-summary, .composer-feedback, .composer-view-actions),
-[data-new-thread] .attachment-menu > :not(#new-thread-menu) { display: none; }
+  main > .fork-feedback, #approvals, #approval-summary, #user-input-summary, .composer-feedback, .composer-view-actions) { display: none; }
 [data-new-thread] #composer { margin-block-start: auto; }
 [data-new-thread] #draft { min-height: 5rem; padding-inline-end: .5rem; }
 #new-thread-settings {
@@ -1211,12 +1210,10 @@ dialog :is(select, summary):focus-visible {
 }
 #new-thread-settings-fields label { display: block; margin-bottom: .2rem; font-size: .8rem; }
 #new-thread-settings-fields :is(input, select) { width: 100%; min-width: 0; }
-#new-thread-settings p, #new-thread-menu p { margin: .3rem 0; font-size: .8rem; }
+#new-thread-settings p { margin: .3rem 0; font-size: .8rem; }
 #thread-workspace { margin-top: .25rem; overflow-wrap: anywhere; }
 #thread-workspace > select { margin-bottom: .25rem; }
 #toggle-new-settings { display: none; }
-#new-thread-menu button { width: 100%; }
-#new-thread-menu p { color: var(--muted); padding-inline: .4rem; }
 @media (max-width: 767px) {
   #new-thread-settings { max-height: calc(var(--visual-height, 100dvh) * .5); }
   #toggle-new-settings { display: flex; gap: .4rem; align-items: center; margin-bottom: .25rem; }
