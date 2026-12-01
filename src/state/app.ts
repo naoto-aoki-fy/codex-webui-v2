@@ -32,6 +32,7 @@ import { uploadedPathReference } from '../codex/workspace-path.ts'
 import { Attachments } from './attachments.ts'
 import { Projects, type ProjectAction } from './projects.ts'
 import { isAbsoluteWorkspace, workspaceFromUri } from '../codex/workspace-path.ts'
+import { ResponseLog } from '../diagnostics/response-log.ts'
 
 type Status = 'disconnected' | 'connecting' | 'connected'
 type Change =
@@ -60,6 +61,7 @@ function awaitsRequest({ status }: Thread) {
 }
 
 export class AppState {
+  readonly responseLog = new ResponseLog()
   connection: Status = 'disconnected'
   error = ''
   private initialized = false
@@ -265,6 +267,9 @@ export class AppState {
   }
 
   private emit(change: Change) {
+    if (change.type === 'history' && change.threadId === this.activeId && change.pageTurnIds === undefined) {
+      this.responseLog.reset('history-reload', change.threadId)
+    }
     if (change.type === 'selection' || ((change.type === 'turn' || change.type === 'history')
       && change.threadId === this.activeId)) this.syncInProgressMetadata()
     for (const listener of this.listeners) listener(change)
@@ -947,6 +952,7 @@ export class AppState {
     }
     const previous = this.client
     const sameEndpoint = this.historyEndpoint === endpoint
+    this.responseLog.reset('reconnect', this.activeId, !sameEndpoint)
     if (sameEndpoint) this.rememberPendingTerminalStops()
     else this.unconfirmedTerminalStops.clear()
     this.terminals?.list.reset()
@@ -1540,6 +1546,7 @@ export class AppState {
   }
 
   private setSelection(id: string | null) {
+    this.responseLog.reset('thread-switch', id)
     if (this.active?.goal.read === 'loading') this.active.goal.read = 'unread'
     this.selectionRevision++
     this.mcp?.reset()
@@ -2719,7 +2726,11 @@ export class AppState {
       case 'turn/completed': {
         const { threadId, turn } = event.params
         const conversation = this.conversation(threadId)
+        const recordApplied = event.method === 'turn/completed'
+          ? this.responseLog.beforeCompletion(event.method, threadId, turn.id, conversation.turns.get(turn.id), turn.items)
+          : undefined
         const updated = conversation.updateTurn(turn, 'event')
+        recordApplied?.(updated)
         const compact = conversation.compaction
         if (event.method === 'turn/completed' && compact?.turnId === turn.id
           && conversation.compacting && compact.status !== 'completed') {
@@ -2760,7 +2771,11 @@ export class AppState {
       case 'item/completed': {
         const { item, threadId, turnId } = event.params
         const conversation = this.conversation(threadId)
+        const recordApplied = event.method === 'item/completed' && item.type === 'agentMessage'
+          ? this.responseLog.beforeCompletion(event.method, threadId, turnId, conversation.turns.get(turnId), [item])
+          : undefined
         conversation.updateItem(turnId, item, event.method === 'item/completed')
+        recordApplied?.(conversation.turns.get(turnId))
         const compact = conversation.compaction
         if (compact && item.type === 'contextCompaction' && conversation.compacting) {
           compact.turnId ??= turnId
@@ -2786,6 +2801,7 @@ export class AppState {
         const { threadId, turnId, itemId, delta } = event.params
         const stream = event.method === 'item/agentMessage/delta' ? 'agentMessage'
           : event.method === 'item/plan/delta' ? 'plan' : 'commandExecution'
+        if (stream === 'agentMessage') this.responseLog.stream(threadId, turnId, itemId, delta.length)
         if (this.conversation(threadId).append(turnId, itemId, stream, delta)) {
           this.emit({ type: 'item', threadId, turnId, itemId, streaming: true })
         }

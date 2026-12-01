@@ -1,4 +1,5 @@
 import type { AppState } from '../state/app.ts'
+import type { diagnosticLogFile } from '../diagnostics/log-file.ts'
 import { byId } from './elements.ts'
 import type { ModelPickerLog } from './model-picker-log.ts'
 import { setText, writeClipboard } from './text-block.ts'
@@ -50,6 +51,32 @@ export function mountConnectionDiagnostics(app: AppState, dialog: HTMLDialogElem
   downloadModelLog.onclick = () => {
     const log = modelLog.stop()
     if (!log) return
+    downloadLog(log)
+    startModelLog.disabled = false
+    setText(modelLogStatus, 'Recording stopped. You can download this log again.')
+  }
+
+  const startResponseLog = byId<HTMLButtonElement>('start-response-logging')
+  const downloadResponseLog = byId<HTMLButtonElement>('download-response-log')
+  const responseLogStatus = byId('response-log-status')
+
+  startResponseLog.onclick = () => {
+    app.responseLog.start()
+    startResponseLog.disabled = true
+    downloadResponseLog.disabled = false
+    responseLogStatus.hidden = false
+    setText(responseLogStatus, 'Recording. If a response disappears, save from this screen before reloading.')
+  }
+
+  downloadResponseLog.onclick = () => {
+    const log = app.responseLog.stop()
+    if (!log) return
+    downloadLog(log)
+    startResponseLog.disabled = false
+    setText(responseLogStatus, 'Recording stopped. You can download this log again.')
+  }
+
+  function downloadLog(log: ReturnType<typeof diagnosticLogFile>) {
     const url = URL.createObjectURL(new Blob([log.json], { type: 'application/json' }))
     const link = document.createElement('a')
     link.href = url
@@ -60,8 +87,6 @@ export function mountConnectionDiagnostics(app: AppState, dialog: HTMLDialogElem
     link.remove()
     // Keep the URL alive until the browser has started the download.
     setTimeout(() => URL.revokeObjectURL(url), 1500)
-    startModelLog.disabled = false
-    setText(modelLogStatus, 'Recording stopped. You can download this log again.')
   }
 
   function resetCopy() {

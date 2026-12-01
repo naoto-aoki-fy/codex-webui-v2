@@ -366,11 +366,21 @@ export function mount(app: AppState) {
     streamingItems.clear()
   }
 
+  function recordResponseDom(turnId?: string, itemId?: string, changesOnly = false) {
+    if (!app.responseLog.recording || app.activeId === null) return
+    app.responseLog.rendered(app.activeId, turnId, itemId, (turn, item) => timeline.responseDom(turn, item), changesOnly)
+  }
+
   function renderStreamingItems() {
     if (streamingFrame !== undefined) cancelAnimationFrame(streamingFrame)
     streamingFrame = undefined
     if (!streamingItems.size) return
     timeline.stream(app.active, streamingItems, conversationVisible())
+    if (app.responseLog.recording) {
+      for (const [turnId, items] of streamingItems) {
+        for (const itemId of items) recordResponseDom(turnId, itemId, true)
+      }
+    }
     streamingItems.clear()
     if (!empty.hidden || stop.hidden || stop.disabled) renderControls()
   }
@@ -392,6 +402,7 @@ export function mount(app: AppState) {
         restoreTop = mobile.matches && renderedThread ? historyPositions.get(renderedThread) : undefined
         timeline.reset()
         timeline.history(app.active)
+        recordResponseDom()
         renderThreads()
         renderApprovals()
         renderUserInput()
@@ -430,6 +441,7 @@ export function mount(app: AppState) {
         if (change.threadId === app.activeId) {
           const keepPosition = change.pageTurnIds !== undefined
           timeline.history(app.active, keepPosition, renderControls)
+          recordResponseDom(undefined, undefined, keepPosition)
           restoreHistoryPosition()
         }
         break
@@ -438,7 +450,10 @@ export function mount(app: AppState) {
           && params.turnId === change.turnId && (change.itemId === undefined || params.itemId === change.itemId))) renderApprovals()
         if (change.threadId !== app.activeId) break
         const turn = app.active?.turns.get(change.turnId)
-        if (turn) timeline.updateSavedItems(turn, change.itemId)
+        if (turn) {
+          timeline.updateSavedItems(turn, change.itemId)
+          recordResponseDom(change.turnId, change.itemId, true)
+        }
         break
       }
       case 'plan': {
@@ -465,7 +480,11 @@ export function mount(app: AppState) {
           break
         }
         renderStreamingItems()
-        if (turn) timeline.update(turn, change.type === 'item' ? change.itemId : undefined, conversationVisible())
+        const itemId = change.type === 'item' ? change.itemId : undefined
+        if (turn) {
+          timeline.update(turn, itemId, conversationVisible())
+          recordResponseDom(change.turnId, itemId)
+        }
         if (change.type === 'turn' || !empty.hidden) renderControls()
         else if (turn?.status === 'inProgress' && (stop.hidden || stop.disabled)) renderControls()
         break
