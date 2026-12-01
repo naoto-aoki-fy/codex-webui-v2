@@ -19,7 +19,7 @@ const sqliteReadStates = { ...readStates, 'row-42': readStates['row-44'],
 const listApis = ['thread/list', 'project/list', 'threadSection/list']
 
 async function installFixture(page: Page, initialMissing: string[] = []) {
-  const requests: CandidateRequest[] = []
+  const requests: (CandidateRequest & { projectId?: string; sqliteHome: string })[] = []
   const calls: { method: string; params: Record<string, unknown> }[] = []
   const sockets: WebSocketRoute[] = []
   const resumed: string[] = []
@@ -157,6 +157,22 @@ test('keeps loaded SQLite pages on reconnect until a manual sidebar refresh', as
   expect(await pinned.evaluate((node, saved) => node === saved, original)).toBe(true)
 })
 
+test('loads new sidebar pages when the SQLite history directory changes', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/')
+  await expect(page.locator('[data-thread-id=row-44]')).toBeVisible()
+  fixture.delay('ordinary')
+  const before = fixture.requests.length
+  await page.getByRole('button', { name: 'Connection Settings' }).click()
+  await page.getByLabel('SQLite history directory on App Server').fill('/alternate/history')
+  await page.getByRole('button', { name: 'Save and Connect' }).click()
+  await expect.poll(fixture.hasDelayed).toBe(true)
+  expect(fixture.requests.slice(before).find(request => request.feature === 'ordinary')?.sqliteHome).toBe('/alternate/history')
+  await expect(page.locator('[data-thread-id=row-44]')).toHaveCount(0)
+  fixture.release()
+  await expect(page.locator('[data-thread-id=stale-list-row]')).toBeVisible()
+})
+
 test('restores the selected conversation while the initial list is pending and retires that list on reconnect', async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.delay('ordinary')
@@ -228,7 +244,7 @@ test('loads the default Projects view, expansion, keyset pages, pins, cwd and ti
   expect(fixture.calls.filter(call => call.method === 'thread/read').map(call => call.params.threadId)).toEqual(['row-43'])
 })
 
-test('uses the native API only for missing features and probes again on reconnect', async ({ page }) => {
+test('uses the native API only for missing features and probes again on refresh after reconnect', async ({ page }) => {
   const fixture = await installFixture(page, ['projects', 'projectMembers'])
   await page.goto('/')
   await expect(workspace(page)).toBeVisible()
@@ -241,7 +257,9 @@ test('uses the native API only for missing features and probes again on reconnec
   await page.getByRole('button', { name: 'Connection Settings' }).click()
   await page.getByRole('button', { name: 'Save and Connect' }).click()
   await expect.poll(() => fixture.sockets.length).toBe(2)
-  await expand(page)
+  await expect(page.locator('#thread-list-feedback')).toContainText('may have changed')
+  await expect(workspace(page).locator('[data-thread-id=legacy-member]')).toBeVisible()
+  await page.getByRole('button', { name: 'Refresh list', exact: true }).click()
   await expect(members(page)).toHaveCount(40)
   expect(fixture.fallback()).toHaveLength(2)
 })

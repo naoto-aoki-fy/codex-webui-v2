@@ -879,6 +879,7 @@ test('retains two native sidebar pages on reconnect and updates them on the firs
   fixture.notify('thread/status/changed', { threadId: 'range-6', status: { type: 'active', activeFlags: [] } })
   await expect.poll(() => lists().slice(count).map(frame => frame.params?.cursor)).toEqual([null, 'newer'])
   await expect(page.getByText('New top row', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Refresh list', exact: true }).evaluate((node: HTMLButtonElement) => node.click())
   fixture.notify('thread/name/updated', { threadId: 'range-6', threadName: 'Renamed during update' })
   fixture.notify('thread/deleted', { threadId: 'range-8' })
   await expect(link).toContainText('Renamed during update')
