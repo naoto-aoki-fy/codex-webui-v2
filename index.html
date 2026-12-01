@@ -266,8 +266,12 @@
         <textarea id="goal-objective" rows="4"></textarea>
         <label for="goal-budget">Token budget (optional)</label>
         <input id="goal-budget" type="number" min="1" step="1" inputmode="numeric">
-        <div class="thread-operation-buttons">
+        <div class="thread-goal-save-actions">
           <button id="save-thread-goal" class="primary" type="submit">Save goal</button>
+          <button id="save-close-thread-goal" class="primary" type="submit">Save goal &amp; Close</button>
+          <button id="close-thread-goal" type="button">Close</button>
+        </div>
+        <div class="thread-goal-management">
           <button id="toggle-thread-goal" type="button" hidden>Pause goal</button>
           <button id="clear-thread-goal" type="button" hidden>Clear goal…</button>
         </div>
@@ -278,7 +282,6 @@
             <button id="apply-goal-clear" type="button">Clear goal</button>
           </div>
         </div>
-        <div class="dialog-actions"><button id="close-thread-goal" type="button">Close</button></div>
       </form>
     </dialog>
     <dialog id="code-review-dialog" aria-labelledby="code-review-heading">

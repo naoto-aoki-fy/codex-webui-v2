@@ -1156,10 +1156,17 @@ dialog :is(select, summary):focus-visible {
 .connection-details details details { margin-top: .65rem; }
 .connection-details ul { padding-inline-start: 1.25rem; }
 
-.thread-operation-buttons {
+.thread-goal-save-actions, .thread-goal-management {
   display: flex;
-  flex-wrap: wrap;
   gap: .4rem;
 }
+
+@media (max-width: 380px) {
+  .thread-goal-save-actions { gap: .25rem; }
+  .thread-goal-save-actions button { padding-inline: .3rem; }
+}
+
+.thread-goal-management { flex-wrap: wrap; }
+.thread-goal-management:not(:has(button:not([hidden]))) { display: none; }
 
 .mcp-server > p { margin: .25rem .6rem; }

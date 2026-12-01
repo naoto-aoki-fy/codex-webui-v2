@@ -11,7 +11,7 @@ const turn = (id: string, status = 'inProgress', rootTurnId: string | null = nul
 const configuration = { sandbox: { type: 'workspaceWrite' }, approvalPolicy: 'on-request',
   activePermissionProfile: { id: ':workspace', extends: null } }
 
-async function fixture(page: Page, supportsGoals = true) {
+async function fixture(page: Page, { supportsGoals = true, delayGoalSave = false } = {}) {
   const frames: Frame[] = []
   const records = [
     { id: 'alpha', name: 'Alpha', canAcceptDirectInput: true },
@@ -21,6 +21,7 @@ async function fixture(page: Page, supportsGoals = true) {
   let emit = (_method: string, _params: object) => {}
   let compactComplete = () => {}
   let disconnect = () => {}
+  let finishGoalSave = (_outcome: 'saved' | 'rejected' | 'malformed') => {}
   const goals = new Map<string, Goal>()
 
   await page.routeWebSocket('**/codex/ws', socket => {
@@ -76,9 +77,15 @@ async function fixture(page: Page, supportsGoals = true) {
             status: String(params.status ?? current?.status ?? 'active'),
             tokenBudget: params.tokenBudget === undefined ? current?.tokenBudget ?? null : params.tokenBudget as number | null,
             tokensUsed: 0, timeUsedSeconds: 0, createdAt: 0, updatedAt: 0 }
-          goals.set(threadId, next)
-          emit('thread/goal/updated', { threadId, turnId: null, goal: next })
-          return reply({ goal: next })
+          finishGoalSave = outcome => {
+            if (outcome === 'rejected') return error(-32602)
+            if (outcome === 'malformed') return reply({ goal: null })
+            goals.set(threadId, next)
+            emit('thread/goal/updated', { threadId, turnId: null, goal: next })
+            reply({ goal: next })
+          }
+          if (!delayGoalSave) finishGoalSave('saved')
+          return
         }
         case 'thread/goal/clear':
           goals.delete(threadId)
@@ -116,6 +123,7 @@ async function fixture(page: Page, supportsGoals = true) {
       tokensUsed: 0, timeUsedSeconds: 0, createdAt: 0, updatedAt: 0,
     }),
     disconnect: () => disconnect(),
+    finishGoalSave: (outcome: 'saved' | 'rejected' | 'malformed') => finishGoalSave(outcome),
   }
 }
 
@@ -191,7 +199,7 @@ test('shows configuration and usage and operates on goals, Compact and Review on
   await expect(goal.getByText('No goal saved.')).toBeVisible()
   await goal.getByLabel('Objective').fill('Complete the mobile fixture')
   await goal.getByLabel('Token budget (optional)').fill('1000')
-  await goal.getByRole('button', { name: 'Save goal' }).click()
+  await goal.getByRole('button', { name: 'Save goal', exact: true }).click()
   await expect(goal).toContainText('Active · 0 tokens used')
   await goal.getByRole('button', { name: 'Pause goal' }).click()
   await expect(goal).toContainText('Paused · 0 tokens used')
@@ -298,9 +306,9 @@ test('opens the selected thread goal from either entry point and saves from the 
   expect(await goal.evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(320)
   await objective.fill('Updated Alpha objective')
   await budget.fill('2000')
-  await goal.getByRole('button', { name: 'Save goal' }).click()
+  await goal.getByRole('button', { name: 'Save goal', exact: true }).click()
   await expect(objective).toBeEnabled()
-  await expect(goal.getByRole('button', { name: 'Save goal' })).toBeDisabled()
+  await expect(goal.getByRole('button', { name: 'Save goal', exact: true })).toBeDisabled()
   await expect(goal).toContainText('Active · 0 tokens used')
   await page.keyboard.press('Escape')
   await expect(goal).toBeHidden()
@@ -311,8 +319,153 @@ test('opens the selected thread goal from either entry point and saves from the 
       tokenBudget: 2000, origin: 'user' } }])
 })
 
+for (const width of [1280, 320]) {
+  test(`saves and closes the goal once and restores focus at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 720 })
+    const server = await fixture(page, { delayGoalSave: true })
+    server.seedGoal('alpha', 'Stored objective')
+    await page.goto('/#/thread/alpha')
+    const caller = width === 320
+      ? page.getByLabel('Attachments', { exact: true })
+      : page.getByRole('button', { name: 'Thread goal', exact: true })
+    if (width === 320) {
+      await caller.click()
+      await page.getByRole('button', { name: 'Thread goal…', exact: true }).click()
+    } else {
+      await page.getByRole('button', { name: 'Conversation actions' }).click()
+      await caller.click()
+    }
+    const goal = page.getByRole('dialog', { name: 'Thread goal' })
+    const objective = goal.getByLabel('Objective')
+    const budget = goal.getByLabel('Token budget (optional)')
+    const save = goal.getByRole('button', { name: 'Save goal', exact: true })
+    const saveClose = goal.getByRole('button', { name: 'Save goal & Close', exact: true })
+    const close = goal.getByRole('button', { name: 'Close', exact: true })
+    const pause = goal.getByRole('button', { name: 'Pause goal' })
+    const clear = goal.getByRole('button', { name: 'Clear goal…' })
+    await expect(objective).toHaveValue('Stored objective')
+    await expect(save).toBeDisabled()
+    await expect(saveClose).toBeDisabled()
+
+    for (const button of [save, saveClose, close]) await expect(button).toBeInViewport({ ratio: 1 })
+    const saveBox = (await save.boundingBox())!
+    const saveCloseBox = (await saveClose.boundingBox())!
+    const closeBox = (await close.boundingBox())!
+    expect(saveCloseBox.y).toBe(saveBox.y)
+    expect(closeBox.y).toBe(saveBox.y)
+    expect(saveCloseBox.x).toBeGreaterThanOrEqual(saveBox.x + saveBox.width)
+    expect(closeBox.x).toBeGreaterThanOrEqual(saveCloseBox.x + saveCloseBox.width)
+    for (const button of [pause, clear]) {
+      expect((await button.boundingBox())!.y).toBeGreaterThanOrEqual(saveBox.y + saveBox.height)
+    }
+    expect(await goal.evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(width)
+
+    await objective.fill('Updated objective')
+    await budget.fill('0')
+    await expect(save).toBeDisabled()
+    await expect(saveClose).toBeDisabled()
+    await budget.fill('2000')
+    await expect(save).toBeEnabled()
+    await saveClose.click()
+    await expect(goal).toContainText('Saving goal change…')
+    await expect(objective).toHaveValue('Updated objective')
+    await expect(budget).toHaveValue('2000')
+    await expect(save).toBeDisabled()
+    await expect(saveClose).toBeDisabled()
+    await expect(close).toBeEnabled()
+    await save.evaluate(button => button.click())
+    await saveClose.evaluate(button => button.click())
+    const writes = () => server.frames.filter(frame => frame.method === 'thread/goal/set')
+    await expect.poll(writes).toMatchObject([{ params: {
+      threadId: 'alpha', objective: 'Updated objective', tokenBudget: 2000, origin: 'user',
+    } }])
+    server.finishGoalSave('saved')
+    await expect(goal).toBeHidden()
+    await expect(caller).toBeFocused()
+    expect(writes()).toHaveLength(1)
+  })
+}
+
+for (const { outcome, feedback } of [
+  { outcome: 'rejected', feedback: 'App Server rejected the goal change.' },
+  { outcome: 'malformed', feedback: 'Goal change unconfirmed. Refresh the goal before trying again.' },
+  { outcome: 'disconnected', feedback: 'Goal change unconfirmed. Close this dialog to reconnect, then refresh the goal before trying again.' },
+] as const) {
+  test(`keeps the goal editor and input after a ${outcome} save-and-close request`, async ({ page }) => {
+    const server = await fixture(page, { delayGoalSave: true })
+    server.seedGoal('alpha', 'Stored objective')
+    await page.goto('/#/thread/alpha')
+    await page.getByRole('button', { name: 'Conversation actions' }).click()
+    await page.getByRole('button', { name: 'Thread goal', exact: true }).click()
+    const goal = page.getByRole('dialog', { name: 'Thread goal' })
+    const objective = goal.getByLabel('Objective')
+    const budget = goal.getByLabel('Token budget (optional)')
+    const save = goal.getByRole('button', { name: 'Save goal', exact: true })
+    const saveClose = goal.getByRole('button', { name: 'Save goal & Close', exact: true })
+    await expect(objective).toHaveValue('Stored objective')
+    await objective.fill('Draft objective')
+    await budget.fill('2000')
+    await saveClose.click()
+    const writes = () => server.frames.filter(frame => frame.method === 'thread/goal/set')
+    await expect.poll(writes).toHaveLength(1)
+    const update = (tokensUsed: number) => server.emit('thread/goal/updated', { threadId: 'alpha', turnId: null, goal: {
+      threadId: 'alpha', objective: 'Server objective', status: 'active', tokenBudget: 3000,
+      tokensUsed, timeUsedSeconds: 0, createdAt: 0, updatedAt: 1,
+    } })
+    update(1)
+    await expect(goal).toContainText('Active · 1 tokens used')
+    await expect(goal).toContainText('Saving goal change…')
+    await expect(objective).toHaveValue('Draft objective')
+    await expect(budget).toHaveValue('2000')
+    if (outcome === 'disconnected') server.disconnect()
+    else server.finishGoalSave(outcome)
+    await expect(goal).toContainText(feedback)
+    if (outcome === 'rejected') {
+      update(2)
+      await expect(goal).toContainText('Active · 2 tokens used')
+      await expect(goal).toContainText(feedback)
+      await expect(save).toBeEnabled()
+      await expect(saveClose).toBeEnabled()
+    } else {
+      await expect(save).toBeDisabled()
+      await expect(saveClose).toBeDisabled()
+    }
+    await expect(objective).toHaveValue('Draft objective')
+    await expect(budget).toHaveValue('2000')
+    expect(writes()).toHaveLength(1)
+  })
+}
+
+test('a late save acknowledgment leaves a reopened goal editor open', async ({ page }) => {
+  const server = await fixture(page, { delayGoalSave: true })
+  await page.goto('/#/thread/alpha')
+  await page.getByRole('button', { name: 'Conversation actions' }).click()
+  const caller = page.getByRole('button', { name: 'Thread goal', exact: true })
+  await caller.click()
+  const goal = page.getByRole('dialog', { name: 'Thread goal' })
+  const objective = goal.getByLabel('Objective')
+  const close = goal.getByRole('button', { name: 'Close', exact: true })
+  await objective.fill('Saved objective')
+  await goal.getByRole('button', { name: 'Save goal & Close', exact: true }).click()
+  const writes = () => server.frames.filter(frame => frame.method === 'thread/goal/set')
+  await expect.poll(writes).toHaveLength(1)
+  await close.click()
+  await expect(caller).toBeFocused()
+  await caller.click()
+  await expect(goal).toContainText('Saving goal change…')
+  server.finishGoalSave('saved')
+  await expect(objective).toHaveValue('Saved objective')
+  await expect(objective).toBeEnabled()
+  await objective.fill('Discard this change')
+  await close.click()
+  await expect(caller).toBeFocused()
+  await caller.click()
+  await expect(objective).toHaveValue('Saved objective')
+  expect(writes()).toHaveLength(1)
+})
+
 test('keeps the composer goal shortcut available on an unsupported server until disconnect', async ({ page }) => {
-  const server = await fixture(page, false)
+  const server = await fixture(page, { supportsGoals: false })
   await page.goto('/')
   await expect(page.locator('#status')).toHaveText('Connected')
   const tools = page.getByLabel('Attachments', { exact: true })
@@ -328,7 +481,7 @@ test('keeps the composer goal shortcut available on an unsupported server until 
   await shortcut.click()
   const goal = page.getByRole('dialog', { name: 'Thread goal' })
   await expect(goal).toContainText('This App Server does not support thread goals.')
-  await expect(goal.getByRole('button', { name: 'Save goal' })).toBeDisabled()
+  await expect(goal.getByRole('button', { name: 'Save goal', exact: true })).toBeDisabled()
   await page.keyboard.press('Escape')
   await expect(tools).toBeFocused()
   await tools.click()
@@ -351,7 +504,7 @@ test('keeps Phase 9 execution controls disabled on archived and read-only thread
     await page.getByRole('button', { name: 'Thread goal' }).click()
     await expect(page.getByText('No goal saved.', { exact: true })).toBeVisible()
     await expect(page.getByLabel('Objective')).toBeDisabled()
-    await expect(page.getByRole('button', { name: 'Save goal' })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Save goal', exact: true })).toBeDisabled()
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')
   }

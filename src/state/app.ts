@@ -738,18 +738,18 @@ export class AppState {
       && active.goal.read === 'ready'
   }
 
-  async changeGoal(id: string, change: GoalChange | 'clear') {
+  async changeGoal(id: string, change: GoalChange | 'clear'): Promise<boolean> {
     const client = this.client
     const state = this.active?.goal
-    if (!client || !state || !this.canEditGoal(id)) return
-    if (change === 'clear' && !state.value) return
+    if (!client || !state || !this.canEditGoal(id)) return false
+    if (change === 'clear' && !state.value) return false
     if (change !== 'clear') {
-      if (!state.value && !change.objective) return
-      if (change.objective !== undefined && (!change.objective.trim() || [...change.objective.trim()].length > 4000)) return
+      if (!state.value && !change.objective) return false
+      if (change.objective !== undefined && (!change.objective.trim() || [...change.objective.trim()].length > 4000)) return false
       if (typeof change.tokenBudget === 'number'
-        && (!Number.isSafeInteger(change.tokenBudget) || change.tokenBudget <= 0)) return
+        && (!Number.isSafeInteger(change.tokenBudget) || change.tokenBudget <= 0)) return false
       const resultingStatus = change.status ?? state.value?.status ?? 'active'
-      if (resultingStatus === 'active' && (this.uncertainSubmission || this.activeProviderIssue)) return
+      if (resultingStatus === 'active' && (this.uncertainSubmission || this.activeProviderIssue)) return false
     }
     const revision = ++state.revision
     state.mutation = 'pending'
@@ -759,16 +759,18 @@ export class AppState {
       let goal = null
       if (change === 'clear') await client.clearGoal(id)
       else goal = await client.setGoal(id, change)
-      if (this.client !== client) return
+      if (this.client !== client) return false
       if (revision === state.revision) this.acceptGoal(state, goal)
       state.mutation = undefined
+      return true
     } catch (error) {
-      if (this.client !== client) return
+      if (this.client !== client) return false
       const rejected = error instanceof RpcRemoteError && (error.methodNotFound || error.code === -32600 || error.code === -32602)
       state.mutation = rejected ? undefined : 'unconfirmed'
       if (error instanceof RpcRemoteError && error.methodNotFound) state.read = 'unsupported'
       state.feedback = rejected ? 'App Server rejected the goal change.'
         : 'Goal change unconfirmed. Refresh the goal before trying again.'
+      return false
     } finally {
       if (this.client === client) this.emit({ type: 'controls' })
     }
@@ -778,7 +780,6 @@ export class AppState {
     state.revision++
     state.value = goal
     state.read = 'ready'
-    if (!state.mutation) state.feedback = undefined
   }
 
   private setExecution(id: string, settings: EffectiveSettings) {

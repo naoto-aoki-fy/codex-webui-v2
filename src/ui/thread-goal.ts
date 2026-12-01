@@ -14,19 +14,18 @@ export function mountThreadGoal(app: AppState) {
   const budget = byId<HTMLInputElement>('goal-budget')
   const refresh = byId<HTMLButtonElement>('refresh-thread-goal')
   const save = byId<HTMLButtonElement>('save-thread-goal')
+  const saveClose = byId<HTMLButtonElement>('save-close-thread-goal')
   const toggle = byId<HTMLButtonElement>('toggle-thread-goal')
   const clear = byId<HTMLButtonElement>('clear-thread-goal')
   const confirmation = byId('confirm-goal-clear')
   const cancel = byId<HTMLButtonElement>('cancel-goal-clear')
   const apply = byId<HTMLButtonElement>('apply-goal-clear')
-  let id: string | undefined
-  let owner: AppState['threadLists']
+  let opening: { id: string; owner: AppState['threadLists'] } | undefined
   let signature = ''
 
   function open(threadId: string) {
     if (threadId !== app.activeId || app.connection !== 'connected') return
-    owner = app.threadLists
-    id = threadId
+    opening = { id: threadId, owner: app.threadLists }
     signature = ''
     confirmation.hidden = true
     dialog.showModal()
@@ -35,17 +34,20 @@ export function mountThreadGoal(app: AppState) {
   }
 
   function render() {
-    if (!dialog.open || !id) return
-    if (id !== app.activeId || owner !== app.threadLists || app.connection !== 'connected') {
+    if (!dialog.open || !opening) return
+    const { id, owner } = opening
+    const connected = app.connection === 'connected'
+    const state = app.active?.goal
+    const preserveInput = !!(state?.mutation || state?.feedback)
+    if (id !== app.activeId || owner !== app.threadLists || (!connected && !preserveInput)) {
       dialog.close()
       return
     }
-    const state = app.threadGoal(id)
     const goal = state?.value
     const ready = state?.read === 'ready'
     const editable = app.canEditGoal(id)
     const current = JSON.stringify([goal?.createdAt, goal?.objective, goal?.tokenBudget, goal?.status])
-    if (current !== signature) {
+    if (current !== signature && (!signature || !preserveInput)) {
       signature = current
       objective.value = goal?.objective ?? ''
       objective.setCustomValidity('')
@@ -62,16 +64,18 @@ export function mountThreadGoal(app: AppState) {
     const feedback = byId('thread-goal-feedback')
     const activationIssue = app.uncertainSubmission ? 'Review the previous submission before activating a goal.'
       : app.activeProviderIssue
-    const message = state?.mutation === 'pending' ? 'Saving goal change…'
+    const pendingMessage = connected ? 'Saving goal change…'
+      : 'Goal change unconfirmed. Close this dialog to reconnect, then refresh the goal before trying again.'
+    const message = state?.mutation === 'pending' ? pendingMessage
       : state?.feedback || (editable && goal?.status !== 'complete' ? activationIssue : '')
     feedback.hidden = !message
     setText(feedback, message ?? '')
-    refresh.disabled = state?.read === 'loading' || state?.mutation === 'pending'
+    refresh.disabled = !connected || state?.read === 'loading' || state?.mutation === 'pending'
     objective.disabled = budget.disabled = !editable || !confirmation.hidden
     const text = objective.value.trim()
     const nextBudget = budget.value === '' ? null : budget.valueAsNumber
     const dirty = !!text && (text !== goal?.objective || nextBudget !== (goal?.tokenBudget ?? null))
-    save.disabled = objective.disabled || !dirty || !budget.validity.valid
+    save.disabled = saveClose.disabled = objective.disabled || !dirty || !budget.validity.valid
       || (nextBudget !== null && !Number.isSafeInteger(nextBudget))
       || (!!activationIssue && (!goal || goal.status === 'active'))
     toggle.hidden = !goal || goal.status === 'complete'
@@ -85,11 +89,13 @@ export function mountThreadGoal(app: AppState) {
   objective.oninput = budget.oninput = render
   refresh.onclick = () => {
     confirmation.hidden = true
-    if (id) void app.readGoal(id)
+    if (opening) void app.readGoal(opening.id)
   }
-  form.onsubmit = event => {
+  form.onsubmit = async event => {
     event.preventDefault()
-    if (!id || save.disabled) return
+    const submitted = opening
+    if (!submitted || save.disabled) return
+    const { id } = submitted
     const goal = app.threadGoal(id)?.value
     const text = objective.value.trim()
     if ([...text].length > 4000) {
@@ -98,13 +104,15 @@ export function mountThreadGoal(app: AppState) {
       return
     }
     const amount = budget.value === '' ? null : budget.valueAsNumber
-    void app.changeGoal(id, {
+    const saved = await app.changeGoal(id, {
       objective: text === goal?.objective ? undefined : text,
       tokenBudget: amount === (goal?.tokenBudget ?? null) ? undefined : amount,
     })
+    if (saved && event.submitter === saveClose && opening === submitted && dialog.open) dialog.close()
   }
   objective.addEventListener('input', () => objective.setCustomValidity(''))
   toggle.onclick = () => {
+    const id = opening?.id
     if (id && !toggle.disabled) void app.changeGoal(id, {
       status: app.threadGoal(id)?.value?.status === 'active' ? 'paused' : 'active',
     })
@@ -120,11 +128,13 @@ export function mountThreadGoal(app: AppState) {
     clear.focus()
   }
   apply.onclick = () => {
+    const id = opening?.id
     if (!id || apply.disabled) return
     confirmation.hidden = true
     void app.changeGoal(id, 'clear')
     byId('thread-goal-heading').focus()
   }
+  dialog.onclose = () => { if (!dialog.open) opening = undefined }
   byId('close-thread-goal').onclick = () => dialog.close()
   return { open, render }
 }

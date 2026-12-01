@@ -1755,17 +1755,17 @@ test('loads goals on demand, orders notifications ahead of reads and guards expl
   expect(app.canEditGoal('a')).toBe(true)
 
   const saving = app.changeGoal('a', { tokenBudget: null })
-  await app.changeGoal('a', { status: 'active' })
+  expect(await app.changeGoal('a', { status: 'active' })).toBe(false)
   expect(socket.sent.filter(frame => frame.method === 'thread/goal/set').map(frame => frame.params))
     .toEqual([{ threadId: 'a', origin: 'user', tokenBudget: null }])
   socket.reply('thread/goal/set', { goal: { ...serverGoal, tokenBudget: null } })
-  await saving
+  expect(await saving).toBe(true)
   expect(app.threadGoal('a')?.value?.tokenBudget).toBeNull()
   const clearing = app.changeGoal('a', 'clear')
   expect(socket.sent.at(-1)?.params).toEqual({ threadId: 'a', origin: 'user' })
   socket.receive({ method: 'thread/goal/cleared', params: { threadId: 'a' } })
   socket.reply('thread/goal/clear', { cleared: true })
-  await clearing
+  expect(await clearing).toBe(true)
   expect(app.threadGoal('a')?.value).toBeNull()
 
   const staleRead = app.readGoal('a')
@@ -1792,7 +1792,7 @@ test('requires an explicit reread after a goal write receives a malformed acknow
   await read
   const saving = app.changeGoal('a', { objective: 'Fixture' })
   socket.reply('thread/goal/set', { goal: null })
-  await saving
+  expect(await saving).toBe(false)
   expect(app.threadGoal('a')?.mutation).toBe('unconfirmed')
   expect(app.canEditGoal('a')).toBe(false)
   expect(socket.sent.filter(frame => frame.method === 'thread/goal/get')).toHaveLength(1)
