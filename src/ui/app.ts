@@ -849,7 +849,6 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       resume.focus()
     }
   }
-  byId('standby-active').onclick = () => resume.focus()
   resume.onclick = () => {
     if (!standby.active) return
     standby.leave()
