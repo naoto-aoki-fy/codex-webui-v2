@@ -2,6 +2,7 @@ import type { Field, InProgressMetadata, Snapshot, TurnMetadata } from '../histo
 import type { Conversation, TurnView } from '../state/conversation.ts'
 import { isTerminalTurn } from '../state/conversation.ts'
 import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
+import { decorativeIcon } from './elements.ts'
 import { element, executionPlan, ItemElement } from './items.ts'
 import { createMarkdownView, type MarkdownView } from './markdown.ts'
 import { setText } from './text-block.ts'
@@ -26,6 +27,15 @@ function fieldLabel(field?: Field) {
     case 'conflict': return 'conflicting evidence'
     default: return 'unavailable'
   }
+}
+
+function attributionField(label: string, icon: string) {
+  const node = element('span', 'turn-attribution-field')
+  const description = element('span', 'visually-hidden')
+  description.textContent = label + ' '
+  const value = element('span')
+  node.append(decorativeIcon(icon), description, value)
+  return { node, value }
 }
 
 function sameField(first?: Field, second?: Field) {
@@ -77,8 +87,8 @@ class TurnElement {
   private readonly fork = element('button', 'icon-button')
   private readonly footer = element('footer', 'turn-footer')
   private readonly attribution = element('div', 'turn-attribution')
-  private readonly model = element('span')
-  private readonly effort = element('span')
+  private readonly model = attributionField('Turn model:', 'brain-ai')
+  private readonly effort = attributionField('Effort:', 'gauge')
   private readonly inherited = element('span')
   private readonly breakdown = element('details', 'response-attribution')
   private readonly responses = element('ol')
@@ -99,7 +109,7 @@ class TurnElement {
     const summary = element('summary')
     summary.textContent = 'Model and effort by response'
     this.breakdown.append(summary, this.responses)
-    this.attribution.append(this.model, this.effort, this.inherited)
+    this.attribution.append(this.model.node, this.effort.node, this.inherited)
     this.footer.append(this.fork, this.attribution, this.breakdown)
     this.loading.setAttribute('role', 'status')
     this.retry.type = 'button'
@@ -239,8 +249,8 @@ class TurnElement {
     })
     const models = new Set(records.flatMap(record => record?.model?.status === 'recorded' ? [record.model.value] : []))
     const model = conflict || models.size > 1 ? { status: 'conflict' as const } : attribution?.model
-    setText(this.model, `Turn model: ${fieldLabel(model)}`)
-    setText(this.effort, `Effort: ${fieldLabel(attribution?.effort)}`)
+    setText(this.model.value, fieldLabel(model))
+    setText(this.effort.value, fieldLabel(attribution?.effort))
     this.breakdown.hidden = !metadata || !records.some(record =>
       !sameField(record?.model, model) || !sameField(record?.effort, attribution?.effort)
       || record?.model?.status === 'unavailable' || record?.effort?.status === 'unavailable')

@@ -224,3 +224,9 @@ Type checking, all 284 unit tests, all 176 mocked Chrome tests and the productio
 The list makes zero Marked requests. Mocked Chrome exercised a single request on the first non-empty body, streaming and thread switching during the download, reading-position restoration, the documented CSP hash, and plain-text copying through network, CSP and integrity failures. The CDN file matched the pinned npm distribution byte for byte.
 
 Type checking, all 285 unit tests, all 181 mocked Chrome tests and the production build passed. The production JavaScript saves 50.9 KiB raw and 15.0 KiB with gzip and contains zero Marked parser code. [Bundle measurements](architecture.md#conversation-rendering)
+
+## Turn attribution icons
+
+The turn footer pairs the Tabler brain and gauge icons with the model and effort in that order. The pairs wrap on narrow screens and preserve the screen-reader labels. Mocked Chrome verified the icon order, live and historical values, fallback labels, and pair layout at 320 px. The production and GitHub Pages builds include both SVGs and their license notices.
+
+Type checking, all 285 unit tests and all 181 mocked Chrome tests passed.
