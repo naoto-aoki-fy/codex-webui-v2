@@ -129,6 +129,13 @@ test('shows native item times while recovery runs and keeps historical attributi
   const breakdown = footer.locator('.response-attribution')
   await expect(footer).toContainText('Turn model: conflicting evidence')
   await expect(footer).toContainText('Effort: none')
+  const fields = footer.locator('.turn-attribution-field')
+  await expect(fields).toHaveText(['Turn model: conflicting evidence', 'Effort: none'])
+  for (const [index, icon] of ['brain-ai', 'gauge'].entries()) {
+    const marker = fields.nth(index).locator('.ui-icon[aria-hidden=true]')
+    await expect(marker).toHaveCSS('mask-image', new RegExp('/icons/' + icon + '\\.svg"\\)$'))
+    await expect(fields.nth(index).locator('.visually-hidden')).toHaveText(index ? 'Effort:' : 'Turn model:')
+  }
   await expect(footer).toContainText('Inherited')
   const fork = footer.getByRole('button', { name: 'Fork', exact: true })
   await expect(fork).toBeVisible()
@@ -185,7 +192,6 @@ test('shows native item times while recovery runs and keeps historical attributi
   const mobile = await layout()
   expect(mobile.fits).toBe(true)
   expect(mobile.detailsBelow).toBe(true)
-  expect(mobile.positions.at(-1)!.center).toBeGreaterThan(mobile.positions[0]!.center)
   await fork.press('Enter')
   await expect(page.getByRole('dialog', { name: 'Fork', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
@@ -235,6 +241,7 @@ test('shares live turn evidence across streaming responses and retires it on nav
   const threads = ids.map((id, index) => ({ id, name: index ? 'Other conversation' : 'Live conversation',
     cwd: '/workspace', path: `/history/${id}.jsonl`, historyMode: 'paginated', status: { type: 'idle' } }))
   const turnId = 'same-turn-id'
+  const completedModel = 'provider-name/gpt-long-context-reasoning-model-2026'
   const inProgress = { id: turnId, status: 'inProgress', itemsView: 'full', error: null, items: [] }
   const first = { id: 'first', type: 'agentMessage', text: 'First streaming reply', startedAtMs: 1795916535492 }
   const second = { ...first, id: 'second', text: 'Second streaming reply' }
@@ -278,8 +285,8 @@ test('shares live turn evidence across streaming responses and retires it on nav
               model: recorded(args.threadId === ids[0] ? 'gpt-6.2-astra' : 'other-thread-model'), effort: recorded('high') }
           } else {
             value.turns.push({ id: turnId, ownerId: args.threadId, inherited: false,
-              attribution: { model: recorded('completed-model'), effort: recorded('low') },
-              items: [{ id: 'first', timestamp: null, model: recorded('completed-model'), effort: recorded('low') }] })
+              attribution: { model: recorded(completedModel), effort: recorded('low') },
+              items: [{ id: 'first', timestamp: null, model: recorded(completedModel), effort: recorded('low') }] })
           }
           const send = () => {
             notify('command/exec/outputDelta', { processId: command.processId, stream: 'stdout', capReached: false,
@@ -313,6 +320,8 @@ test('shares live turn evidence across streaming responses and retires it on nav
   held = undefined
   await expect(footer).toContainText('Turn model: gpt-6.2-astra')
   await expect(footer).toContainText('Effort: high')
+  const fields = footer.locator('.turn-attribution-field')
+  await expect(fields.locator(':scope > span:last-child')).toHaveText(['gpt-6.2-astra', 'high'])
   notify!('item/agentMessage/delta', { threadId: ids[0], turnId, itemId: second.id, delta: second.text })
   await expect(replies.nth(1)).toContainText(second.text)
   await expect(footer.getByText('Turn model: gpt-6.2-astra', { exact: true })).toHaveCount(1)
@@ -354,9 +363,26 @@ test('shares live turn evidence across streaming responses and retires it on nav
   const finished = { ...inProgress, status: 'completed', items: [completedFirst, second] }
   turns.set(ids[0]!, finished)
   notify!('turn/completed', { threadId: ids[0], turn: finished })
-  await expect(footer).toContainText('Turn model: completed-model')
+  await expect(footer).toContainText(`Turn model: ${completedModel}`)
   held!()
   await expect(footer).toContainText('Effort: low')
+  await expect(fields.locator(':scope > span:last-child')).toHaveText([completedModel, 'low'])
+  await page.setViewportSize({ width: 320, height: 800 })
+  const positions = await fields.evaluateAll(pairs => pairs.map(pair => {
+    const bounds = pair.closest('.turn-footer')!.getBoundingClientRect()
+    const field = pair.getBoundingClientRect()
+    const icon = pair.querySelector('.ui-icon')!.getBoundingClientRect()
+    const value = pair.lastElementChild!.getBoundingClientRect()
+    return {
+      top: field.top,
+      aligned: Math.abs(icon.top + icon.height / 2 - value.top - value.height / 2) <= 1,
+      fits: field.left >= bounds.left && field.right <= bounds.right,
+      valueFollowsIcon: value.left > icon.right,
+    }
+  }))
+  expect(positions.map(({ aligned, fits, valueFollowsIcon }) => [aligned, fits, valueFollowsIcon]))
+    .toEqual([[true, true, true], [true, true, true]])
+  expect(positions[1]!.top).toBeGreaterThan(positions[0]!.top)
   await expect(replies.first().locator('time')).toHaveAttribute('datetime', new Date(first.startedAtMs + 1).toISOString())
   await footer.getByText('Model and effort by response').click()
   await expect(footer.locator('li').nth(1)).toHaveText('Model: unavailable · Effort: unavailable')

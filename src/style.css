@@ -193,6 +193,8 @@ button:hover:not(:disabled) { background: var(--highlight); }
 .icon-chevrons-down { --icon: url('/icons/chevrons-down.svg'); }
 .icon-copy { --icon: url('/icons/copy.svg'); }
 .icon-git-fork { --icon: url('/icons/git-fork.svg'); }
+.icon-brain-ai { --icon: url('/icons/brain-ai.svg'); }
+.icon-gauge { --icon: url('/icons/gauge.svg'); }
 .icon-check { --icon: url('/icons/check.svg'); }
 .icon-pencil { --icon: url('/icons/pencil.svg'); }
 .icon-trash { --icon: url('/icons/trash.svg'); }
@@ -1065,6 +1067,13 @@ dialog :is(select, summary):focus-visible {
   margin-block-start: .4rem;
 }
 .turn-attribution { display: contents; }
+.turn-attribution-field {
+  display: inline-flex;
+  align-items: center;
+  gap: .25rem;
+  min-width: 0;
+  max-width: 100%;
+}
 .item-time, .turn-footer {
   color: var(--muted);
   font-size: .75rem;
