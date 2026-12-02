@@ -167,6 +167,8 @@ The Model and Reasoning effort pickers size to the visible space above the compo
 
 Send and Steer return the composer to its normal view immediately and reveal the conversation history.
 
+The round **Steer** button uses the Tabler steering-wheel outline icon and exposes **Steer** as its tooltip and accessible name. Mocked Chrome verifies the icon and label during an active turn.
+
 Mocked Chrome holds each response and verifies that saved history is visible, the expand button reports `aria-expanded="false"`, and the draft and attachments are still present. Each action issues one request and clears its submitted inputs after acknowledgment.
 
 ### Composer Enter submission
