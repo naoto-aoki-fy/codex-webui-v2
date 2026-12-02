@@ -164,7 +164,7 @@ for (const width of [1280, 320]) {
     const menu = page.getByRole('group', { name: 'Model Provider choices' })
     const fallback = menu.getByRole('button', { name: 'OpenAI (default)', exact: true })
     const explicit = menu.getByRole('button', { name: 'OpenAI', exact: true })
-    const create = page.getByRole('button', { name: 'Create', exact: true })
+    const create = page.getByRole('button', { name: 'Create new thread', exact: true })
     const starts = () => server.frames.filter(frame => frame.method === 'thread/start')
     const checkOpenAI = async (caption: string) => {
       await expect(provider).toHaveText(caption)
@@ -303,7 +303,7 @@ test('creates and continues provider-scoped conversations and changes the defaul
   const model = creation.locator('#pick-model')
   const effort = creation.locator('#pick-effort')
   const betaModel = creation.getByRole('button', { name: /^Beta model/ })
-  const createEmpty = creation.getByRole('button', { name: 'Create', exact: true })
+  const createEmpty = creation.getByRole('button', { name: 'Create new thread', exact: true })
   const filter = page.getByLabel('Filter threads by provider')
   await expect(provider).toHaveText('Same gateway (alpha) (default)')
   await expect(provider).toHaveAttribute('title', 'Model Provider: Same gateway (alpha)')

@@ -665,7 +665,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
 }
 
 async function createEmptyThread(page: Page) {
-  await page.getByRole('button', { name: 'Create', exact: true }).click()
+  await page.getByRole('button', { name: 'Create new thread', exact: true }).click()
 }
 
 test('switches servers, restores endpoint-specific drafts and recovers from a failed URL', async ({ page, baseURL }) => {
@@ -4577,23 +4577,45 @@ test('isolates the new draft from a running conversation across Back, tabs and r
     'turn/steer'].includes(frame.method ?? ''))).toBe(false)
 })
 
-test('creates an empty thread with one click and carries the draft into the full composer', async ({ page }) => {
+test('places Create first on desktop and mobile and opens an empty thread with the draft', async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.deferCreation()
-  await page.setViewportSize({ width: 390, height: 720 })
   await page.goto('/#/new?cwd=%2Fworkspace%2Fnew')
   const draft = page.getByRole('textbox', { name: 'Message' })
-  const create = page.getByRole('button', { name: 'Create', exact: true })
+  const actions = page.locator('.composer-actions')
+  const create = actions.getByRole('button', { name: 'Create new thread', exact: true })
+  const provider = actions.locator('#pick-provider')
   const send = page.getByRole('button', { name: 'Send', exact: true })
   const attachments = page.getByLabel('Attachments', { exact: true })
   const mutations = () => fixture.frames.filter(frame => frame.method === 'thread/start' || frame.method === 'turn/start')
   await expect(page.getByLabel('Working directory on the App Server host', { exact: true })).toBeVisible()
-  await expect(page.locator('#pick-provider')).toBeVisible()
-  await expect(create).toHaveAttribute('title', 'Create an empty thread to add attachments or use @ file search before sending.')
-  await expect(create).toBeInViewport({ ratio: 1 })
+  await expect(provider).toBeVisible()
+  await expect(actions.locator(':scope > :first-child')).toHaveAttribute('id', 'create-empty-thread')
+  await expect(create).toHaveAttribute('title', 'Create new thread')
+  await expect(create).toHaveAttribute('aria-label', 'Create new thread')
+  await expect(create).toHaveText('')
+  await expectTablerIcon(create, 'check')
+  await expect(create).toHaveCSS('border-top-width', '0px')
   await expect(create).toBeEnabled()
   await expect(send).toBeDisabled()
   await expect(attachments).toBeHidden()
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 720 })
+    await expect(create).toBeInViewport({ ratio: 1 })
+    const rowBox = (await actions.boundingBox())!
+    const createBox = (await create.boundingBox())!
+    const providerBox = (await provider.boundingBox())!
+    const draftBox = (await draft.boundingBox())!
+    expect(createBox.x).toBeCloseTo(rowBox.x, 0)
+    expect(createBox.x + createBox.width).toBeLessThanOrEqual(providerBox.x)
+    expect(createBox.y).toBeGreaterThanOrEqual(draftBox.y + draftBox.height)
+    expect(createBox.y + createBox.height / 2).toBeCloseTo(providerBox.y + providerBox.height / 2, 0)
+    await draft.focus()
+    await page.keyboard.press('Tab')
+    await expect(create).toBeFocused()
+    await expect(create).toHaveCSS('outline-style', 'solid')
+    await expect(create).toHaveCSS('outline-width', '2px')
+  }
   await draft.fill('New draft')
   expect(mutations()).toHaveLength(0)
   await create.click()

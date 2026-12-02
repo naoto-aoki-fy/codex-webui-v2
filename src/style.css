@@ -507,7 +507,7 @@ textarea { width: 100%; min-height: 3.5rem; max-height: 25dvh; resize: vertical;
 .composer-feedback { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
 .composer-feedback p { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .round-action { display: grid; place-items: center; flex: none; border-radius: 50%; width: 2.25rem; height: 2.25rem; padding: 0; }
-#send, #create-empty-thread, #steer { margin-inline-start: auto; }
+#send, #send-new-thread, #steer { margin-inline-start: auto; }
 .layout:not([data-new-thread])[data-composer="collapsed"] .composer-actions { justify-content: flex-end; }
 .layout:not([data-new-thread])[data-composer="collapsed"] #composer {
   background: transparent;
@@ -779,13 +779,13 @@ select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (max-width: 480px) {
   [data-new-thread] .composer-actions {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, .5fr) auto;
+    grid-template-columns: auto minmax(0, 2fr) minmax(0, 1fr);
   }
   [data-new-thread] .composer-picker { max-width: 100%; justify-self: start; }
-  #pick-provider { grid-area: 1 / 1; }
-  [data-new-thread] #pick-model { grid-area: 1 / 2 / 2 / 4; }
-  [data-new-thread] #pick-effort { grid-area: 2 / 1; }
-  #create-empty-thread { grid-area: 2 / 2; justify-self: end; }
+  #create-empty-thread { grid-area: 1 / 1; }
+  #pick-provider { grid-area: 1 / 2; }
+  [data-new-thread] #pick-model { grid-area: 1 / 3; }
+  [data-new-thread] #pick-effort { grid-area: 2 / 1 / 3 / 3; }
   #send-new-thread { grid-area: 2 / 3; justify-self: end; }
 }
 .execution-settings, .settings-field, .user-input, #user-input-requests, .user-input-request {

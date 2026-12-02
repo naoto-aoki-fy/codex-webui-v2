@@ -6,7 +6,7 @@ Use the path field to open an absolute server path. Open directory rows to navig
 
 ## Finding and referencing files
 
-On the **New thread** screen, select **Create** to open an empty thread with your draft. Then use the **+** menu for attachments or type `@` to search for files before sending.
+On the **New thread** screen, select the **Create new thread** check icon at the far left below the message field to open an empty thread with your draft. Then use the **+** menu for attachments or type `@` to search for files before sending.
 
 The workspace dialog searches the conversation cwd using native `fuzzyFileSearch`. In the composer, type `@` at the beginning of a token, then type part of a filename. Use the arrow keys and Enter, or select a result directly. Escape closes the suggestions. **Insert path reference** in the workspace dialog inserts at the current cursor or replaces selected text. Paths with whitespace, backslashes, quotes or control characters are represented as quoted strings with escapes.
 
