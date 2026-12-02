@@ -151,6 +151,12 @@ The [SQLite sidebar helper](protocol.md#sqlite-thread-lists) enumerates all full
 
 Python fixtures verify binary path matching across batches, filtered recency, archived-only paths, and keyset pagination across zero-, five- and six-thread groups. Unit tests verify the four-request limit and retirement of old provider responses. The 19 SQLite sidebar tests in mocked Chrome cover the initial three groups in all three directory orders, targeted loading and pagination by keyboard and click, retry after failure, provider changes, reconnect and native fallback. Type checking, 51 Python tests, 627 TypeScript unit tests, all 261 mocked Chrome tests and the production build passed locally. Native App Server and remote verification for per-directory retrieval remain pending.
 
+### Directory search
+
+The **Directories** search scope matches folder names case-insensitively and shows full paths in directory-list order. Selecting a result by mouse or keyboard closes search, focuses and scrolls to that group in **Directories**, and loads its first thread page when needed. The conversation and draft stay open. The search reuses SQLite directory summaries. When SQLite directory enumeration is unavailable, it checks the common thread list one page at a time and offers matching groups as they arrive.
+
+Mocked Chrome covers parent-path exclusions, duplicate folder names, focus and scroll after selecting an offscreen group, targeted loading, preserving the active conversation and draft, retiring results after provider and destination changes, and early selection and later matches on the native fallback. Type checking, 627 TypeScript unit tests, 51 Python tests, all 266 mocked Chrome tests including title and message search, and the production build passed.
+
 ### New thread navigation
 
 The New thread toolbar omits the Back button. Mocked Chrome verifies its absence and exercises browser Back, sidebar selection and Escape from direct links while checking draft preservation and destination screens. The final combined run passed type checking, 51 Python tests, 627 unit tests, all 257 mocked Chrome tests and the production build. Both archives also matched the final production build on extraction.

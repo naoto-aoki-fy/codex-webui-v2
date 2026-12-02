@@ -72,7 +72,13 @@ async function installFixture(page: Page, initialMissing: string[] = [], directo
                 .map(row => (row.updatedAt ?? row.createdAt) * 1000)
               return [cwd, updates.length ? Math.max(...updates) : null]
             })
-            return replySqlite(socket, frame, { rows: summaries, cursor: paths.length > start + 40 ? cwds.at(-1) : null })
+            const send = () => replySqlite(socket, frame,
+              { rows: summaries, cursor: paths.length > start + 40 ? cwds.at(-1) : null })
+            if (delayedFeature === feature) {
+              delayedFeature = undefined
+              release = send
+            } else send()
+            return
           }
           if (feature === 'directoryThreads' && directoryFailures.delete(request.cwd)) {
             return replySqlite(socket, frame, { status: 'unavailable' })
@@ -136,7 +142,11 @@ async function installFixture(page: Page, initialMissing: string[] = [], directo
     failDirectory: (cwd: string) => { directoryFailures.add(cwd) },
     upgrade: () => { missing = new Set() },
     delay: (feature = 'projectMembers') => { delayedFeature = feature },
-    hasDelayed: () => !!release, release: () => release!() }
+    hasDelayed: () => !!release, release: () => {
+      const respond = release!
+      release = undefined
+      respond()
+    } }
 }
 
 async function startInProjectsView(page: Page) {
@@ -356,6 +366,86 @@ test('loads later directories on demand and keeps unretrieved directories idle a
   await expect(dir('/f').locator('[data-thread-id=new-f]')).toBeVisible()
   await expect(load('/f')).toBeVisible()
   expect(requests().some(request => request.cwd === '/f' || request.cwd === '/sqlite/main')).toBe(false)
+})
+
+test('directory search jumps to exact SQLite headings and loads offscreen threads', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 560 })
+  const first = '/parent-a/api'
+  const second = '/parent-z/api'
+  const directoryRows = [
+    ...Array.from({ length: 20 }, (_, index) => ({ id: `filler-${index}`, cwd: `/folder-${index}`, name: 'Filler',
+      createdAt: index + 10, modelProvider: 'alpha' })),
+    { id: 'first-api', cwd: first, name: 'First API thread', createdAt: 40, modelProvider: 'alpha' },
+    { id: 'second-api', cwd: second, name: 'Second API thread', createdAt: 3, modelProvider: 'beta' },
+  ]
+  const fixture = await installFixture(page, [], directoryRows)
+  fixture.delay('directoryPaths')
+  await startInProjectsView(page)
+  await page.goto('/#/thread/selected-thread')
+  await expect(page.getByText('Restored conversation')).toBeVisible()
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  await draft.fill('Keep the selected draft')
+  const toggle = page.getByRole('button', { name: 'Search and filters' })
+  await toggle.click()
+  await page.getByLabel('Search scope').selectOption('directories')
+  const search = page.getByRole('searchbox', { name: 'Search directories' })
+  const results = page.getByRole('group', { name: 'Matching directories' })
+  const candidate = (cwd: string) => results.getByRole('button', { name: `api ${cwd}`, exact: true })
+  const group = (cwd: string) => page.locator('#threads').getByRole('region', { name: cwd, exact: true })
+  const threadReads = () => fixture.requests.filter(request => request.feature === 'directoryThreads')
+  await expect(results).toBeHidden()
+  await search.fill('parent-a')
+  await expect(page.locator('#directory-search-status')).toHaveText('Loading directories…')
+  await expect.poll(fixture.hasDelayed).toBe(true)
+  fixture.release()
+  await expect(page.locator('#directory-search-status')).toHaveText('No matching directories.')
+  await search.pressSequentially('pi')
+  await search.fill('API')
+  await expect(results.getByRole('button')).toHaveText([`api ${first}`, `api ${second}`])
+  expect(fixture.requests.filter(request => request.feature === 'directoryPaths')).toHaveLength(1)
+  expect(threadReads()).toEqual([])
+
+  fixture.delay('directoryThreads')
+  await candidate(first).click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(group(first).getByRole('heading')).toBeFocused()
+  await expect.poll(fixture.hasDelayed).toBe(true)
+  await expect(group(first).locator('[data-thread-id=first-api]')).toHaveCount(0)
+  fixture.release()
+  await expect(group(first).locator('[data-thread-id=first-api]')).toBeInViewport({ ratio: 1 })
+  await expect(group(first).getByRole('heading')).toBeFocused()
+  await expect(group(second).getByRole('button', { name: 'Load threads' })).toBeAttached()
+  const before = threadReads().length
+
+  await toggle.click()
+  await page.locator('.sidebar-scroll').evaluate(node => { node.scrollTop = 0 })
+  await expect(group(second).getByRole('heading')).not.toBeInViewport()
+  await expect(search).toHaveValue('')
+  await search.fill('api')
+  await search.press('ArrowDown')
+  await expect(candidate(first)).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(candidate(second)).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(group(second).getByRole('heading')).toBeFocused()
+  await expect(group(second).getByRole('heading')).toBeInViewport({ ratio: 1 })
+  await expect(group(second).locator('[data-thread-id=second-api]')).toBeInViewport({ ratio: 1 })
+  expect(threadReads().slice(before).map(request => [request.cwd, request.cursor])).toEqual([[second, null]])
+  await expect(page).toHaveURL(/#\/thread\/selected-thread$/)
+  await expect(draft).toHaveValue('Keep the selected draft')
+  expect(fixture.resumed).toEqual(['selected-thread'])
+
+  await toggle.click()
+  await search.fill('api')
+  await expect(results.getByRole('button')).toHaveCount(2)
+  const oldCandidate = await candidate(first).elementHandle()
+  await page.getByRole('combobox', { name: 'Filter threads by provider' }).selectOption('beta')
+  await expect(search).toHaveValue('')
+  await expect(results).toBeHidden()
+  await oldCandidate!.evaluate(button => button.click())
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  expect(fixture.requests.some(request => request.feature === 'search' || request.feature === 'projectTitles')).toBe(false)
+  expect(fixture.calls.some(call => call.method === 'thread/search' || call.method === 'thread/start')).toBe(false)
 })
 
 test('loads exact directory pages, keeps empty headings, and retries and paginates with the keyboard', async ({ page }) => {

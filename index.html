@@ -22,8 +22,11 @@
               <select id="thread-search-scope" aria-label="Search scope">
                 <option value="titles">Titles</option>
                 <option value="messages">Messages</option>
+                <option value="directories">Directories</option>
               </select>
             </div>
+            <p id="directory-search-status" role="status" hidden></p>
+            <div id="directory-search-results" role="group" aria-label="Matching directories" hidden></div>
             <select id="thread-search-project" aria-label="Title search project" hidden></select>
             <select id="provider-filter" aria-label="Filter threads by provider" aria-describedby="provider-filter-help" hidden></select>
             <p id="provider-filter-help" role="status" hidden></p>

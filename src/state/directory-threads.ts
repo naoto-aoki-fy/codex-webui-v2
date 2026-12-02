@@ -13,6 +13,8 @@ export class DirectoryThreads {
   error = ''
   private enumerated = false
   private needsInitial = true
+  private wantsInitial = false
+  pathsReady = false
   private provider: { id: string }
   private stopped = false
   private active = 0
@@ -33,6 +35,7 @@ export class DirectoryThreads {
     if (previous?.enumerated && previous.status !== 'unsupported' && previous.provider.id === provider) {
       this.enumerated = true
       this.needsInitial = previous.needsInitial
+      this.pathsReady = previous.pathsReady
       this.status = 'ready'
       for (const [cwd, page] of previous.pages) {
         page.retain()
@@ -59,13 +62,17 @@ export class DirectoryThreads {
     this.enumerationSlot = undefined
   }
 
-  open() {
-    if (this.needsInitial && !this.error) return this.discover(false)
+  open(pathsOnly = false) {
+    if (!pathsOnly) this.wantsInitial = true
+    if (this.stopped || this.error) return
+    if (!this.pathsReady) return this.discover(false)
+    if (this.status === 'ready' && this.wantsInitial && this.needsInitial) return this.loadInitial()
   }
 
   resetProvider(provider: string) {
     this.provider = { id: provider }
     this.needsInitial = true
+    this.wantsInitial = this.pathsReady = false
     this.error = ''
     this.clearQueue()
     for (const cwd of this.pages.keys()) this.pages.set(cwd, new ThreadPage())
@@ -114,6 +121,7 @@ export class DirectoryThreads {
       if (!current()) return
       if (!paths) return this.useFallback()
       this.enumerated = true
+      this.pathsReady = true
       for (const cwd of previous) if (!paths.has(cwd)) this.pages.delete(cwd)
       for (const [cwd, latestUpdate] of paths) {
         const page: DirectoryPage = this.pages.get(cwd) ?? new ThreadPage()
@@ -127,20 +135,22 @@ export class DirectoryThreads {
         this.status = this.enumerated ? 'ready' : 'idle'
         this.changed()
         if (current()) this.pump()
-        else void this.open()
+        else if (this.wantsInitial) void this.open()
       }
     }
     if (!current() || this.error || this.status !== 'ready') return
-    if (this.needsInitial) {
-      this.needsInitial = false
-      const top = this.orderedGroups(this.cwdOrder(), provider.id).slice(0, initialDirectoryCount)
-      return this.loadPages(top.map(group => group.cwd), false)
-    }
+    if (this.wantsInitial && this.needsInitial) return this.loadInitial()
     if (refresh) {
       const eligible = [...this.pages].filter(([, page]) => (page.loaded || page.loading)
         && (!waitingOnly || page.stale === 'waiting'))
       return this.loadPages(eligible.map(([cwd]) => cwd), true)
     }
+  }
+
+  private loadInitial() {
+    this.needsInitial = false
+    const top = this.orderedGroups(this.cwdOrder(), this.provider.id).slice(0, initialDirectoryCount)
+    return this.loadPages(top.map(group => group.cwd), false)
   }
 
   refreshCwd(cwd: string) {

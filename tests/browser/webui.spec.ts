@@ -3977,6 +3977,59 @@ test('searches native titles and messages, then returns to the regular list', as
     && frame.params?.searchTerm === 'message needle')).toBe(true)
 })
 
+for (const early of [true, false]) {
+  test(`directory search can select ${early ? 'a fetched group during' : 'a later group after'} native pagination`, async ({ page }) => {
+    const fixture = await installFixture(page)
+    fixture.useNativeSidebar()
+    const first = { ...beta, cwd: '/first/api' }
+    const last = { ...gamma, cwd: '/later/api' }
+    fixture.setSidebarPages([
+      [null, pageOf([alpha, first], 'next-directory-page')],
+      ['next-directory-page', pageOf([], 'last-directory-page')],
+      ['last-directory-page', pageOf([last])],
+    ])
+    const release = fixture.holdThreadPage(params => params.cursor === 'next-directory-page')
+    await page.goto('/#/thread/alpha')
+    await expect(page.locator('[data-thread-id=beta]')).toBeVisible()
+    const draft = page.getByRole('textbox', { name: 'Message' })
+    await draft.fill('Native draft')
+    await page.getByRole('button', { name: 'Search and filters' }).click()
+    await page.getByLabel('Search scope').selectOption('directories')
+    const search = page.getByRole('searchbox', { name: 'Search directories' })
+    const results = page.getByRole('group', { name: 'Matching directories' })
+    await search.fill('API')
+    const available = results.getByRole('button', { name: 'api /first/api', exact: true })
+    const later = results.getByRole('button', { name: 'api /later/api', exact: true })
+    await expect(available).toBeEnabled()
+    await expect(page.locator('#directory-search-status')).toHaveText('Loading directories…')
+    await expect.poll(() => fixture.frames.some(frame => frame.params?.cursor === 'next-directory-page')).toBe(true)
+    await expect(later).toHaveCount(0)
+
+    const selected = early ? first : last
+    if (early) {
+      await search.press('ArrowDown')
+      await expect(available).toBeFocused()
+      await page.keyboard.press('Enter')
+      release()
+    } else {
+      release()
+      await expect(later).toBeVisible()
+      await expect(page.locator('#directory-search-status')).toBeHidden()
+      await later.click()
+    }
+    const group = page.locator('#threads').getByRole('region', { name: selected.cwd, exact: true })
+    await expect(group.getByRole('heading')).toBeFocused()
+    await expect(group.locator(`[data-thread-id=${selected.id}]`)).toBeInViewport()
+    await expect(page).toHaveURL(/#\/thread\/alpha$/)
+    await expect(draft).toHaveValue('Native draft')
+    const list = fixture.frames.filter(frame => frame.method === 'thread/list')
+    expect(list.filter(frame => !frame.params?.archived && !frame.params?.sectionId)
+      .map(frame => frame.params?.cursor)).toEqual(early ? [null, 'next-directory-page']
+        : [null, 'next-directory-page', 'last-directory-page'])
+    expect(fixture.frames.some(frame => frame.method === 'thread/search' || frame.params?.searchTerm)).toBe(false)
+  })
+}
+
 test('opens deep links on a Pages path and navigates Back and Forward on mobile', async ({ page, context }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
@@ -4050,6 +4103,28 @@ test('retired endpoint history and search never open threads on the replacement 
   await expect(page).toHaveURL(/#\/$/)
   await expect(page.locator('#title')).toHaveText('Conversation')
   expect(remote.frames.some(frame => frame.method === 'thread/resume' || frame.params?.searchTerm)).toBe(false)
+})
+
+test('directory search retires candidates when changing connection destinations', async ({ page, baseURL }) => {
+  const replacement = 'wss://replacement.example.test/codex/ws'
+  await installFixture(page, new URL('/codex/ws', baseURL!.replace(/^http/, 'ws')).href)
+  const remote = await installFixture(page, replacement)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Search and filters' }).click()
+  await page.getByLabel('Search scope').selectOption('directories')
+  await page.getByRole('searchbox', { name: 'Search directories' }).fill('alpha')
+  const candidate = page.getByRole('button', { name: 'alpha /workspace/alpha', exact: true })
+  await expect(candidate).toBeEnabled()
+  const oldButton = await candidate.elementHandle()
+  await page.getByRole('button', { name: 'Connection Settings' }).click()
+  await page.getByLabel('WebSocket URL').fill(replacement)
+  await page.getByRole('button', { name: 'Save and Connect' }).click()
+  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(page.getByRole('searchbox', { name: 'Search threads' })).toHaveValue('')
+  await expect(candidate).toHaveCount(0)
+  await oldButton!.evaluate(button => button.click())
+  await expect(page).toHaveURL(/#\/$/)
+  expect(remote.frames.some(frame => frame.method === 'thread/resume' || frame.method === 'thread/start')).toBe(false)
 })
 
 test('keeps pending approvals accessible in a mobile sidebar with no search results', async ({ page }) => {

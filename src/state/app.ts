@@ -294,9 +294,9 @@ export class AppState {
     this.emit({ type: 'threads' })
   }
 
-  ordinaryThreadIds() {
+  ordinaryThreadIds(view = this.sidebarView) {
     const ids = new Set(this.threadLists.pages.ordinary.ids)
-    if (this.sidebarView === 'projects') {
+    if (view === 'projects') {
       for (const page of this.projects.pages.values()) {
         for (const id of page.ids) ids.add(id)
       }
@@ -1611,8 +1611,35 @@ export class AppState {
     return this.sidebarListKind === 'ordinary' && this.usesDirectoryLists ? this.directories : undefined
   }
 
+  private get sqliteDirectories() {
+    return this.directories?.status === 'unsupported' ? undefined : this.directories
+  }
+
   private get usesDirectoryLists() {
-    return this.sidebarView === 'cwd' && this.directories && this.directories.status !== 'unsupported'
+    return this.sidebarView === 'cwd' && this.sqliteDirectories
+  }
+
+  get directoryGroups() {
+    if (this.sqliteDirectories) return this.sqliteDirectories.groups(this.cwdOrder, this.threadOrder, this.providerFilter)
+    const sorted = this.threadLists.sortOrdinary(this.ordinaryThreadIds('cwd'), this.threadOrder, true,
+      this.threadLists.pages.ordinary.sqlite)
+    return this.threadLists.groupByCwd(sorted, this.cwdOrder).map(group => ({ ...group, page: undefined }))
+  }
+
+  get directorySearchState() {
+    const directories = this.sqliteDirectories
+    const page = this.threadLists.pages.ordinary
+    const pending = directories ? directories.status === 'loading' || (!directories.pathsReady && !directories.error)
+      : page.loading || (!page.error && (!page.loaded || page.cursor !== null))
+    return { pending, error: directories ? directories.error : page.error,
+      groups: directories && !directories.pathsReady ? [] : this.directoryGroups }
+  }
+
+  loadDirectorySearchPage() {
+    if (this.connection !== 'connected') return
+    if (this.sqliteDirectories) return this.sqliteDirectories.open(true)
+    const page = this.threadLists.pages.ordinary
+    if (!page.error && (!page.loaded || page.cursor !== null)) return this.loadThreadPage('ordinary', page)
   }
 
   private openOrdinarySidebar() {

@@ -121,6 +121,8 @@ export function mountThreadSidebar(
   const cwdOrder = byId<HTMLSelectElement>('cwd-order')
   const search = byId<HTMLInputElement>('thread-search')
   const scope = byId<HTMLSelectElement>('thread-search-scope')
+  const directoryStatus = byId('directory-search-status')
+  const directoryResults = byId('directory-search-results')
   const searchProject = byId<HTMLSelectElement>('thread-search-project')
   const providerFilter = byId<HTMLSelectElement>('provider-filter')
   providerFilter.onchange = () => app.setProviderFilter(providerFilter.value)
@@ -151,14 +153,102 @@ export function mountThreadSidebar(
   let trigger: HTMLElement | undefined
   let currentLists = app.threadLists
   let endpoint = app.connectionEndpoint
+  const directoryOwner = () => ({ endpoint: app.connectionEndpoint, provider: app.providerFilter, store: app.threadLists })
+  let directoryContext = directoryOwner()
+  let directoryScope = false
+  let directoryLoadQueued = false
+  let directoryButtons = new Map<string, HTMLButtonElement>()
+  let directoryJump: string | undefined
   const folderThreadLimits = new Map<string, number>()
   let confirmation: ThreadAction | undefined
   let message = ''
   let menuSignature = ''
   let timer: number | undefined
 
+  function directoryQuery() {
+    return directoryScope && !searchPanel.hidden ? search.value.trim().toLowerCase() : ''
+  }
+
+  function scrollToDirectory(title: HTMLElement) {
+    sidebar.scrollTop += title.getBoundingClientRect().top - sidebar.getBoundingClientRect().top
+  }
+
+  function selectDirectory(cwd: string, context: typeof directoryContext) {
+    if (context !== directoryContext || context.endpoint !== app.connectionEndpoint || context.provider !== app.providerFilter
+      || context.store !== app.threadLists || !directoryQuery() || !directoryButtons.has(cwd) || app.connection !== 'connected') return
+    showSearch(false)
+    app.setArchivedView(false)
+    app.setSidebarView('cwd')
+    const title = cwdGroups.get(cwd)?.querySelector('h3')
+    if (!title) return
+    title.focus({ preventScroll: true })
+    scrollToDirectory(title)
+    const page = app.directoryView?.pages.get(cwd)
+    if (page && !page.loaded) {
+      directoryJump = cwd
+      if (!page.loading) void app.listDirectoryThreads(cwd)
+    }
+  }
+
+  function renderDirectorySearch() {
+    const query = directoryQuery()
+    const context = directoryContext
+    const results = new Map<string, HTMLButtonElement>()
+    let status = ''
+    if (query) {
+      const { groups, pending, error } = app.directorySearchState
+      for (const { cwd } of groups) {
+        const name = workspaceBasename(cwd, app.platformFamily)
+        if (!cwd || !name.toLowerCase().includes(query)) continue
+        let candidate = directoryButtons.get(cwd)
+        if (!candidate) {
+          candidate = button('', () => selectDirectory(cwd, context))
+          const label = element('strong')
+          label.textContent = name
+          const path = element('span', 'directory-search-path')
+          path.textContent = cwd
+          candidate.append(label, ' ', path)
+        }
+        candidate.disabled = app.connection !== 'connected'
+        results.set(cwd, candidate)
+      }
+      if (app.connection === 'disconnected') status = 'Connect to search directories.'
+      else if (pending || app.connection === 'connecting') status = 'Loading directories…'
+      else status = error || (results.size ? '' : 'No matching directories.')
+      if (pending && app.connection === 'connected' && !directoryLoadQueued) {
+        directoryLoadQueued = true
+        queueMicrotask(() => {
+          directoryLoadQueued = false
+          if (directoryQuery() && !standby.active) void app.loadDirectorySearchPage()
+        })
+      }
+    }
+    directoryButtons = results
+    const focus = document.activeElement
+    updateChildren(directoryResults, [...results.values()])
+    if (focus instanceof HTMLButtonElement && !focus.disabled && directoryResults.contains(focus)
+      && document.activeElement !== focus) focus.focus({ preventScroll: true })
+    directoryResults.hidden = !results.size
+    setText(directoryStatus, status)
+    directoryStatus.hidden = !status
+  }
+
+  function updateSearchScope() {
+    const next = scope.value === 'directories'
+    if (directoryScope !== next) search.value = ''
+    directoryScope = next
+    search.placeholder = next ? 'Search directories' : 'Search threads'
+    search.setAttribute('aria-label', search.placeholder)
+  }
+
   function scheduleSearch() {
     window.clearTimeout(timer)
+    if (directoryScope) {
+      if (app.search.term) app.setSearch('', app.search.scope)
+      searchProject.hidden = true
+      renderDirectorySearch()
+      return
+    }
     app.setSearch(search.value, scope.value as SearchScope, searchProject.value || undefined)
     if (!app.search.term) return
     const page = app.threadLists.pages.search
@@ -170,6 +260,8 @@ export function mountThreadSidebar(
   function showSearch(open: boolean) {
     searchPanel.hidden = !open
     searchToggle.setAttribute('aria-expanded', String(open))
+    if (!open && directoryScope) search.value = ''
+    renderDirectorySearch()
     if (open) search.focus()
     else searchToggle.focus()
   }
@@ -188,7 +280,18 @@ export function mountThreadSidebar(
     listOptions.querySelector('summary')?.focus()
   }
   search.oninput = scheduleSearch
-  scope.onchange = searchProject.onchange = scheduleSearch
+  search.onkeydown = event => {
+    if (event.key !== 'ArrowDown' || event.isComposing || !directoryQuery()) return
+    const first = [...directoryButtons.values()].find(candidate => !candidate.disabled)
+    if (!first) return
+    event.preventDefault()
+    first.focus()
+  }
+  scope.onchange = () => {
+    updateSearchScope()
+    scheduleSearch()
+  }
+  searchProject.onchange = scheduleSearch
   projectOrder.onchange = () => {
     projectMessage = ''
     void app.setProjectSort(projectOrder.value === 'position' ? 'position' : 'recencyAt')
@@ -622,6 +725,13 @@ export function mountThreadSidebar(
         const box = row.getBoundingClientRect()
         return box.bottom > sidebarBounds.top && box.top < sidebarBounds.bottom ? [{ row, top: box.top }] : []
       }) : []
+    if (directoryContext.endpoint !== app.connectionEndpoint || directoryContext.provider !== app.providerFilter
+      || directoryContext.store !== app.threadLists) {
+      directoryContext = directoryOwner()
+      directoryButtons.clear()
+      directoryJump = undefined
+      if (directoryScope) search.value = ''
+    }
     if (endpoint !== app.connectionEndpoint) {
       endpoint = app.connectionEndpoint
       folderThreadLimits.clear()
@@ -630,6 +740,7 @@ export function mountThreadSidebar(
       cwdGroups.clear()
       search.value = app.search.term
       scope.value = app.search.scope
+      updateSearchScope()
     }
     if (currentLists !== app.threadLists) {
       currentLists = app.threadLists
@@ -639,7 +750,8 @@ export function mountThreadSidebar(
     if (app.connection === 'connecting' && dialog.open) dialog.close()
     projectDialog.refresh()
     searchProjectSignature = updateOptions(searchProject, 'All projects', app.search.projectId ?? '', searchProjectSignature)
-    searchProject.hidden = app.search.scope !== 'titles' || !app.projects.records.size
+    searchProject.hidden = scope.value !== 'titles' || !app.projects.records.size
+    renderDirectorySearch()
     const store = app.threadLists
     const focus = document.activeElement as HTMLElement
     const kind = mainList()
@@ -722,17 +834,16 @@ export function mountThreadSidebar(
         nodes.push(title, ...unknown.map(id => renderRow(id)))
       }
     } else if (kind === 'ordinary') {
-      const sorted = store.sortOrdinary(ids, app.threadOrder, view === 'cwd', page.sqlite)
       if (view === 'cwd') {
         const activeCwd = app.activeId ? store.displayThread(app.activeId)?.cwd : undefined
-        const groups = directories ? directories.groups(app.cwdOrder, app.threadOrder, app.providerFilter)
-          : store.groupByCwd(sorted, app.cwdOrder).map(group => ({ ...group, page: undefined }))
-        for (const { cwd, ids, page: directoryPage } of groups) {
+        for (const { cwd, ids, page: directoryPage } of app.directoryGroups) {
           const group = cwdGroups.get(cwd) ?? element('section', 'cwd-group')
           visibleCwds.set(cwd, group)
           if (cwd && cwd === activeCwd) group.dataset.active = 'true'
           else delete group.dataset.active
-          const title = element('h3')
+          const title = group.querySelector('h3') ?? element('h3')
+          title.tabIndex = -1
+          title.dataset.cwdHeading = cwd
           if (cwd) {
             const target = { cwd }
             const folder = link(newThreadHash(target), source => newThread(target, source))
@@ -742,7 +853,7 @@ export function mountThreadSidebar(
             const path = element('span', 'cwd-path')
             path.textContent = cwd
             folder.append(name, ' ', path)
-            title.append(folder)
+            title.replaceChildren(folder)
           } else title.textContent = 'Working directory unavailable'
           group.setAttribute('aria-label', cwd || title.textContent)
           const limit = directoryPage ? ids.length : folderThreadLimits.get(cwd) ?? folderThreadPageSize
@@ -790,7 +901,7 @@ export function mountThreadSidebar(
           updateChildren(group, children)
           nodes.push(group)
         }
-      } else nodes.push(...sorted.map(id => renderRow(id)))
+      } else nodes.push(...store.sortOrdinary(ids, app.threadOrder, false, page.sqlite).map(id => renderRow(id)))
     } else nodes.push(...ids.map(id => renderRow(id)))
     if (directories?.error) nodes.push(button('Retry loading directories', () => { void app.retryDirectoryPaths() }))
     let status = directories ? undefined : pageStatus(kind, ids.length)
@@ -803,9 +914,10 @@ export function mountThreadSidebar(
     rows = visibleRows
     projectGroups = visibleProjects
     cwdGroups = visibleCwds
-    const { threadId, actionThread, projectControl, expandCwd } = focus.dataset
+    const { threadId, actionThread, projectControl, expandCwd, cwdHeading } = focus.dataset
     const folderLink = focus.matches('.cwd-group h3 a') ? focus.getAttribute('href') : null
-    if (threadId || actionThread || projectControl || expandCwd !== undefined || folderLink) {
+    if (cwdHeading !== undefined) cwdGroups.get(cwdHeading)?.querySelector('h3')?.focus({ preventScroll: true })
+    else if (threadId || actionThread || projectControl || expandCwd !== undefined || folderLink) {
       const controls = [...threads.querySelectorAll<HTMLElement>('a, button')]
       controls.find(node => threadId ? node.dataset.threadId === threadId
         : actionThread ? node.dataset.actionThread === actionThread
@@ -839,6 +951,15 @@ export function mountThreadSidebar(
     sidebar.scrollTop = scrollTop
     const anchor = anchors.find(({ row }) => threads.contains(row))
     if (anchor) sidebar.scrollTop += anchor.row.getBoundingClientRect().top - anchor.top
+    if (directoryJump !== undefined) {
+      const title = cwdGroups.get(directoryJump)?.querySelector('h3')
+      const waiting = directories?.pages.get(directoryJump)?.loading
+      if (!title || title !== document.activeElement) directoryJump = undefined
+      else if (!waiting) {
+        directoryJump = undefined
+        scrollToDirectory(title)
+      }
+    }
     activeActions.hidden = !app.activeId || !store.has(app.activeId)
   }
   return { renderThreads, renderActions: () => {
