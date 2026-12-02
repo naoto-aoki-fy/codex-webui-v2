@@ -43,6 +43,19 @@ async function expectTablerIcon(control: Locator, name: string) {
   await expect(icon).toHaveCSS('background-color', await icon.evaluate(node => getComputedStyle(node).color))
 }
 
+async function expectBottomTurnStatus(turn: Locator, name: string) {
+  const status = turn.getByRole('heading', { name, exact: true })
+  await expect(turn.locator(':scope > h3:last-child')).toHaveText(name)
+  await expect(status).toBeVisible()
+  await expect(status).toHaveCSS('text-align', 'center')
+  const belowContent = await status.evaluate(heading => {
+    const top = heading.getBoundingClientRect().top
+    return Array.from(heading.parentElement!.children).every(child =>
+      child === heading || !child.getClientRects().length || child.getBoundingClientRect().bottom < top)
+  })
+  expect(belowContent).toBe(true)
+}
+
 async function expectThreadPageButton(button: Locator, label: string, centered = false) {
   await expect(button).toHaveAttribute('title', label)
   await expect(button).toHaveAccessibleName(label)
@@ -781,6 +794,8 @@ test('creates, streams, handles both approvals, interrupts and restores the thre
   await expect(page.locator('[data-type=userMessage] .markdown')).toHaveText('Hello from the browser')
   const message = page.locator('[data-type=agentMessage] .markdown')
   await expect(message).toHaveText('Streamed')
+  const live = page.locator('[data-turn-id=live]')
+  await expectBottomTurnStatus(live, 'Running')
   await message.evaluate(node => node.dataset.sameNode = 'yes')
   fixture.notify('item/agentMessage/delta', {
     threadId: 'new', turnId: 'live', itemId: 'response', delta: '<b>text</b>',
@@ -834,13 +849,34 @@ test('creates, streams, handles both approvals, interrupts and restores the thre
   await page.getByRole('button', { name: 'Decline' }).click()
   await expect.poll(() => fixture.responses.get('file')).toEqual({ decision: 'decline' })
 
+  await expectBottomTurnStatus(live, 'Running')
   await page.getByRole('button', { name: 'Stop', exact: true }).click()
-  await expect(page.getByRole('heading', { name: 'Interrupted' })).toBeVisible()
+  await expectBottomTurnStatus(live, 'Interrupted')
   await draft.fill('Draft after interruption')
   await page.reload()
   await expect(message).toHaveText('Streamed <b>text</b>')
   await expect(draft).toHaveValue('Draft after interruption')
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
+})
+
+test('places terminal turn status at the end and exposes Completed only to screen readers', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/#/thread/alpha')
+  await expect(page.locator('#draft')).toBeEnabled()
+  const complete = page.locator('[data-turn-id=complete]')
+  fixture.notify('turn/started', { threadId: 'alpha', turn: turn('complete', 'inProgress', [agent('Final reply')]) })
+  await expectBottomTurnStatus(complete, 'Running')
+  fixture.notify('turn/completed', { threadId: 'alpha', turn: turn('complete', 'completed', [agent('Final reply')]) })
+  const status = complete.locator(':scope > h3:last-child')
+  await expect(status).toHaveText('Completed')
+  await expect(status).toHaveCSS('position', 'absolute')
+  await expect(status).toHaveCSS('clip-path', 'inset(50%)')
+  expect(await complete.ariaSnapshot()).toContain('- heading "Completed" [level=3]')
+
+  fixture.notify('turn/completed', { threadId: 'alpha', turn: turn('failed', 'failed', [agent('Partial reply')]) })
+  const failed = page.locator('[data-turn-id=failed]')
+  await expect(failed.getByText('Partial reply')).toBeVisible()
+  await expectBottomTurnStatus(failed, 'Failed')
 })
 
 test('paginates native history and ignores a delayed resume after switching threads', async ({ page }) => {

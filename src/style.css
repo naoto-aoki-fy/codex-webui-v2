@@ -286,7 +286,8 @@ main { display: flex; flex-direction: column; min-height: 0; min-width: 0; backg
 }
 #older, .empty { margin-block: .25rem 1rem; }
 .turn { margin-block-end: 1rem; }
-.turn > h3 { color: var(--muted); margin-block-end: .4rem; }
+.turn > h3 { color: var(--muted); }
+.turn:not([data-status="completed"]) > h3 { margin-block-start: .4rem; text-align: center; }
 .turn-items { display: grid; grid-template-columns: minmax(0, 1fr); gap: .45rem; }
 .item, .approval {
   min-width: 0;

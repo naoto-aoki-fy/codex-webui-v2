@@ -118,7 +118,7 @@ class TurnElement {
     this.retry.type = 'button'
     this.retry.textContent = 'Retry saved items'
     this.retry.onclick = onRetry
-    this.node.append(this.heading, this.error, this.plan, this.content, this.loading, this.retry, this.footer)
+    this.node.append(this.error, this.plan, this.content, this.loading, this.retry, this.footer, this.heading)
     this.fork.type = 'button'
     this.fork.title = 'Fork'
     this.fork.setAttribute('aria-label', 'Fork')
