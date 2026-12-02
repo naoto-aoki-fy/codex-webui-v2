@@ -209,6 +209,8 @@ Mocked Chrome checks footer placement and alignment to the message body, includi
 
 Type checking, all 305 unit tests, all 234 mocked Chrome tests and the production build passed.
 
+Mocked Chrome verifies that visible message and turn footers both have a computed `margin-block-start` of `0px`.
+
 Thread body Copy buttons use borderless icons with target-specific tooltips and accessible names. On clipboard success, the active button shows a check for one second, then crossfades back to Copy over three seconds. With reduced motion, it switches back at one second. Mocked Chrome verifies keyboard and touch activation, pending writes, icon timing, fixed button bounds, repeat copies, failure feedback and isolation between buttons.
 
 Type checking, all 280 unit tests, all 158 mocked Chrome tests and the production build passed for the Fork and Copy icon update.
