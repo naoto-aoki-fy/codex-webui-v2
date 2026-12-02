@@ -3259,6 +3259,7 @@ test('toggles Plan mode from the composer menu and sends the selected per-conver
   await plan.click()
   await expect(plan).toBeHidden()
   await expect(planLabel).toBeVisible()
+  await expect(planLabel).toHaveText('Plan')
   await expect(tools).toBeFocused()
   await expect(dialog).toBeHidden()
   await expect(draft).toHaveValue('Draft for Alpha')
@@ -3776,7 +3777,7 @@ test('operates Plan mode and compact execution settings by keyboard at a narrow 
   }
   await page.keyboard.press('Enter')
   await expect(plan).toBeHidden()
-  await expect(planLabel).toHaveText('Plan mode')
+  await expect(planLabel).toHaveText('Plan')
   await expect(planLabel).toBeInViewport()
   await expect(send).toBeInViewport()
   await expect(tools).toBeFocused()
