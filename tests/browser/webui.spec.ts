@@ -7041,10 +7041,14 @@ async function enterStandbyFromSidebar(page: Page) {
 }
 
 for (const width of [1280, 390]) {
-  test(`enters Standby only from the sidebar and resumes at ${width}px`, async ({ page }) => {
+  test(`enters Standby from the sidebar, opens a new tab and resumes at ${width}px`, async ({ page, context }) => {
     await page.setViewportSize({ width, height: 720 })
-    await installFixture(page)
-    await page.goto('/#/thread/alpha')
+    await installFixture(context)
+    await context.addInitScript(() => {
+      // Capture the launch URL before the app restores and writes its thread route.
+      Object.defineProperty(window, 'initialUrl', { value: location.href })
+    })
+    await page.goto('/codex-webui-v2/?profile=before#/thread/alpha')
     const message = page.getByRole('textbox', { name: 'Message' })
     await expect(message).toBeEnabled()
     const closeThreads = page.getByRole('button', { name: 'Close threads' })
@@ -7077,11 +7081,30 @@ for (const width of [1280, 390]) {
 
     await standby.press('Enter')
     const resume = page.getByRole('button', { name: 'Resume' })
+    const openNewTab = page.getByRole('button', { name: 'Open in new tab' })
     await expect(resume).toBeVisible()
     await expect(resume).toBeFocused()
-    await expect(page.getByRole('button')).toHaveText(['Resume'])
+    await expect(page.getByRole('button')).toHaveText(['Resume', 'Open in new tab'])
+
+    const launchUrl = new URL('/codex-webui-v2/?profile=a&label=before%23after', page.url()).href
+    const standbyUrl = launchUrl + '#/thread/alpha'
+    await page.evaluate(url => history.replaceState(history.state, '', url), standbyUrl)
+    await page.keyboard.press('Tab')
+    await expect(openNewTab).toBeFocused()
+    const newPage = context.waitForEvent('page')
+    await page.keyboard.press('Enter')
+    const tab = await newPage
+    await expect(tab.locator('.layout')).toBeVisible()
+    expect(await tab.evaluate(() => Reflect.get(window, 'initialUrl'))).toBe(launchUrl)
+    expect(await tab.evaluate(() => window.opener === null)).toBe(true)
+    await expect(page).toHaveURL(standbyUrl)
+    await expect(page.getByRole('region', { name: 'Standby' })).toBeVisible()
+    await expect(page.locator('.layout')).toBeHidden()
+    await tab.close()
+
     await resume.press('Enter')
-    await expect(resume).toBeHidden()
+    await expect(page.getByRole('region', { name: 'Standby' })).toBeHidden()
+    await expect(page).toHaveURL(standbyUrl)
     await expect(footer).toBeVisible()
     await expect(standby).toBeFocused()
     if (width < 768) await closeThreads.click()
@@ -7106,7 +7129,7 @@ for (const width of [1280, 390]) {
     await enterStandbyFromSidebar(page)
     const resume = page.getByRole('button', { name: 'Resume' })
     await expect(resume).toBeFocused()
-    await expect(page.getByRole('button')).toHaveText(['Resume'])
+    await expect(page.getByRole('button')).toHaveText(['Resume', 'Open in new tab'])
     const quietFrames = structuredClone(fixture.frames)
     await resume.click()
     await enterStandbyFromSidebar(page)

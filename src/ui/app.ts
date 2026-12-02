@@ -30,6 +30,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const enterStandby = byId<HTMLButtonElement>('enter-standby')
   const standbyScreen = byId('standby-screen')
   const resume = byId<HTMLButtonElement>('resume')
+  const openNewTab = byId<HTMLButtonElement>('standby-open-new-tab')
   let standbyPosition: ReadingPosition | undefined
   const mobile = matchMedia('(max-width: 767px)')
   const create = byId<HTMLAnchorElement>('new-thread')
@@ -849,6 +850,11 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     layout.hidden = true
     standbyScreen.hidden = false
     resume.focus()
+  }
+  openNewTab.onclick = () => {
+    const url = new URL(location.href)
+    url.hash = ''
+    window.open(url.href, '_blank', 'noopener')
   }
   resume.onclick = () => {
     if (!standby.active) return

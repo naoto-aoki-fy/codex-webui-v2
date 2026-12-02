@@ -289,11 +289,13 @@ Desktop and mobile can enter Standby and resume the in-memory conversation, thre
 
 To enter Standby, select **Zzz** in the left menu. If the menu is closed, open it with **Threads**. In expanded input, **Threads** first closes the expanded view and then opens the menu, preserving the draft. The Zzz button uses the Tabler outline icon and has a native tooltip and accessible name.
 
-The Standby screen displays just **Resume** and focuses it on entry. Resume restores the conversation view and returns focus to **Zzz** when the menu is available, or to the conversation heading if the menu closed across a viewport change. Mocked Chrome at 1280 and 390 px verified that the conversation header and expanded input contain no Standby button, **Threads** exits expanded input and opens the menu, and keyboard entry and Resume preserve the draft and restore focus.
+The Standby screen focuses **Resume** on entry. Pressing Tab moves focus to **Open in new tab**, which opens the current URL with its fragment removed and keeps the original tab in Standby at the same URL. **Resume** restores the conversation view and returns focus to **Zzz** when the menu is available, or to the conversation heading if the menu closed across a viewport change.
+
+Mocked Chrome at 1280 and 390 px verified that the conversation header and expanded input contain no Standby button and that **Threads** exits expanded input and opens the menu. The tests also verified keyboard entry, the new tab's launch URL, the original tab's unchanged URL and Standby state, and draft and focus restoration after **Resume**.
 
 Mocked Chrome at 1280 and 390 px verified that both screens' DOM stay stable while streaming, completion, approval and question events arrive and the viewport changes. It verified one copy of each resumed update, retained drafts and scroll position, following the latest end, one connection and identical sent frames during quiet toggles, and resuming disconnected. Mocked notification tests verified foreground and background delivery, selected-thread filtering, and the favicon badge with desktop notifications disabled. Mocked Chrome also verified that a Markdown load finishing during Standby left the DOM untouched until Resume, and that Resume preserved the same visible paragraph across a desktop-to-mobile resize.
 
-Type checking, all 612 unit tests, all 247 mocked Chrome tests and the production build passed.
+Type checking, all 627 TypeScript unit tests, all 51 Python unit tests, all 257 mocked Chrome tests and the production build passed.
 
 ## Automatic questions and approvals
 
