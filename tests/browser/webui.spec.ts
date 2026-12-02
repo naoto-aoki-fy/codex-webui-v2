@@ -1409,7 +1409,7 @@ test('preserves the draft through composer views and can stop with the editor hi
 })
 
 for (const action of ['Send', 'Steer'] as const) {
-  test(`restores history before the server acknowledges ${action} by Enter from expanded input`, async ({ page }) => {
+  test(`inserts a newline with Enter and restores history on ${action} from expanded input`, async ({ page }) => {
     const fixture = await installFixture(page)
     await page.goto('/#/thread/alpha')
     const history = page.getByLabel('Conversation history')
@@ -1426,7 +1426,8 @@ for (const action of ['Send', 'Steer'] as const) {
     const draft = page.getByRole('textbox', { name: 'Message' })
     const attachment = page.getByRole('region', { name: 'Draft attachments' }).getByRole('img')
     const expand = page.locator('#expand-composer')
-    await draft.fill('Keep this draft until acknowledgment')
+    const text = 'Keep this draft until acknowledgment'
+    await draft.fill(text)
     await page.locator('#attachment-input').setInputFiles({ name: 'pixel.png', mimeType: 'image/png', buffer: png })
     await expect(attachment).toBeVisible()
     await expand.click()
@@ -1436,12 +1437,19 @@ for (const action of ['Send', 'Steer'] as const) {
     const submit = page.getByRole('button', { name: action, exact: true })
     await expect(submit).toBeEnabled()
     await draft.press('Enter')
+    await expect(draft).toHaveValue(text + '\n')
+    await expect(expand).toHaveAttribute('aria-expanded', 'true')
+    await expect(history).toBeHidden()
+    await expect(attachment).toBeVisible()
+    expect(requests()).toHaveLength(0)
+
+    await submit.click()
     await expect.poll(() => requests().length).toBe(1)
     await expect(previousMessage).toBeVisible()
     await expect(expand).toHaveAttribute('aria-expanded', 'false')
     await expect(submit).toBeDisabled()
     await draft.press('Enter')
-    await expect(draft).toHaveValue('Keep this draft until acknowledgment')
+    await expect(draft).toHaveValue(text + '\n')
     await expect(attachment).toBeVisible()
 
     if (action === 'Send') fixture.releaseSubmit()
@@ -4697,7 +4705,7 @@ test('validates and dispatches one first Send even after rapid clicks', async ({
   expect(mutations()[2].params).toMatchObject({ threadId: 'new', input: [{ type: 'text', text: 'Send once' }] })
 })
 
-test('creates a thread and sends its first message only on unmodified Enter', async ({ page }) => {
+test('inserts a newline in expanded New thread input and submits on Enter in the normal view', async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/#/new?cwd=%2Fworkspace%2Fnew')
   const draft = page.getByRole('textbox', { name: 'Message' })
@@ -4710,12 +4718,25 @@ test('creates a thread and sends its first message only on unmodified Enter', as
     expect(requests()).toHaveLength(0)
   }
   await draft.fill('First message')
+  const expand = page.locator('#expand-composer')
+  const normalHeight = (await draft.boundingBox())!.height
+  await expand.click()
+  await expect.poll(async () => (await draft.boundingBox())!.height).toBeGreaterThan(normalHeight)
+  await expect(send).toBeEnabled()
+  await draft.press('Enter')
+  await expect(draft).toHaveValue('First message\n')
+  await expect(expand).toHaveAttribute('aria-expanded', 'true')
+  await expect(page).toHaveURL(/#\/new\?/)
+  expect(requests()).toHaveLength(0)
+  await page.keyboard.insertText('Second line')
+  await draft.press('Escape')
+  await expect(expand).toHaveAttribute('aria-expanded', 'false')
   await draft.press('Enter')
   await expect(page).toHaveURL(/#\/thread\/new$/)
-  await expect(page.locator('[data-type=userMessage] .markdown')).toHaveText('First message')
+  await expect(page.locator('[data-type=userMessage] .markdown')).toHaveText('First message Second line')
   expect(requests()).toMatchObject([
     { method: 'thread/start', params: { cwd: '/workspace/new' } },
-    { method: 'turn/start', params: { threadId: 'new', input: [{ type: 'text', text: 'First message' }] } },
+    { method: 'turn/start', params: { threadId: 'new', input: [{ type: 'text', text: 'First message\nSecond line' }] } },
   ])
 })
 

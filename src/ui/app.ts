@@ -219,8 +219,10 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       event.preventDefault()
       composerTools.open = false
       composerToolsTrigger.focus()
+    } else if (composerView === 'expanded') {
+      event.preventDefault()
+      setComposerView('normal')
     } else if (newDraft) leaveNewThread()
-    else if (composerView === 'expanded') setComposerView('normal')
   })
 
   function resizeComposer() {
@@ -725,7 +727,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   // File completion handles keydown first and prevents its default when choosing a path.
   draft.addEventListener('keydown', event => {
     if (event.key !== 'Enter' || event.defaultPrevented || event.shiftKey || event.ctrlKey || event.altKey
-      || event.metaKey || composingDraft || event.isComposing || event.keyCode === 229) return
+      || event.metaKey || composingDraft || event.isComposing || event.keyCode === 229 || composerView === 'expanded') return
     event.preventDefault()
     if (event.repeat) return
     const action = [sendNew, send, steer].find(button => !button.hidden)

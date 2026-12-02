@@ -171,9 +171,9 @@ Mocked Chrome holds each response and verifies that saved history is visible, th
 
 ### Composer Enter submission
 
-Plain Enter uses the visible button to create a thread and send its first message, send to an idle thread, or steer a running turn. Shift+Enter inserts a newline. Japanese IME conversion and confirmation keep their native keyboard behavior, and Enter confirms a highlighted file candidate. Ctrl, Alt and Meta combinations skip submission. Plain Enter with a disabled action and repeated Enter events preserve the draft without adding a newline.
+In the normal composer, plain Enter uses the visible button to create a thread and send its first message, send to an idle thread, or steer a running turn. Shift+Enter inserts a newline. In expanded input, plain Enter also inserts a newline. Use Send or Steer to submit from expanded input. Japanese IME conversion and confirmation keep their native keyboard behavior, and Enter confirms a highlighted file candidate. Ctrl, Alt and Meta combinations skip submission. In the normal composer, plain Enter with a disabled action and repeated Enter events preserve the draft without adding a newline.
 
-Mocked Chrome covers the first message in a new thread, Send and Steer in existing threads, Shift+Enter and paste, Japanese composition and the separate IME key flags, file candidate confirmation, and a held Enter key after completion. It also checks disabled actions and verifies that Enter from expanded input restores the history while retaining the draft and attachments until acknowledgment.
+Mocked Chrome covers the first message in a new thread, Send and Steer in existing threads, Shift+Enter and paste, Japanese composition and the separate IME key flags, file candidate confirmation, and a held Enter key after completion. It also verifies that Enter inserts a newline without submitting or clearing attachments in expanded input, that Send and Steer submit once via their buttons, and that normal-view Enter can submit the first message after exiting expanded input.
 
 Type checking, all 305 unit tests, all 234 mocked Chrome tests and the production build passed. The IME checks used simulated composition in Chrome.
 
