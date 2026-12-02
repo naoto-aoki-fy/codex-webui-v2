@@ -154,6 +154,8 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   }
   const hideComposer = byId<HTMLButtonElement>('hide-composer')
   const expandComposer = byId<HTMLButtonElement>('expand-composer')
+  const composerViewActions = expandComposer.parentElement!
+  const composerEditor = byId('composer-editor')
   const showThreadsFromExpanded = byId<HTMLButtonElement>('show-threads-from-expanded')
   const showComposer = byId<HTMLButtonElement>('show-composer')
   let composerView: 'normal' | 'collapsed' | 'expanded' = 'normal'
@@ -583,6 +585,9 @@ export function mount(app: AppState, clearFavicon?: () => void) {
         newDrafts.set(key, newDraft)
       }
       layout.toggleAttribute('data-new-thread', !!newDraft)
+      // Keep Create first after the new-thread draft in keyboard order.
+      if (newDraft) composerEditor.prepend(composerViewActions)
+      else composerEditor.append(composerViewActions)
       newSettings.hidden = createEmpty.hidden = sendNew.hidden = !newDraft
       composerTools.open = false
       composerTools.hidden = !!newDraft
