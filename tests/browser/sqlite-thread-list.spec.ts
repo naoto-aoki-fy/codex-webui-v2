@@ -323,8 +323,17 @@ test('loads later directories on demand and keeps unretrieved directories idle a
   await expect(page.locator('#threads .cwd-group [data-thread-id]')).toHaveCount(3)
   expect(requests().map(request => request.cwd)).toEqual(['/a', '/b', '/c'])
 
+  const loadThreads = load(cwd)
+  await expect(loadThreads).toHaveAttribute('title', 'Load threads')
+  await expect(loadThreads).toHaveAccessibleName('Load threads')
+  await expect(loadThreads).toHaveText('')
+  await expect(loadThreads).toHaveCSS('justify-self', 'end')
+  const chevron = loadThreads.locator('.ui-icon')
+  await expect(chevron).toBeVisible()
+  await expect(chevron).toHaveCSS('mask-image', /\/icons\/chevron-down\.svg"\)$/)
+
   fixture.failDirectory(cwd)
-  await load(cwd).press('Enter')
+  await loadThreads.press('Enter')
   const retry = dir(cwd).getByRole('button', { name: 'Retry loading threads' })
   await expect(retry).toBeFocused()
   await expect(rows).toHaveCount(0)

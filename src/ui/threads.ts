@@ -882,7 +882,7 @@ export function mountThreadSidebar(
                   group.querySelector<HTMLElement>('h3 a')?.focus()
                 }
               }
-              const expand = label === 'Load threads' ? button(label, activate) : groupPageButton(label, activate)
+              const expand = groupPageButton(label, activate)
               expand.dataset.expandCwd = cwd
               expand.setAttribute('aria-disabled', String(directoryPage.loading || app.connection !== 'connected'))
               children.push(expand)
