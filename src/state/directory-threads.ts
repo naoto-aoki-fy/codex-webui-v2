@@ -5,12 +5,15 @@ type DirectoryPageResult = Awaited<ReturnType<SqliteSidebar['threads']>>
 type ReadPage = (cwd: string, cursor: string | null, current: () => boolean) => Promise<DirectoryPageResult>
 type DirectoryPage = ThreadPage & { latestUpdate?: number | null }
 const concurrency = 4
+const initialDirectoryCount = 3
 
 export class DirectoryThreads {
   readonly pages = new Map<string, DirectoryPage>()
   status: 'idle' | 'loading' | 'ready' | 'unsupported' = 'idle'
   error = ''
   private enumerated = false
+  private needsInitial = true
+  private provider: { id: string }
   private stopped = false
   private active = 0
   private enumerationSlot?: () => void
@@ -22,14 +25,17 @@ export class DirectoryThreads {
     private readonly readPage: ReadPage,
     private readonly changed: () => void,
     private readonly fallback: () => void,
+    private readonly cwdOrder: () => CwdOrder,
+    provider: string,
     previous?: DirectoryThreads,
   ) {
-    if (previous?.enumerated && previous.status !== 'unsupported') {
+    this.provider = { id: provider }
+    if (previous?.enumerated && previous.status !== 'unsupported' && previous.provider.id === provider) {
       this.enumerated = true
+      this.needsInitial = previous.needsInitial
       this.status = 'ready'
       for (const [cwd, page] of previous.pages) {
         page.retain()
-        if (!page.loaded) page.error = ''
         this.pages.set(cwd, page)
       }
     }
@@ -54,24 +60,38 @@ export class DirectoryThreads {
   }
 
   open() {
-    if (this.status === 'idle' && !this.error) return this.discover(false)
-    if (this.status === 'ready') return this.loadInitialPages()
+    if (this.needsInitial && !this.error) return this.discover(false)
   }
 
-  resetFilters() {
-    for (const cwd of this.pages.keys()) this.pages.set(cwd, new ThreadPage())
+  resetProvider(provider: string) {
+    this.provider = { id: provider }
+    this.needsInitial = true
+    this.error = ''
     this.clearQueue()
-    if (this.status === 'unsupported' && this.pages.size) this.status = 'ready'
+    for (const cwd of this.pages.keys()) this.pages.set(cwd, new ThreadPage())
+    if (this.status === 'unsupported') this.status = 'idle'
   }
 
-  private loadInitialPages() {
-    return this.loadPages(page => !page.loaded && !page.error, false)
+  resetThreadOrder() {
+    const refresh: string[] = []
+    this.clearQueue()
+    for (const [cwd, page] of this.pages) {
+      if (!page.loaded && !page.loading) continue
+      const replacement: DirectoryPage = new ThreadPage()
+      replacement.latestUpdate = page.latestUpdate
+      this.pages.set(cwd, replacement)
+      refresh.push(cwd)
+    }
+    return this.loadPages(refresh, false)
   }
 
-  private async loadPages(eligible: (page: DirectoryPage) => boolean, refresh: boolean) {
-    const requests = [...this.pages].filter(([, page]) => eligible(page))
+  private async loadPages(cwds: string[], refresh: boolean) {
+    const requests = cwds.flatMap(cwd => {
+      const page = this.pages.get(cwd)
+      return page ? [{ cwd, page }] : []
+    })
     if (!requests.length) return
-    const work = requests.map(([cwd, page]) => {
+    const work = requests.map(({ cwd, page }) => {
       if (refresh && page.loading && !this.queued.has(cwd)) page.reconcile = true
       return this.enqueue(cwd, refresh)
     })
@@ -82,30 +102,45 @@ export class DirectoryThreads {
   async discover(refresh: boolean, waitingOnly = false) {
     if (this.stopped || this.status === 'loading' || this.status === 'unsupported') return
     const previous = new Set(this.pages.keys())
+    const provider = this.provider
+    const current = () => !this.stopped && provider === this.provider
     this.status = 'loading'
     this.error = ''
     this.changed()
     try {
       if (this.active === concurrency) await new Promise<void>(resolve => { this.enumerationSlot = resolve })
-      if (this.stopped) return
-      const paths = await this.sqlite.directoryPaths(() => !this.stopped)
-      if (this.stopped) return
+      if (!current()) return
+      const paths = await this.sqlite.directoryPaths(provider.id, current)
+      if (!current()) return
       if (!paths) return this.useFallback()
       this.enumerated = true
       for (const cwd of previous) if (!paths.has(cwd)) this.pages.delete(cwd)
-      for (const cwd of paths) if (!this.pages.has(cwd)) this.pages.set(cwd, new ThreadPage())
+      for (const [cwd, latestUpdate] of paths) {
+        const page: DirectoryPage = this.pages.get(cwd) ?? new ThreadPage()
+        page.latestUpdate = latestUpdate
+        this.pages.set(cwd, page)
+      }
     } catch (error) {
-      if (!this.stopped) this.error = `Could not load directories. ${this.message(error)}`
+      if (current()) this.error = `Could not load directories. ${this.message(error)}`
     } finally {
       if (!this.stopped && this.status === 'loading') {
         this.status = this.enumerated ? 'ready' : 'idle'
         this.changed()
-        this.pump()
+        if (current()) this.pump()
+        else void this.open()
       }
     }
-    if (this.stopped || this.error || this.status !== 'ready') return
-    if (!refresh) return this.loadInitialPages()
-    return this.loadPages(page => !waitingOnly || !page.loaded || page.stale === 'waiting', true)
+    if (!current() || this.error || this.status !== 'ready') return
+    if (this.needsInitial) {
+      this.needsInitial = false
+      const top = this.orderedGroups(this.cwdOrder(), provider.id).slice(0, initialDirectoryCount)
+      return this.loadPages(top.map(group => group.cwd), false)
+    }
+    if (refresh) {
+      const eligible = [...this.pages].filter(([, page]) => (page.loaded || page.loading)
+        && (!waitingOnly || page.stale === 'waiting'))
+      return this.loadPages(eligible.map(([cwd]) => cwd), true)
+    }
   }
 
   refreshCwd(cwd: string) {
@@ -114,7 +149,7 @@ export class DirectoryThreads {
     const page = this.pages.get(cwd)!
     if (page.loading) {
       if (!this.queued.has(cwd)) page.reconcile = true
-    } else if (this.status === 'ready') void this.load(cwd, true)
+    } else if (page.loaded && this.status === 'ready') void this.load(cwd, true)
   }
 
   load(cwd: string, refresh = false): Promise<void> {
@@ -207,6 +242,13 @@ export class DirectoryThreads {
   }
 
   groups(order: CwdOrder, threadOrder: ThreadOrder, provider = '') {
+    return this.orderedGroups(order, provider).map(({ cwd, page, live, latestUpdate }) => {
+      const ids = this.store.ordinaryIds(new Set([...page.ids, ...live]), true)
+      return { cwd, page, ids: this.store.sortOrdinary(ids, threadOrder, true, true), latestUpdate }
+    })
+  }
+
+  private orderedGroups(order: CwdOrder, provider: string) {
     const started = new Map<string, string[]>()
     for (const id of this.store.ordinaryIds(this.store.pendingStarts(), true)) {
       const thread = this.store.displayThread(id)
@@ -217,13 +259,12 @@ export class DirectoryThreads {
     }
     return [...this.pages].map(([cwd, page]) => {
       const live = started.get(cwd) ?? []
-      const ids = this.store.ordinaryIds(new Set([...page.ids, ...live]), true)
       let latestUpdate = page.latestUpdate ?? -Infinity
       for (const id of live) {
         const thread = this.store.displayThread(id)!
         latestUpdate = Math.max(latestUpdate, thread.updatedAt ?? thread.createdAt ?? -Infinity)
       }
-      return { cwd, page, ids: this.store.sortOrdinary(ids, threadOrder, true, true), latestUpdate }
+      return { cwd, page, live, latestUpdate }
     }).sort((a, b) => compareCwdGroups(order, a, b))
   }
 

@@ -70,16 +70,39 @@ def projects_page(conn, request):
     return {"rows": data, "cursor": page_cursor(rows)}
 
 
-def directory_paths(conn, cursor):
-    require(conn, "threads", {"cwd"})
+def thread_visibility(archived, section, providers, directory=False):
+    where = ["archived = ?", INTERACTIVE, "attached_thread_parent_id IS NULL"]
+    params = [int(archived)]
+    if not archived and section is None:
+        where.append("preview <> ''")
+    if providers:
+        if len(providers) != 1 or not isinstance(providers[0], str):
+            raise Unavailable("invalid")
+        where.append("model_provider = ?")
+        params.append(providers[0])
+    if directory:
+        # Include unsectioned threads, excluding only the built-in Pinned section.
+        where.append("thread_section_id IS NOT ?")
+        params.append(PINNED_SECTION_ID)
+    return where, params
+
+
+def directory_paths(conn, request):
+    providers = request.get("modelProviders")
+    required = {"cwd", "updated_at_ms", "archived", "source", "attached_thread_parent_id", "preview", "thread_section_id"}
+    if providers:
+        required.add("model_provider")
+    require(conn, "threads", required)
+    eligible, params = thread_visibility(False, None, providers, directory=True)
+    cursor = request["cursor"]
     where = "WHERE cwd COLLATE BINARY > ?" if cursor is not None else ""
-    params = () if cursor is None else (cursor,)
+    if cursor is not None:
+        params.append(cursor)
     rows = conn.execute(f"""
-        SELECT DISTINCT cwd COLLATE BINARY FROM threads {where}
-        ORDER BY cwd COLLATE BINARY LIMIT ?
+        SELECT cwd COLLATE BINARY, MAX(CASE WHEN {' AND '.join(eligible)} THEN updated_at_ms END)
+        FROM threads {where} GROUP BY cwd COLLATE BINARY ORDER BY cwd COLLATE BINARY LIMIT ?
     """, (*params, PAGE_SIZE + 1)).fetchall()
-    return {"cwds": [cwd for cwd, in rows[:PAGE_SIZE]],
-            "cursor": rows[PAGE_SIZE - 1][0] if len(rows) > PAGE_SIZE else None}
+    return {"rows": rows[:PAGE_SIZE], "cursor": rows[PAGE_SIZE - 1][0] if len(rows) > PAGE_SIZE else None}
 
 
 def thread_page(conn, request):
@@ -106,15 +129,7 @@ def thread_page(conn, request):
     sort = SORT_COLUMNS[key]
     if key == "section_position":
         sort = f"COALESCE(section_position, {NULL_ORDER})"
-    where = ["archived = ?", INTERACTIVE, "attached_thread_parent_id IS NULL"]
-    params = [int(request["archived"])]
-    if not request["archived"] and section is None:
-        where.append("preview <> ''")
-    if providers:
-        if len(providers) != 1 or not isinstance(providers[0], str):
-            raise Unavailable("invalid")
-        where.append("model_provider = ?")
-        params.append(providers[0])
+    where, params = thread_visibility(request["archived"], section, providers, directory)
     if section is not None:
         where.append("thread_section_id = ?")
         params.append(section)
@@ -139,9 +154,6 @@ def thread_page(conn, request):
     if directory:
         if "cwd" not in request or not isinstance(request["cwd"], str):
             raise Unavailable("invalid")
-        # Include unsectioned threads, excluding only the built-in Pinned section.
-        where.append("thread_section_id IS NOT ?")
-        params.append(PINNED_SECTION_ID)
         if request["cursor"] is None:
             recency["latestUpdate"] = conn.execute(
                 f"SELECT MAX(updated_at_ms) FROM threads WHERE {' AND '.join(where)}", params
@@ -196,13 +208,13 @@ def sidebar_list(request):
             if feature == "pinned":
                 return {"available": False}
             if feature == "directoryPaths":
-                return {"cwds": [], "cursor": None}
+                return {"rows": [], "cursor": None}
             page = {"rows": [], "cursor": None, "receipts": None, "projects": True, "sections": True}
             if feature == "directoryThreads" and request["cursor"] is None:
                 page["latestUpdate"] = None
             return page
         if feature == "directoryPaths":
-            return directory_paths(conn, request["cursor"])
+            return directory_paths(conn, request)
         if feature == "projects":
             return projects_page(conn, request)
         if feature == "pinned":

@@ -64,7 +64,7 @@ class ThreadListTest(unittest.TestCase):
     def ids(self, **request):
         return [row[0] for row in self.fetch(**request)["rows"]]
 
-    def test_enumerates_all_exact_paths_across_batches_using_only_cwd(self):
+    def test_enumerates_all_exact_paths_across_batches_with_eligible_recency(self):
         for i in range(45):
             self.insert(f"recent-{i:02}", cwd="/a/main", updated_at_ms=5000)
             self.insert(f"archived-{i:02}", cwd=f"/archive/{i:02}", archived=1)
@@ -74,18 +74,19 @@ class ThreadListTest(unittest.TestCase):
         self.writer.commit()
         self.assertEqual({row[2] for row in self.fetch()["rows"]}, {"/a/main"})
 
-        first = self.fetch(feature="directoryPaths", archived=False, modelProviders=["absent"])
-        self.assertEqual(len(first["cwds"]), 40)
-        self.assertEqual(first["cursor"], first["cwds"][-1])
+        first = self.fetch(feature="directoryPaths")
+        self.assertEqual(len(first["rows"]), 40)
+        self.assertEqual(first["cursor"], first["rows"][-1][0])
         last = self.fetch(feature="directoryPaths", cursor=first["cursor"])
         self.assertIsNone(last["cursor"])
-        self.assertEqual(first["cwds"] + last["cwds"],
-                         ["/B/main", "/a/main", *(f"/archive/{i:02}" for i in range(45)), "/b/main", "/only-attached"])
+        self.assertEqual(first["rows"] + last["rows"],
+                         [["/B/main", None], ["/a/main", 5000], *([f"/archive/{i:02}", None] for i in range(45)),
+                          ["/b/main", 1], ["/only-attached", None]])
         self.assertEqual(self.ids(feature="directoryThreads", cwd="/b/main"), ["old"])
         self.assertEqual(self.ids(feature="directoryThreads", cwd="/B/main"), [])
 
         self.writer.executescript("DROP TABLE threads; CREATE TABLE threads(cwd TEXT); INSERT INTO threads VALUES ('/only');")
-        self.assertEqual(self.fetch(feature="directoryPaths"), {"cwds": ["/only"], "cursor": None})
+        self.assertEqual(self.fetch(feature="directoryPaths"), {"status": "unsupported"})
         self.assertEqual(self.fetch(feature="directoryThreads", cwd="/only"), {"status": "unsupported"})
 
     def test_directory_pages_filter_before_limit_and_keep_recency_independent_of_sort(self):
@@ -98,6 +99,13 @@ class ThreadListTest(unittest.TestCase):
             self.insert(f"{cwd}-archived", cwd=cwd, model_provider="selected", archived=1, updated_at_ms=9000)
             self.insert(f"{cwd}-empty", cwd=cwd, model_provider="selected", preview="", updated_at_ms=9000)
         self.writer.commit()
+
+        self.assertEqual(self.fetch(feature="directoryPaths", modelProviders=["selected"])["rows"],
+                         [["/five", 1245], ["/six", 1245], ["/zero", None]])
+        self.assertEqual(self.fetch(feature="directoryPaths", modelProviders=["other"])["rows"],
+                         [["/five", 9000], ["/six", 9000], ["/zero", 9000]])
+        self.assertEqual(self.fetch(feature="directoryPaths", modelProviders=["absent"])["rows"],
+                         [["/five", None], ["/six", None], ["/zero", None]])
 
         for cwd, count in [("/zero", 0), ("/five", 5), ("/six", 6)]:
             for key, direction in [("updated_at", "desc"), ("created_at", "asc"), ("title", "asc"), ("title", "desc")]:

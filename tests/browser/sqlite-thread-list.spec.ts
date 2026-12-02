@@ -66,7 +66,13 @@ async function installFixture(page: Page, initialMissing: string[] = [], directo
             const paths = [...new Set([...directoryRows, archived].map(row => row.cwd))].sort()
             const start = request.cursor === null ? 0 : paths.indexOf(request.cursor) + 1
             const cwds = paths.slice(start, start + 40)
-            return replySqlite(socket, frame, { cwds, cursor: paths.length > start + 40 ? cwds.at(-1) : null })
+            const summaries = cwds.map(cwd => {
+              const updates = directoryRows.filter(row => row.cwd === cwd && !row.archived && row.section?.id !== pin.id
+                && (!request.modelProviders?.length || request.modelProviders.includes(row.modelProvider ?? '')))
+                .map(row => (row.updatedAt ?? row.createdAt) * 1000)
+              return [cwd, updates.length ? Math.max(...updates) : null]
+            })
+            return replySqlite(socket, frame, { rows: summaries, cursor: paths.length > start + 40 ? cwds.at(-1) : null })
           }
           if (feature === 'directoryThreads' && directoryFailures.delete(request.cwd)) {
             return replySqlite(socket, frame, { status: 'unavailable' })
@@ -267,6 +273,91 @@ test('loads project groups, keyset pages, pins, directory groups and title searc
   expect(fixture.calls.filter(call => call.method === 'thread/read').map(call => call.params.threadId)).toEqual(['row-43'])
 })
 
+for (const { sort, expected } of [
+  { sort: 'recent', expected: ['/b', '/d', '/e', '/a', '/c', '/sqlite/main'] },
+  { sort: 'path-asc', expected: ['/a', '/b', '/c', '/d', '/e', '/sqlite/main'] },
+  { sort: 'path-desc', expected: ['/sqlite/main', '/e', '/d', '/c', '/b', '/a'] },
+]) {
+  test(`loads threads only for the first three displayed directories in ${sort} order`, async ({ page }) => {
+    const directories = ['/a', '/b', '/c', '/d', '/e', '/sqlite/main'].map((cwd, index) => ({
+      id: `directory-${index}`, cwd, name: `Conversation ${index}`, createdAt: 1, updatedAt: [20, 50, 10, 40, 30, 1][index],
+    }))
+    const fixture = await installFixture(page, [], directories)
+    await page.addInitScript(sort => localStorage.setItem('codex-webui.v2.cwdOrder', sort), sort)
+    await page.goto('/')
+    const groups = page.locator('#threads .cwd-group')
+    await expect(groups).toHaveCount(expected.length)
+    await expect(groups.locator('[data-thread-id]')).toHaveCount(3)
+    const displayed = await groups.evaluateAll(groups => groups.map(group => group.getAttribute('aria-label')))
+    expect(displayed).toEqual(expected)
+    expect(fixture.requests.filter(request => request.feature === 'directoryThreads').map(request => request.cwd))
+      .toEqual(expected.slice(0, 3))
+    await expect(page.getByRole('button', { name: 'Load threads', exact: true })).toHaveCount(3)
+  })
+}
+
+test('loads later directories on demand and keeps unretrieved directories idle across sidebar updates', async ({ page }) => {
+  const cwd = '/d'
+  const directories = [
+    ...['/a', '/b', '/c', '/f'].map(path => ({ id: path.slice(1), cwd: path, name: path, createdAt: 1 })),
+    ...Array.from({ length: 11 }, (_, index) => ({ id: `d-${index}`, cwd, name: `Thread ${index}`, createdAt: index + 1 })),
+    { id: 'archived-only', cwd: '/e', name: 'Archived', createdAt: 1, archived: true },
+  ]
+  const fixture = await installFixture(page, [], directories)
+  await page.addInitScript(() => localStorage.setItem('codex-webui.v2.cwdOrder', 'path-asc'))
+  await page.goto('/')
+  const dir = (path: string) => page.locator('#threads').getByRole('region', { name: path, exact: true })
+  const load = (path: string) => dir(path).getByRole('button', { name: 'Load threads', exact: true })
+  const requests = () => fixture.requests.filter(request => request.feature === 'directoryThreads')
+  const rows = dir(cwd).locator('[data-thread-id]')
+  await expect(page.locator('#threads .cwd-group [data-thread-id]')).toHaveCount(3)
+  expect(requests().map(request => request.cwd)).toEqual(['/a', '/b', '/c'])
+
+  fixture.failDirectory(cwd)
+  await load(cwd).press('Enter')
+  const retry = dir(cwd).getByRole('button', { name: 'Retry loading threads' })
+  await expect(retry).toBeFocused()
+  await expect(rows).toHaveCount(0)
+  await retry.press('Enter')
+  await expect(rows).toHaveCount(5)
+  await expect(rows.first()).toBeFocused()
+  await dir(cwd).getByRole('button', { name: 'Show more threads' }).click()
+  await expect(rows).toHaveCount(10)
+  expect(requests().slice(3).map(request => [request.cwd, request.cursor])).toEqual([
+    [cwd, null], [cwd, null], [cwd, [7000, 'd-6']],
+  ])
+
+  await load('/e').click()
+  await expect(dir('/e').getByRole('button')).toHaveCount(0)
+  await expect(dir('/e').getByRole('heading')).toBeVisible()
+  expect(requests().at(-1)).toMatchObject({ cwd: '/e', cursor: null })
+
+  await page.getByRole('button', { name: 'Search and filters' }).click()
+  await page.locator('#history-options summary').click()
+  await page.locator('#cwd-order').selectOption('path-desc')
+  const beforeSort = requests().length
+  await page.locator('#thread-order').selectOption('created-asc')
+  await expect(rows).toHaveCount(5)
+  await expect(rows.first()).toHaveAttribute('data-thread-id', 'd-0')
+  await expect.poll(() => requests().slice(beforeSort).map(request => request.cwd).sort())
+    .toEqual(['/a', '/b', '/c', '/d', '/e'])
+  await page.getByRole('radio', { name: 'Threads', exact: true }).check()
+  await page.getByRole('radio', { name: 'Directories', exact: true }).check()
+  await expect(load('/f')).toBeVisible()
+
+  const beforeReconnect = requests().length
+  await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
+  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(dir(cwd).getByRole('button', { name: 'Refresh threads' })).toBeVisible()
+  expect(requests()).toHaveLength(beforeReconnect)
+  fixture.sockets.at(-1)!.send(JSON.stringify({ method: 'thread/started', params: {
+    thread: { id: 'new-f', name: 'New F', cwd: '/f', createdAt: 3, status: { type: 'idle' } },
+  } }))
+  await expect(dir('/f').locator('[data-thread-id=new-f]')).toBeVisible()
+  await expect(load('/f')).toBeVisible()
+  expect(requests().some(request => request.cwd === '/f' || request.cwd === '/sqlite/main')).toBe(false)
+})
+
 test('loads exact directory pages, keeps empty headings, and retries and paginates with the keyboard', async ({ page }) => {
   const main = '/sqlite/main'
   const other = '/other/main'
@@ -326,8 +417,9 @@ test('loads exact directory pages, keeps empty headings, and retries and paginat
   await expect(ids(other)).toHaveCount(1)
   await expect.poll(() => order()).toEqual([other, archiveOnly, main])
   expect(reads().slice(beforeFilter).map(request => [request.cwd, request.cursor, request.modelProviders]))
-    .toEqual([[archiveOnly, null, ['beta']], [other, null, ['beta']], [main, null, ['beta']]])
-  expect(fixture.requests.filter(request => request.feature === 'directoryPaths')).toHaveLength(1)
+    .toEqual([[other, null, ['beta']], [archiveOnly, null, ['beta']], [main, null, ['beta']]])
+  expect(fixture.requests.filter(request => request.feature === 'directoryPaths').map(request => request.modelProviders))
+    .toEqual([undefined, ['beta']])
 
   await filter.selectOption('alpha')
   await expect(more).toBeVisible()
@@ -361,6 +453,9 @@ test('updates only affected directory groups after a start, archive and pin chan
   const dir = page.getByRole('region', { name: row.cwd, exact: true })
   const newThread = dir.locator('[data-thread-id=new]')
   await expect(newThread).toBeVisible()
+  expect(readCwds()).toEqual([main])
+  await dir.getByRole('button', { name: 'Load threads', exact: true }).click()
+  await expect(dir.getByRole('button', { name: 'Load threads', exact: true })).toHaveCount(0)
 
   directoryRows[1] = { ...row, archived: true }
   notify('thread/archived', { threadId: row.id })

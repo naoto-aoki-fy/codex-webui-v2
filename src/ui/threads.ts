@@ -753,10 +753,10 @@ export function mountThreadSidebar(
               error.textContent = directoryPage.error
               children.push(error)
             }
-            if (directoryPage.loading || directoryPage.error || directoryPage.stale || directoryPage.cursor !== null) {
+            if (!directoryPage.loaded || directoryPage.loading || directoryPage.error || directoryPage.stale || directoryPage.cursor !== null) {
               const label = directoryPage.loading ? 'Loading threads…' : directoryPage.error ? 'Retry loading threads'
-                : directoryPage.stale ? 'Refresh threads' : 'Show more threads'
-              const expand = groupPageButton(label, async event => {
+                : directoryPage.stale ? 'Refresh threads' : directoryPage.loaded ? 'Show more threads' : 'Load threads'
+              const activate = async (event: MouseEvent) => {
                 if (directoryPage.loading || app.connection !== 'connected') return
                 const keyboard = event.detail === 0
                 const previous = new Set(ids)
@@ -770,7 +770,8 @@ export function mountThreadSidebar(
                 else if (!directoryPage.loading && !directoryPage.error && directoryPage.cursor === null) {
                   group.querySelector<HTMLElement>('h3 a')?.focus()
                 }
-              })
+              }
+              const expand = label === 'Load threads' ? button(label, activate) : groupPageButton(label, activate)
               expand.dataset.expandCwd = cwd
               expand.setAttribute('aria-disabled', String(directoryPage.loading || app.connection !== 'connected'))
               children.push(expand)

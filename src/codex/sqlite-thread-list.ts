@@ -108,18 +108,25 @@ export class SqliteSidebar {
     return projects
   }
 
-  async directoryPaths(current: () => boolean) {
-    const paths = new Set<string>()
+  async directoryPaths(provider: string, current: () => boolean) {
+    const paths = new Map<string, number | null>()
     let cursor: string | null = null
     do {
-      const value = await this.read('directoryPaths', { cursor })
+      const value = await this.read('directoryPaths', { cursor, ...(provider && { modelProviders: [provider] }) },
+        provider ? 'directoryPaths:provider' : 'directoryPaths')
       if (!value || !current()) return
-      const { cwds, cursor: next } = value
-      if (!Array.isArray(cwds) || cwds.length > pageSize || (next !== null
-        && (typeof next !== 'string' || cwds.length !== pageSize || next !== cwds.at(-1)))) throw new Error(invalid)
-      for (const cwd of cwds) {
-        if (typeof cwd !== 'string' || paths.has(cwd)) throw new Error(invalid)
-        paths.add(cwd)
+      const { rows, cursor: next } = value
+      if (!Array.isArray(rows) || rows.length > pageSize) throw new Error(invalid)
+      for (const row of rows) {
+        if (!Array.isArray(row) || row.length !== 2) throw new Error(invalid)
+        const [cwd, updated] = row
+        if (typeof cwd !== 'string' || paths.has(cwd) || (updated !== null && !Number.isSafeInteger(updated))) {
+          throw new Error(invalid)
+        }
+        paths.set(cwd, updated === null ? null : updated / 1000)
+      }
+      if (next !== null && (typeof next !== 'string' || rows.length !== pageSize || next !== rows.at(-1)?.[0])) {
+        throw new Error(invalid)
       }
       cursor = next
     } while (cursor !== null)

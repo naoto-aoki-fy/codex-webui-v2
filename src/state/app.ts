@@ -278,8 +278,13 @@ export class AppState {
     const sort = threadListSort(order)
     const refresh = (sort && sort !== this.regularThreadSort) || this.sqliteSidebar
     if (sort) this.regularThreadSort = sort
-    this.directories?.resetFilters()
-    if (refresh && this.client && this.initialized) return this.refreshThreadList('ordinary')
+    const directoryRefresh = this.directories?.resetThreadOrder()
+    if (refresh && this.client && this.initialized) {
+      const ordinaryRefresh = this.refreshThreadList('ordinary')
+      if (!this.usesDirectoryLists) return ordinaryRefresh
+      this.emit({ type: 'threads' })
+      return directoryRefresh ?? ordinaryRefresh
+    }
     this.emit({ type: 'threads' })
   }
 
@@ -1290,7 +1295,7 @@ export class AppState {
             if (this.client !== client) return
             this.openOrdinarySidebar()
             this.emit({ type: 'threads' })
-          }, retainDirectories)
+          }, () => this.cwdOrder, this.providerFilter, retainDirectories)
         this.historyMetadata = new HistoryLoading(client, codexHome, () => {
           if (this.client === client) this.emit({ type: 'metadata' })
         })
@@ -1793,7 +1798,7 @@ export class AppState {
   setProviderFilter(provider: string) {
     if (this.providerFilter === provider) return
     this.providerFilter = provider
-    this.directories?.resetFilters()
+    this.directories?.resetProvider(provider)
     const projects = [...this.projects.pages.keys()]
     this.projects.pages.clear()
     for (const kind of ['ordinary', 'pinned', 'archived', 'search'] as const) {
