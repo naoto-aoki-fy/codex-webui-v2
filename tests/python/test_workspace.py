@@ -116,8 +116,8 @@ sys.stdin = io.TextIOWrapper(io.BytesIO(b"\\0\\xff"))
             self.assertEqual(process.returncode, 1)
             self.assertEqual(json.loads(stderr)["error"], "changed")
 
-    def upload(self, payload, size=None, directory=None, filename="../original packet.zip"):
-        return self.run_script("upload", directory or self.directory,
+    def upload(self, payload, size=None, directory=None, filename="../original packet.zip", source="configured"):
+        return self.run_script("upload", directory or self.directory, source,
                                len(payload) if size is None else size, filename,
                                payload=payload + zlib.crc32(payload).to_bytes(4, "big"))
 
@@ -134,13 +134,66 @@ sys.stdin = io.TextIOWrapper(io.BytesIO(b"\\0\\xff"))
         self.assertEqual(target.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.upload(b"").returncode, 0)
 
+    def test_uploads_directly_into_owner_writable_0755_cwd(self):
+        self.directory.chmod(0o755)
+        configured = self.upload(b"abc")
+        self.assertEqual(configured.returncode, 1)
+        self.assertEqual(json.loads(configured.stderr)["error"], "unsafe_directory")
+        self.assertEqual(list(self.directory.iterdir()), [])
+
+        result = self.upload(b"abc", source="cwd", filename="file.txt")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        name = json.loads(result.stdout.splitlines()[1])["name"]
+        self.assertRegex(name, r"^[0-9a-f]{32}-file.txt$")
+        saved = self.directory / name
+        self.assertEqual(list(self.directory.iterdir()), [saved])
+        self.assertEqual(saved.read_bytes(), b"abc")
+        self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+
+    def test_rejects_unsafe_working_directories(self):
+        for mode in (0o555, 0o775, 0o757):
+            with self.subTest(mode=oct(mode)):
+                self.directory.chmod(mode)
+                result = self.upload(b"data", source="cwd")
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(json.loads(result.stderr)["error"], "unsafe_directory")
+        self.directory.chmod(0o755)
+
+        ancestor_link = self.root / "alias"
+        ancestor_link.symlink_to(self.root)
+        target_link = self.root / "link"
+        target_link.symlink_to(self.directory)
+        for path in (ancestor_link / self.directory.name, target_link):
+            result = self.upload(b"data", directory=path, source="cwd")
+            self.assertEqual(result.returncode, 1)
+        self.root.chmod(0o777)
+        result = self.upload(b"data", source="cwd")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stderr)["error"], "unsafe_directory")
+        self.assertEqual(list(self.directory.iterdir()), [])
+
+    def test_working_directory_must_be_owned_by_server_user(self):
+        original_fstat = os.fstat
+        destination = self.directory.stat()
+
+        def fstat_with_foreign_owner(fd):
+            info = original_fstat(fd)
+            if os.path.samestat(info, destination):
+                return mock.Mock(st_uid=0, st_mode=info.st_mode)
+            return info
+
+        with mock.patch("upload.os.geteuid", return_value=os.geteuid() or 1000), \
+                mock.patch("upload.os.fstat", side_effect=fstat_with_foreign_owner):
+            with self.assertRaisesRegex(ValueError, "unsafe_directory"):
+                trusted_directory(str(self.directory), "cwd")
+
     def test_unsafe_destination_and_partial_or_wrong_payload(self):
         link = self.root / "link"
         link.symlink_to(self.directory)
         for result in (self.upload(b"", directory=link),
                        self.upload(b"", directory=str(self.directory) + "/../attachments"),
                        self.upload(b"short", size=100), self.upload(b"too long", size=1),
-                       self.run_script("upload", self.directory, 1, "file", payload=b"X\x00\x00\x00\x00")):
+                       self.run_script("upload", self.directory, "configured", 1, "file", payload=b"X\x00\x00\x00\x00")):
             self.assertEqual(result.returncode, 1)
         self.root.chmod(0o777)
         self.assertEqual(json.loads(self.upload(b"").stderr)["error"], "unsafe_directory")
@@ -149,12 +202,12 @@ sys.stdin = io.TextIOWrapper(io.BytesIO(b"\\0\\xff"))
     def test_cancel_and_collision_preserve_unrelated_files(self):
         existing = self.directory / "exists"
         existing.write_bytes(b"preserve")
-        argv = [sys.executable, "-I", str(SCRIPTS / "upload.py"), str(self.directory), "2", "test"]
+        argv = [sys.executable, "-I", str(SCRIPTS / "upload.py"), str(self.directory), "configured", "2", "test"]
         with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
             self.assertEqual(process.stdout.readline(), b"R\n")
             process.kill()
             process.communicate(timeout=5)
-        fd = trusted_directory(str(self.directory))
+        fd = trusted_directory(str(self.directory), "configured")
         self.addCleanup(os.close, fd)
         # Even a deliberate exact-name collision must preserve the existing inode.
         with tempfile.TemporaryFile() as payload:
@@ -162,23 +215,27 @@ sys.stdin = io.TextIOWrapper(io.BytesIO(b"\\0\\xff"))
             payload.seek(0)
             with mock.patch.object(sys, "stdin", type("Input", (), {"buffer": payload})()), mock.patch("builtins.print"):
                 with self.assertRaises(FileExistsError):
-                    upload(str(self.directory), fd, 0, "exists")
+                    upload(str(self.directory), "configured", fd, 0, "exists")
         self.assertEqual(existing.read_bytes(), b"preserve")
         self.assertEqual(list(self.directory.iterdir()), [existing])
 
     def test_replacing_destination_during_upload_prevents_publication(self):
-        argv = [sys.executable, "-I", str(SCRIPTS / "upload.py"), str(self.directory), "3", "file"]
-        old_directory = self.directory.with_name("old-attachments")
-        with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
-            self.assertEqual(process.stdout.readline(), b"R\n")
-            self.directory.rename(old_directory)
-            self.directory.mkdir(mode=0o700)
-            payload = b"abc"
-            _, stderr = process.communicate(payload + zlib.crc32(payload).to_bytes(4, "big"), timeout=5)
-            self.assertEqual(process.returncode, 1)
-            self.assertEqual(json.loads(stderr)["error"], "directory_changed")
-        self.assertEqual(list(self.directory.iterdir()), [])
-        self.assertEqual(list(old_directory.iterdir()), [])
+        for source, mode in (("configured", 0o700), ("cwd", 0o755)):
+            with self.subTest(source=source):
+                self.directory.chmod(mode)
+                argv = [sys.executable, "-I", str(SCRIPTS / "upload.py"), str(self.directory), source, "3", "file"]
+                old_directory = self.directory.with_name("old-" + source)
+                with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+                    self.assertEqual(process.stdout.readline(), b"R\n")
+                    self.directory.rename(old_directory)
+                    self.directory.mkdir(mode=0o700)
+                    self.directory.chmod(mode)
+                    payload = b"abc"
+                    _, stderr = process.communicate(payload + zlib.crc32(payload).to_bytes(4, "big"), timeout=5)
+                    self.assertEqual(process.returncode, 1)
+                    self.assertEqual(json.loads(stderr)["error"], "directory_changed")
+                self.assertEqual(list(self.directory.iterdir()), [])
+                self.assertEqual(list(old_directory.iterdir()), [])
 
     def test_concurrent_uploads_have_distinct_names(self):
         with ThreadPoolExecutor(max_workers=4) as pool:

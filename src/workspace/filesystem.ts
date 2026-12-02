@@ -27,6 +27,7 @@ type Progress = (received: number, total?: number) => void
 type Metadata = { kind: 'file' | 'directory' | 'symlink' | 'other'; size: number; modifiedMs: number }
 type RuntimeEnvironment = { python: string; sqlite?: string | null; zstd?: boolean }
 type Capabilities = { read: boolean; upload: boolean; message: string; runtime?: RuntimeEnvironment }
+type UploadSource = 'cwd' | 'configured'
 const program = (script: string, ...args: string[]) => ['python3', '-I', '-c', script, ...args]
 const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value)
 export const absoluteCommandPath = (value: string) => value.length <= 4096 && !/[\0\uD800-\uDFFF]/u.test(value)
@@ -49,12 +50,15 @@ function metadata(value: Record<string, unknown>): Metadata {
   throw new Error('App Server returned invalid file metadata.')
 }
 
-function failure(code: number, stderr: string, uploading = false): never {
+function failure(code: number, stderr: string, source?: UploadSource): never {
   if (code === 124) throw new Error('Workspace command timed out.')
   const error = json(stderr)
+  const directory = source === 'cwd' ? 'the current thread’s working directory' : 'the configured attachment directory'
   switch (error.error) {
-    case 'directory_changed': throw new Error('The attachment directory was replaced during upload. Check Connection Settings.')
-    case 'unsafe_directory': throw new Error('Use a server-owned 0700 attachment directory beneath trusted ancestors.')
+    case 'directory_changed': throw new Error(`The upload destination was replaced during upload. Check ${directory}.`)
+    case 'unsafe_directory': throw new Error(source === 'cwd'
+      ? 'The thread’s working directory must be owned by the App Server user with mode 0700 or 0755 and be beneath trusted ancestors.'
+      : 'Use an attachment directory owned by the App Server user with mode 0700 and beneath trusted ancestors.')
     case 'not_regular': throw new Error('Only regular files can be read. Symbolic links are skipped.')
     case 'too_large': throw new Error('The file exceeds the size limit for this operation.')
     case 'changed': throw new Error('The file changed during reading. Refresh its details.')
@@ -64,16 +68,16 @@ function failure(code: number, stderr: string, uploading = false): never {
       if (error.errno === 28 || error.errno === 122) throw new Error('The attachment filesystem is out of space or quota.')
       if (error.errno === 17) throw new Error('Attachment destination already exists.')
       if (error.errno === 13 || error.errno === 1 || error.errno === 30) {
-        throw new Error(uploading ? 'Check that the configured attachment directory is writable under the App Server sandbox.'
+        throw new Error(source ? `Check that ${directory} is writable under the App Server sandbox.`
           : 'The file is inaccessible under the App Server sandbox.')
       }
-      if (error.errno === 2) throw new Error(uploading ? 'Create the configured attachment directory on the server first.' : 'The file is missing.')
+      if (error.errno === 2) throw new Error(source ? `Check that ${directory} exists on the server.` : 'The file is missing.')
       if (error.errno === 20 || error.errno === 40) throw new Error('The path contains a symbolic link or an invalid directory.')
-      if (uploading && (error.errno === 38 || error.errno === 95 || error.errno === 22)) {
+      if (source && (error.errno === 38 || error.errno === 95 || error.errno === 22)) {
         throw new Error('The attachment filesystem must support unnamed temporary files and hard-link publication.')
       }
   }
-  throw new Error(uploading ? 'App Server could not publish the attachment. Check Python, the directory and sandbox.'
+  throw new Error(source ? 'App Server could not publish the attachment. Check Python, the directory and sandbox.'
     : 'App Server could not read this file. Check Python and the sandbox.')
 }
 
@@ -211,8 +215,10 @@ export class WorkspaceFilesystem {
     return { chunks, count, checksum, info: json(stderr) }
   }
 
-  async upload(directory: string, file: File, cwd: string, signal: AbortSignal, progress: Progress) {
-    if (!absoluteCommandPath(directory)) throw new Error('Configure an absolute attachment directory in Connection settings.')
+  async upload(
+    { path, source }: { path: string; source: UploadSource }, file: File, cwd: string, signal: AbortSignal, progress: Progress,
+  ) {
+    if (!absoluteCommandPath(path)) throw new Error('An absolute Linux upload destination is required.')
     if (file.size > transferLimit) throw new Error('Each attachment can be up to 10 MiB.')
     const capability = await this.check()
     signal.throwIfAborted()
@@ -221,8 +227,9 @@ export class WorkspaceFilesystem {
     let stderr = ''
     let checksum = 0
     const filename = file.name.replace(/[^a-zA-Z0-9._-]/gu, '_').slice(-100)
-    const exit = await this.commands.run(program(uploader, directory, String(file.size), filename), {
-      cwd: cwd || undefined, signal, timeoutMs: 25_000, stdoutLimit: 2048, stderrLimit: 4096,
+    const commandCwd = source === 'cwd' ? path : cwd.replace(/\/+$/, '')
+    const exit = await this.commands.run(program(uploader, path, source, String(file.size), filename), {
+      cwd: absoluteCommandPath(commandCwd) ? commandCwd : undefined, signal, timeoutMs: 25_000, stdoutLimit: 2048, stderrLimit: 4096,
       output: (stream, bytes) => {
         if (stream === 'stdout') stdout += decoder.decode(bytes)
         else stderr += decoder.decode(bytes)
@@ -240,12 +247,12 @@ export class WorkspaceFilesystem {
         await write(new Uint8Array(trailer.buffer))
       },
     })
-    if (exit !== 0) failure(exit, stderr, true)
+    if (exit !== 0) failure(exit, stderr, source)
     const receipt = stdout.startsWith('R\n') ? json(stdout.slice(2)) : {}
     if (receipt.size !== file.size || receipt.crc32 !== checksum || typeof receipt.name !== 'string'
       || !/^[a-f0-9]{32}-[a-zA-Z0-9._-]{1,100}$/.test(receipt.name)) {
       throw new Error('Upload outcome unconfirmed. Inspect the server directory before repeating it.')
     }
-    return { path: `${directory}/${receipt.name}`, checksum }
+    return { path: `${path}/${receipt.name}`, checksum }
   }
 }

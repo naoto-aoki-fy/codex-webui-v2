@@ -920,6 +920,16 @@ export class AppState {
       && this.threadLists.archiveState(this.activeId) !== true
   }
 
+  get attachmentUploadDestination() {
+    const configured = this.attachmentDirectory
+    const cwd = this.workspaceCwd.replace(/\/+$/, '')
+    const path = configured || cwd
+    const error = absoluteCommandPath(path) ? '' : configured
+      ? 'Enter a normalized absolute Linux attachment directory in Connection Settings.'
+      : 'The current thread has no valid Linux working directory. Set an attachment directory in Connection Settings to upload.'
+    return { path, source: configured ? 'configured' : 'cwd', error } as const
+  }
+
   addAttachments(files: FileList | readonly File[]) {
     if (this.activeId && this.canAttach) return this.attachmentDrafts.add(this.attachmentKey(this.activeId), files)
   }
@@ -955,14 +965,15 @@ export class AppState {
     const fs = this.workspaceFilesystem
     if (!this.activeId || !this.canAttach || !fs) return
     const cwd = this.workspaceCwd
-    const directory = this.attachmentDirectory
+    const destination = this.attachmentUploadDestination
     const key = this.attachmentKey(this.activeId)
     const entry = this.attachmentDrafts.entries(key).find(candidate => candidate.id === id)
+    if (!entry || (!entry.reference && destination.error)) return
     const capabilities = await fs.check()
-    if (this.workspaceFilesystem !== fs || !entry) return
+    if (this.workspaceFilesystem !== fs) return
     if (entry.reference ? !capabilities.read : !capabilities.upload) return
     return this.attachmentDrafts.prepare(key, id, fs.session, async (entry, signal, progress) => {
-      if (entry.file) return fs.upload(directory, entry.file, cwd, signal, progress)
+      if (entry.file) return fs.upload(destination, entry.file, cwd, signal, progress)
       const reference = entry.reference!
       await fs.verify(reference.path, entry.size, reference.checksum, cwd, signal)
       return reference

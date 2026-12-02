@@ -20,7 +20,7 @@ Open **Execution settings** beside the message field to choose a server-advertis
 
 Open **Workspace files** to browse the conversation’s server-side cwd, inspect metadata, copy paths, or insert a path reference. Type `@` in the composer for native filename completion. Use **Attach images**, drag-and-drop, or paste to send PNG and JPEG images. Draft images stay in the current tab.
 
-On supported Linux App Servers, **Workspace files** also offers bounded text and image previews, text copying and binary downloads. **Attach files** prepares general files for upload and adds server path references to new turns. Configure an existing private attachment directory in **Connection Settings**. These operations use sandboxed App Server commands and bundled scripts with Python 3.8 or newer on the host. See the [setup, limits and retention policy](docs/workspace-and-attachments.md).
+On supported Linux App Servers, **Workspace files** also offers bounded text and image previews, text copying and binary downloads. **Attach files** prepares general files for upload and adds server path references to new turns. With **Attachment directory** blank in **Connection Settings**, uploads go directly into the current thread’s working directory. Set an existing private directory there to use it for every thread on that connection. These operations use sandboxed App Server commands and bundled scripts with Python 3.8 or newer on the host. See the [setup, limits and retention policy](docs/workspace-and-attachments.md).
 
 Use Node.js 22.12+ on the 22.x line, Node.js 24.x, or Node.js 26+. Browser tests use Google Chrome.
 

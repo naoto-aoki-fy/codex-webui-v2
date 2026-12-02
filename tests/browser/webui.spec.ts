@@ -552,6 +552,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
       return (fail = false) => resolve(fail)
     },
     seedUnread(id: string) { readStates[id] = { firstUnread: { type: 'threadStart' }, revision: `${id}-r1` } },
+    setThreadCwd(id: string, cwd: string) { managed.get(id)!.cwd = cwd },
     setSidebarLinkTargets(cwd: string, projectId: string) {
       managed.get('beta')!.cwd = cwd
       managed.set('no-directory', { ...managed.get('beta')!, id: 'no-directory', cwd: '' })
@@ -6135,7 +6136,79 @@ test('rechecks Python and previews, copies and downloads bounded workspace conte
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360)
 })
 
-test('prepares file references separately from sending and revalidates saved drafts after reload', async ({ page }) => {
+test('uploads and submits file references directly in each selected thread’s working directory by default', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true)
+  fixture.enableWorkspaceCommands()
+  await page.goto('/#/thread/alpha')
+  const attachments = page.getByRole('region', { name: 'Draft attachments' })
+  const send = page.getByRole('button', { name: 'Send', exact: true })
+  const draft = page.getByRole('textbox', { name: 'Message' })
+
+  for (const { id, cwd, name } of [alpha, beta]) {
+    if (id === beta.id) await page.locator('#threads [data-thread-id=beta]').click()
+    await expect(page.locator('main #title')).toHaveText(name)
+    await page.getByLabel('Attachments', { exact: true }).click()
+    const pick = page.getByRole('button', { name: 'Attach files', exact: true })
+    await expect(pick).toBeEnabled()
+    await expect(pick).toHaveAccessibleDescription(/blank, uploads go directly into the current thread’s working directory/)
+    const bytes = Buffer.from(name)
+    await page.locator('#general-attachment-input').setInputFiles({
+      name: 'packet.txt', mimeType: 'text/plain', buffer: bytes,
+    })
+    await expect(attachments).toContainText('Ready to upload to the current thread’s working directory')
+    await attachments.getByRole('button', { name: 'Upload packet.txt' }).click()
+    await expect(attachments).toContainText('Server path ready')
+    const path = `${cwd}/0123456789abcdef0123456789abcdef-packet.txt`
+    expect(fixture.commands.uploaded.get(path)).toEqual(bytes)
+    await draft.fill('Check this file')
+    await send.click()
+    await expect.poll(() => fixture.frames.find(frame => frame.method === 'turn/start' && frame.params?.threadId === id)?.params?.input)
+      .toEqual([{ type: 'text', text: `Check this file\nUploaded server file (path reference): "${path}"`, text_elements: [] }])
+  }
+  expect(fixture.commands.uploaded.size).toBe(2)
+  const uploads = fixture.frames.filter(frame => frame.method === 'command/exec'
+    && (frame.params?.command as string[])[3].includes('def upload('))
+  expect(uploads.map(frame => (frame.params?.command as string[]).slice(4, 6)))
+    .toEqual([[alpha.cwd, 'cwd'], [beta.cwd, 'cwd']])
+  await page.getByRole('button', { name: 'Connection Settings' }).click()
+  const directory = page.getByLabel('Attachment directory on App Server')
+  await expect(directory).toHaveValue('')
+  await expect(directory).toHaveAccessibleDescription(/Leave blank to upload directly into the current thread’s working directory/)
+})
+
+test('disables upload when the thread has no valid working directory and enables it with an explicit destination', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true)
+  fixture.setThreadCwd('alpha', '')
+  fixture.setThreadCwd('beta', 'relative/beta')
+  fixture.enableWorkspaceCommands()
+  await page.goto('/#/thread/alpha')
+  const attachments = page.getByRole('region', { name: 'Draft attachments' })
+  const upload = attachments.getByRole('button', { name: 'Upload local.txt' })
+  for (const { id, name } of [alpha, beta]) {
+    if (id === beta.id) await page.locator('#threads [data-thread-id=beta]').click()
+    await expect(page.locator('main #title')).toHaveText(name)
+    await expect(page.getByRole('textbox', { name: 'Message' })).toBeEditable()
+    await page.locator('#general-attachment-input').setInputFiles({
+      name: 'local.txt', mimeType: 'text/plain', buffer: Buffer.from(name),
+    })
+    await expect(upload).toBeDisabled()
+    await expect(attachments).toContainText('The current thread has no valid Linux working directory.')
+  }
+  expect(fixture.frames.some(frame => frame.method === 'command/exec' && (frame.params?.command as string[])[3].includes('def upload(')))
+    .toBe(false)
+
+  await page.getByRole('button', { name: 'Connection Settings' }).click()
+  await page.getByLabel('Attachment directory on App Server').fill('/safe/attachments')
+  await page.getByRole('button', { name: 'Save and Connect' }).click()
+  await expect(upload).toBeEnabled()
+  await upload.click()
+  await expect(attachments).toContainText('Server path ready')
+  expect([...fixture.commands.uploaded]).toEqual([
+    ['/safe/attachments/0123456789abcdef0123456789abcdef-local.txt', Buffer.from('Beta')],
+  ])
+})
+
+test('prioritizes the configured attachment directory, prepares references separately and revalidates saved drafts after reload', async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.enableWorkspaceCommands()
   fixture.deferSubmit()
@@ -6153,6 +6226,7 @@ test('prepares file references separately from sending and revalidates saved dra
   await attachments.getByRole('button', { name: 'Upload packet.zip' }).click()
   await expect(attachments).toContainText('Server path ready')
   const path = [...fixture.commands.uploaded.keys()][0]
+  expect(path).toBe('/safe/attachments/0123456789abcdef0123456789abcdef-packet.zip')
   expect(fixture.commands.uploaded.get(path)).toEqual(Buffer.from([255, 0, 128]))
   await page.reload()
   await expect(attachments).toContainText('Verify availability before sending')

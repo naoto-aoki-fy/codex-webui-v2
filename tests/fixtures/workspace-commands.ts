@@ -68,7 +68,8 @@ export function mockWorkspaceCommands() {
         return
       }
       if (script.includes('O_TMPFILE')) {
-        const [directory, size, filename] = args
+        const [directory, source, size, filename] = args
+        if (source !== 'cwd' && source !== 'configured') throw new Error('Invalid upload destination source.')
         const chunks: Buffer[] = []
         running.set(processId, { id: frame.id, write(bytes, close) {
           if (bytes) chunks.push(bytes)

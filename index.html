@@ -201,9 +201,9 @@
                 <button id="workspace-files" type="button" aria-haspopup="dialog" disabled>Workspace files</button>
                 <button id="attach-images" type="button" disabled>Attach images</button>
                 <input id="attachment-input" type="file" accept="image/png,image/jpeg" multiple hidden>
-                <button id="attach-files" type="button" disabled>Attach files</button>
+                <button id="attach-files" type="button" aria-describedby="attachment-memory" disabled>Attach files</button>
                 <input id="general-attachment-input" type="file" multiple hidden>
-                <p id="attachment-memory">Local files and draft images stay in this tab. Uploaded files are referenced by server path.</p>
+                <p id="attachment-memory">Local files and draft images stay in this tab. If Attachment directory is blank, uploads go directly into the current thread’s working directory. Uploaded files are referenced by server path.</p>
                 <button id="composer-plan-mode" type="button" aria-pressed="false" disabled>Plan mode <span class="ui-icon icon-check" aria-hidden="true" hidden></span></button>
                 <button id="composer-thread-goal" type="button" aria-haspopup="dialog" disabled>Thread goal…</button>
                 <button id="composer-settings" type="button" aria-haspopup="dialog" disabled>Execution settings</button>
@@ -538,7 +538,7 @@
             <label for="attachment-directory">Attachment directory on App Server</label>
             <input id="attachment-directory" autocomplete="off" autocapitalize="off" spellcheck="false"
               maxlength="4096" aria-describedby="attachment-directory-help">
-            <p id="attachment-directory-help">Optional. Use an existing private Linux directory with mode 0700.</p>
+            <p id="attachment-directory-help">Leave blank to upload directly into the current thread’s working directory. For a custom destination, use an existing private Linux directory with mode 0700.</p>
             <label for="history-directory">SQLite history directory on App Server</label>
             <input id="history-directory" autocomplete="off" autocapitalize="off" spellcheck="false"
               maxlength="4096" aria-describedby="history-directory-help">
