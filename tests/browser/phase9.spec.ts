@@ -951,7 +951,7 @@ test('edits a reused Objective and manages files independently in the goal dialo
   await goal.getByRole('button', { name: 'Close', exact: true }).click()
 
   await page.getByRole('dialog', { name: 'Alpha', exact: true }).getByRole('button', { name: 'Close', exact: true }).click()
-  await page.getByRole('link', { name: /^Beta / }).click()
+  await page.locator('#threads [data-thread-id=beta]').click()
   await expect(page.locator('#title')).toHaveText('Beta')
   await openGoal(page, 'beta')
   await objective.fill('Unsaved Objective')

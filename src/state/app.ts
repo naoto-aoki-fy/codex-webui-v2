@@ -250,7 +250,7 @@ export class AppState {
 
   get sidebarView(): SidebarView {
     const saved = this.preferences.get(this.preferenceKey('sidebarView'))
-    return sidebarViews.find(view => view === saved) ?? 'projects'
+    return sidebarViews.find(view => view === saved) ?? 'cwd'
   }
 
   get threadOrder(): ThreadOrder {

@@ -7,7 +7,7 @@ import type { ThreadListRow } from '../codex/sqlite-thread-list.ts'
 export const pinnedSectionId = '01984de2-8f74-7c91-a3b2-5c5e937cf318'
 export type ListKind = 'ordinary' | 'pinned' | 'archived' | 'search'
 export type SearchScope = 'titles' | 'messages'
-export const sidebarViews = ['projects', 'threads', 'cwd'] as const
+export const sidebarViews = ['cwd', 'threads', 'projects'] as const
 export const cwdOrders = ['recent', 'path-asc', 'path-desc'] as const
 export type SidebarView = typeof sidebarViews[number]
 export type CwdOrder = typeof cwdOrders[number]

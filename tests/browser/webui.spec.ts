@@ -29,6 +29,13 @@ const pin = { id: pinId, name: 'Pinned', appearance: null }
 const gamma = { ...beta, id: 'gamma', name: 'Gamma', cwd: '/workspace/gamma' }
 const pageOf = <T>(data: T[], nextCursor: string | null = null) => ({ data, nextCursor })
 
+async function selectProjectsView(page: Page) {
+  const options = page.locator('#history-options summary')
+  await options.click()
+  await page.getByRole('radio', { name: 'Projects', exact: true }).check()
+  await options.click()
+}
+
 async function expectTablerIcon(control: Locator, name: string) {
   const icon = control.locator(':scope > .ui-icon[aria-hidden=true]')
   await expect(icon).toBeVisible()
@@ -686,7 +693,7 @@ test('switches servers, restores endpoint-specific drafts and recovers from a fa
 
   await page.goto('/')
   await expect(status).toHaveText('Connected')
-  await expect(page.getByRole('heading', { name: 'Alpha' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Alpha', exact: true })).toBeVisible()
   await expect(draft).toHaveValue('Legacy local draft')
   local.request('approval', 'item/commandExecution/requestApproval', {
     threadId: 'alpha', turnId: 'recent', itemId: 'old-command', command: 'local pending command',
@@ -842,7 +849,7 @@ test('paginates native history and ignores a delayed resume after switching thre
   await page.getByRole('link', { name: /Alpha/ }).click()
   await expect.poll(() => fixture.frames.some(frame => frame.method === 'thread/resume')).toBe(true)
   await page.getByRole('link', { name: /Beta/ }).click()
-  await expect(page.getByRole('heading', { name: 'Beta' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Beta', exact: true })).toBeVisible()
   fixture.releaseAlpha()
   await expect(page.getByText('Recent history')).toHaveCount(0)
   await page.getByRole('link', { name: /Alpha/ }).click()
@@ -860,6 +867,7 @@ test('retains two native sidebar pages on reconnect and updates them on the firs
   const lists = () => fixture.frames.filter(frame => frame.method === 'thread/list' && !frame.params?.includedThreadIds)
   await page.setViewportSize({ width: 1200, height: 480 })
   await page.goto('/#/thread/alpha')
+  await selectProjectsView(page)
   const rows = page.locator('#threads .thread-row')
   const more = page.getByRole('button', { name: 'More threads', exact: true })
   await more.click()
@@ -1176,6 +1184,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }
     const historyLines = 'History line\n\n'.repeat(60)
     fixture.setRecentItems([agent(`Recent history\n\n${historyLines}${readingParagraph}\n\n${historyLines}`)])
     await page.goto('/')
+    await selectProjectsView(page)
     const sidebar = page.locator('.sidebar')
     const threadsHeading = sidebar.getByRole('heading', { name: 'Threads', exact: true })
     await page.getByRole('button', { name: 'Search and filters', exact: true }).click()
@@ -1306,7 +1315,7 @@ test('opens and dismisses the drawer without changing the selected conversation'
   await expect(toggle).toBeFocused()
   await toggle.press('Enter')
   await sidebar.locator('[data-thread-id=beta]').click()
-  await expect(page.getByRole('heading', { name: 'Beta' })).toBeFocused()
+  await expect(page.getByRole('heading', { name: 'Beta', exact: true })).toBeFocused()
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await expect(page).toHaveURL(/#\/thread\/beta$/)
 })
@@ -1471,7 +1480,7 @@ test('scrolls the entire desktop sidebar independently of conversation history',
   const sidebarTopAfterHistoryScroll = await sidebar.locator('.sidebar-scroll').evaluate(node => node.scrollTop)
   expect(Math.abs(sidebarTopAfterHistoryScroll - sidebarTop)).toBeLessThanOrEqual(1)
 
-  await sidebar.getByRole('link', { name: /^Thread 9 / }).hover()
+  await sidebar.locator('[data-thread-id=thread-9]').hover()
   await wheelAndWaitForScrollEnd(sidebar.locator('.sidebar-scroll'), 2000)
   await expect(lastThread).toBeInViewport({ ratio: 1 })
   await expect(heading).not.toBeInViewport()
@@ -2371,7 +2380,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
       await expect(sidebar).toHaveCSS('background-color', palette.canvas)
       await expect(sidebar.locator('.sidebar-footer')).toHaveCSS('border-top-color', palette.divider)
       await expect(selectedThread).toHaveCSS('background-color', palette.highlight)
-      await expect(selectedThread.locator('small').first()).toHaveCSS('color', palette.muted)
+      await expect(sidebar.locator('.cwd-group[data-active] .cwd-path')).toHaveCSS('color', palette.muted)
       await otherThread.locator('.thread').hover()
       await expect(otherThread).toHaveCSS('background-color', palette.highlight)
       await expect(otherThread.locator('.thread')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
@@ -3204,7 +3213,7 @@ test('configures native execution, restores per-thread settings, and isolates se
   await page.getByRole('button', { name: 'Connection Settings' }).click()
   await page.getByLabel('WebSocket URL').fill(remoteEndpoint)
   await page.getByRole('button', { name: 'Save and Connect' }).click()
-  await page.getByRole('link', { name: /^(?:Unread )?Remote Alpha / }).click()
+  await page.getByRole('link', { name: /^(?:Unread )?Remote Alpha$/ }).click()
   await page.getByLabel('Attachments', { exact: true }).click()
   await settings.click()
   await expect(modelSelector.locator('option')).toHaveText([
@@ -3660,7 +3669,7 @@ test('answers multiple pending native requests across threads while preserving a
   })
   await page.locator('#user-input-dialog').getByRole('button', { name: 'Close' }).click()
   await page.locator('#approval-dialog').getByRole('button', { name: 'Close' }).click()
-  await page.getByRole('link', { name: /^Waiting for input Beta / }).click()
+  await page.getByRole('link', { name: 'Waiting for input Beta', exact: true }).click()
   const approval = page.getByRole('region', { name: 'Pending approvals' })
   await expect(approval).toContainText('echo fixture')
   const dialog = page.getByRole('dialog', { name: 'Pending questions' })
@@ -4144,6 +4153,7 @@ test('switches project sort orders, restores the choice on reload and moves proj
   await page.goto('/')
   const listOptions = page.locator('#history-options summary')
   await listOptions.click()
+  await page.getByRole('radio', { name: 'Projects', exact: true }).check()
   const sort = page.getByLabel('Project sort order')
   const projects = page.locator('.project-name')
   const moveUp = page.getByRole('button', { name: 'Move Project A up' })
@@ -4187,6 +4197,7 @@ test('renders Tabler project actions in both themes on a narrow screen and keeps
   await expect(page.locator('#title')).toHaveText('Alpha')
   await page.getByRole('button', { name: 'Threads', exact: true }).press('Enter')
   await expectTablerIcon(page.getByRole('button', { name: 'Close threads' }), 'x')
+  await selectProjectsView(page)
   const project = page.getByRole('region', { name: 'Project A' })
   await expect(project).toBeVisible()
   const options = page.locator('#history-options')
@@ -4237,6 +4248,7 @@ test('uses a right-aligned project pagination icon through loading, more and ret
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.populateSidebarViews()
   await page.goto('/')
+  await selectProjectsView(page)
   const project = page.getByRole('region', { name: 'Project A' })
   const button = (label: string) => project.getByRole('button', { name: label, exact: true })
   const releaseFirst = fixture.holdThreadPage(params => params.projectId === 'project-a' && !params.cursor)
@@ -4274,6 +4286,7 @@ test('creates, edits and reorders native projects with a browsable server worksp
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.failProjectList()
   await page.goto('/')
+  await selectProjectsView(page)
   await expect(page.locator('[data-thread-id=alpha]')).toBeVisible()
   const retry = page.getByRole('button', { name: 'Retry loading projects' })
   await expectThreadPageButton(retry, 'Retry loading projects')
@@ -4414,6 +4427,7 @@ test('centers Tabler menu icons in both themes and opens the corresponding actio
 test('preserves project thread history, draft, and cwd through moves, pinning, archive and project deletion', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   await page.goto('/')
+  await selectProjectsView(page)
   const projectA = page.getByRole('region', { name: 'Project A' })
   const projectB = page.getByRole('region', { name: 'Project B' })
   const alphaLink = page.locator('[data-thread-id=alpha]')
@@ -4470,6 +4484,7 @@ test('creates one project thread on mobile and ignores superseded directory resp
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   await page.setViewportSize({ width: 320, height: 568 })
   await page.goto('/')
+  await selectProjectsView(page)
   await page.getByRole('button', { name: 'New thread in Project B' }).click()
   const dialog = page.locator('#new-thread-settings')
   const path = dialog.getByLabel(/Working directory/)
@@ -4667,13 +4682,11 @@ test('saves a late creation draft without sending after leaving the Composer', a
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
 })
 
-test('opens a working-directory link from the mobile drawer and returns to the original conversation', async ({ page }) => {
+test('opens a folder link from the mobile drawer and returns to the original conversation', async ({ page }) => {
   await installFixture(page, '**/codex/ws', false, true, true)
   await page.setViewportSize({ width: 390, height: 720 })
   await page.goto('/#/thread/alpha')
   await page.getByRole('button', { name: 'Threads', exact: true }).click()
-  await page.locator('#history-options summary').click()
-  await page.getByRole('radio', { name: 'Working directories' }).check()
   await page.getByRole('link', { name: 'beta /workspace/beta', exact: true }).click()
   await expect(page).toHaveURL(/#\/new\?cwd=%2Fworkspace%2Fbeta$/)
   await expect(page.getByLabel('Working directory on the App Server host', { exact: true })).toHaveValue('/workspace/beta')
@@ -4741,6 +4754,7 @@ test('opens sidebar links in place and in new tabs, preserving history and requi
   const projectHash = `#/new?project=${encodeURIComponent(projectId)}`
 
   await page.goto('/codex-webui-v2/#/thread/alpha')
+  await selectProjectsView(page)
   await expect(page).toHaveTitle('Alpha - alpha - Codex WebUI')
   const beta = page.locator('#threads').getByRole('link', { name: /^Beta \/workspace/ })
   await expect(beta).toHaveAttribute('href', '#/thread/beta')
@@ -4781,7 +4795,7 @@ test('opens sidebar links in place and in new tabs, preserving history and requi
   expect(starts()).toHaveLength(0)
 
   await page.locator('#history-options summary').click()
-  await page.getByRole('radio', { name: 'Working directories' }).check()
+  await page.getByRole('radio', { name: 'Directories' }).check()
   const unknown = page.getByRole('region', { name: 'Working directory unavailable' })
   await expect(unknown.getByRole('heading')).toHaveText('Working directory unavailable')
   await expect(unknown.locator('h3 a')).toHaveCount(0)
@@ -4840,6 +4854,7 @@ test('opens sidebar links in place and in new tabs, preserving history and requi
 test('styles project and folder name links in both themes and keeps their keyboard focus outline', async ({ page }) => {
   await installFixture(page, '**/codex/ws', false, true, true)
   await page.goto('/')
+  await selectProjectsView(page)
   const thread = page.locator('#threads [data-thread-id=alpha]')
   const dialog = page.locator('#new-thread-settings')
   const expectLinkStyle = async (name: string, folder = false) => {
@@ -4872,7 +4887,7 @@ test('styles project and folder name links in both themes and keeps their keyboa
   }
   await expectLinkStyle('Project A')
   await page.locator('#history-options summary').click()
-  await page.getByRole('radio', { name: 'Working directories' }).check()
+  await page.getByRole('radio', { name: 'Directories' }).check()
   await expectLinkStyle('alpha /workspace/alpha', true)
 })
 
@@ -4881,6 +4896,7 @@ test('moves sidebar heading highlights with the selected thread, including colla
   fixture.populateSidebarViews()
   await page.emulateMedia({ colorScheme: 'light' })
   await page.goto('/')
+  await selectProjectsView(page)
   const threads = page.locator('#threads')
   const projectA = threads.getByRole('region', { name: 'Project A' })
   const projectB = threads.getByRole('region', { name: 'Project B' })
@@ -4908,7 +4924,7 @@ test('moves sidebar heading highlights with the selected thread, including colla
   await expect(headerB).toHaveCSS('background-color', highlight)
 
   await page.locator('#history-options summary').click()
-  await page.getByRole('radio', { name: 'Working directories' }).check()
+  await page.getByRole('radio', { name: 'Directories' }).check()
   const folderA = threads.getByRole('region', { name: '/workspace/a/repo' }).getByRole('heading')
   const folderB = threads.getByRole('region', { name: '/workspace/b/repo' }).getByRole('heading')
   await expect(folderA).toHaveCSS('background-color', highlight)
@@ -5029,6 +5045,7 @@ test('reads a direct link to the saved selection but leaves restoration and reco
 test('keeps a running thread and pending requests reachable during project navigation and search', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   await page.goto('/')
+  await selectProjectsView(page)
   const a = page.getByRole('region', { name: 'Project A' })
   await a.locator('[data-thread-id=alpha]').click()
   const draft = page.getByRole('textbox', { name: 'Message' })
@@ -5069,6 +5086,7 @@ test('uses endpoint-scoped project collapse preferences on a connection change',
   const oldFixture = await installFixture(page, endpoint, false, true, true)
   const newFixture = await installFixture(page, second, false, true, true)
   await page.goto('/')
+  await selectProjectsView(page)
   const project = page.getByRole('region', { name: 'Project A' })
   const toggle = project.getByRole('button', { name: 'Toggle Project A', exact: true })
   await toggle.click()
@@ -5077,6 +5095,8 @@ test('uses endpoint-scoped project collapse preferences on a connection change',
   const settings = page.getByRole('dialog', { name: 'Connection Settings' })
   await settings.getByLabel('WebSocket URL').fill(second)
   await settings.getByRole('button', { name: 'Save and Connect' }).click()
+  await expect(page.locator('#status')).toHaveText('Connected')
+  await selectProjectsView(page)
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
   await expect(project.locator('[data-thread-id=alpha]')).toBeVisible()
   expect(oldFixture.closed).toHaveLength(1)
@@ -5159,7 +5179,7 @@ test('shows sidebar status icons in order and updates them as execution and read
   await expect(running).toHaveCount(0)
 })
 
-for (const view of ['Threads', 'Projects', 'Working directories', 'Pinned'] as const) {
+for (const view of ['Directories', 'Threads', 'Projects', 'Pinned'] as const) {
   test(`keeps the running loader connected in ${view} through sidebar updates`, async ({ page }) => {
     const fixture = await installFixture(page, '**/codex/ws', false, true, true)
     fixture.populateSidebarViews()
@@ -5167,7 +5187,7 @@ for (const view of ['Threads', 'Projects', 'Working directories', 'Pinned'] as c
     fixture.seedUnread(id)
     await page.goto('/')
     const sidebar = page.locator('#threads')
-    if (view !== 'Projects' && view !== 'Pinned') {
+    if (view !== 'Pinned') {
       await page.locator('#history-options summary').click()
       await page.getByRole('radio', { name: view, exact: true }).check()
     }
@@ -5228,7 +5248,7 @@ for (const view of ['Threads', 'Projects', 'Working directories', 'Pinned'] as c
   })
 }
 
-test('switches regular sidebar views and opens threads from projects, the flat list and exact cwd groups', async ({ page }) => {
+test('defaults to Directories, restores the selected view on reload and opens threads in all three views', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.populateSidebarViews()
   await page.goto('/')
@@ -5247,7 +5267,16 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   const middleIcons = middleRow.getByRole('img')
   const aardvark = threads.locator('[data-thread-id=beta]')
 
-  await expect(view.getByRole('radio', { name: 'Projects' })).toBeChecked()
+  const directories = view.getByRole('radio', { name: 'Directories', exact: true })
+  const projects = view.getByRole('radio', { name: 'Projects', exact: true })
+  await expect(view.locator('label')).toHaveText(['Directories', 'Threads', 'Projects'])
+  await expect(view.locator('input[checked]')).toHaveValue('cwd')
+  await expect(directories).toBeChecked()
+  await expect(groups).toHaveText(['repo /workspace/a/repo', 'repo /workspace/b/repo'])
+  await projects.check()
+  await page.reload()
+  await listOptions.click()
+  await expect(projects).toBeChecked()
   await expect(pinned).toHaveCount(1)
   await page.getByRole('region', { name: 'Project A' }).locator('[data-thread-id=alpha]').click()
   await expect(title).toHaveText('Alpha')
@@ -5272,7 +5301,7 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   await expect(rows).toHaveText(['Pinned conversation', 'Aardvark', 'Alpha', 'Member', 'Middle'])
 
   await listOptions.click()
-  await view.getByRole('radio', { name: 'Working directories' }).check()
+  await directories.check()
   await expect(sort).toHaveValue('title-asc')
   await expect(groups).toHaveText(['repo /workspace/a/repo', 'repo /workspace/b/repo'])
   const layout = page.locator('.layout')
@@ -5316,7 +5345,7 @@ test('switches regular sidebar views and opens threads from projects, the flat l
     .toHaveText(['Middle', 'Member', 'Alpha'])
   await page.reload()
   await listOptions.click()
-  await expect(view.getByRole('radio', { name: 'Working directories' })).toBeChecked()
+  await expect(directories).toBeChecked()
   await expect(cwdOrder).toHaveValue('path-desc')
   await expect(sort).toHaveValue('title-desc')
 
@@ -5332,7 +5361,7 @@ test('switches regular sidebar views and opens threads from projects, the flat l
   await expect(aardvark.locator('.thread-details')).toHaveCount(0)
 })
 
-test('limits fetched threads independently per working directory and resets expansion for a new destination or reload', async ({ page, baseURL }) => {
+test('limits fetched threads per group in Directories and resets expansion for a new destination or reload', async ({ page, baseURL }) => {
   const endpoint = new URL('/codex/ws', baseURL!.replace(/^http/, 'ws')).href
   const alternate = 'wss://folder-limits.example.test/codex/ws'
   const fixture = await installFixture(page, endpoint, false, true)
@@ -5355,8 +5384,6 @@ test('limits fetched threads independently per working directory and resets expa
   const titles = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => `Fixture ${prefix} ${i + 1}`)
   const rows = (folder: Locator) => folder.locator('.thread-title')
 
-  await expect(rows(threads).filter({ hasText: /^Fixture A \d+$/ })).toHaveCount(12)
-  await selectView('Working directories')
   await expect(rows(folderA)).toHaveText(titles('A', 5))
   await expectThreadPageButton(expand(folderA), 'Show more threads')
   await expect(rows(folderB)).toHaveText(titles('B', 5))
@@ -5380,7 +5407,7 @@ test('limits fetched threads independently per working directory and resets expa
   await selectView('Threads')
   await expect(rows(threads).filter({ hasText: /^Fixture A \d+$/ })).toHaveCount(12)
   await expect(threads.getByRole('button', { name: 'Show more threads', exact: true })).toHaveCount(0)
-  await selectView('Working directories')
+  await selectView('Directories')
   await expect(rows(folderA)).toHaveText(titles('A', 10))
 
   const release = fixture.holdThreadPage(params => params.cursor === 'folder-tail')
@@ -5425,7 +5452,6 @@ test('limits fetched threads independently per working directory and resets expa
     await expect(page.locator('#status')).toHaveText('Connected')
   }
   await connect(alternate, remote)
-  await selectView('Working directories')
   await expect(rows(folderA)).toHaveText(titles('A', 5))
   await connect(endpoint, fixture)
   await expect(rows(folderA)).toHaveText(titles('A', 5))
@@ -5466,6 +5492,7 @@ test('forks full native history into its project and preserves back, forward, re
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks()
   await page.goto('/#/thread/alpha')
+  await selectProjectsView(page)
   const draft = page.getByRole('textbox', { name: 'Message' })
   await draft.fill('Source draft')
   const settings = page.getByRole('button', { name: 'Execution settings' })
@@ -5997,7 +6024,7 @@ test('isolates pending images across threads and endpoints and preserves uncerta
   await page.locator('#attachment-input').setInputFiles({ name: 'local.png', mimeType: 'image/png', buffer: png })
   await expect(attachments.getByRole('img')).toBeVisible()
   await page.evaluate(() => { location.hash = '#/thread/beta' })
-  await expect(page.getByRole('heading', { name: 'Beta' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Beta', exact: true })).toBeVisible()
   await expect(attachments).toBeHidden()
   await page.evaluate(() => { location.hash = '#/thread/alpha' })
   await expect(attachments).toContainText('local.png')
@@ -6185,7 +6212,7 @@ test('keeps transfer operations in their originating draft and reports cancellat
   await attach('hold-thread.bin')
   await expect(attachments.getByRole('progressbar')).toHaveAttribute('value', '5')
   await page.evaluate(() => { location.hash = '#/thread/beta' })
-  await expect(page.getByRole('heading', { name: 'Beta' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Beta', exact: true })).toBeVisible()
   await expect(attachments).toBeHidden()
   fixture.commands.release()
   await page.evaluate(() => { location.hash = '#/thread/alpha' })

@@ -38,18 +38,18 @@
                 <button id="new-project" type="button" aria-haspopup="dialog" hidden>New project</button>
                 <div id="regular-thread-controls">
                   <div class="sidebar-views" role="radiogroup" aria-label="Sidebar view">
-                    <label><input type="radio" name="sidebar-view" value="projects" checked> Projects</label>
+                    <label><input type="radio" name="sidebar-view" value="cwd" checked> Directories</label>
                     <label><input type="radio" name="sidebar-view" value="threads"> Threads</label>
-                    <label><input type="radio" name="sidebar-view" value="cwd"> Working directories</label>
+                    <label><input type="radio" name="sidebar-view" value="projects"> Projects</label>
                   </div>
-                  <div id="project-order-field" class="sidebar-sort">
+                  <div id="project-order-field" class="sidebar-sort" hidden>
                     <label for="project-sort">Project sort order</label>
                     <select id="project-sort">
                       <option value="recencyAt">Recent activity</option>
                       <option value="position">Manual order</option>
                     </select>
                   </div>
-                  <div id="thread-order-field" class="sidebar-sort" hidden>
+                  <div id="thread-order-field" class="sidebar-sort">
                     <label for="thread-order">Thread sort order</label>
                     <select id="thread-order">
                       <option value="updated-desc">Updated date · newest first</option>
@@ -60,7 +60,7 @@
                       <option value="title-desc">Title Z–A</option>
                     </select>
                   </div>
-                  <div id="cwd-order-field" class="sidebar-sort" hidden>
+                  <div id="cwd-order-field" class="sidebar-sort">
                     <label for="cwd-order">Working directory sort order</label>
                     <select id="cwd-order">
                       <option value="recent">Latest thread update</option>

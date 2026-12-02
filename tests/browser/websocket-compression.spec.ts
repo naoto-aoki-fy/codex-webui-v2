@@ -147,7 +147,7 @@ test('negotiates binary and text upgrades, falls back once on a legacy proxy, an
     await page.getByLabel('WebSocket URL').fill(`${endpoint}/${mode}`)
     await page.getByRole('button', { name: 'Save and Connect' }).click()
     await expect(page.locator('#status')).toHaveText('Connected')
-    await expect(page.getByRole('link', { name: 'Alpha /workspace', exact: true })).toBeVisible()
+    await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
     const session = sessions.at(-1)!
     expect(session.path).toBe('/' + mode)
     expect(session.protocol).toBe(protocol)
@@ -165,7 +165,7 @@ test('negotiates binary and text upgrades, falls back once on a legacy proxy, an
 
     if (mode === 'compressed') {
       expect(session.window).toBe(0x48)
-      await page.getByRole('link', { name: 'Alpha /workspace', exact: true }).click()
+      await page.locator('#threads [data-thread-id=alpha]').click()
       await page.getByRole('button', { name: 'Conversation actions' }).click()
       await page.getByRole('button', { name: 'Rename', exact: true }).click()
       await page.getByRole('textbox', { name: 'Thread name' }).fill('日本語の会話')
@@ -200,7 +200,7 @@ test('saves a text-only preference per endpoint and restores automatic compressi
   })
   async function expectConnection(path: string, compressed: boolean) {
     await expect(status).toHaveText('Connected')
-    await expect(page.getByRole('link', { name: 'Alpha /workspace', exact: true })).toBeVisible()
+    await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
     const session = sessions.at(-1)!
     expect(session.path).toBe(path)
     expect(session.protocol).toBe(compressed ? zstd : '')
@@ -273,7 +273,7 @@ test('falls back to text before RPC when the compression module cannot load', as
   await page.addInitScript(url => localStorage.setItem('codex-webui.v2.endpoint', url), `${endpoint}/compressed`)
   await page.goto('/')
   await expect(page.locator('#status')).toHaveText('Connected')
-  await expect(page.getByRole('link', { name: 'Alpha /workspace', exact: true })).toBeVisible()
+  await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
   expect(moduleRequests).toBe(1)
   expect(upgrades).toEqual([['/compressed', offers], ['/compressed', undefined]])
   expect(sessions[0].methods).toEqual([])
@@ -302,7 +302,7 @@ test('falls back to text before RPC when the CDN codec fails integrity verificat
   await page.getByLabel('WebSocket URL').fill(`${endpoint}/compressed`)
   await page.getByRole('button', { name: 'Save and Connect' }).click()
   await expect(page.locator('#status')).toHaveText('Connected')
-  await expect(page.getByRole('link', { name: 'Alpha /workspace', exact: true })).toBeVisible()
+  await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
   expect(codecRequests).toBe(1)
   expect(upgrades).toEqual([['/compressed', offers], ['/compressed', undefined]])
   expect(sessions.map(session => session.methods.filter(method => method === 'initialize'))).toEqual([[], ['initialize']])

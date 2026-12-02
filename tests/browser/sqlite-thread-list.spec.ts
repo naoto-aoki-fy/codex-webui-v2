@@ -118,6 +118,10 @@ async function installFixture(page: Page, initialMissing: string[] = []) {
     hasDelayed: () => !!release, release: () => release!() }
 }
 
+async function startInProjectsView(page: Page) {
+  await page.addInitScript(() => localStorage.setItem('codex-webui.v2.sidebarView', 'projects'))
+}
+
 const workspace = (page: Page) => page.getByRole('region', { name: 'Workspace', exact: true })
 const members = (page: Page) => workspace(page).locator('[data-thread-id]')
 async function expand(page: Page) {
@@ -129,6 +133,7 @@ async function expand(page: Page) {
 
 test('keeps loaded SQLite pages on reconnect until a manual sidebar refresh', async ({ page }) => {
   const fixture = await installFixture(page)
+  await startInProjectsView(page)
   await page.goto('/')
   await expect(workspace(page)).toBeVisible()
   await expand(page)
@@ -176,6 +181,7 @@ test('loads new sidebar pages when the SQLite history directory changes', async 
 test('restores the selected conversation while the initial list is pending and retires that list on reconnect', async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.delay('ordinary')
+  await startInProjectsView(page)
   await page.goto('/#/thread/selected-thread')
   await expect.poll(fixture.hasDelayed).toBe(true)
   await expect(page.locator('#status')).toHaveText('Connected')
@@ -193,8 +199,9 @@ test('restores the selected conversation while the initial list is pending and r
   expect(fixture.resumed).toEqual(['selected-thread', 'selected-thread'])
 })
 
-test('loads the default Projects view, expansion, keyset pages, pins, cwd and title search without list RPCs', async ({ page }) => {
+test('loads project groups, keyset pages, pins, directory groups and title search without list RPCs', async ({ page }) => {
   const fixture = await installFixture(page)
+  await startInProjectsView(page)
   await page.goto('/')
   await page.getByRole('button', { name: 'Search and filters', exact: true }).click()
   const listOptions = page.locator('#history-options summary')
@@ -220,7 +227,7 @@ test('loads the default Projects view, expansion, keyset pages, pins, cwd and ti
   expect(fixture.resumed).toEqual(['row-44', 'row-00'])
 
   await listOptions.click()
-  await page.getByRole('radio', { name: 'Working directories' }).check()
+  await page.getByRole('radio', { name: 'Directories' }).check()
   const directory = list.getByRole('region', { name: '/sqlite/main' })
   const directoryRows = directory.locator('[data-thread-id]')
   const moreThreads = page.getByRole('button', { name: 'More threads', exact: true })
@@ -246,6 +253,7 @@ test('loads the default Projects view, expansion, keyset pages, pins, cwd and ti
 
 test('uses the native API only for missing features and probes again on refresh after reconnect', async ({ page }) => {
   const fixture = await installFixture(page, ['projects', 'projectMembers'])
+  await startInProjectsView(page)
   await page.goto('/')
   await expect(workspace(page)).toBeVisible()
   await expand(page)
@@ -266,6 +274,7 @@ test('uses the native API only for missing features and probes again on refresh 
 
 test('uses native section discovery and receipt enrichment while keeping SQLite rows and cursors', async ({ page }) => {
   const fixture = await installFixture(page, ['pinned', 'receipts'])
+  await startInProjectsView(page)
   await page.goto('/')
   await expect(page.locator('#threads [data-thread-id=pin]')).toContainText('Pinned fixture')
   await expect(members(page).first()).toHaveAccessibleName('Unread Same title /sqlite/main')
@@ -283,6 +292,7 @@ test('uses native section discovery and receipt enrichment while keeping SQLite 
 test('collects only SQLite candidates across native pages and stops after the last match', async ({ page }) => {
   const fixture = await installFixture(page, ['membership'])
   fixture.delay('pinnedMembers')
+  await startInProjectsView(page)
   await page.goto('/')
   await expect.poll(fixture.hasDelayed).toBe(true)
   await expect(members(page)).toHaveCount(40)
@@ -312,6 +322,7 @@ test('collects only SQLite candidates across native pages and stops after the la
 
 test('shows automation rows and limits read actions to user and legacy rows without supplemental lists', async ({ page }) => {
   const fixture = await installFixture(page)
+  await startInProjectsView(page)
   await page.goto('/')
   await expect(page.locator('#status')).toHaveText('Connected')
   const actions = page.locator('#thread-actions-dialog')
@@ -353,6 +364,7 @@ test('shows automation rows and limits read actions to user and legacy rows with
 
 test('uses native receipt eligibility when the old SQLite schema lacks thread_source', async ({ page }) => {
   const fixture = await installFixture(page, ['thread_source'])
+  await startInProjectsView(page)
   await page.goto('/')
   await expect(members(page).first()).toHaveAccessibleName('Unread Same title /sqlite/main')
   const row = workspace(page).locator('[data-thread-id=row-42]')
@@ -366,6 +378,7 @@ test('uses native receipt eligibility when the old SQLite schema lacks thread_so
 test('retries read failures and preserves notifications that arrive during an older page', async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.fail(true)
+  await startInProjectsView(page)
   await page.goto('/')
   await expect(page.getByText(/SQLite sidebar database is unavailable/)).toBeVisible()
   expect(fixture.fallback()).toEqual([])
@@ -392,6 +405,7 @@ test('retries read failures and preserves notifications that arrive during an ol
 
 test('ignores ephemeral thread starts in the sidebar and displays subsequent regular starts', async ({ page }) => {
   const fixture = await installFixture(page)
+  await startInProjectsView(page)
   await page.goto('/')
   await expect(members(page).first()).toHaveAttribute('data-thread-id', 'row-44')
   const sidebar = page.locator('#threads')

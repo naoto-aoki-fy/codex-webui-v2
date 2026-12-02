@@ -940,6 +940,7 @@ test('paginates projects in native order, preserves duplicate labels and retries
 test('restores project sorting per destination and uses the current order for notification refreshes', async () => {
   const preferences = new Preferences()
   const { app, initialize } = setup(preferences)
+  app.setSidebarView('projects')
   const sort = (socket: MockTransport) => socket.sent.findLast(frame => frame.method === 'project/list')?.params
   const manual = { cursor: null, sortKey: 'position', sortDirection: 'asc' }
   const recent = { cursor: null, sortKey: 'recencyAt', sortDirection: 'desc' }
@@ -1245,10 +1246,13 @@ test('restores sidebar settings from per-connection preferences and defaults inv
   preferences.set(prefix + 'sidebarView', 'invalid')
   preferences.set(prefix + 'threadOrder', 'constructor')
   preferences.set(prefix + 'cwdOrder', 'invalid')
-  const defaults = ['projects', 'updated-desc', 'recent']
+  const defaults = ['cwd', 'updated-desc', 'recent']
   expect(settings(app)).toEqual(defaults)
 
+  app.setSidebarView('projects')
+  expect(setup(preferences).app.sidebarView).toBe('projects')
   app.setSidebarView('cwd')
+  expect(preferences.get('sidebarView')).toBe('cwd')
   app.setThreadOrder('created-asc')
   app.setCwdOrder('path-desc')
   const local = ['cwd', 'created-asc', 'path-desc']
