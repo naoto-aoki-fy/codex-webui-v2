@@ -1136,6 +1136,8 @@ dialog :is(select, summary):focus-visible {
 .item[data-type="userMessage"] > .message-footer { justify-content: flex-end; }
 .message-footer:has(> :not([hidden])) { margin-block-start: .4rem; }
 .item-time:has(> :not([hidden])) { margin-block-start: .3rem; }
+.turn > .turn-items:has(~ .turn-footer:not([hidden])):not(:has(~ :not([hidden]) ~ .turn-footer))
+  > .item[data-type="agentMessage"]:last-child { padding-block-end: 0; }
 .turn-footer {
   display: flex;
   flex-wrap: wrap;

@@ -225,6 +225,8 @@ Thread body Copy buttons use borderless icons with target-specific tooltips and 
 
 Type checking, all 280 unit tests, all 158 mocked Chrome tests and the production build passed for the Fork and Copy icon update.
 
+Mocked Chrome at 1440 and 320 px measures a 0.4 rem gap between the last response’s Copy row and the Fork row when the turn footer is next. At 320 px, both buttons measure at least 44 × 44 px. A visible loading indicator or retry button preserves the response’s bottom padding.
+
 ## Remaining Phase 9 and 9B work
 
 | Candidate | Required follow-up |

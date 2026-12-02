@@ -236,9 +236,15 @@ test('shows native item times while recovery runs and keeps historical attributi
   const layout = () => fork.evaluate(button => {
     const node = button.closest('.turn-footer')!
     const bounds = node.getBoundingClientRect()
+    const copyRow = node.parentElement!.querySelector('.turn-items > [data-type="agentMessage"]:last-child > .message-footer')!
+    const copyBounds = copyRow.querySelector('button[aria-label="Copy response"]')!.getBoundingClientRect()
+    const forkBounds = button.getBoundingClientRect()
     const controls = [button, ...node.querySelectorAll('.turn-attribution > span')]
       .map(control => control.getBoundingClientRect())
     return {
+      rowGap: bounds.top - copyRow.getBoundingClientRect().bottom,
+      rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+      tapSizes: [copyBounds.width, copyBounds.height, forkBounds.width, forkBounds.height],
       positions: controls.map(rect => ({ left: rect.left, center: (rect.top + rect.bottom) / 2 })),
       fits: controls.every(rect => rect.left >= bounds.left && rect.right <= bounds.right
         && rect.top >= bounds.top && rect.bottom <= bounds.bottom),
@@ -247,6 +253,8 @@ test('shows native item times while recovery runs and keeps historical attributi
     }
   })
   const desktop = await layout()
+  expect(desktop.rowGap).toBeCloseTo(0.4 * desktop.rem, 1)
+  await expect(replies.first()).toHaveCSS('padding-block-end', '10.4px')
   expect(desktop.fits).toBe(true)
   expect(desktop.detailsBelow).toBe(true)
   for (const [index, control] of desktop.positions.entries()) {
@@ -284,6 +292,8 @@ test('shows native item times while recovery runs and keeps historical attributi
 
   await page.setViewportSize({ width: 320, height: 800 })
   const mobile = await layout()
+  expect(mobile.rowGap).toBeCloseTo(0.4 * mobile.rem, 1)
+  for (const size of mobile.tapSizes) expect(size).toBeGreaterThanOrEqual(44)
   expect(mobile.fits).toBe(true)
   expect(mobile.detailsBelow).toBe(true)
   await fork.press('Enter')
