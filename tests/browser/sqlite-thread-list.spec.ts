@@ -283,32 +283,63 @@ test('loads project groups, keyset pages, pins, directory groups and title searc
   expect(fixture.calls.filter(call => call.method === 'thread/read').map(call => call.params.threadId)).toEqual(['row-43'])
 })
 
-test('matches regular thread spacing within folders and preserves mobile tap targets', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 760 })
-  await installFixture(page)
+test('matches wide single-line folder rows on mobile and preserves spacing across pages', async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 760 })
+  await installFixture(page, [], rows.map(row => row.id === 'row-44' ? { ...row, projectId: null } : row))
   await page.goto('/')
 
   const threads = page.locator('#threads')
   const folder = threads.getByRole('region', { name: '/sqlite/main', exact: true })
-  const rows = folder.locator('.thread-row')
+  const folderRows = folder.locator('.thread-row')
+  const singleLine = folderRows.filter({ has: page.locator('[data-thread-id="row-44"]') })
+  const withDetails = folderRows.filter({ has: page.locator('[data-thread-id="row-43"]') })
+  await expect(singleLine.locator('.thread-title')).toHaveText('Same title')
+  await expect(singleLine.locator('.thread-time')).toBeVisible()
+  await expect(singleLine.locator('.thread-details')).toHaveCount(0)
+  const measureRow = () => singleLine.evaluate(row => {
+    const { height, top } = row.getBoundingClientRect()
+    return {
+      height,
+      titleOffset: row.querySelector('.thread-title')!.getBoundingClientRect().top - top,
+      timeOffset: row.querySelector('.thread-time')!.getBoundingClientRect().top - top,
+      linkHeight: row.querySelector('.thread')!.getBoundingClientRect().height,
+      actionsHeight: row.querySelector('.thread-actions')!.getBoundingClientRect().height,
+    }
+  })
+  const wide = await measureRow()
+  expect(wide.height).toBeLessThan(44)
+
+  for (const width of [767, 390]) {
+    await page.setViewportSize({ width, height: 760 })
+    await expect(singleLine).toBeVisible()
+    const narrow = await measureRow()
+    for (const field of ['height', 'titleOffset', 'timeOffset', 'linkHeight', 'actionsHeight'] as const) {
+      expect(Math.abs(narrow[field] - wide[field]), `${field} at ${width}px (wide ${wide[field]}, narrow ${narrow[field]})`)
+        .toBeLessThanOrEqual(1)
+    }
+    for (const control of [singleLine.getByRole('link'), singleLine.getByRole('button', { name: 'Thread actions' })]) {
+      await expect(control).toHaveCSS('padding-block-start', '4px')
+      await expect(control).toHaveCSS('padding-block-end', '4px')
+    }
+
+    await expect(withDetails.locator('.thread-details')).toHaveText('Workspace')
+    for (const item of [withDetails, withDetails.getByRole('link'), withDetails.getByRole('button', { name: 'Thread actions' })]) {
+      expect((await item.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+    }
+  }
+
   const gapAfter = (item: Locator) => item.evaluate(node =>
     node.nextElementSibling!.getBoundingClientRect().top - node.getBoundingClientRect().bottom)
   const more = folder.getByRole('button', { name: 'Show more threads', exact: true })
-  await expect(rows).toHaveCount(5)
+  await expect(folderRows).toHaveCount(5)
   expect(await gapAfter(folder.getByRole('heading'))).toBeCloseTo(5.6, 1)
-  const initialGap = await gapAfter(rows.first())
-  expect(await gapAfter(rows.last())).toBeCloseTo(5.6, 1)
-
-  for (const control of [rows.first().getByRole('link'), rows.first().getByRole('button', { name: 'Thread actions' })]) {
-    await expect(control).toHaveCSS('padding-block-start', '4px')
-    await expect(control).toHaveCSS('padding-block-end', '4px')
-    expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44)
-  }
+  const initialGap = await gapAfter(folderRows.first())
+  expect(await gapAfter(folderRows.last())).toBeCloseTo(5.6, 1)
 
   await more.click()
-  await expect(rows).toHaveCount(10)
-  const nextPageGap = await gapAfter(rows.nth(4))
-  expect(await gapAfter(rows.last())).toBeCloseTo(5.6, 1)
+  await expect(folderRows).toHaveCount(10)
+  const nextPageGap = await gapAfter(folderRows.nth(4))
+  expect(await gapAfter(folderRows.last())).toBeCloseTo(5.6, 1)
 
   await page.locator('#history-options summary').click()
   await page.getByRole('radio', { name: 'Threads', exact: true }).check()

@@ -962,6 +962,7 @@ dialog :is(select, summary):focus-visible {
   .workspace-browser button, #thread-search-project { min-height: 44px; }
   .history-heading { --list-action-size: 44px; }
   .sidebar-views label, #regular-thread-controls select { min-height: 44px; }
+  .cwd-group .thread-row:not(:has(.thread-details)) > :is(.thread, .thread-actions) { min-height: 0; }
 }
 
 .attachment-chip {
