@@ -11,6 +11,7 @@ import list from '../history/scripts/thread-list.py?raw'
 
 const script = storage + '\n' + list
 const pageSize = 40
+const directoryPageSize = 5
 const invalid = 'App Server returned an invalid SQLite list response.'
 
 type SortKey = 'updated_at' | 'created_at' | 'section_position' | 'title'
@@ -34,12 +35,12 @@ function isRow(row: unknown): row is Row {
     && nullableText(row[5]) && nullableText(row[6])
 }
 
-function readPage(value: Record<string, unknown>) {
+function readPage(value: Record<string, unknown>, limit = pageSize) {
   const { rows, cursor } = value
-  if (!Array.isArray(rows) || rows.length > pageSize) throw new Error(invalid)
+  if (!Array.isArray(rows) || rows.length > limit) throw new Error(invalid)
   if (cursor !== null && (!Array.isArray(cursor) || cursor.length !== 2
     || !(nullableText(cursor[0]) || Number.isSafeInteger(cursor[0]))
-    || rows.length !== pageSize || typeof cursor[1] !== 'string')) throw new Error(invalid)
+    || rows.length !== limit || typeof cursor[1] !== 'string')) throw new Error(invalid)
   return { rows, cursor: cursor as Cursor | null }
 }
 
@@ -107,14 +108,38 @@ export class SqliteSidebar {
     return projects
   }
 
+  async directoryPaths(current: () => boolean) {
+    const paths = new Set<string>()
+    let cursor: string | null = null
+    do {
+      const value = await this.read('directoryPaths', { cursor })
+      if (!value || !current()) return
+      const { cwds, cursor: next } = value
+      if (!Array.isArray(cwds) || cwds.length > pageSize || (next !== null
+        && (typeof next !== 'string' || cwds.length !== pageSize || next !== cwds.at(-1)))) throw new Error(invalid)
+      for (const cwd of cwds) {
+        if (typeof cwd !== 'string' || paths.has(cwd)) throw new Error(invalid)
+        paths.add(cwd)
+      }
+      cursor = next
+    } while (cursor !== null)
+    return paths
+  }
+
   async threads(feature: string, filters: SqliteThreadFilters, savedCursor: string | null) {
     const value = await this.read(feature, { ...filters, cursor: savedCursor === null ? null : JSON.parse(savedCursor) },
       filters.modelProviders?.length ? feature + ':provider' : feature)
     if (!value) return
-    const { rows, cursor } = readPage(value)
+    const directory = feature === 'directoryThreads'
+    const { rows, cursor } = readPage(value, directory ? directoryPageSize : pageSize)
     if (!rows.every(isRow) || new Set(rows.map(row => row[0])).size !== rows.length
       || (cursor && cursor[1] !== rows.at(-1)?.[0])
       || typeof value.projects !== 'boolean' || typeof value.sections !== 'boolean') throw new Error(invalid)
+    const { latestUpdate } = value
+    if (directory && (!value.sections || rows.some(row => row[2] !== filters.cwd)
+      || (savedCursor === null && (rows.length ? !Number.isSafeInteger(latestUpdate) : latestUpdate !== null)))) {
+      throw new Error(invalid)
+    }
     const receipts = value.receipts
     const readStates = receipts === null ? undefined : new Map<string, ThreadReadState>()
     if (readStates) {
@@ -136,6 +161,7 @@ export class SqliteSidebar {
       projectId: value.projects ? projectId : undefined,
       sectionId: value.sections ? sectionId : undefined,
     }))
-    return { data, readStates, nextCursor: cursor === null ? null : JSON.stringify(cursor) }
+    return { data, readStates, nextCursor: cursor === null ? null : JSON.stringify(cursor),
+      latestUpdate: typeof latestUpdate === 'number' ? latestUpdate / 1000 : null }
   }
 }

@@ -139,6 +139,12 @@ Mocked Chrome verifies that Pinned has no heading or empty message before the fi
 
 The history heading places **Refresh list** immediately to the left of **List options** and keeps it at the right edge when **List options** is hidden. Mocked Chrome at 1440 × 900 and 390 × 760 verifies that the controls share a row and a size without overlapping, that Tab moves from **Refresh list** to **List options**, and that **Refresh list** reaches the right edge in the archived view when the menu is hidden. Type checking, 305 unit tests, 219 mocked Chrome tests and the production build passed locally.
 
+### Per-directory thread retrieval
+
+The [SQLite sidebar helper](protocol.md#sqlite-thread-lists) enumerates full working directory paths in batches of 40 and loads each directory in pages of five. Empty headings survive provider changes. Directory recency uses the newest eligible thread regardless of thread sort, and each group has an independent cursor and retry. The native grouping path remains available on unsupported connections.
+
+Python fixtures verify paths beyond the first 40 ordinary threads, archived-only paths, exact path matching and tied sort values across zero-, five- and six-thread groups. Unit tests verify the four-request limit, retirement of old provider responses and targeted retry and pagination. The 15 SQLite sidebar tests in mocked Chrome verify empty headings, provider and sort changes, reconnect, keyboard focus, lifecycle updates and native fallback. Type checking, 51 Python tests, 627 unit tests and the production build passed locally. Native App Server and remote verification for per-directory retrieval remain pending.
+
 ### Turn footer tooltips
 
 The Model and Effort icons have native tooltips. Mocked Chrome verifies the title attributes on the icons alongside the visible values and screen-reader labels.

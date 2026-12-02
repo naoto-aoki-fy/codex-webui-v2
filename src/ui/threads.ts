@@ -666,6 +666,7 @@ export function mountThreadSidebar(
     cwdOrderField.hidden = view !== 'cwd'
     cwdOrder.value = app.cwdOrder
     const page = store.pages[kind]
+    const directories = app.directoryView
     const nodes: HTMLElement[] = []
     const visibleRows = new Map<string, ReturnType<typeof createRow>>()
     const visibleProjects = new Map<string, HTMLElement>()
@@ -697,7 +698,7 @@ export function mountThreadSidebar(
         nodes.push(load)
       }
     }
-    const ids = kind === 'ordinary'
+    const ids = directories ? [] : kind === 'ordinary'
       ? app.ordinaryThreadIds()
       : store.ids(kind, app.archivedView, app.pinnedAvailable).filter(id => messageSearch || app.matchesProvider(id))
     if (kind === 'ordinary' && view === 'projects') {
@@ -724,7 +725,9 @@ export function mountThreadSidebar(
       const sorted = store.sortOrdinary(ids, app.threadOrder, view === 'cwd', page.sqlite)
       if (view === 'cwd') {
         const activeCwd = app.activeId ? store.displayThread(app.activeId)?.cwd : undefined
-        for (const { cwd, ids } of store.groupByCwd(sorted, app.cwdOrder)) {
+        const groups = directories ? directories.groups(app.cwdOrder, app.threadOrder, app.providerFilter)
+          : store.groupByCwd(sorted, app.cwdOrder).map(group => ({ ...group, page: undefined }))
+        for (const { cwd, ids, page: directoryPage } of groups) {
           const group = cwdGroups.get(cwd) ?? element('section', 'cwd-group')
           visibleCwds.set(cwd, group)
           if (cwd && cwd === activeCwd) group.dataset.active = 'true'
@@ -742,9 +745,37 @@ export function mountThreadSidebar(
             title.append(folder)
           } else title.textContent = 'Working directory unavailable'
           group.setAttribute('aria-label', cwd || title.textContent)
-          const limit = folderThreadLimits.get(cwd) ?? folderThreadPageSize
+          const limit = directoryPage ? ids.length : folderThreadLimits.get(cwd) ?? folderThreadPageSize
           const children: HTMLElement[] = [title, ...ids.slice(0, limit).map(id => renderRow(id, { showCwdAndProvider: false }))]
-          if (ids.length > limit) {
+          if (directoryPage) {
+            if (directoryPage.error) {
+              const error = element('p', 'empty')
+              error.textContent = directoryPage.error
+              children.push(error)
+            }
+            if (directoryPage.loading || directoryPage.error || directoryPage.stale || directoryPage.cursor !== null) {
+              const label = directoryPage.loading ? 'Loading threads…' : directoryPage.error ? 'Retry loading threads'
+                : directoryPage.stale ? 'Refresh threads' : 'Show more threads'
+              const expand = groupPageButton(label, async event => {
+                if (directoryPage.loading || app.connection !== 'connected') return
+                const keyboard = event.detail === 0
+                const previous = new Set(ids)
+                await app.listDirectoryThreads(cwd)
+                if (!keyboard || app.directoryView !== directories || directories?.pages.get(cwd) !== directoryPage) return
+                const focused = document.activeElement as HTMLElement
+                if (focused !== document.body && focused.dataset.expandCwd !== cwd) return
+                const first = [...group.querySelectorAll<HTMLElement>('[data-thread-id]')]
+                  .find(node => !previous.has(node.dataset.threadId!))
+                if (first) first.focus()
+                else if (!directoryPage.loading && !directoryPage.error && directoryPage.cursor === null) {
+                  group.querySelector<HTMLElement>('h3 a')?.focus()
+                }
+              })
+              expand.dataset.expandCwd = cwd
+              expand.setAttribute('aria-disabled', String(directoryPage.loading || app.connection !== 'connected'))
+              children.push(expand)
+            }
+          } else if (ids.length > limit) {
             const expand = groupPageButton('Show more threads', event => {
               folderThreadLimits.set(cwd, limit + folderThreadPageSize)
               renderThreads()
@@ -760,7 +791,12 @@ export function mountThreadSidebar(
         }
       } else nodes.push(...sorted.map(id => renderRow(id)))
     } else nodes.push(...ids.map(id => renderRow(id)))
-    const status = pageStatus(kind, ids.length)
+    if (directories?.error) nodes.push(button('Retry loading directories', () => { void app.retryDirectoryPaths() }))
+    let status = directories ? undefined : pageStatus(kind, ids.length)
+    if (directories?.status === 'ready' && !directories.pages.size && !directories.error) {
+      status = element('p', 'empty')
+      status.textContent = 'No directories.'
+    }
     if (status) nodes.push(status)
     updateChildren(threads, nodes)
     rows = visibleRows
@@ -776,7 +812,7 @@ export function mountThreadSidebar(
             : expandCwd !== undefined ? node.dataset.expandCwd === expandCwd : node.getAttribute('href') === folderLink)
         ?.focus({ preventScroll: true })
     }
-    more.hidden = page.cursor === null && !page.loading && !page.stale
+    more.hidden = !!directories || (page.cursor === null && !page.loading && !page.stale)
     more.disabled = page.loading || app.connection !== 'connected'
     const moreLabel = page.loading ? 'Loading threads…' : page.stale ? 'Update list'
       : kind === 'search' ? 'More results' : kind === 'archived' ? 'More archived conversations' : 'More threads'
@@ -793,11 +829,12 @@ export function mountThreadSidebar(
     archived.disabled = app.connection !== 'connected'
     refreshList.disabled = app.connection !== 'connected'
     const pendingSearch = kind === 'search' && !page.loaded && !page.error && app.connection === 'connected'
-    feedback.textContent = page.error || (kind === 'ordinary'
+    feedback.textContent = (directories ? directories.error : page.error) || (kind === 'ordinary'
       ? app.pinnedError || store.pages.pinned.error : '') || (pendingSearch ? 'Searching…' : '')
+      || (directories?.status === 'loading' ? 'Loading directories…' : '')
       || (app.sidebarUpdatePending ? 'The thread list may have changed during the disconnection.' : '')
     feedback.hidden = !feedback.textContent
-    threads.setAttribute('aria-busy', String(page.loading))
+    threads.setAttribute('aria-busy', String(directories ? directories.status === 'loading' : page.loading))
     sidebar.scrollTop = scrollTop
     const anchor = anchors.find(({ row }) => threads.contains(row))
     if (anchor) sidebar.scrollTop += anchor.row.getBoundingClientRect().top - anchor.top

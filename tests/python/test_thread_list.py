@@ -27,7 +27,7 @@ class ThreadListTest(unittest.TestCase):
         self.writer.executescript(f"""
             PRAGMA journal_mode = WAL;
             CREATE TABLE threads (id TEXT PRIMARY KEY, name TEXT, title TEXT NOT NULL,
-                preview TEXT NOT NULL, cwd TEXT NOT NULL, source TEXT NOT NULL,
+                preview TEXT NOT NULL, cwd TEXT COLLATE NOCASE NOT NULL, source TEXT NOT NULL,
                 updated_at_ms INTEGER NOT NULL, created_at_ms INTEGER NOT NULL,
                 recency_at_ms INTEGER NOT NULL, archived INTEGER NOT NULL,
                 attached_thread_parent_id TEXT, project_id TEXT, thread_section_id TEXT,
@@ -63,6 +63,66 @@ class ThreadListTest(unittest.TestCase):
 
     def ids(self, **request):
         return [row[0] for row in self.fetch(**request)["rows"]]
+
+    def test_enumerates_all_exact_paths_across_batches_using_only_cwd(self):
+        for i in range(45):
+            self.insert(f"recent-{i:02}", cwd="/a/main", updated_at_ms=5000)
+            self.insert(f"archived-{i:02}", cwd=f"/archive/{i:02}", archived=1)
+        self.insert("old", cwd="/b/main", updated_at_ms=1)
+        self.insert("case", cwd="/B/main", source="exec")
+        self.insert("attached", cwd="/only-attached", attached_thread_parent_id="old")
+        self.writer.commit()
+        self.assertEqual({row[2] for row in self.fetch()["rows"]}, {"/a/main"})
+
+        first = self.fetch(feature="directoryPaths", archived=False, modelProviders=["absent"])
+        self.assertEqual(len(first["cwds"]), 40)
+        self.assertEqual(first["cursor"], first["cwds"][-1])
+        last = self.fetch(feature="directoryPaths", cursor=first["cursor"])
+        self.assertIsNone(last["cursor"])
+        self.assertEqual(first["cwds"] + last["cwds"],
+                         ["/B/main", "/a/main", *(f"/archive/{i:02}" for i in range(45)), "/b/main", "/only-attached"])
+        self.assertEqual(self.ids(feature="directoryThreads", cwd="/b/main"), ["old"])
+        self.assertEqual(self.ids(feature="directoryThreads", cwd="/B/main"), [])
+
+        self.writer.executescript("DROP TABLE threads; CREATE TABLE threads(cwd TEXT); INSERT INTO threads VALUES ('/only');")
+        self.assertEqual(self.fetch(feature="directoryPaths"), {"cwds": ["/only"], "cursor": None})
+        self.assertEqual(self.fetch(feature="directoryThreads", cwd="/only"), {"status": "unsupported"})
+
+    def test_directory_pages_filter_before_limit_and_keep_recency_independent_of_sort(self):
+        self.writer.execute("ALTER TABLE threads ADD COLUMN model_provider TEXT")
+        for cwd, count in [("/zero", 0), ("/five", 5), ("/six", 6)]:
+            for i in range(count):
+                self.insert(f"{cwd}-{i}", cwd=cwd, model_provider="selected")
+            self.insert(f"{cwd}-pin", cwd=cwd, model_provider="selected", thread_section_id=PIN, updated_at_ms=9000)
+            self.insert(f"{cwd}-other", cwd=cwd, model_provider="other", updated_at_ms=9000)
+            self.insert(f"{cwd}-archived", cwd=cwd, model_provider="selected", archived=1, updated_at_ms=9000)
+            self.insert(f"{cwd}-empty", cwd=cwd, model_provider="selected", preview="", updated_at_ms=9000)
+        self.writer.commit()
+
+        for cwd, count in [("/zero", 0), ("/five", 5), ("/six", 6)]:
+            for key, direction in [("updated_at", "desc"), ("created_at", "asc"), ("title", "asc"), ("title", "desc")]:
+                with self.subTest(cwd=cwd, key=key, direction=direction):
+                    request = dict(feature="directoryThreads", cwd=cwd, modelProviders=["selected"],
+                                   sortKey=key, sortDirection=direction)
+                    first = self.fetch(**request)
+                    self.assertEqual(len(first["rows"]), min(5, count))
+                    self.assertEqual(first["latestUpdate"], 1245 if count else None)
+                    self.assertEqual(first["cursor"] is not None, count > 5)
+                    rows = first["rows"]
+                    if first["cursor"]:
+                        second = self.fetch(**request, cursor=first["cursor"])
+                        self.assertIsNone(second["cursor"])
+                        self.assertEqual(len(second["rows"]), 1)
+                        rows = rows + second["rows"]
+                    self.assertEqual([row[0] for row in rows],
+                                     sorted((f"{cwd}-{i}" for i in range(count)), reverse=direction == "desc"))
+
+        self.insert("newest-by-update", cwd="/six", model_provider="selected", title="Z", updated_at_ms=2345)
+        self.writer.commit()
+        page = self.fetch(feature="directoryThreads", cwd="/six", modelProviders=["selected"],
+                          sortKey="title", sortDirection="asc")
+        self.assertNotIn("newest-by-update", [row[0] for row in page["rows"]])
+        self.assertEqual(page["latestUpdate"], 2345)
 
     def test_filters_provider_before_paginating_projects_pins_and_archives(self):
         self.writer.execute("ALTER TABLE threads ADD COLUMN model_provider TEXT")

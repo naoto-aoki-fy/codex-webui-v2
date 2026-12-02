@@ -7,9 +7,11 @@ export type CandidateRequest = {
   sortDirection: 'asc' | 'desc'
   cursor: [number | string, string] | null
   includedThreadIds?: string[]
+  cwd?: string
+  modelProviders?: string[]
 }
 
-type Row = { id: string; name: string | null; cwd: string; createdAt: number; updatedAt?: number;
+export type CandidateRow = { id: string; name: string | null; cwd: string; createdAt: number; updatedAt?: number;
   title?: string; projectId?: string | null; section?: { id: string } | null; position?: number
   threadSource?: 'user' | 'automation' | null; modelProvider?: string }
 
@@ -22,11 +24,11 @@ export function replySqlite(socket: WebSocketRoute, frame: { id: string | number
 }
 
 export function replyToThreadCandidates(
-  socket: WebSocketRoute, frame: { id: string | number; processId: string }, request: CandidateRequest, rows: Row[],
+  socket: WebSocketRoute, frame: { id: string | number; processId: string }, request: CandidateRequest, rows: CandidateRow[],
   readStates: Record<string, { firstUnread: { type: 'threadStart' | 'turn'; turnId?: string } | null; revision: string }> | null = {},
   metadata = { projects: true, sections: true },
 ) {
-  const key = (row: Row) => {
+  const key = (row: CandidateRow) => {
     switch (request.sortKey) {
       case 'updated_at': return (row.updatedAt ?? row.createdAt) * 1000
       case 'created_at': return row.createdAt * 1000
@@ -35,17 +37,24 @@ export function replyToThreadCandidates(
     }
   }
   const direction = request.sortDirection === 'asc' ? 1 : -1
-  const compare = (row: Row, order: number | string, id: string) => {
+  const compare = (row: CandidateRow, order: number | string, id: string) => {
     const sort = key(row)
     return direction * (sort < order ? -1 : sort > order ? 1 : row.id < id ? -1 : Number(row.id > id))
   }
-  const remaining = rows.filter(row => (!request.includedThreadIds || request.includedThreadIds.includes(row.id))
+  const directory = request.feature === 'directoryThreads'
+  const limit = directory ? 5 : 40
+  const eligible = directory ? rows.filter(row => row.cwd === request.cwd
+    && row.section?.id !== '01984de2-8f74-7c91-a3b2-5c5e937cf318'
+    && (!request.modelProviders?.length || request.modelProviders.includes(row.modelProvider ?? ''))) : rows
+  const remaining = eligible.filter(row => (!request.includedThreadIds || request.includedThreadIds.includes(row.id))
       && (!request.cursor || compare(row, ...request.cursor) > 0))
     .sort((a, b) => compare(a, key(b), b.id))
-  const page = remaining.slice(0, 40)
+  const page = remaining.slice(0, limit)
   const last = page.at(-1)
   replySqlite(socket, frame, {
-    cursor: remaining.length > 40 && last ? [key(last), last.id] : null,
+    cursor: remaining.length > limit && last ? [key(last), last.id] : null,
+    ...(directory && !request.cursor && { latestUpdate: eligible.length
+      ? Math.max(...eligible.map(row => (row.updatedAt ?? row.createdAt) * 1000)) : null }),
     rows: page.map(row => [row.id, row.name || row.title || null, row.cwd, (row.updatedAt ?? row.createdAt) * 1000,
       row.createdAt * 1000, metadata.projects ? row.projectId ?? null : null,
       metadata.sections ? row.section?.id ?? null : null,

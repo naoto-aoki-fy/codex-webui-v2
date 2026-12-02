@@ -1,6 +1,7 @@
 """Read sidebar metadata from the Codex 0.171.0 local state index."""
 
 PAGE_SIZE = 40
+DIRECTORY_PAGE_SIZE = 5
 NULL_ORDER = -9223372036854775808
 PINNED_SECTION_ID = "01984de2-8f74-7c91-a3b2-5c5e937cf318"
 # Literal values also let SQLite use the native interactive partial indexes.
@@ -69,12 +70,26 @@ def projects_page(conn, request):
     return {"rows": data, "cursor": page_cursor(rows)}
 
 
+def directory_paths(conn, cursor):
+    require(conn, "threads", {"cwd"})
+    where = "WHERE cwd COLLATE BINARY > ?" if cursor is not None else ""
+    params = () if cursor is None else (cursor,)
+    rows = conn.execute(f"""
+        SELECT DISTINCT cwd COLLATE BINARY FROM threads {where}
+        ORDER BY cwd COLLATE BINARY LIMIT ?
+    """, (*params, PAGE_SIZE + 1)).fetchall()
+    return {"cwds": [cwd for cwd, in rows[:PAGE_SIZE]],
+            "cursor": rows[PAGE_SIZE - 1][0] if len(rows) > PAGE_SIZE else None}
+
+
 def thread_page(conn, request):
+    directory = request["feature"] == "directoryThreads"
+    page_size = DIRECTORY_PAGE_SIZE if directory else PAGE_SIZE
     available = columns(conn, "threads")
     section = request.get("sectionId")
     key = request["sortKey"]
     required = set(THREAD_COLUMNS)
-    if section is not None:
+    if section is not None or directory:
         required.add("thread_section_id")
     if key == "section_position":
         required.add("section_position")
@@ -107,7 +122,7 @@ def thread_page(conn, request):
         where.append("project_id IS ?")
         params.append(request["projectId"])
     if "cwd" in request:
-        where.append("cwd = ?")
+        where.append("cwd COLLATE BINARY = ?")
         params.append(request["cwd"])
     if term := request.get("searchTerm"):
         where.append("(instr(COALESCE(name, ''), ?) > 0 OR instr(title, ?) > 0 OR instr(preview, ?) > 0)")
@@ -120,6 +135,17 @@ def thread_page(conn, request):
             raise Unavailable("invalid")
         where.append("id IN (" + ",".join("?" for _ in ids) + ")")
         params.extend(ids)
+    recency = {}
+    if directory:
+        if "cwd" not in request or not isinstance(request["cwd"], str):
+            raise Unavailable("invalid")
+        # Include unsectioned threads, excluding only the built-in Pinned section.
+        where.append("thread_section_id IS NOT ?")
+        params.append(PINNED_SECTION_ID)
+        if request["cursor"] is None:
+            recency["latestUpdate"] = conn.execute(
+                f"SELECT MAX(updated_at_ms) FROM threads WHERE {' AND '.join(where)}", params
+            ).fetchone()[0]
     if request["cursor"] is not None:
         anchor, id = request["cursor"]
         if anchor is None:
@@ -138,8 +164,8 @@ def thread_page(conn, request):
                updated_at_ms, created_at_ms, {project}, {section_id}{provider}, {receipt_target}, {sort}
         FROM threads WHERE {" AND ".join(where)}
         ORDER BY {sort} {direction}, id {direction} LIMIT ?
-    """, (*params, PAGE_SIZE + 1)).fetchall()
-    page = rows[:PAGE_SIZE]
+    """, (*params, page_size + 1)).fetchall()
+    page = rows[:page_size]
     receipts = None
     if has_receipts:
         receipts = {row[0]: [None, f"initial:{row[0]}"] for row in page if row[-2]}
@@ -150,14 +176,15 @@ def thread_page(conn, request):
                 f"WHERE thread_id IN ({placeholders})", tuple(receipts),
             ):
                 receipts[id] = [position, revision]
-    return {"rows": [row[:-2] for row in page], "cursor": page_cursor(rows), "receipts": receipts,
+    return {"rows": [row[:-2] for row in page], "cursor": page_cursor(rows, page_size), "receipts": receipts,
+            **recency,
             "projects": "project_id" in available, "sections": "thread_section_id" in available}
 
 
-def page_cursor(rows):
-    if len(rows) <= PAGE_SIZE:
+def page_cursor(rows, page_size=PAGE_SIZE):
+    if len(rows) <= page_size:
         return None
-    last = rows[PAGE_SIZE - 1]
+    last = rows[page_size - 1]
     return [None if last[-1] == NULL_ORDER else last[-1], last[0]]
 
 
@@ -168,7 +195,14 @@ def sidebar_list(request):
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").fetchone():
             if feature == "pinned":
                 return {"available": False}
-            return {"rows": [], "cursor": None, "receipts": None, "projects": True, "sections": True}
+            if feature == "directoryPaths":
+                return {"cwds": [], "cursor": None}
+            page = {"rows": [], "cursor": None, "receipts": None, "projects": True, "sections": True}
+            if feature == "directoryThreads" and request["cursor"] is None:
+                page["latestUpdate"] = None
+            return page
+        if feature == "directoryPaths":
+            return directory_paths(conn, request["cursor"])
         if feature == "projects":
             return projects_page(conn, request)
         if feature == "pinned":

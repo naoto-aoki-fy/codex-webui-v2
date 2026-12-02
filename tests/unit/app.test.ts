@@ -21,15 +21,16 @@ function setup(preferences?: Preferences) {
   async function initialize({
     endpoint, resumed, deferCatalog = false, deferModes = false, deferProjects = false, loaded: loadedIds = [] as string[],
     demandCatalog = true, listed = [thread('a'), { ...thread('b'), canAcceptDirectInput: null }], nextCursor = null,
+    sqlite = false,
   }: {
     endpoint?: string; resumed?: object; deferCatalog?: boolean; deferModes?: boolean; deferProjects?: boolean; loaded?: string[];
-    demandCatalog?: boolean; listed?: object[]; nextCursor?: string | null
+    demandCatalog?: boolean; listed?: object[]; nextCursor?: string | null; sqlite?: boolean
   } = {}) {
     const connecting = endpoint === undefined ? app.connect() : app.saveEndpoint(endpoint)
     const socket = sockets.at(-1)!
     await tick()
     await tick()
-    socket.reply('initialize', { userAgent: 'fixture' })
+    socket.reply('initialize', { userAgent: 'fixture', ...(sqlite && { platformOs: 'linux', codexHome: '/codex' }) })
     await tick()
     await tick()
     await tick()
@@ -913,6 +914,66 @@ test('blocks new input on a known descendant until its parent archive settles', 
 
 const nativeProject = (id: string, name = 'Duplicate') => ({
   id, name, roots: [{ path: '/same' }], metadata: {}, recencyAt: null,
+})
+
+test('loads at most four directory pages concurrently and retires queued and in-flight pages on a provider change', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize({ sqlite: true })
+  const requests = (feature: string) => socket.sent.filter(frame => frame.method === 'command/exec')
+    .map(frame => {
+      const { command, processId } = frame.params as { command: string[]; processId: string }
+      return { id: frame.id, processId, data: JSON.parse(command[4]) }
+    }).filter(({ data }) => data.feature === feature)
+  const send = ({ id, processId }: ReturnType<typeof requests>[number], value: unknown) => {
+    socket.receive({ method: 'command/exec/outputDelta', params: {
+      processId, stream: 'stdout', capReached: false, deltaBase64: btoa(JSON.stringify(value)),
+    } })
+    socket.receive({ id, result: { exitCode: 0, stdout: '', stderr: '' } })
+  }
+  const paths = ['/a', '/b', '/c', '/d', '/e', '/f']
+  const directoryRequests = () => requests('directoryThreads')
+  const groups = () => app.directoryView!.groups(app.cwdOrder, app.threadOrder)
+  const page = (cwd: string, ids: string[], cursor: [number, string] | null = null) => ({
+    rows: ids.map(id => [id, id, cwd, 2000, 1000, null, null, 'selected']), cursor,
+    projects: true, sections: true, receipts: {}, latestUpdate: ids.length ? 2000 : null,
+  })
+
+  send(requests('projects')[0], { rows: [], cursor: null })
+  send(requests('pinned')[0], { available: false })
+  send(requests('directoryPaths')[0], { cwds: paths, cursor: null })
+  await vi.waitFor(() => expect(directoryRequests()).toHaveLength(4))
+  app.setProviderFilter('selected')
+  expect(groups().map(group => group.cwd)).toEqual(paths)
+  expect(directoryRequests()).toHaveLength(4)
+  for (const request of directoryRequests()) send(request, page(request.data.cwd, ['obsolete']))
+  await vi.waitFor(() => expect(directoryRequests()).toHaveLength(8))
+  expect(app.threadLists.has('obsolete')).toBe(false)
+  const current = directoryRequests().slice(4)
+  expect(current.map(({ data }) => data.cwd)).toEqual(paths.slice(0, 4))
+  expect(current.every(({ data }) => data.cursor === null && data.modelProviders[0] === 'selected')).toBe(true)
+  send(current[0], page('/a', ['a6', 'a5', 'a4', 'a3', 'a2'], [2000, 'a2']))
+  for (const request of current.slice(1)) send(request, page(request.data.cwd, []))
+  await vi.waitFor(() => expect(directoryRequests()).toHaveLength(10))
+  for (const request of directoryRequests().slice(8)) send(request, page(request.data.cwd, []))
+  await vi.waitFor(() => expect(groups().every(({ page }) => page.loaded)).toBe(true))
+  expect(groups().map(({ ids }) => ids.length)).toEqual([5, 0, 0, 0, 0, 0])
+
+  const more = app.listDirectoryThreads('/a')
+  const next = directoryRequests().at(-1)!
+  expect(next.data).toMatchObject({ cwd: '/a', cursor: [2000, 'a2'], modelProviders: ['selected'] })
+  send(next, { status: 'unavailable' })
+  await more
+  expect(groups()[0].page.error).toContain('unavailable')
+  const retry = app.listDirectoryThreads('/a')
+  const last = directoryRequests().at(-1)!
+  expect(last.data).toEqual(next.data)
+  send(last, page('/a', ['a1']))
+  await retry
+  expect(groups()[0].ids).toEqual(['a6', 'a5', 'a4', 'a3', 'a2', 'a1'])
+  expect(groups()[0].page.cursor).toBe(null)
+  expect(directoryRequests()).toHaveLength(12)
+  expect(requests('ordinary')).toHaveLength(0)
+  expect(socket.sent.some(frame => frame.method === 'thread/list')).toBe(false)
 })
 
 test('paginates projects in native order, preserves duplicate labels and retries a repeated cursor', async () => {

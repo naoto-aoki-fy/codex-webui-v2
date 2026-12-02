@@ -48,7 +48,7 @@ function compare<T extends string | number>(a: T, b: T) {
 }
 
 // UTF-8 BINARY collation follows Unicode code-point order.
-function compareSqliteTitles(a: string, b: string) {
+function compareSqliteText(a: string, b: string) {
   for (let index = 0; index < Math.min(a.length, b.length);) {
     const first = a.codePointAt(index)!
     const second = b.codePointAt(index)!
@@ -56,6 +56,13 @@ function compareSqliteTitles(a: string, b: string) {
     index += first > 0xffff ? 2 : 1
   }
   return a.length - b.length
+}
+
+export function compareCwdGroups(order: CwdOrder, a: { cwd: string; latestUpdate: number },
+  b: { cwd: string; latestUpdate: number }) {
+  const path = compareSqliteText(a.cwd, b.cwd)
+  if (order === 'recent') return compare(b.latestUpdate, a.latestUpdate) || path
+  return order === 'path-asc' ? path : -path
 }
 
 function updatedAt(thread: Pick<Thread, 'updatedAt' | 'createdAt'>) {
@@ -326,7 +333,7 @@ export class ThreadLists {
   sortOrdinary(ids: string[], order: ThreadOrder, withinCwd = true, sqlite = false) {
     const { sortKey, sortDirection } = threadOrders[order]
     const direction = sortDirection === 'asc' ? 1 : -1
-    const compareTitles = sqlite ? compareSqliteTitles : (a: string, b: string) => a.localeCompare(b)
+    const compareTitles = sqlite ? compareSqliteText : (a: string, b: string) => a.localeCompare(b)
     const tieDirection = !sqlite && (withinCwd || sortKey === 'title') ? 1 : direction
     return [...ids].sort((a, b) => {
       const first = this.displayThread(a)!
@@ -348,11 +355,7 @@ export class ThreadLists {
       group.ids.push(id)
       group.latestUpdate = Math.max(group.latestUpdate, updatedAt(thread))
     }
-    return [...groups.values()].sort((a, b) => {
-      const path = compare(a.cwd, b.cwd)
-      if (order === 'recent') return compare(b.latestUpdate, a.latestUpdate) || path
-      return order === 'path-asc' ? path : -path
-    })
+    return [...groups.values()].sort((a, b) => compareCwdGroups(order, a, b))
   }
 
   ids(kind: ListKind, searchArchived: boolean, showPinned = true) {

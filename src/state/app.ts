@@ -30,6 +30,7 @@ import {
 } from './thread-lists.ts'
 import { Conversation, isTerminalTurn, type Compaction, type GoalState, type HistoryPage, type TurnView } from './conversation.ts'
 import { readReconnectHistory } from './reconnect-history.ts'
+import { DirectoryThreads } from './directory-threads.ts'
 import type { TurnsPage } from '../protocol/generated/v2/TurnsPage.ts'
 import type { ThreadItemEntry } from '../protocol/generated/v2/ThreadItemEntry.ts'
 import { absoluteCommandPath, WorkspaceFilesystem } from '../workspace/filesystem.ts'
@@ -86,6 +87,7 @@ export class AppState {
   error = ''
   private initialized = false
   private sqliteSidebar?: SqliteSidebar
+  private directories?: DirectoryThreads
   activeId: string | null
   creating = false
   threadStartUnconfirmed = false
@@ -266,6 +268,7 @@ export class AppState {
   setSidebarView(view: SidebarView) {
     if (this.sidebarView === view) return
     this.preferences.set(this.preferenceKey('sidebarView'), view)
+    this.openOrdinarySidebar()
     this.emit({ type: 'threads' })
   }
 
@@ -275,6 +278,7 @@ export class AppState {
     const sort = threadListSort(order)
     const refresh = (sort && sort !== this.regularThreadSort) || this.sqliteSidebar
     if (sort) this.regularThreadSort = sort
+    this.directories?.resetFilters()
     if (refresh && this.client && this.initialized) return this.refreshThreadList('ordinary')
     this.emit({ type: 'threads' })
   }
@@ -1073,6 +1077,8 @@ export class AppState {
     const sameEndpoint = this.historyEndpoint === endpoint
     const historyDirectory = this.historyDirectory
     const retainSidebar = sameEndpoint && this.sidebarHistoryDirectory === historyDirectory
+    const previousDirectories = retainSidebar ? this.directories : undefined
+    this.directories?.stop()
     this.sidebarHistoryDirectory = historyDirectory
     this.sidebarRefreshOnConnect = false
     if (this.historyEndpoint !== undefined) this.readOnOpen = undefined
@@ -1189,6 +1195,7 @@ export class AppState {
         if (this.client !== client) return
         this.client = undefined
         this.initialized = false
+        this.directories?.stop()
         this.readOnOpen = undefined
         this.connectionDetails?.resetAuthentication()
         this.connectionDetails?.providerCapabilities.reset()
@@ -1268,15 +1275,30 @@ export class AppState {
       const codexHome = info.platformOs === 'linux' && typeof info.codexHome === 'string' && absoluteCommandPath(info.codexHome)
         ? info.codexHome : undefined
       const sidebarSource = codexHome ?? ''
+      const retainDirectories = this.sidebarSource === sidebarSource ? previousDirectories : undefined
       if (retainSidebar && this.sidebarSource !== undefined && this.sidebarSource !== sidebarSource) this.resetSidebar()
       this.sidebarSource = sidebarSource
       if (codexHome) {
         this.sqliteSidebar = new SqliteSidebar(client, codexHome, historyDirectory)
+        this.directories = new DirectoryThreads(this.sqliteSidebar, this.threadLists,
+          (cwd, cursor, current) => this.readSidebarThreads(client, 'directoryThreads', {
+            archived: false, cwd, ...threadOrders[this.threadOrder],
+            ...(this.providerFilter && { modelProviders: [this.providerFilter] }),
+          }, cursor, current),
+          () => { if (this.client === client) this.emit({ type: 'threads' }) },
+          () => {
+            if (this.client !== client) return
+            this.openOrdinarySidebar()
+            this.emit({ type: 'threads' })
+          }, retainDirectories)
         this.historyMetadata = new HistoryLoading(client, codexHome, () => {
           if (this.client === client) this.emit({ type: 'metadata' })
         })
         if (this.active?.reconnectingHistory) this.historyMetadata.retain(previousMetadata)
-      } else this.historyMetadata = undefined
+      } else {
+        this.historyMetadata = undefined
+        this.directories = undefined
+      }
     } catch (error) {
       if (this.client === client) {
         client.close()
@@ -1285,7 +1307,7 @@ export class AppState {
       return
     }
     if (!this.projects.stale && this.projects.status !== 'unsupported') void this.loadProjects()
-    if (!this.threadLists.pages.ordinary.loaded) void this.listThreads()
+    this.openOrdinarySidebar()
     const selected = this.activeId
     const synchronization = selected ? this.resume(selected) : undefined
     if (selected) void this.readGoal(selected, 'automatic')
@@ -1307,6 +1329,7 @@ export class AppState {
 
   private resetSidebar() {
     this.threadLists = new ThreadLists()
+    this.directories = undefined
     this.regularThreadSort = threadListSort(this.threadOrder) ?? threadOrders['updated-desc']
     this.projects = new Projects(this.savedProjectSort())
     this.pinnedAvailable = false
@@ -1572,7 +1595,40 @@ export class AppState {
   }
 
   async listThreads(kind: ListKind = 'ordinary') {
+    if (kind === 'ordinary' && this.usesDirectoryLists) {
+      await this.directoryView?.open()
+      return
+    }
     await this.loadThreadPage(kind, this.threadLists.pages[kind])
+  }
+
+  get directoryView() {
+    return this.sidebarListKind === 'ordinary' && this.usesDirectoryLists ? this.directories : undefined
+  }
+
+  private get usesDirectoryLists() {
+    return this.sidebarView === 'cwd' && this.directories && this.directories.status !== 'unsupported'
+  }
+
+  private openOrdinarySidebar() {
+    if (!this.initialized) return
+    if (this.usesDirectoryLists || !this.threadLists.pages.ordinary.loaded) void this.listThreads()
+  }
+
+  retryDirectoryPaths() {
+    if (this.connection === 'connected') return this.directoryView?.discover(true)
+  }
+
+  listDirectoryThreads(cwd: string) {
+    if (this.connection === 'connected') return this.directoryView?.load(cwd)
+  }
+
+  private refreshDirectoryThread(id: string) {
+    if (!this.directories) return
+    const known = this.threads.get(id)
+    if (known?.ephemeral || known?.parentThreadId || known?.attachedToThreadId) return
+    const cwd = this.threadLists.displayThread(id)?.cwd
+    if (cwd !== undefined) this.directories.refreshCwd(cwd)
   }
 
   get sidebarListKind(): ListKind {
@@ -1586,7 +1642,9 @@ export class AppState {
 
   get sidebarUpdatePending() {
     const kind = this.sidebarListKind
-    return !!(this.threadLists.pages[kind].stale || (kind === 'ordinary' && this.threadLists.pages.pinned.stale)
+    const directories = this.directoryView
+    return !!((directories ? [...directories.pages.values()].some(page => page.stale) : this.threadLists.pages[kind].stale)
+      || (kind === 'ordinary' && this.threadLists.pages.pinned.stale)
       || (kind === 'ordinary' && this.sidebarView === 'projects' && this.projects.stale)
       || this.visibleProjectPages.some(([, page]) => page.stale))
   }
@@ -1597,7 +1655,12 @@ export class AppState {
     const kind = this.sidebarListKind
     const page = this.threadLists.pages[kind]
     const operations: Promise<void>[] = []
-    if (eligible(page.stale)) operations.push(this.loadThreadPage(kind, page, undefined, true))
+    const directories = this.directoryView
+    if (directories) {
+      if (!waitingOnly || [...directories.pages.values()].some(page => page.stale === 'waiting')) {
+        operations.push(directories.discover(true, waitingOnly))
+      }
+    } else if (eligible(page.stale)) operations.push(this.loadThreadPage(kind, page, undefined, true))
     if (kind === 'ordinary') {
       const pinned = this.threadLists.pages.pinned
       if (this.pinnedAvailable && eligible(pinned.stale)) operations.push(this.loadThreadPage('pinned', pinned, undefined, true))
@@ -1715,6 +1778,7 @@ export class AppState {
   }
 
   refreshThreadList(kind: ListKind, retainRows = false) {
+    if (kind === 'ordinary' && retainRows && this.usesDirectoryLists) return this.directoryView?.discover(true)
     if (retainRows) return this.loadThreadPage(kind, this.threadLists.pages[kind], undefined, true)
     const page = new ThreadPage()
     if (kind === 'ordinary') page.ids = this.threadLists.pendingStarts()
@@ -1729,6 +1793,7 @@ export class AppState {
   setProviderFilter(provider: string) {
     if (this.providerFilter === provider) return
     this.providerFilter = provider
+    this.directories?.resetFilters()
     const projects = [...this.projects.pages.keys()]
     this.projects.pages.clear()
     for (const kind of ['ordinary', 'pinned', 'archived', 'search'] as const) {
@@ -1744,6 +1809,7 @@ export class AppState {
   setArchivedView(value: boolean) {
     if (value === this.archivedView) return
     this.archivedView = value
+    if (!value && !this.search.term) this.openOrdinarySidebar()
     this.threadLists.pages.search = new ThreadPage()
     this.emit({ type: 'threads' })
     if (value && !this.threadLists.pages.archived.loaded) void this.listThreads('archived')
@@ -1752,6 +1818,7 @@ export class AppState {
 
   setSearch(term: string, scope: SearchScope, projectId?: string) {
     this.search = { term: term.trim(), scope, projectId: scope === 'titles' ? projectId : undefined }
+    if (!this.search.term && !this.archivedView) this.openOrdinarySidebar()
     this.threadLists.pages.search = new ThreadPage()
     this.emit({ type: 'threads' })
   }
@@ -1764,6 +1831,7 @@ export class AppState {
   }
 
   private refreshChangedList(kind: ListKind) {
+    if (kind === 'ordinary' && this.directoryView) return this.directoryView.discover(true)
     const page = this.threadLists.pages[kind]
     if (page.replacing) {
       page.reconcile = true
@@ -1783,6 +1851,10 @@ export class AppState {
     if (kind !== 'ordinary') return pages[kind].ids.has(id)
     if (!this.matchesProvider(id)) return false
     if (pages.pinned.ids.has(id)) return true
+    if (this.directoryView) {
+      const cwd = this.threadLists.displayThread(id)?.cwd
+      return cwd !== undefined && !!this.directoryView.pages.get(cwd)?.ids.has(id)
+    }
     if (this.sidebarView === 'projects') {
       const project = this.threadLists.projectId(id)
       if (project && this.projects.records.has(project) && this.projectCollapsed(project)) return false
@@ -1953,6 +2025,7 @@ export class AppState {
       if (live) live.ready = false
     }
     if (!changed) return
+    this.refreshDirectoryThread(id)
     if (this.activeId === id || [...(this.historyMetadata?.snapshot?.turns.values() ?? [])]
       .some(turn => turn.ownerId === id)) this.refreshHistoricalMetadata(true)
     if (archived) {
@@ -1960,7 +2033,8 @@ export class AppState {
       pinned.ids.delete(id)
       for (const page of this.projects.pages.values()) page.ids.delete(id)
     } else archivePage.ids.delete(id)
-    if (!archived || this.archivedView || archivePage.loaded) {
+    if (!archived || this.archivedView || archivePage.loaded
+      || (this.directoryView && !store.has(id))) {
       const page = archived ? archivePage : ordinary
       if (previousList) page.ids = new Set([id, ...page.ids])
       else if (!page.stale && !page.replacing && this.client) void this.refreshLifecycleRow(this.client, id, archived)
@@ -2007,6 +2081,7 @@ export class AppState {
     store.setArchived(id, archived, revision)
     const page = archived ? store.pages.archived : store.pages.ordinary
     page.ids = new Set([id, ...page.ids])
+    this.refreshDirectoryThread(id)
     if (!archived && this.pinnedAvailable && store.isPinned(id)) void this.refreshChangedList('pinned')
     this.emit({ type: 'threads' })
   }
@@ -2015,6 +2090,10 @@ export class AppState {
     const store = this.threadLists
     const wasPinned = store.isPinned(id) || store.pages.pinned.ids.has(id)
     store.setSection(id, section)
+    this.refreshDirectoryThread(id)
+    if (this.directoryView && !store.has(id) && this.client && !store.archiveState(id)) {
+      void this.refreshLifecycleRow(this.client, id, false)
+    }
     if (wasPinned && section !== pinnedSectionId && !store.archiveState(id)) {
       store.pages.ordinary.ids = new Set([id, ...store.pages.ordinary.ids])
     }
@@ -2093,7 +2172,10 @@ export class AppState {
           acknowledged = true
           if (this.client === client && !store.nameChangedAfter(id, revision)) {
             await this.refreshThread(client, id, true)
-            if (this.client === client) this.refreshSearch(true)
+            if (this.client === client) {
+              this.refreshDirectoryThread(id)
+              this.refreshSearch(true)
+            }
           }
           break
         case 'archive':
@@ -2166,6 +2248,7 @@ export class AppState {
       const thread = await this.refreshThread(client, id, action === 'rename')
       if (this.client !== client || !thread) return false
       if (section && this.pinnedAvailable) {
+        this.refreshDirectoryThread(id)
         if (wasPinned && !this.threadLists.isPinned(id)) {
           this.threadLists.pages.ordinary.ids = new Set([id, ...this.threadLists.pages.ordinary.ids])
         }
@@ -2739,6 +2822,7 @@ export class AppState {
       this.threadLists.merge(thread, revision)
       this.threadLists.setArchived(destinationId, false, revision)
       this.threadLists.addStarted(destinationId)
+      this.refreshDirectoryThread(destinationId)
       this.refreshSearch()
       if (result.modelProvider !== source.modelProvider || thread.modelProvider !== source.modelProvider) {
         this.forkHistoryChecks.set(destinationId, { subscribed: false, cutoff })
@@ -2847,6 +2931,7 @@ export class AppState {
       this.threadLists.merge(thread, revision)
       this.threadLists.setArchived(thread.id, false, revision)
       this.threadLists.addStarted(thread.id)
+      this.refreshDirectoryThread(thread.id)
       if (!conversation.statusRevision) conversation.serverActive = thread.status.type === 'active'
       if (!conversation.executionRevision) {
         conversation.runConfiguration = runConfiguration(result)
@@ -3151,6 +3236,7 @@ export class AppState {
         this.threadLists.setArchived(thread.id, false, revision)
         if (!thread.parentThreadId && !thread.attachedToThreadId) {
           this.threadLists.addStarted(thread.id)
+          this.refreshDirectoryThread(thread.id)
           this.refreshSearch(true)
         }
         this.emit({ type: 'threads' })
@@ -3158,6 +3244,7 @@ export class AppState {
       }
       case 'thread/name/updated':
         this.threadLists.setName(event.params.threadId, event.params.threadName ?? null)
+        this.refreshDirectoryThread(event.params.threadId)
         this.refreshSearch(true)
         this.emit({ type: 'threads' })
         break
@@ -3193,6 +3280,7 @@ export class AppState {
       }
       case 'thread/deleted':
         this.forkHistoryChecks.delete(event.params.threadId)
+        this.refreshDirectoryThread(event.params.threadId)
         this.threadLists.delete(event.params.threadId)
         for (const page of this.projects.pages.values()) page.ids.delete(event.params.threadId)
         if (this.activeId === event.params.threadId) this.setSelection(null)
@@ -3292,6 +3380,7 @@ export class AppState {
           compact.status = 'ended'
         }
         if (event.method === 'turn/completed') {
+          this.refreshDirectoryThread(threadId)
           if (updated.savedHistory && (!updated.itemOrderConfirmed || updated.reconnectItems)) {
             updated.savedHistory = { ...updated.savedHistory, status: updated.status }
             if (updated.reconnectItems && !updated.verifyCompletedItems && updated.itemsRead !== 'loading') updated.itemsRead = 'queued'

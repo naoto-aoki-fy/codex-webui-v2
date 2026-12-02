@@ -1,5 +1,5 @@
 import { expect, test, type Page, type WebSocketRoute } from '../fixtures/browser.ts'
-import { replySqlite, replyToThreadCandidates, type CandidateRequest } from '../fixtures/thread-candidates.ts'
+import { replySqlite, replyToThreadCandidates, type CandidateRequest, type CandidateRow } from '../fixtures/thread-candidates.ts'
 
 const pin = { id: '01984de2-8f74-7c91-a3b2-5c5e937cf318', name: 'Pinned', appearance: null }
 const project = { id: 'workspace', name: 'Workspace', roots: [{ path: '/sqlite/main' }],
@@ -18,13 +18,15 @@ const sqliteReadStates = { ...readStates, 'row-42': readStates['row-44'],
   'row-39': { firstUnread: { type: 'turn' as const, turnId: 'stored-turn' }, revision: 'legacy-receipt' } }
 const listApis = ['thread/list', 'project/list', 'threadSection/list']
 
-async function installFixture(page: Page, initialMissing: string[] = []) {
+async function installFixture(page: Page, initialMissing: string[] = [], directoryRows: (CandidateRow & { archived?: boolean })[] = [...rows]) {
   const requests: (CandidateRequest & { projectId?: string; sqliteHome: string })[] = []
   const calls: { method: string; params: Record<string, unknown> }[] = []
   const sockets: WebSocketRoute[] = []
   const resumed: string[] = []
   let missing = new Set(initialMissing)
   let failure = false
+  let directoryPathFailure = false
+  const directoryFailures = new Set<string>()
   let delayedFeature: string | undefined
   let release: (() => void) | undefined
 
@@ -59,9 +61,20 @@ async function installFixture(page: Page, initialMissing: string[] = []) {
             return replySqlite(socket, frame, { rows: [project, empty], cursor: null })
           }
           if (feature === 'pinned') return replySqlite(socket, frame, { available: true })
+          if (feature === 'directoryPaths') {
+            if (directoryPathFailure) return replySqlite(socket, frame, { status: 'unavailable' })
+            const paths = [...new Set([...directoryRows, archived].map(row => row.cwd))].sort()
+            const start = request.cursor === null ? 0 : paths.indexOf(request.cursor) + 1
+            const cwds = paths.slice(start, start + 40)
+            return replySqlite(socket, frame, { cwds, cursor: paths.length > start + 40 ? cwds.at(-1) : null })
+          }
+          if (feature === 'directoryThreads' && directoryFailures.delete(request.cwd)) {
+            return replySqlite(socket, frame, { status: 'unavailable' })
+          }
           if (feature === 'ordinary' && failure) return replySqlite(socket, frame, { status: 'unavailable' })
           const selected = feature === 'pinnedMembers' ? [pinned]
             : request.archived ? [archived] : request.searchTerm ? [rows[44]]
+            : feature === 'directoryThreads' ? [...directoryRows.filter(row => !row.archived), pinned]
             : feature === 'projectMembers' ? rows : [...rows, pinned]
           const oldSchema = feature === 'ordinary' && missing.has('membership')
           const unknownReceipts = feature === 'ordinary'
@@ -113,6 +126,8 @@ async function installFixture(page: Page, initialMissing: string[] = []) {
   })
   return { requests, calls, sockets, resumed, fallback: () => calls.filter(call => listApis.includes(call.method)),
     fail: (value: boolean) => { failure = value },
+    failDirectoryPaths: (value: boolean) => { directoryPathFailure = value },
+    failDirectory: (cwd: string) => { directoryFailures.add(cwd) },
     upgrade: () => { missing = new Set() },
     delay: (feature = 'projectMembers') => { delayedFeature = feature },
     hasDelayed: () => !!release, release: () => release!() }
@@ -166,16 +181,17 @@ test('loads new sidebar pages when the SQLite history directory changes', async 
   const fixture = await installFixture(page)
   await page.goto('/')
   await expect(page.locator('[data-thread-id=row-44]')).toBeVisible()
-  fixture.delay('ordinary')
+  fixture.delay('directoryThreads')
   const before = fixture.requests.length
   await page.getByRole('button', { name: 'Connection Settings' }).click()
   await page.getByLabel('SQLite history directory on App Server').fill('/alternate/history')
   await page.getByRole('button', { name: 'Save and Connect' }).click()
   await expect.poll(fixture.hasDelayed).toBe(true)
-  expect(fixture.requests.slice(before).find(request => request.feature === 'ordinary')?.sqliteHome).toBe('/alternate/history')
+  expect(fixture.requests.slice(before).filter(request => request.feature.startsWith('directory'))
+    .map(request => request.sqliteHome)).toEqual(['/alternate/history', '/alternate/history'])
   await expect(page.locator('[data-thread-id=row-44]')).toHaveCount(0)
   fixture.release()
-  await expect(page.locator('[data-thread-id=stale-list-row]')).toBeVisible()
+  await expect(page.locator('[data-thread-id=row-44]')).toBeVisible()
 })
 
 test('restores the selected conversation while the initial list is pending and retires that list on reconnect', async ({ page }) => {
@@ -232,14 +248,14 @@ test('loads project groups, keyset pages, pins, directory groups and title searc
   const directoryRows = directory.locator('[data-thread-id]')
   const moreThreads = page.getByRole('button', { name: 'More threads', exact: true })
   await expect(directoryRows).toHaveCount(5)
-  await moreThreads.click()
   await expect(moreThreads).toBeHidden()
-  expect(fixture.requests.filter(request => request.feature === 'ordinary')
-    .map(request => request.cursor)).toEqual([null, [2000, 'row-05']])
-  await expect(directoryRows).toHaveCount(5)
   await directory.getByRole('button', { name: 'Show more threads', exact: true }).click()
   await expect(directoryRows).toHaveCount(10)
-  expect(fixture.requests.filter(request => request.feature === 'ordinary')).toHaveLength(2)
+  expect(fixture.requests.filter(request => request.feature === 'ordinary')).toHaveLength(1)
+  expect(fixture.requests.filter(request => request.feature === 'directoryThreads')
+    .map(request => [request.cwd, request.cursor])).toEqual([
+      ['/sqlite/main', null], ['/sqlite/main', [2000, 'row-40']],
+    ])
 
   await page.getByRole('button', { name: 'Archived conversations' }).click()
   await expect(list.locator('[data-thread-id=archived]')).toContainText('Archived fixture')
@@ -249,6 +265,137 @@ test('loads project groups, keyset pages, pins, directory groups and title searc
   await expect.poll(() => fixture.requests.some(request => request.feature === 'search')).toBe(true)
   expect(fixture.fallback()).toEqual([])
   expect(fixture.calls.filter(call => call.method === 'thread/read').map(call => call.params.threadId)).toEqual(['row-43'])
+})
+
+test('loads exact directory pages, keeps empty headings, and retries and paginates with the keyboard', async ({ page }) => {
+  const main = '/sqlite/main'
+  const other = '/other/main'
+  const archiveOnly = '/archive/only'
+  const mainRow = (index: number) => ({ id: `main-${index}`, name: index === 5 ? 'Zulu' : 'Same title',
+    cwd: main, createdAt: 1, updatedAt: index === 5 ? 10 : 2, modelProvider: 'alpha' })
+  const directoryRows = [
+    ...Array.from({ length: 6 }, (_, index) => mainRow(index)),
+    { ...mainRow(1), id: 'other', cwd: other, updatedAt: 4, modelProvider: 'beta' },
+    { ...mainRow(1), id: 'archive-only', cwd: archiveOnly, archived: true },
+  ]
+  const fixture = await installFixture(page, [], directoryRows)
+  fixture.failDirectory(other)
+  await page.goto('/')
+  const list = page.locator('#threads')
+  const dir = (cwd: string) => list.getByRole('region', { name: cwd, exact: true })
+  const order = () => list.locator('.cwd-group').evaluateAll(groups => groups.map(group => group.getAttribute('aria-label')))
+  const ids = (cwd: string) => dir(cwd).locator('[data-thread-id]')
+  const reads = () => fixture.requests.filter(request => request.feature === 'directoryThreads')
+  const more = dir(main).getByRole('button', { name: 'Show more threads' })
+  await expect(ids(main)).toHaveCount(5)
+  await expect(ids(archiveOnly)).toHaveCount(0)
+  await expect(dir(archiveOnly).getByRole('heading')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'More threads', exact: true })).toBeHidden()
+  expect(reads()).toHaveLength(3)
+  expect(fixture.requests.some(request => request.feature === 'ordinary')).toBe(false)
+  const retry = dir(other).getByRole('button', { name: 'Retry loading threads' })
+  await expect(dir(other)).toContainText('unavailable')
+  await retry.focus()
+  await retry.press('Enter')
+  await expect(ids(other).first()).toBeFocused()
+  expect(reads().slice(3).map(request => [request.cwd, request.cursor])).toEqual([[other, null]])
+  expect(await order()).toEqual([main, other, archiveOnly])
+
+  await page.getByRole('button', { name: 'Search and filters', exact: true }).click()
+  await page.locator('#history-options summary').click()
+  await page.locator('#thread-order').selectOption('title-asc')
+  await expect(ids(main).first()).toHaveAttribute('data-thread-id', 'main-0')
+  await expect(ids(main).last()).toHaveAttribute('data-thread-id', 'main-4')
+  expect(await order()).toEqual([main, other, archiveOnly])
+  await page.locator('#cwd-order').selectOption('path-asc')
+  expect(await order()).toEqual([archiveOnly, other, main])
+  await page.locator('#cwd-order').selectOption('recent')
+
+  const beforeMore = reads().length
+  await more.focus()
+  await more.press('Space')
+  await expect(ids(main)).toHaveCount(6)
+  await expect(ids(main).last()).toBeFocused()
+  await expect(more).toHaveCount(0)
+  expect(reads().slice(beforeMore).map(request => [request.cwd, request.cursor])).toEqual([[main, ['Same title', 'main-4']]])
+
+  const filter = page.getByRole('combobox', { name: 'Filter threads by provider' })
+  const beforeFilter = reads().length
+  await filter.selectOption('beta')
+  await expect(ids(main)).toHaveCount(0)
+  await expect(ids(other)).toHaveCount(1)
+  await expect.poll(() => order()).toEqual([other, archiveOnly, main])
+  expect(reads().slice(beforeFilter).map(request => [request.cwd, request.cursor, request.modelProviders]))
+    .toEqual([[archiveOnly, null, ['beta']], [other, null, ['beta']], [main, null, ['beta']]])
+  expect(fixture.requests.filter(request => request.feature === 'directoryPaths')).toHaveLength(1)
+
+  await filter.selectOption('alpha')
+  await expect(more).toBeVisible()
+  fixture.delay('directoryThreads')
+  await more.click()
+  await expect.poll(fixture.hasDelayed).toBe(true)
+  await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
+  await expect.poll(() => fixture.sockets.length).toBe(2)
+  await expect(page.locator('#status')).toHaveText('Connected')
+  fixture.release()
+  await expect(ids(main)).toHaveCount(5)
+  await expect(dir(main).getByRole('button', { name: 'Refresh threads' })).toBeVisible()
+  await dir(main).getByRole('button', { name: 'Refresh threads' }).click()
+  await expect(more).toBeVisible()
+  expect(reads().at(-1)).toMatchObject({ cwd: main, cursor: null, modelProviders: ['alpha'] })
+  expect(fixture.fallback()).toEqual([])
+})
+
+test('updates only affected directory groups after a start, archive and pin change', async ({ page }) => {
+  const main = '/sqlite/main'
+  const initial = { id: 'existing', cwd: main, name: 'Existing', createdAt: 1 }
+  const directoryRows: (CandidateRow & { archived?: boolean })[] = [initial]
+  const fixture = await installFixture(page, [], directoryRows)
+  await page.goto('/')
+  await expect(page.locator('[data-thread-id=existing]')).toBeVisible()
+  const readCwds = () => fixture.requests.filter(request => request.feature === 'directoryThreads').map(request => request.cwd)
+  const notify = (method: string, params: object) => fixture.sockets[0].send(JSON.stringify({ method, params }))
+  const row = { id: 'new', cwd: '/new', name: 'New', createdAt: 3, status: { type: 'idle' } }
+  directoryRows.push(row)
+  notify('thread/started', { thread: row })
+  const dir = page.getByRole('region', { name: row.cwd, exact: true })
+  const newThread = dir.locator('[data-thread-id=new]')
+  await expect(newThread).toBeVisible()
+
+  directoryRows[1] = { ...row, archived: true }
+  notify('thread/archived', { threadId: row.id })
+  await expect(newThread).toHaveCount(0)
+  await expect(dir.getByRole('heading')).toBeVisible()
+  directoryRows[1] = row
+  notify('thread/unarchived', { threadId: row.id })
+  await expect(newThread).toBeVisible()
+
+  directoryRows[1] = { ...row, section: pin }
+  notify('thread/section/changed', { threadId: row.id, sectionId: pin.id })
+  await expect(newThread).toHaveCount(0)
+  directoryRows[1] = row
+  notify('thread/section/changed', { threadId: row.id, sectionId: null })
+  await expect(newThread).toBeVisible()
+  expect(readCwds()[0]).toBe(main)
+  expect(new Set(readCwds().slice(1))).toEqual(new Set([row.cwd]))
+  expect(fixture.requests.some(request => request.feature === 'ordinary' && !request.includedThreadIds)).toBe(false)
+})
+
+test('retries a directory enumeration read error and uses native grouping when the feature is unsupported', async ({ page }) => {
+  const fixture = await installFixture(page, ['directoryThreads', 'ordinary'])
+  fixture.failDirectoryPaths(true)
+  await page.goto('/')
+  const retry = page.getByRole('button', { name: 'Retry loading directories' })
+  await expect(retry).toBeVisible()
+  await expect(page.locator('#thread-list-feedback')).toContainText('unavailable')
+  expect(fixture.fallback()).toEqual([])
+
+  fixture.failDirectoryPaths(false)
+  await retry.click()
+  await expect(page.getByRole('region', { name: '/native', exact: true })
+    .locator('[data-thread-id=legacy-member]')).toBeVisible()
+  expect(fixture.fallback().map(call => call.method)).toEqual(['thread/list'])
+  expect(fixture.requests.filter(request => request.feature === 'directoryPaths')).toHaveLength(2)
 })
 
 test('uses the native API only for missing features and probes again on refresh after reconnect', async ({ page }) => {
