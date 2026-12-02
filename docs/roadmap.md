@@ -80,6 +80,12 @@ Implementation and verification are tracked separately. Implemented indicates a 
 
 See [Phase 8A verification](historical-response-metadata.md#verification), [Phase 7B verification](protocol.md#phase-7b-verification), [Phase 7A verification](protocol.md#phase-7a-verification), [Phase 6 verification](protocol.md#phase-6-verification), [Phase 5 verification](protocol.md#phase-5-verification), [Phase 4 verification](protocol.md#phase-4-verification), [Phase 3 verification](protocol.md#phase-3-verification) and [protected product requirements](product-requirements.md) for acceptance criteria. Future feasibility work starts with native APIs and does not authorize an application backend.
 
+## Release archives
+
+Tag pushes build the tagged commit with Node.js 24 and publish `codex-webui.zip` and `codex-webui.tar.gz`. The workflow skips deletions. The initial run verifies the remote tag and creates its Release with both archives. Re-runs replace the same-named assets. [GitHub CLI release creation](https://cli.github.com/manual/gh_release_create) · [GitHub CLI asset upload](https://cli.github.com/manual/gh_release_upload)
+
+Local checks verified the tag filter, deletion guard, Node version and both publishing branches with a mocked GitHub CLI. Both extracted archives placed `index.html` at the root and matched all 45 build paths and file contents. A second check covered hidden files at the root and in subdirectories. Type checking, 627 unit tests, the mocked Chrome New Thread layout tests and the production build passed. GitHub publishing verification is pending the first tag push containing the workflow.
+
 
 ## Ephemeral thread start notifications
 

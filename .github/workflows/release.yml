@@ -1,0 +1,45 @@
+name: Publish WebUI release archives
+
+on:
+  push:
+    tags: ['**']
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run build
+      - name: Package the production build
+        working-directory: dist
+        run: |
+          zip -qr "$RUNNER_TEMP/codex-webui.zip" .
+          tar -czf "$RUNNER_TEMP/codex-webui.tar.gz" .
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          assets=("$RUNNER_TEMP/codex-webui.zip" "$RUNNER_TEMP/codex-webui.tar.gz")
+          if gh release view -- "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload --clobber -- "$RELEASE_TAG" "${assets[@]}"
+          else
+            gh release create --verify-tag -- "$RELEASE_TAG" "${assets[@]}"
+          fi
