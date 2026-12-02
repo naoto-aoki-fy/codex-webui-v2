@@ -1132,12 +1132,14 @@ dialog :is(select, summary):focus-visible {
   font-size: .75rem;
 }
 .item[data-type="userMessage"] > .message-footer { justify-content: flex-end; }
+.message-footer:has(> :not([hidden])) { margin-block-start: .4rem; }
 .item-time:has(> :not([hidden])) { margin-block-start: .3rem; }
 .turn-footer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: .2rem .65rem;
+  margin-block-start: .4rem;
 }
 .turn-attribution { display: contents; }
 .turn-attribution-field {

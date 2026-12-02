@@ -4,9 +4,7 @@ import { fastModel, modes, otherModel } from '../fixtures/composer.ts'
 import type { Field } from '../../src/history/metadata.ts'
 
 async function expectFooterPosition(message: Locator, bodySelector: string, controlCount = 2, rowCount = 1) {
-  const footer = message.locator('.message-footer')
-  await expect(footer).toBeVisible()
-  await expect(footer).toHaveCSS('margin-block-start', '0px')
+  await expect(message.locator('.message-footer')).toBeVisible()
   const layout = await message.evaluate((node, bodySelector) => {
     const body = node.querySelector(bodySelector)!
     const footer = node.querySelector('.message-footer')!
@@ -235,7 +233,6 @@ test('shows native item times while recovery runs and keeps historical attributi
   await expect(footer).toContainText('Inherited')
   const fork = footer.getByRole('button', { name: 'Fork', exact: true })
   await expect(fork).toBeVisible()
-  await expect(footer).toHaveCSS('margin-block-start', '0px')
   const layout = () => fork.evaluate(button => {
     const node = button.closest('.turn-footer')!
     const bounds = node.getBoundingClientRect()
