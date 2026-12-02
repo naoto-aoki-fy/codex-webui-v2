@@ -138,6 +138,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
   let releaseSearch: (() => void) | undefined
   let deferCreation = false
   let releaseCreation: (() => void) | undefined
+  let extraWorkspaceDirectories = 0
   let longThreads: typeof alpha[] | undefined
   let sidebarPages: Map<string | null, ReturnType<typeof pageOf<typeof alpha>>> | undefined
   let nativeSidebar = false
@@ -300,6 +301,9 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
             { fileName: 'Team ü', isDirectory: true, isFile: false },
             { fileName: 'private', isDirectory: true, isFile: false },
             { fileName: 'ignored.txt', isDirectory: false, isFile: true },
+            ...Array.from({ length: extraWorkspaceDirectories }, (_, index) => ({
+              fileName: `Folder ${index + 1}`, isDirectory: true, isFile: false,
+            })),
           ] })
           else if (params.path === '/workspace/Team ü') reply({ entries: [] })
           else if (params.path === '/slow') deferredDirectory = () => reply({
@@ -556,6 +560,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
     frames, sockets, closed, responses, notify, commands,
     useNativeSidebar() { nativeSidebar = true },
     setSidebarPages(pages: [string | null, ReturnType<typeof pageOf<typeof alpha>>][]) { sidebarPages = new Map(pages) },
+    populateWorkspaceDirectories(count: number) { extraWorkspaceDirectories = count },
     enableWorkspaceCommands() { workspaceFixtures = true; commands.enable() },
     releaseDirectory() { deferredDirectory?.() },
     failProjectList() { projectListFailure = true },
@@ -1321,7 +1326,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }
     await expect(page.getByRole('heading', { name: 'New thread', exact: true })).toBeFocused()
     await create.getByLabel(/Working directory/).fill('/missing-folder')
     await createEmptyThread(page)
-    await expect(create.getByRole('alert')).toBeVisible()
+    await expect(page.getByRole('form', { name: 'Composer' }).getByRole('alert')).toBeVisible()
     await create.getByLabel(/Working directory/).fill(created.cwd)
     await createEmptyThread(page)
     await expect(draft).toBeFocused()
@@ -4604,6 +4609,104 @@ test('preserves project thread history, draft, and cwd through moves, pinning, a
     .toEqual(['project-b', '', 'project-b'].map(projectId => ({ threadId: 'alpha', projectId })))
   expect(fixture.frames.filter(frame => frame.method === 'thread/archive')).toHaveLength(1)
 })
+
+for (const width of [1280, 390]) {
+  test(`places New thread settings in the message area above the bottom composer at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 640 })
+    const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+    fixture.populateWorkspaceDirectories(30)
+    await page.goto('/#/thread/alpha')
+    const history = page.getByLabel('Conversation history')
+    const timeline = history.locator('#timeline')
+    await expect(history.getByText('Recent history')).toBeVisible()
+    const historyTop = (await history.boundingBox())!.y
+    const messageArea = (await timeline.boundingBox())!
+    const openThreads = page.getByRole('button', { name: 'Threads', exact: true })
+    if (width < 768) await openThreads.click()
+    await page.getByRole('link', { name: 'New thread', exact: true }).click()
+
+    const settings = page.getByRole('region', { name: 'New thread settings' })
+    const fieldset = settings.locator('fieldset')
+    const directory = settings.getByLabel('Working directory on the App Server host')
+    const project = settings.getByLabel('Project', { exact: true })
+    const options = settings.getByRole('button', { name: 'Thread settings' })
+    const browse = settings.getByRole('button', { name: 'Browse directory' })
+    const composer = page.getByRole('form', { name: 'Composer' })
+    const draft = composer.getByRole('textbox', { name: 'Message' })
+    const send = composer.getByRole('button', { name: 'Send', exact: true })
+    await expect(history).toBeHidden()
+    await expect(settings).toBeVisible()
+    await expect(directory).toBeVisible()
+    await expect(composer.locator('#new-thread-settings')).toHaveCount(0)
+    await expect(composer.locator('#pick-provider')).toBeVisible()
+    const settingsBox = (await settings.boundingBox())!
+    const fieldsetBox = (await fieldset.boundingBox())!
+    const composerBox = (await composer.boundingBox())!
+    const main = (await page.getByRole('main').boundingBox())!
+    expect(settingsBox.y).toBeCloseTo(historyTop, 0)
+    expect(settingsBox.y + settingsBox.height).toBeCloseTo(composerBox.y, 0)
+    expect(fieldsetBox.x).toBeCloseTo(messageArea.x, 0)
+    expect(fieldsetBox.width).toBeCloseTo(messageArea.width, 0)
+    expect(main.y + main.height - composerBox.y - composerBox.height).toBeCloseTo(10.4, 0)
+
+    if (width < 768) {
+      await expect(options).toHaveAttribute('aria-expanded', 'false')
+      await expect(project).toBeHidden()
+      await expect(browse).toBeHidden()
+      await options.click()
+      await expect(options).toHaveAttribute('aria-expanded', 'true')
+    } else {
+      await expect(options).toBeHidden()
+      const projectBox = (await project.boundingBox())!
+      const directoryBox = (await directory.boundingBox())!
+      expect(projectBox.y).toBeCloseTo(directoryBox.y, 0)
+      expect(projectBox.x + projectBox.width).toBeLessThan(directoryBox.x)
+    }
+
+    await project.selectOption('project-b')
+    await expect(directory).toHaveValue('/workspace')
+    await browse.click()
+    await expect(settings.getByRole('button', { name: 'Folder 30', exact: true })).toBeAttached()
+    const scrollTop = await settings.evaluate(node => {
+      node.scrollTop = node.scrollHeight
+      return node.scrollTop
+    })
+    expect(scrollTop).toBeGreaterThan(0)
+    expect((await composer.boundingBox())!.y).toBeCloseTo(composerBox.y, 0)
+    await directory.fill('/workspace/Team ü')
+    if (width < 768) {
+      await options.click()
+      await expect(project).toBeHidden()
+      await expect(browse).toBeHidden()
+      await expect(directory).toBeVisible()
+      await expect(directory).toHaveValue('/workspace/Team ü')
+      await options.click()
+      await expect(project).toBeVisible()
+      await expect(browse).toBeVisible()
+    }
+
+    await draft.fill('Start in this workspace')
+    await composer.getByRole('button', { name: 'Expand message input' }).click()
+    await expect(settings).toBeHidden()
+    await expect(draft).toHaveValue('Start in this workspace')
+    await composer.getByRole('button', { name: 'Exit expanded input' }).click()
+    await expect(settings).toBeVisible()
+    await expect(project).toHaveValue('project-b')
+    await expect(directory).toHaveValue('/workspace/Team ü')
+    await expect(draft).toHaveValue('Start in this workspace')
+    await send.click()
+    await expect(history.getByText('Start in this workspace')).toBeVisible()
+    await expect(settings).toBeHidden()
+    expect(fixture.frames.filter(frame => frame.method === 'thread/start').map(frame => frame.params))
+      .toEqual([{ cwd: '/workspace/Team ü', projectId: 'project-b', historyMode: 'paginated' }])
+
+    if (width < 768) await openThreads.click()
+    await page.locator('#threads [data-thread-id=alpha]').click()
+    await expect(history.getByText('Recent history')).toBeVisible()
+    expect((await history.boundingBox())!.y).toBeCloseTo(settingsBox.y, 0)
+    expect((await timeline.boundingBox())!.width).toBeCloseTo(fieldsetBox.width, 0)
+  })
+}
 
 test('creates one project thread on mobile and ignores superseded directory responses', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)

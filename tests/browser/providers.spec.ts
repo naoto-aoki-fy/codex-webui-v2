@@ -256,7 +256,7 @@ test('labels new-thread effort choices and submits only explicit overrides', asy
     expect(replies()[index]?.params).not.toHaveProperty('effort')
   }
 
-  await composer.getByLabel('Project', { exact: true }).selectOption('team')
+  await page.getByRole('region', { name: 'New thread settings' }).getByLabel('Project', { exact: true }).selectOption('team')
   await chooseModel('Alpha model (catalog default)')
   await effort.click()
   await expect(choices).toHaveText(['Automatic', 'low', 'medium (default)', 'high'])

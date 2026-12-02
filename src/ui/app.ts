@@ -96,6 +96,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const directory = byId<HTMLInputElement>('directory')
   const newThreadProject = byId<HTMLSelectElement>('new-thread-project')
   const newSettings = byId('new-thread-settings')
+  const newComposerFeedback = byId('new-thread-composer-feedback')
   const newFields = byId<HTMLFieldSetElement>('new-thread-settings-fields')
   const toggleNewSettings = byId<HTMLButtonElement>('toggle-new-settings')
   const workspace = mountWorkspace(app, byId('thread-workspace'), directory, path => {
@@ -588,7 +589,8 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       // Keep Create first after the new-thread draft in keyboard order.
       if (newDraft) composerEditor.prepend(composerViewActions)
       else composerEditor.append(composerViewActions)
-      newSettings.hidden = createEmpty.hidden = sendNew.hidden = !newDraft
+      newSettings.hidden = newComposerFeedback.hidden = createEmpty.hidden = sendNew.hidden = !newDraft
+      if (newDraft) newSettings.scrollTop = 0
       composerTools.open = false
       composerTools.hidden = !!newDraft
       toggleNewSettings.setAttribute('aria-expanded', 'false')
@@ -810,7 +812,6 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   }
   toggleNewSettings.onclick = () => {
     toggleNewSettings.setAttribute('aria-expanded', String(toggleNewSettings.getAttribute('aria-expanded') !== 'true'))
-    resizeComposer()
   }
   function navigateNewThread(target: NewThreadTarget) {
     navigation.openNew(target)

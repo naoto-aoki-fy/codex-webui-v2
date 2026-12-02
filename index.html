@@ -139,14 +139,8 @@
           <div id="timeline"></div>
           <button id="thread-goal-summary" type="button" aria-haspopup="dialog" hidden></button>
         </div>
-        <section id="approvals" aria-label="Pending approvals" hidden></section>
-        <button id="approval-summary" class="mobile-only" type="button" aria-haspopup="dialog" hidden>
-          <span id="approval-summary-request"></span>
-          <span id="approval-summary-thread"></span>
-        </button>
-        <button id="user-input-summary" type="button" aria-haspopup="dialog" hidden></button>
-        <form id="composer" aria-label="Composer">
-          <section id="new-thread-settings" aria-label="New thread settings" hidden>
+        <section id="new-thread-settings" class="scroll" aria-label="New thread settings" tabindex="0" hidden>
+          <div id="new-thread-settings-content">
             <button id="toggle-new-settings" type="button" aria-expanded="false" aria-controls="new-thread-settings-fields">Thread settings <span class="ui-icon icon-chevron" aria-hidden="true"></span></button>
             <fieldset id="new-thread-settings-fields">
               <div class="new-thread-project-field">
@@ -161,6 +155,16 @@
                 <div id="thread-workspace"></div>
               </div>
             </fieldset>
+          </div>
+        </section>
+        <section id="approvals" aria-label="Pending approvals" hidden></section>
+        <button id="approval-summary" class="mobile-only" type="button" aria-haspopup="dialog" hidden>
+          <span id="approval-summary-request"></span>
+          <span id="approval-summary-thread"></span>
+        </button>
+        <button id="user-input-summary" type="button" aria-haspopup="dialog" hidden></button>
+        <form id="composer" aria-label="Composer">
+          <div id="new-thread-composer-feedback" hidden>
             <select id="new-thread-provider" hidden></select>
             <select id="new-thread-model" hidden></select>
             <select id="new-thread-effort" hidden></select>
@@ -169,7 +173,7 @@
             <p id="new-thread-model-status" role="status" hidden></p>
             <button id="new-thread-retry-models" type="button" hidden>Retry model catalog</button>
             <p id="new-thread-error" class="error" role="alert" hidden></p>
-          </section>
+          </div>
           <div id="composer-editor">
             <div class="composer-scroll">
               <section id="composer-attachments" aria-label="Draft attachments" hidden>

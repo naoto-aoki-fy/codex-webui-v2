@@ -271,7 +271,9 @@ main { display: flex; flex-direction: column; min-height: 0; min-width: 0; backg
 .error { color: var(--error); overflow-wrap: anywhere; white-space: pre-wrap; }
 #error { padding: .6rem 1.25rem; }
 .scroll { position: relative; flex: 1; min-height: 0; overflow: auto; padding: .65rem var(--chat-gutter); font-size: .875rem; }
-#timeline, #history-controls, #thread-goal-summary { width: min(100%, var(--chat-width)); margin-inline: auto; }
+#timeline, #history-controls, #thread-goal-summary, #new-thread-settings-content {
+  width: min(100%, var(--chat-width)); margin-inline: auto;
+}
 #thread-goal-summary {
   display: block;
   overflow: hidden;
@@ -1199,14 +1201,9 @@ dialog :is(select, summary):focus-visible {
 [data-new-thread] :is(.conversation-context, .toolbar-actions, #conversation-project, #scroll,
   main > .fork-feedback, #approvals, #approval-summary, #user-input-summary, .composer-feedback,
   #hide-composer, #show-threads-from-expanded) { display: none; }
-[data-new-thread]:not([data-composer="expanded"]) #composer { margin-block-start: auto; }
 [data-new-thread] #draft { min-height: 5rem; padding-inline-end: 3.35rem; }
-#new-thread-settings {
-  max-height: 48dvh;
-  min-height: 0;
-  overflow: auto;
-  padding: .25rem;
-}
+.layout[data-composer="expanded"] #new-thread-settings { display: none; }
+#new-thread-composer-feedback:not(:has(> :not([hidden]))) { display: none; }
 #new-thread-settings-fields {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
@@ -1219,12 +1216,12 @@ dialog :is(select, summary):focus-visible {
 }
 #new-thread-settings-fields label { display: block; margin-bottom: .2rem; font-size: .8rem; }
 #new-thread-settings-fields :is(input, select) { width: 100%; min-width: 0; }
-#new-thread-settings p { margin: .3rem 0; font-size: .8rem; }
+#new-thread-settings p, #new-thread-composer-feedback p { margin: .3rem 0; font-size: .8rem; }
+#new-thread-settings .workspace-directories { max-height: none; overflow: visible; }
 #thread-workspace { margin-top: .25rem; overflow-wrap: anywhere; }
 #thread-workspace > select { margin-bottom: .25rem; }
 #toggle-new-settings { display: none; }
 @media (max-width: 767px) {
-  #new-thread-settings { max-height: calc(var(--visual-height, 100dvh) * .5); }
   #toggle-new-settings { display: flex; gap: .4rem; align-items: center; margin-bottom: .25rem; }
   #toggle-new-settings[aria-expanded="true"] .ui-icon { transform: rotate(180deg); }
   #new-thread-settings-fields { grid-template-columns: minmax(0, 1fr); }
