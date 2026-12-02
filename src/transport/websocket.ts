@@ -1,4 +1,4 @@
-import { createZstdStreams } from './zstd.ts'
+import type { createZstdStreams } from './zstd.ts'
 import type { RpcId } from '../rpc/client.ts'
 
 const zstdProtocol = 'codex-zstd-stream-v1'
@@ -114,19 +114,24 @@ export class WebSocketTransport implements Transport {
           }
         }
 
-        socket.onopen = () => {
+        socket.onopen = async () => {
           if (this.socket !== socket) return
           opened = true
           if (socket.protocol === zstdProtocol) {
-            void createZstdStreams().then(streams => {
-              if (this.socket !== socket) {
+            try {
+              const { createZstdStreams } = await import('./zstd.ts')
+              if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) return
+              const streams = await createZstdStreams()
+              if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) {
                 streams.close()
                 return
               }
               this.streams = streams
               clearTimeout(timeout)
               resolve()
-            }, () => failed(new TransportError('Could not initialize WebSocket compression.'), true))
+            } catch {
+              failed(new TransportError('Could not initialize WebSocket compression.'), true)
+            }
           } else {
             clearTimeout(timeout)
             resolve()

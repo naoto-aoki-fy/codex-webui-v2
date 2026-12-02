@@ -11,6 +11,7 @@ const zstd = 'codex-zstd-stream-v1'
 const json = 'codex-json'
 const offers = `${json}, ${zstd}`
 const codecUrl = 'https://cdn.jsdelivr.net/npm/zstd-codec@0.1.5/lib/zstd-codec-binding-wasm.js'
+const codecModule = /\/(?:src\/transport\/zstd\.ts|assets\/zstd-[\w-]+\.js)(?:\?.*)?$/
 type Rpc = { id?: number; method: string; params?: { name: string } }
 type Session = { path: string; protocol: string; methods: string[]; types: boolean[]; window?: number }
 type CompressionServer = {
@@ -134,9 +135,13 @@ async function startCompressionServer() {
 
 test('negotiates binary and text upgrades, falls back once on a legacy proxy, and sends each operation once', async ({ page, compressionServer }) => {
   const { endpoint, upgrades, sessions, failures } = compressionServer
+  const moduleRequests: string[] = []
+  page.on('request', request => {
+    if (codecModule.test(request.url())) moduleRequests.push(request.url())
+  })
   await page.routeWebSocket('**/codex/ws', socket => socket.close())
   await page.goto('/')
-  const expectedTypes = { compressed: zstd, disabled: json, legacy: '' }
+  const expectedTypes = { disabled: json, legacy: '', compressed: zstd }
   for (const [mode, protocol] of Object.entries(expectedTypes)) {
     await page.getByRole('button', { name: 'Connection Settings' }).click()
     await page.getByLabel('WebSocket URL').fill(`${endpoint}/${mode}`)
@@ -168,13 +173,14 @@ test('negotiates binary and text upgrades, falls back once on a legacy proxy, an
       await expect(page.locator('#title')).toHaveText('日本語の会話')
       await page.getByRole('dialog', { name: '日本語の会話' }).getByRole('button', { name: 'Close' }).click()
     }
+    expect(moduleRequests).toHaveLength(mode === 'compressed' ? 1 : 0)
     expect(session.types.every(binary => binary === (mode === 'compressed'))).toBe(true)
   }
   expect(upgrades).toEqual([
-    ['/compressed', offers], ['/disabled', offers], ['/legacy', offers], ['/legacy', undefined],
+    ['/disabled', offers], ['/legacy', offers], ['/legacy', undefined], ['/compressed', offers],
   ])
-  expect(sessions.map(s => s.methods.filter(method => method === 'initialize').length)).toEqual([1, 1, 0, 1])
-  expect(sessions.map(s => s.methods.filter(method => method === 'thread/name/set').length)).toEqual([1, 0, 0, 0])
+  expect(sessions.map(s => s.methods.filter(method => method === 'initialize').length)).toEqual([1, 0, 1, 1])
+  expect(sessions.map(s => s.methods.filter(method => method === 'thread/name/set').length)).toEqual([0, 0, 0, 1])
   expect(failures).toEqual([])
 })
 
@@ -187,8 +193,10 @@ test('saves a text-only preference per endpoint and restores automatic compressi
   const cancel = page.getByRole('button', { name: 'Cancel', exact: true })
   const status = page.locator('#status')
   const codecRequests: string[] = []
+  const moduleRequests: string[] = []
   page.on('request', request => {
     if (request.url() === codecUrl) codecRequests.push(request.url())
+    if (codecModule.test(request.url())) moduleRequests.push(request.url())
   })
   async function expectConnection(path: string, compressed: boolean) {
     await expect(status).toHaveText('Connected')
@@ -228,6 +236,7 @@ test('saves a text-only preference per endpoint and restores automatic compressi
   await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
   await expectConnection('/compressed', false)
   expect(codecRequests).toHaveLength(0)
+  expect(moduleRequests).toHaveLength(0)
 
   await settings.click()
   await expect(compression).not.toBeChecked()
@@ -236,6 +245,7 @@ test('saves a text-only preference per endpoint and restores automatic compressi
   await save.click()
   await expectConnection('/compressed-other', true)
   expect(codecRequests).toHaveLength(1)
+  expect(moduleRequests).toHaveLength(1)
 
   await settings.click()
   await url.fill(`  ${endpoint}/compressed  `)
@@ -250,6 +260,25 @@ test('saves a text-only preference per endpoint and restores automatic compressi
     ['/compressed', undefined], ['/compressed', undefined], ['/compressed', undefined],
     ['/compressed-other', offers], ['/compressed', offers], ['/compressed', offers],
   ])
+  expect(failures).toEqual([])
+})
+
+test('falls back to text before RPC when the compression module cannot load', async ({ page, compressionServer }) => {
+  const { endpoint, upgrades, sessions, failures } = compressionServer
+  let moduleRequests = 0
+  await page.route(codecModule, async route => {
+    moduleRequests += 1
+    await route.abort()
+  })
+  await page.addInitScript(url => localStorage.setItem('codex-webui.v2.endpoint', url), `${endpoint}/compressed`)
+  await page.goto('/')
+  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(page.getByRole('link', { name: 'Alpha /workspace', exact: true })).toBeVisible()
+  expect(moduleRequests).toBe(1)
+  expect(upgrades).toEqual([['/compressed', offers], ['/compressed', undefined]])
+  expect(sessions[0].methods).toEqual([])
+  expect(sessions[1].methods.filter(method => method === 'initialize')).toEqual(['initialize'])
+  expect(sessions[1].types.every(binary => !binary)).toBe(true)
   expect(failures).toEqual([])
 })
 
