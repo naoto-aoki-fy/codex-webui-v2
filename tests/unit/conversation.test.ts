@@ -20,6 +20,48 @@ const question: ThreadItem = {
 const intermediate = { ...message('intermediate', 'Intermediate Response'), phase: 'commentary' as const }
 const answer = { ...message('answer', 'Final Answer'), phase: 'final_answer' as const }
 
+test('reconciles only unfinished responses and keeps formal completions ahead of the saved final answer', () => {
+  const conversation = new Conversation()
+  const reasoning: ThreadItem = { id: 'reasoning', type: 'reasoning', summary: ['Saved reasoning'], content: [] }
+  const action: ThreadItem = { id: 'action', type: 'contextCompaction' }
+  conversation.append('turn', 'orphan', 'agentMessage', 'Unsaved stream')
+  conversation.updateItem('turn', message('saved', 'Draft response'), false)
+  conversation.updateSummary('turn', reasoning.id, 0, 'Draft reasoning')
+  conversation.updateItem('turn', { ...reasoning, id: 'orphan-reasoning' }, false)
+  const completed = conversation.updateTurn(turn('turn', 'completed', [intermediate, action, answer]), 'event')
+  expect(completed.verifyCompletedItems).toBe(true)
+  const late = message('late', 'Formal late response')
+  expect(conversation.updateItem('turn', late, false)).toBe(false)
+  expect(conversation.updateItem('turn', { ...reasoning, id: 'late-reasoning' }, false)).toBe(false)
+  expect(conversation.updateItem('turn', message('orphan', late.text), true)).toBe(true)
+  const saved = [question, reasoning, message('saved', 'Saved response'), answer]
+  conversation.mergeSavedItems(completed, saved.map(item => ({
+    turnId: completed.id, item, startedAtMs: null, completedAtMs: null,
+  })), 'completed', undefined, true)
+
+  expect([...completed.items.keys()]).toEqual(['question', 'reasoning', 'saved', 'orphan', 'intermediate', 'action', 'answer'])
+  expect(completed.items.get('reasoning')).toMatchObject({ item: reasoning, completed: true, summaryDeltas: undefined })
+  expect(completed.items.get('saved')).toMatchObject({ item: { text: 'Saved response' }, completed: true })
+  expect(completed.items.get('intermediate')?.item).toEqual(intermediate)
+  expect(completed.items.get('action')?.item).toEqual(action)
+  expect(completed.items.get('orphan')?.item).toMatchObject({ text: late.text })
+  expect(completed.verifyCompletedItems).toBeUndefined()
+
+  conversation.updateItem('turn', late, true)
+  expect([...completed.items.keys()].slice(-2)).toEqual(['late', 'answer'])
+})
+
+test.each(['interrupted', 'failed'] as const)('retains partial output when the turn is %s', status => {
+  const conversation = new Conversation()
+  conversation.append('turn', 'partial', 'agentMessage', 'Partial answer')
+  conversation.updateSummary('turn', 'reasoning', 0, 'Partial rationale')
+  const ended = conversation.updateTurn(turn('turn', status, []), 'event')
+  conversation.mergeSavedItems(ended, [], status)
+  expect(ended.verifyCompletedItems).toBeUndefined()
+  expect(ended.items.get('partial')).toMatchObject({ completed: false, delta: 'Partial answer' })
+  expect(ended.items.get('reasoning')?.summaryDeltas?.get(0)).toBe('Partial rationale')
+})
+
 test('keeps notification timestamps scoped to an item and supplements them from saved entries', () => {
   const conversation = new Conversation()
   conversation.updateItem('one', answer, false, 100)

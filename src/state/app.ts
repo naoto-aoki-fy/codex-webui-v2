@@ -2259,12 +2259,10 @@ export class AppState {
         fork.newestId = newest.id
       }
       // The fresh page and its cursor must stay together when resuming after a read-only view.
-      let historyChanged = false
       if (differential) {
         do {
-          const changed = await this.synchronizeDisplayedHistory(client, id, conversation, page, !resumePage)
+          await this.synchronizeDisplayedHistory(client, id, conversation, page, !resumePage)
           if (this.client !== client || this.conversations.get(id) !== conversation || this.threadLists.isDeleted(id)) return
-          historyChanged ||= changed
         } while (conversation.reconnectingHistory)
       } else {
         conversation.refreshHistory(page.data, page.nextCursor)
@@ -2292,7 +2290,7 @@ export class AppState {
         void this.refreshThread(client, id).catch(() => {})
       }
       if (!differential && !showedSummary) this.emit({ type: 'history', threadId: id })
-      if (historyChanged) this.loadVisibleHistoryItems()
+      this.loadHistoryItems()
       if (this.readOnOpen?.id === id) {
         this.readOnOpen.displayed = true
         void this.markOpenedThreadRead()
@@ -2322,7 +2320,7 @@ export class AppState {
     const current = () => this.client === client && this.conversations.get(id) === conversation
       && !this.threadLists.isDeleted(id) && revision === conversation.rewindRevision
     const history = await readReconnectHistory(client, id, conversation, page, current, latestFromList)
-    if (!current()) return false
+    if (!current()) return
     const changed = new Map<string, readonly string[]>()
     for (const turnId of history.removed) {
       if (!conversation.turns.get(turnId)?.observed && conversation.turns.delete(turnId)) changed.set(turnId, [])
@@ -2352,16 +2350,24 @@ export class AppState {
     if (changed.size) this.emit({ type: 'historySync', threadId: id, itemsByTurn: changed })
 
     for (const { turn: snapshot } of history.snapshots) {
-      if (!current()) return false
+      if (!current()) return
       const turn = conversation.turns.get(snapshot.id)!
-      if (!turn.reconnectItems) continue
+      if (!turn.reconnectItems || turn.verifyCompletedItems) continue
       let status = turn.terminalEventObserved ? turn.status : snapshot.status
-      let entries = await this.readReconnectItems(client, id, turn)
-      if (!current()) return false
-      if (status === 'inProgress' && turn.terminalEventObserved) {
-        status = turn.status
+      let entries
+      try {
         entries = await this.readReconnectItems(client, id, turn)
-        if (!current()) return false
+        if (!current()) return
+        if (turn.verifyCompletedItems) continue
+        if (status === 'inProgress' && turn.terminalEventObserved) {
+          status = turn.status
+          entries = await this.readReconnectItems(client, id, turn)
+          if (!current()) return
+          if (turn.verifyCompletedItems) continue
+        }
+      } catch (error) {
+        if (turn.verifyCompletedItems) continue
+        throw error
       }
       status = entries.status ?? status
       conversation.mergeSavedItems(turn, entries.data, status, entries)
@@ -2375,7 +2381,6 @@ export class AppState {
     conversation.reconnectingHistory = false
     conversation.rewindRevision = 0
     if (id === this.activeId && changed.size) this.refreshHistoricalMetadata(false, [...changed.keys()], true)
-    return changed.size > 0
   }
 
   private async readReconnectItems(client: CodexClient, id: string, turn: TurnView): Promise<{
@@ -2394,11 +2399,11 @@ export class AppState {
       return { data: await client.listTurnItems(id, turn.id) }
     } catch (error) {
       if (!(error instanceof RpcRemoteError) || !error.methodNotFound) throw error
-      return this.readLegacyReconnectItems(client, id, turn)
+      return this.readLegacyTurnItems(client, id, turn)
     }
   }
 
-  private async readLegacyReconnectItems(client: CodexClient, id: string, turn: TurnView) {
+  private async readLegacyTurnItems(client: CodexClient, id: string, turn: TurnView) {
     // Legacy Item listing is unavailable. Locate the target with summaries and
     // reverse from its inclusive cursor so the full response contains only it.
     const source = turn.savedHistory
@@ -2414,8 +2419,10 @@ export class AppState {
       if (seen.has(cursor)) throw new Error('App Server repeated a history cursor.')
       seen.add(cursor)
       const page = await client.listTurns(id, cursor, direction, true, 1)
-      if (page.data[0]?.id === turn.id && page.backwardsCursor) {
-        const full = await client.listTurns(id, page.backwardsCursor, direction === 'asc' ? 'desc' : 'asc', false, 1)
+      if (page.data[0]?.id === turn.id) {
+        const full = page.backwardsCursor
+          ? await client.listTurns(id, page.backwardsCursor, direction === 'asc' ? 'desc' : 'asc', false, 1)
+          : await client.listTurns(id, cursor, direction, false, 1)
         const snapshot = full.data[0]
         if (snapshot?.id === turn.id && snapshot.itemsView === 'full') return {
           status: snapshot.status,
@@ -2455,21 +2462,24 @@ export class AppState {
   setVisibleHistoryTurns(ids: string[]) {
     if (ids.length === this.visibleHistoryTurns.length && ids.every((id, index) => id === this.visibleHistoryTurns[index])) return
     this.visibleHistoryTurns = ids
-    this.loadVisibleHistoryItems()
+    this.loadHistoryItems()
   }
 
-  private loadVisibleHistoryItems() {
-    const id = this.activeId
-    const conversation = this.active
+  private loadHistoryItems() {
     const client = this.client
-    if (!id || !conversation || !client || conversation.reconnectingHistory) return
-    const queued = [...conversation.turns.values()].filter(turn => turn.itemsRead === 'queued').map(turn => turn.id)
-    for (const turnId of new Set([...queued, ...this.visibleHistoryTurns])) {
-      if (this.savedItemReads.size >= 2) break
-      const turn = conversation.turns.get(turnId)
-      if (!turn?.savedHistory || (turn.itemOrderConfirmed && !turn.reconnectItems)
-        || (turn.itemsRead && turn.itemsRead !== 'queued')) continue
-      void this.loadSavedItems(client, id, conversation, turn)
+    if (!client) return
+    for (const [id, conversation] of this.conversations) {
+      if (conversation.reconnectingHistory) continue
+      const active = id === this.activeId
+      const queued = [...conversation.turns.values()]
+        .filter(turn => turn.itemsRead === 'queued' && (active || turn.verifyCompletedItems)).map(turn => turn.id)
+      for (const turnId of new Set([...queued, ...(active ? this.visibleHistoryTurns : [])])) {
+        if (this.savedItemReads.size >= 2) return
+        const turn = conversation.turns.get(turnId)
+        if (!turn || (!turn.savedHistory && !turn.verifyCompletedItems) || (turn.itemOrderConfirmed && !turn.reconnectItems)
+          || (turn.itemsRead && turn.itemsRead !== 'queued') || this.savedItemReads.has(turn)) continue
+        void this.loadSavedItems(client, id, conversation, turn)
+      }
     }
   }
 
@@ -2486,7 +2496,7 @@ export class AppState {
     }
     turn.itemsRead = 'queued'
     this.emit({ type: 'historyItems', threadId: id, turnId })
-    this.loadVisibleHistoryItems()
+    this.loadHistoryItems()
   }
 
   private async verifyForkTurn(client: CodexClient, id: string, conversation: Conversation, turn: TurnView) {
@@ -2500,34 +2510,40 @@ export class AppState {
   }
 
   private loadSavedItems(client: CodexClient, id: string, conversation: Conversation, turn: TurnView) {
-    const history = turn.savedHistory!
+    const history = turn.savedHistory
+    const verifyCompletion = !!turn.verifyCompletedItems
+    const requestedStatus = verifyCompletion ? 'completed' : history?.status ?? turn.status
     const current = () => this.client === client && this.conversations.get(id) === conversation
+      && conversation.turns.get(turn.id) === turn
     turn.itemsRead = 'loading'
     const request = (async () => {
       try {
         let entries: Awaited<ReturnType<AppState['readReconnectItems']>> | undefined
         try {
-          entries = turn.reconnectItems
+          entries = turn.reconnectItems && !verifyCompletion
             ? await this.readReconnectItems(client, id, turn)
             : { data: await client.listTurnItems(id, turn.id) }
         } catch (error) {
           if (!(error instanceof RpcRemoteError) || !error.methodNotFound) throw error
-          if (current()) {
-            if (history.page.reconnect) entries = await this.readLegacyReconnectItems(client, id, turn)
-            else await this.loadFullHistoryPage(client, id, conversation, history.page)
+          if (current() && (verifyCompletion || !turn.verifyCompletedItems)) {
+            if (verifyCompletion || history?.page.reconnect) entries = await this.readLegacyTurnItems(client, id, turn)
+            else if (history) await this.loadFullHistoryPage(client, id, conversation, history.page)
           }
         }
+        // A read started before completion cannot verify which fragments were saved.
+        if (!verifyCompletion && turn.verifyCompletedItems) return
         if (entries && current()) {
-          const differential = !!(turn.reconnectItems || history.page.reconnect)
+          const differential = !!(turn.reconnectItems || history?.page.reconnect)
           const restoredMessages = entries.data.some(({ item }) => isNewHistoryMessage(turn, item))
-          const status = entries.status ?? history.status
-          conversation.mergeSavedItems(turn, entries.data, status, turn.reconnectItems ? entries : undefined)
+          const status = entries.status ?? requestedStatus
+          conversation.mergeSavedItems(turn, entries.data, status,
+            !verifyCompletion && turn.reconnectItems ? entries : undefined, verifyCompletion)
           if (turn.reconnectItems && status !== 'inProgress') {
             turn.reconnectItems = false
             turn.savedStatus = status
           }
-          if (id === this.activeId && restoredMessages) this.refreshHistoricalMetadata(false, [turn.id], differential)
-          if (history.status === 'inProgress' && turn.savedHistory?.status !== 'inProgress' && !turn.itemOrderConfirmed) {
+          if (id === this.activeId && (restoredMessages || verifyCompletion)) this.refreshHistoricalMetadata(false, [turn.id], differential)
+          if (history?.status === 'inProgress' && turn.savedHistory?.status !== 'inProgress' && !turn.itemOrderConfirmed) {
             turn.itemsRead = undefined
           }
         }
@@ -2536,9 +2552,10 @@ export class AppState {
         if (this.conversations.get(id) === conversation && !turn.itemOrderConfirmed) turn.itemsRead = 'error'
       } finally {
         this.savedItemReads.delete(turn)
+        if (current() && turn.verifyCompletedItems && !verifyCompletion) turn.itemsRead = 'queued'
         if (this.conversations.get(id) === conversation) this.emit({ type: 'historyItems', threadId: id, turnId: turn.id })
         // Let a fork waiting on a slot take it before starting another visible turn.
-        setTimeout(() => { if (current()) this.loadVisibleHistoryItems() }, 0)
+        setTimeout(() => { if (this.client === client) this.loadHistoryItems() }, 0)
       }
     })()
     this.savedItemReads.set(turn, request)
@@ -2554,7 +2571,7 @@ export class AppState {
       const restoredTurns = []
       for (const snapshot of page.data) {
         const turn = conversation.turns.get(snapshot.id)
-        if (turn?.savedHistory?.page !== history || snapshot.itemsView !== 'full') continue
+        if (turn?.savedHistory?.page !== history || turn.verifyCompletedItems || snapshot.itemsView !== 'full') continue
         try {
           const restoredMessages = snapshot.items.some(item => isNewHistoryMessage(turn, item))
           conversation.mergeSavedItems(turn, snapshot.items.map(item => ({
@@ -3252,6 +3269,7 @@ export class AppState {
       case 'turn/completed': {
         const { threadId, turn } = event.params
         const conversation = this.conversation(threadId)
+        const verifyingItems = conversation.turns.get(turn.id)?.verifyCompletedItems
         const recordApplied = event.method === 'turn/completed'
           ? this.responseLog.beforeCompletion(threadId, turn.id, conversation.turns.get(turn.id), turn.items)
           : undefined
@@ -3262,12 +3280,13 @@ export class AppState {
           && conversation.compacting && compact.status !== 'completed') {
           compact.status = 'ended'
         }
-        if (event.method === 'turn/completed' && updated.savedHistory && (!updated.itemOrderConfirmed || updated.reconnectItems)) {
-          updated.savedHistory = { ...updated.savedHistory, status: updated.status }
-          if (updated.reconnectItems && updated.itemsRead !== 'loading') updated.itemsRead = 'queued'
-          else if (updated.itemsRead === 'loaded') updated.itemsRead = undefined
-        }
         if (event.method === 'turn/completed') {
+          if (updated.savedHistory && (!updated.itemOrderConfirmed || updated.reconnectItems)) {
+            updated.savedHistory = { ...updated.savedHistory, status: updated.status }
+            if (updated.reconnectItems && !updated.verifyCompletedItems && updated.itemsRead !== 'loading') updated.itemsRead = 'queued'
+            else if (updated.itemsRead === 'loaded') updated.itemsRead = undefined
+          }
+          if (updated.verifyCompletedItems && !verifyingItems && !this.savedItemReads.has(updated)) updated.itemsRead = 'queued'
           const key = JSON.stringify([threadId, turn.id])
           if (turn.status !== 'inProgress' && !this.completedTurnEvents.has(key)) {
             this.completedTurnEvents.add(key)
@@ -3289,7 +3308,7 @@ export class AppState {
             }
           }
         }
-        if (event.method === 'turn/completed' && this.activeId === threadId) this.loadVisibleHistoryItems()
+        if (event.method === 'turn/completed' && (this.activeId === threadId || updated.verifyCompletedItems)) this.loadHistoryItems()
         conversation.activityRevision++
         conversation.serverActive = updated.status === 'inProgress' || !!conversation.running
         this.emit({ type: 'turn', threadId, turnId: turn.id })
@@ -3310,7 +3329,7 @@ export class AppState {
         const recordApplied = event.method === 'item/completed' && this.responseLog.recording
           ? this.responseLog.beforeCompletion(threadId, turnId, conversation.turns.get(turnId), item)
           : undefined
-        conversation.updateItem(turnId, item, event.method === 'item/completed', timestampMs(timestamp) ? timestamp : undefined)
+        if (!conversation.updateItem(turnId, item, event.method === 'item/completed', timestampMs(timestamp) ? timestamp : undefined)) break
         recordApplied?.(conversation.turns.get(turnId))
         const compact = conversation.compaction
         if (compact && item.type === 'contextCompaction' && conversation.compacting) {

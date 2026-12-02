@@ -256,8 +256,10 @@ class TurnElement {
     setText(this.effort.value, fieldLabel(attribution?.effort))
     this.breakdown.hidden = !records.some(record =>
       !sameField(record?.model, model) || !sameField(record?.effort, attribution?.effort))
-    if (this.breakdown.hidden) this.breakdown.open = false
-    else {
+    if (this.breakdown.hidden) {
+      this.breakdown.open = false
+      this.responses.replaceChildren()
+    } else {
       this.responses.replaceChildren(...records.map(record => {
         const row = element('li')
         row.textContent = `Model: ${fieldLabel(record?.model)} · Effort: ${fieldLabel(record?.effort)}`

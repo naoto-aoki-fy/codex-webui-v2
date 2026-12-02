@@ -282,3 +282,11 @@ Type checking, all 612 unit tests, all 247 mocked Chrome tests and the productio
 The UI opens valid requests for the displayed thread on desktop and mobile. It checks after thread selection, request changes and dialog closure. Questions take priority when both types are pending, and the dialog positions the selected question form first. The existing manual controls and desktop approval cards remain available. A dismissal lasts for the current thread visit. New thread and Standby suspend automatic display.
 
 Mocked Chrome at 1280 and 390 px verified opening both dialog types, deferring requests from other threads until selection, preserving an answer and focus while approvals arrive, skipping an expired approval, queue priority, and dismissal across re-renders. The mocked suite also verified the desktop card action, suspension in New thread and Standby, request retirement on reconnect, and zero answer or approval responses from automatic opening. Type checking, 305 unit tests, the mocked Chrome suite and the production build passed. Native, authenticated and deployment checks were outside this verification.
+
+## Completed turn fragments
+
+When a successful turn completion omits a streamed or started reply or reasoning item, the WebUI requests that turn's saved items after completion. Once every page loads, saved IDs and order resolve the fragments while preserving formal item completions. Late starts for unknown reply and reasoning IDs are ignored on completed turns. A later formal completion still updates the timeline and response breakdown.
+
+The mocked Chrome fixture covers fragments arriving before the final answer, after the final answer, and after turn completion. Each case displays the same 44 items before and after reload, with the final answer last and no extra Started or response attribution rows. Unit tests cover saved content replacement, late formal completions, interrupted and failed output, paginated reads and retry, overlapping reads and reconnects, and the legacy full-turn fallback.
+
+Type checking, all 619 unit tests, all 250 mocked Chrome tests and the production build passed. Native App Server, authenticated and deployment verification remain pending.

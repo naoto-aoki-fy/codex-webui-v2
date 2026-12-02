@@ -57,6 +57,7 @@ export type TurnView = {
   savedItemAnchor?: string
   savedStatus?: Turn['status']
   reconnectItems?: boolean
+  verifyCompletedItems?: boolean
   savedHistory?: { page: HistoryPage; index?: number; status: Turn['status'] }
   itemsRead?: ReadStatus | 'queued' | 'loaded'
   plan?: TurnPlanUpdatedNotification
@@ -64,6 +65,18 @@ export type TurnView = {
 
 export function isTerminalTurn(status: TurnView['status']) {
   return status === 'completed' || status === 'interrupted' || status === 'failed'
+}
+
+function isResponseFragment(type: string | undefined) {
+  return type === 'agentMessage' || type === 'reasoning'
+}
+
+function unfinishedResponse(view: ItemView) {
+  return !view.completed && (view.live || view.retainedPartial) && isResponseFragment(view.item?.type ?? view.stream)
+}
+
+function finalAnswer(view?: ItemView) {
+  return view?.completed && view.item?.type === 'agentMessage' && view.item.phase === 'final_answer'
 }
 
 export type Compaction = {
@@ -232,11 +245,15 @@ export class Conversation {
     }
 
     // A completion can omit known items even when it is marked full.
-    if (terminal && full && ordered.size === turn.items.size) {
+    if (source === 'event' && snapshot.status === 'completed' && turn.status === 'completed'
+      && [...turn.items.values()].some(unfinishedResponse)) turn.verifyCompletedItems = true
+    if (turn.verifyCompletedItems) {
+      turn.itemOrderConfirmed = undefined
+    } else if (terminal && full && ordered.size === turn.items.size) {
       turn.items = ordered
       turn.itemOrderConfirmed = true
       turn.itemsRead = undefined
-    } else if (terminal && (source === 'event' || turn.items.size !== knownItemCount)) {
+    } else if (terminal && (turn.items.size !== knownItemCount || (source === 'event' && turn.savedStatus !== 'completed'))) {
       turn.itemOrderConfirmed = undefined
     } else if (!terminal && turn.status === 'inProgress' && (full || (!turn.itemOrderConfirmed && !turn.savedHistory))) {
       // A running snapshot can supply earlier history while later items are streaming.
@@ -246,8 +263,11 @@ export class Conversation {
     return turn
   }
 
-  mergeSavedItems(turn: TurnView, entries: ThreadItemEntry[], status: Turn['status'], reconnect?: { after?: string }) {
-    if (!reconnect && !turn.itemOrderConfirmed && status !== 'inProgress') {
+  mergeSavedItems(turn: TurnView, entries: ThreadItemEntry[], status: Turn['status'], reconnect?: { after?: string }, verifyCompletion = false) {
+    if (verifyCompletion && (status !== 'completed' || turn.status !== 'completed')) {
+      throw new Error('The requested turn was not complete in saved history.')
+    }
+    if (!verifyCompletion && !reconnect && !turn.itemOrderConfirmed && status !== 'inProgress') {
       const ids = new Set(entries.map(entry => entry.item.id))
       for (const view of turn.items.values()) {
         if (!view.live && !ids.has(view.id)) throw new Error('The saved item order changed. Retry loading these items.')
@@ -267,14 +287,15 @@ export class Conversation {
       const finished = completedAtMs != null || item.completedAtMs != null || status !== 'inProgress'
       const view = turn.items.get(item.id) ?? newItem(item.id)
       const previous = view.item?.type === item.type ? view.item : undefined
-      if (!(view.live && (!reconnect || view.completed || !finished))
-        && (reconnect || !turn.itemOrderConfirmed || !view.item || (view.outputDeferred && !outputDeferred))) {
+      const finishFragment = verifyCompletion && unfinishedResponse(view)
+      if (finishFragment || (!(view.live && (!reconnect || view.completed || !finished))
+        && (reconnect || !turn.itemOrderConfirmed || !view.item || (view.outputDeferred && !outputDeferred)))) {
         const retained = view.fetchedOutput ? view.item : this.retainedOutputs.get(turn.id)?.get(item.id)
         if (!previous) view.startedAtMs = view.completedAtMs = undefined
-        if (reconnect) clearStream(view)
+        if (reconnect || finishFragment) clearStream(view)
         view.item = item
         view.completed = (reconnect ? false : view.completed) || finished
-        if (reconnect) view.retainedPartial = !finished
+        if (reconnect || finishFragment) view.retainedPartial = !finished || undefined
         view.outputDeferred = outputDeferred || undefined
         if (outputDeferred && retained?.type === item.type) {
           view.item = retained
@@ -294,15 +315,27 @@ export class Conversation {
       ordered.set(item.id, view)
       if (turn.itemOrderConfirmed) turn.items.set(item.id, view)
     }
-    if (reconnect || !turn.itemOrderConfirmed) {
+    if (verifyCompletion || reconnect || !turn.itemOrderConfirmed) {
+      const last = entries.at(-1)?.item.id
+      const trailing = verifyCompletion && last !== undefined ? ordered.get(last) : undefined
+      const answer = finalAnswer(trailing) ? trailing : undefined
+      // Keep event-only completions before the saved final answer.
+      if (answer) ordered.delete(answer.id)
       for (const [id, view] of turn.items) {
+        if (id === answer?.id || (verifyCompletion && unfinishedResponse(view))) continue
         if (!ordered.has(id) && (!reconnect || view.live || status === 'inProgress')) ordered.set(id, view)
       }
+      if (answer) ordered.set(answer.id, answer)
       turn.items = ordered
     }
     turn.savedItemAnchor = anchor
     if (reconnect) turn.itemOrderConfirmed = status !== 'inProgress' && ordered.size === entries.length + prefixSize
     else if (status !== 'inProgress') turn.itemOrderConfirmed = true
+    if (verifyCompletion) {
+      turn.verifyCompletedItems = undefined
+      turn.reconnectItems = false
+      turn.savedStatus = status
+    }
     turn.itemsRead = 'loaded'
     this.retainedOutputs.delete(turn.id)
     this.failedReads.delete(turn.id)
@@ -353,6 +386,10 @@ export class Conversation {
   }
 
   updateItem(turnId: string, item: ThreadItem, completed: boolean, timestamp?: number) {
+    const turn = this.turns.get(turnId)
+    const known = turn?.items.has(item.id)
+    if (!completed && !known && turn?.status === 'completed' && isResponseFragment(item.type)) return false
+    const last = completed && !known && turn?.status === 'completed' ? [...turn.items.values()].at(-1) : undefined
     const view = this.item(turnId, item.id)
     if (item.type === 'enteredReviewMode' || item.type === 'exitedReviewMode') {
       this.getOrCreateTurn(turnId).reviewRoot = true
@@ -373,6 +410,11 @@ export class Conversation {
       if (completed) view.completedAtMs ??= timestamp
       else view.startedAtMs ??= timestamp
     }
+    if (turn && last && finalAnswer(last) && !finalAnswer(view)) {
+      turn.items.delete(last.id)
+      turn.items.set(last.id, last)
+    }
+    return true
   }
 
   append(turnId: string, itemId: string, stream: 'agentMessage' | 'commandExecution' | 'plan', text: string) {
