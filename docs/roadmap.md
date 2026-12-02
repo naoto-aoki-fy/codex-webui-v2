@@ -271,6 +271,8 @@ Mocked Chrome verified the project actions' accessible names, disabled move cont
 
 Project and folder paging use right-aligned single chevrons, including the initial **Load threads** button for unopened folder thread lists. Regular thread paging uses a centered double chevron. The icon buttons have matching tooltips and accessible names for their current state. Search and archive paging still display button text.
 
+Folder thread rows match the regular list's 0.125rem spacing, including across pages. The folder heading and paging button retain a 0.35rem gap next to thread rows. Thread links and action buttons retain 0.25rem of vertical padding on each side and a minimum height of 44px on mobile.
+
 Mocked Chrome verified the three buttons' masks, alignment, borders and labels, the project button's 44 px mobile target, project paging through loading and retry, and the regular button's loading state and next page. It also verified the focus outline and focus moving to the first newly revealed thread after keyboard expansion of a folder. Type checking, all 284 unit tests, all 169 mocked Chrome tests and the production build passed. The final local build served all 30 SVGs and the complete notices file under `/codex-webui/`.
 
 ## Sidebar running indicators

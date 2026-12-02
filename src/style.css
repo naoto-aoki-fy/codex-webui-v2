@@ -895,7 +895,9 @@ select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .sidebar-views label { display: flex; align-items: center; gap: .25rem; cursor: pointer; }
 .sidebar-views input { margin: 0; }
 .sidebar-views input:focus-visible { outline-offset: 1px; }
-.cwd-group { border-block-start: 1px solid var(--line); padding-block: .25rem; }
+.cwd-group { row-gap: 0; border-block-start: 1px solid var(--line); padding-block: .25rem; }
+.cwd-group > * + * { margin-block-start: .35rem; }
+.cwd-group > .thread-row + .thread-row { margin-block-start: .125rem; }
 .cwd-group > h3 { min-width: 0; overflow-wrap: anywhere; border-radius: .4rem; }
 .cwd-group > h3 a, .project-name {
   color: inherit;
