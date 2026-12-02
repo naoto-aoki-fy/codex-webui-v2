@@ -4551,7 +4551,7 @@ test('isolates the new draft from a running conversation across Back, tabs and r
   await path.fill('/workspace/Team ü')
   await project.selectOption('project-b')
   await expect(path).toHaveValue('/workspace/Team ü')
-  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await page.goBack()
   await expect(draft).toHaveValue('Original draft')
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
   await expect(page.getByRole('region', { name: 'Draft attachments' })).toBeHidden()
@@ -4560,7 +4560,7 @@ test('isolates the new draft from a running conversation across Back, tabs and r
   await expect(page.getByRole('heading', { name: 'New thread', exact: true })).toBeVisible()
   await expect(draft).toHaveValue('')
   await draft.fill('Direct link draft')
-  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await page.goBack()
   await expect(draft).toHaveValue('Original draft')
 
   await create.click()
@@ -4693,7 +4693,7 @@ test('saves a late creation draft without sending after leaving the Composer', a
   await draft.fill('Late first message')
   await page.getByRole('button', { name: 'Send' }).click()
   await expect.poll(() => fixture.frames.filter(frame => frame.method === 'thread/start').length).toBe(1)
-  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await page.goBack()
   await expect(draft).toHaveValue('Original draft')
   fixture.releaseCreation()
   const newRow = page.locator('#threads [data-thread-id=new]')
@@ -4714,7 +4714,7 @@ test('opens a folder link from the mobile drawer and returns to the original con
   await expect(page).toHaveURL(/#\/new\?cwd=%2Fworkspace%2Fbeta$/)
   await expect(page.getByLabel('Working directory on the App Server host', { exact: true })).toHaveValue('/workspace/beta')
   await expect(page.getByRole('textbox', { name: 'Message' })).toBeEnabled()
-  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await page.goBack()
   await expect(page).toHaveURL(/#\/thread\/alpha$/)
 })
 
@@ -4728,7 +4728,6 @@ test('opens the sidebar New thread link with the selected thread workspace and p
   const dialog = page.locator('#new-thread-settings')
   const directory = dialog.getByLabel(/Working directory/)
   const projectField = dialog.getByLabel('Project', { exact: true })
-  const cancel = page.getByRole('button', { name: 'Back', exact: true })
   const workspaceHash = `#/new?cwd=${encodeURIComponent(cwd)}`
   const combinedHash = `${workspaceHash}&project=${encodeURIComponent(project)}`
   await page.goto('/#/thread/beta')
@@ -4736,7 +4735,7 @@ test('opens the sidebar New thread link with the selected thread workspace and p
   await link.press('Enter')
   await expect(directory).toHaveValue(cwd)
   await expect(projectField).toHaveValue('')
-  await cancel.click()
+  await page.goBack()
   await expect(page).toHaveURL(/#\/thread\/beta$/)
 
   fixture.assignSidebarThread('beta', project)
@@ -4753,7 +4752,7 @@ test('opens the sidebar New thread link with the selected thread workspace and p
   await link.click()
   await expect(projectField).toHaveValue(project)
   await expect(directory).toHaveValue(cwd)
-  await cancel.click()
+  await page.goBack()
   await expect(page).toHaveURL(/#\/thread\/beta$/)
 
   await page.goto('/#/')
@@ -4772,7 +4771,6 @@ test('opens sidebar links in place and in new tabs, preserving history and requi
   const starts = () => fixture.frames.filter(frame => frame.method === 'thread/start')
   const dialog = page.locator('#new-thread-settings')
   const directory = dialog.getByLabel(/Working directory/)
-  const cancel = page.getByRole('button', { name: 'Back', exact: true })
   const folderHash = `#/new?cwd=${encodeURIComponent(cwd)}`
   const projectHash = `#/new?project=${encodeURIComponent(projectId)}`
 
@@ -4803,7 +4801,7 @@ test('opens sidebar links in place and in new tabs, preserving history and requi
   const projectDialog = projectTab.locator('#new-thread-settings')
   await expect(projectDialog.getByLabel('Project', { exact: true })).toHaveValue(projectId)
   await expect(projectDialog.getByLabel(/Working directory/)).toHaveValue('/workspace')
-  await projectTab.getByRole('button', { name: 'Back', exact: true }).click()
+  await projectTab.keyboard.press('Escape')
   await expect(projectTab).toHaveURL(/#\/$/)
   await expect(projectTab).toHaveTitle('Codex WebUI')
   await projectTab.close()
@@ -4830,7 +4828,7 @@ test('opens sidebar links in place and in new tabs, preserving history and requi
   const folderDialog = folderTab.locator('#new-thread-settings')
   await expect(folderDialog.getByLabel(/Working directory/)).toHaveValue(cwd)
   await expect(folderDialog.getByLabel('Project', { exact: true })).toHaveValue('')
-  await folderTab.getByRole('button', { name: 'Back', exact: true }).click()
+  await folderTab.keyboard.press('Escape')
   await expect(folderTab).toHaveURL(/#\/$/)
   await expect(folderTab).toHaveTitle('Codex WebUI')
   await folderTab.close()
@@ -4845,10 +4843,7 @@ test('opens sidebar links in place and in new tabs, preserving history and requi
   await page.goForward()
   await expect(page).toHaveURL(url => url.hash === folderHash)
   await expect(directory).toHaveValue(cwd)
-  await cancel.evaluate((button: HTMLButtonElement) => {
-    button.click()
-    button.click()
-  })
+  await page.goBack()
   await expect(page).toHaveURL(/#\/thread\/beta$/)
   await expect(dialog).toBeHidden()
   await page.goBack()
@@ -4966,9 +4961,10 @@ test('moves sidebar heading highlights with the selected thread, including colla
   await expect(headerB).toHaveCSS('background-color', transparent)
 })
 
-test('reports why a project link is unavailable and allows retry or cancellation', async ({ page }) => {
+test('reports why a project link is unavailable and supports retry and browser Back', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.failProjectList()
+  await page.goto('/#/')
   await page.goto('/#/new?project=project-missing')
   const dialog = page.locator('#new-thread-settings')
   const status = dialog.locator('#new-thread-project-status')
@@ -4977,8 +4973,9 @@ test('reports why a project link is unavailable and allows retry or cancellation
   await dialog.getByRole('button', { name: 'Retry loading projects' }).click()
   await expect(status).toHaveText('The linked project was not found on this App Server.')
   await expect(page.locator('#send-new-thread')).toBeDisabled()
-  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await page.goBack()
   await expect(page).toHaveURL(/#\/$/)
+  await expect(dialog).toBeHidden()
   await expect(page).toHaveTitle('Codex WebUI')
   expect(fixture.frames.filter(frame => frame.method === 'thread/start')).toHaveLength(0)
 })
@@ -7283,7 +7280,7 @@ test('defers automatic request dialogs until leaving New thread', async ({ page 
   await expect(page.locator('#approval-summary-request')).toHaveText('1 pending · Command approval')
   const approval = page.locator('#approval-dialog')
   await expect(approval).toBeHidden()
-  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await page.goBack()
   await expect(approval.getByLabel('Approval details')).toHaveText('echo waiting')
   expect(fixture.responses.size).toBe(0)
 })

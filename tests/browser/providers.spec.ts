@@ -411,7 +411,7 @@ test('recovers provider discovery and catalog failures and opens unavailable-pro
   await page.locator('#pick-model').click()
   await expect(page.getByRole('button', { name: /^Beta model/ })).toBeVisible()
   await page.keyboard.press('Escape')
-  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await page.getByRole('button', { name: 'Threads', exact: true }).click()
   server.removed.add('beta')
   await page.getByText('Beta conversation', { exact: true }).click()
   await expect(page.getByText('Stored provider response')).toBeVisible()

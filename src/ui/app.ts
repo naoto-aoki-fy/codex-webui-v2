@@ -97,7 +97,6 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const newSettings = byId('new-thread-settings')
   const newFields = byId<HTMLFieldSetElement>('new-thread-settings-fields')
   const toggleNewSettings = byId<HTMLButtonElement>('toggle-new-settings')
-  const backFromNew = byId<HTMLButtonElement>('back-from-new')
   const workspace = mountWorkspace(app, byId('thread-workspace'), directory, path => {
     if (!newDraft) return
     newDraft.discoveredWorkspace = path
@@ -581,7 +580,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
         newDrafts.set(key, newDraft)
       }
       layout.toggleAttribute('data-new-thread', !!newDraft)
-      newSettings.hidden = createEmpty.hidden = sendNew.hidden = backFromNew.hidden = !newDraft
+      newSettings.hidden = createEmpty.hidden = sendNew.hidden = !newDraft
       composerTools.open = false
       composerTools.hidden = !!newDraft
       toggleNewSettings.setAttribute('aria-expanded', 'false')
@@ -813,7 +812,6 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     if (create.getAttribute('aria-disabled') !== 'true') navigateNewThread(createTarget)
   })
   retryProjects.onclick = () => { void app.loadProjects() }
-  backFromNew.onclick = leaveNewThread
   layout.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !event.defaultPrevented && !sidebar.drawerOpen && newDraft
       && !document.querySelector('dialog[open]')) leaveNewThread()

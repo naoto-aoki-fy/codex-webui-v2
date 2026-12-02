@@ -151,6 +151,10 @@ The [SQLite sidebar helper](protocol.md#sqlite-thread-lists) enumerates full wor
 
 Python fixtures verify paths beyond the first 40 ordinary threads, archived-only paths, exact path matching and tied sort values across zero-, five- and six-thread groups. Unit tests verify the four-request limit, retirement of old provider responses and targeted retry and pagination. The 15 SQLite sidebar tests in mocked Chrome verify empty headings, provider and sort changes, reconnect, keyboard focus, lifecycle updates and native fallback. Type checking, 51 Python tests, 627 unit tests and the production build passed locally. Native App Server and remote verification for per-directory retrieval remain pending.
 
+### New thread navigation
+
+The New thread toolbar omits the Back button. Mocked Chrome verifies its absence and exercises browser Back, sidebar selection and Escape from direct links while checking draft preservation and destination screens. The final combined run passed type checking, 51 Python tests, 627 unit tests, all 257 mocked Chrome tests and the production build. Both archives also matched the final production build on extraction.
+
 ### Turn footer tooltips
 
 The Model and Effort icons have native tooltips. Mocked Chrome verifies the title attributes on the icons alongside the visible values and screen-reader labels.
