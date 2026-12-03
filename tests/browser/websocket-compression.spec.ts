@@ -1,6 +1,8 @@
-import { createServer } from 'node:http'
+import { createServer, type RequestListener } from 'node:http'
 import { createRequire } from 'node:module'
+import { extname } from 'node:path'
 import * as zlib from 'node:zlib'
+import { build } from 'vite'
 import { expect, test as base } from '../fixtures/browser.ts'
 
 const require = createRequire(import.meta.url)
@@ -12,6 +14,9 @@ const json = 'codex-json'
 const offers = `${json}, ${zstd}`
 const codecUrl = 'https://cdn.jsdelivr.net/npm/zstd-codec@0.1.5/lib/zstd-codec-binding-wasm.js'
 const codecModule = /\/(?:src\/transport\/zstd\.ts|assets\/zstd-[\w-]+\.js)(?:\?.*)?$/
+const productionBase = '/codex-webui-v2/'
+const productionCodec = /(?:^|\/)assets\/zstd-[\w-]+\.js$/
+const relativeCodecImport = /\bimport\s*\(\s*(['"`])(\.\.?\/[^'"`]*zstd-[\w-]+\.js)\1\s*\)/g
 type Rpc = { id?: number; method: string; params?: { name: string } }
 type Session = { path: string; protocol: string; methods: string[]; types: boolean[]; window?: number }
 type CompressionServer = {
@@ -39,7 +44,7 @@ function streamMessage(
   })
 }
 
-const test = base.extend<{ compressionServer: CompressionServer }>({
+const test = base.extend<{ compressionServer: CompressionServer }, { productionFiles: Map<string, string | Uint8Array> }>({
   compressionServer: async ({}, use) => {
     const fixture = await startCompressionServer()
     try {
@@ -48,12 +53,18 @@ const test = base.extend<{ compressionServer: CompressionServer }>({
       await fixture.close()
     }
   },
+  productionFiles: [async ({}, use) => {
+    // Build from source with the production configuration and a fresh output.
+    const result = await build({ logLevel: 'warn', build: { write: false } })
+    if (!('output' in result)) throw new Error('Expected one production build output.')
+    await use(new Map(result.output.map(file => [file.fileName, file.type === 'chunk' ? file.code : file.source])))
+  }, { scope: 'worker' }],
 })
 
 test.skip(typeof zlib.createZstdCompress !== 'function', 'The independent zstd fixture uses Node 22.15 or newer.')
 
-async function startCompressionServer() {
-  const server = createServer()
+async function startCompressionServer(serve?: RequestListener) {
+  const server = createServer(serve)
   // A legacy proxy forwards the upgrade but returns no selected protocol.
   const sockets = new WebSocketServer({
     noServer: true,
@@ -124,6 +135,7 @@ async function startCompressionServer() {
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('Fixture address unavailable.')
   return {
+    origin: `http://127.0.0.1:${address.port}`,
     endpoint: `ws://127.0.0.1:${address.port}`, upgrades, sessions, failures,
     async close() {
       for (const peer of sockets.clients) peer.terminate()
@@ -131,6 +143,80 @@ async function startCompressionServer() {
       await new Promise<void>(resolve => server.close(() => resolve()))
     },
   }
+}
+
+test('production emits one zstd module and both dynamic imports resolve to it', ({ productionFiles }) => {
+  const files = [...productionFiles.keys()]
+  const codecs = files.filter(file => productionCodec.test(file))
+  expect(codecs).toHaveLength(1)
+  for (const name of ['index', 'shared-worker']) {
+    const entries = files.filter(file => file.startsWith(`assets/${name}-`) && file.endsWith('.js'))
+    expect(entries).toHaveLength(1)
+    const entry = entries[0]
+    const imports = [...String(productionFiles.get(entry)).matchAll(relativeCodecImport)]
+    const entryUrl = new URL(productionBase + entry, 'https://example.test')
+    expect(imports.map(([, , path]) => new URL(path, entryUrl).pathname)).toEqual([productionBase + codecs[0]])
+  }
+})
+
+for (const { name, path, protocol, offered, failCodec } of [
+  { name: 'zstd selected', path: '/compressed', protocol: zstd, offered: offers },
+  { name: 'JSON selected', path: '/disabled', protocol: json, offered: offers },
+  { name: 'compression disabled', path: '/compressed', protocol: '', offered: undefined },
+  { name: 'shared module missing', path: '/compressed', protocol: '', offered: offers, failCodec: true },
+]) {
+  test(`production page and SharedWorker with ${name}`, async ({ browser, productionFiles }) => {
+    const codecRequests: string[] = []
+    const mimeTypes: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }
+    const server = await startCompressionServer((request, response) => {
+      const pathname = new URL(request.url!, 'http://localhost').pathname
+      const isCodec = productionCodec.test(pathname)
+      if (isCodec) codecRequests.push(pathname)
+      const file = pathname.slice(productionBase.length) || 'index.html'
+      const source = pathname.startsWith(productionBase) && !(isCodec && failCodec) && productionFiles.get(file)
+      if (!source) return response.writeHead(404).end()
+      response.writeHead(200, { 'Content-Type': mimeTypes[extname(file)] ?? 'application/octet-stream' }).end(source)
+    })
+    const codecFile = [...productionFiles.keys()].find(file => productionCodec.test(file))
+    const expectedUpgrades = failCodec ? [[path, offers], [path, undefined]] : [[path, offered]]
+    try {
+      for (const shared of [false, true]) {
+        const context = await browser.newContext()
+        try {
+          // Make the test fail if the SharedWorker silently uses a direct socket.
+          await context.addInitScript(({ endpoint, shared, disabled }) => {
+            Object.defineProperty(window, shared ? 'WebSocket' : 'SharedWorker', { value: undefined })
+            localStorage.setItem('codex-webui.v2.endpoint', endpoint)
+            if (disabled) {
+              localStorage.setItem(`codex-webui.v2.endpoint:${encodeURIComponent(endpoint)}:websocket-compression`, 'disabled')
+            }
+          }, { endpoint: server.endpoint + path, shared, disabled: offered === undefined })
+          const page = await context.newPage()
+          const upgradeStart = server.upgrades.length
+          const sessionStart = server.sessions.length
+          const requestStart = codecRequests.length
+          await page.goto(server.origin + productionBase)
+          await expect(page.locator('#status')).toHaveText('Connected')
+          await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
+
+          expect(server.upgrades.slice(upgradeStart)).toEqual(expectedUpgrades)
+          expect(codecRequests.slice(requestStart)).toEqual(protocol === zstd || failCodec ? [productionBase + codecFile] : [])
+          const sessions = server.sessions.slice(sessionStart)
+          expect(sessions.map(session => session.protocol)).toEqual(failCodec ? [zstd, ''] : [protocol])
+          if (failCodec) expect(sessions[0].methods).toEqual([])
+          const connected = sessions.at(-1)!
+          expect(connected.methods.slice(0, 2)).toEqual(['initialize', 'initialized'])
+          expect(connected.methods).toContain('thread/list')
+          expect(connected.types.every(binary => binary === (protocol === zstd))).toBe(true)
+        } finally {
+          await context.close()
+        }
+      }
+      expect(server.failures).toEqual([])
+    } finally {
+      await server.close()
+    }
+  })
 }
 
 test('negotiates binary and text upgrades, falls back once on a legacy proxy, and sends each operation once', async ({ page, compressionServer }) => {
