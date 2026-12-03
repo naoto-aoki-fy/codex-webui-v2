@@ -2,5 +2,6 @@ import { defineConfig } from 'vite'
 
 export default defineConfig({
   base: './',
+  build: { reportCompressedSize: false },
   worker: { format: 'es' },
 })
