@@ -91,6 +91,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const stop = byId<HTMLButtonElement>('stop')
   const retry = byId<HTMLButtonElement>('retry-thread')
   const confirmHistory = byId<HTMLButtonElement>('confirm-history')
+  const threadFeedback = byId('thread-feedback')
   const threadStatus = byId('thread-status')
   const refreshThreadProviders = byId<HTMLButtonElement>('refresh-thread-providers')
   const directory = byId<HTMLInputElement>('directory')
@@ -377,13 +378,13 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     stop.hidden = stopHidden
     stop.disabled = !!newDraft || !app.canStop
     const archived = !!id && app.threadLists.archiveState(id) === true
-    retry.hidden = !connected || !id || (archived && !!active?.historyLoaded) || !!active?.ready || !!active?.loading
+    const hideRetry = !connected || !id || (archived && !!active?.historyLoaded) || !!active?.ready || !!active?.loading
     const providerIssue = app.activeProviderIssue
     const planIssue = app.composerSettings.planIssue
-    refreshThreadProviders.hidden = !connected || archived || !providerIssue
+    const hideRefresh = !connected || archived || !providerIssue
+    const hideConfirm = !app.canConfirmHistoryReview
     refreshThreadProviders.disabled = app.providers.status === 'loading' || app.changingDefaultProvider || !!active?.loading
-    confirmHistory.hidden = !app.canConfirmHistoryReview
-    threadStatus.textContent = archived ? 'Archived conversation. Restore to send messages.'
+    const statusText = archived ? 'Archived conversation. Restore to send messages.'
       : id && app.steering.has(id) ? 'Steering…'
       : id && app.submitting.has(id) ? 'Submitting…'
       : connected && app.planReservedForNextTurn ? 'The Plan will be applied to the next turn'
@@ -397,7 +398,16 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       : planIssue ? `Plan selected. ${planIssue}`
       : app.checkingComposerSettings ? 'Checking saved execution settings…'
       : connected && active?.ready && !active.acceptsInput ? 'Direct input is unavailable' : ''
-    threadStatus.parentElement!.hidden = retry.hidden && refreshThreadProviders.hidden && confirmHistory.hidden && !threadStatus.textContent
+    if (threadStatus.textContent !== statusText || retry.hidden !== hideRetry
+      || refreshThreadProviders.hidden !== hideRefresh || confirmHistory.hidden !== hideConfirm) {
+      preserveBottom(() => {
+        if (threadStatus.textContent !== statusText) threadStatus.textContent = statusText
+        retry.hidden = hideRetry
+        refreshThreadProviders.hidden = hideRefresh
+        confirmHistory.hidden = hideConfirm
+        threadFeedback.hidden = hideRetry && hideRefresh && hideConfirm && !statusText
+      })
+    }
     if (draftChanged || draftWidthChanged) preserveBottom(resizeComposer)
   }
 

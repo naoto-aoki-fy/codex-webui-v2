@@ -1063,7 +1063,8 @@ test('keeps a failed submission draft and reconnects without replay on mobile', 
   await expect(page.getByText('Recent history')).toBeVisible()
   await expect(draft).toHaveValue(text)
   await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled()
-  await page.getByRole('button', { name: 'I reviewed the history' }).click()
+  const feedback = page.getByLabel('Conversation history', { exact: true }).locator('#thread-feedback')
+  await feedback.getByRole('button', { name: 'I reviewed the history' }).click()
   await expect(page.getByRole('button', { name: 'Send' })).toBeEnabled()
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
@@ -2107,6 +2108,62 @@ test('keeps the reading position during streaming and follows output near the bo
   fixture.notify('item/agentMessage/delta', { ...base, delta: 'At the end\n'.repeat(30) })
   await expect(live).toContainText('At the end')
   expect(await scroll.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThan(2)
+})
+
+test('places conversation status after the Goal and preserves the reading position when it changes', async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.setRecentItems([agent(Array.from({ length: 80 }, (_, index) => `Saved paragraph ${index + 1}`).join('\n\n'))])
+  await page.goto('/#/thread/alpha')
+  const history = page.getByLabel('Conversation history', { exact: true })
+  const timeline = history.locator('#timeline')
+  const goal = history.locator('#thread-goal-summary')
+  const feedback = history.locator('#thread-feedback')
+  const status = feedback.getByRole('status')
+  const reading = timeline.getByText('Saved paragraph 20', { exact: true })
+  await expect(reading).toBeVisible()
+  await expect(goal).toBeHidden()
+  await expect(feedback).toBeHidden()
+  await expect(page.getByRole('form', { name: 'Composer' }).locator('#thread-status')).toHaveCount(0)
+
+  const changeStatus = (running: boolean) => fixture.notify('thread/status/changed', {
+    threadId: 'alpha', status: running ? { type: 'active', activeFlags: [] } : { type: 'idle' },
+  })
+  await history.evaluate(node => { node.scrollTop = node.scrollHeight })
+  changeStatus(true)
+  await expect(status).toHaveText('Turn running')
+  await expect(status).toBeInViewport({ ratio: 1 })
+  const gap = (await status.boundingBox())!.y - await timeline.evaluate(node => node.getBoundingClientRect().bottom)
+  expect(gap).toBeGreaterThanOrEqual(0)
+  expect(gap).toBeLessThan(20)
+
+  fixture.notify('thread/goal/updated', {
+    threadId: 'alpha', turnId: null,
+    goal: { threadId: 'alpha', objective: 'Review saved history', status: 'active', tokenBudget: null,
+      tokensUsed: 0, timeUsedSeconds: 0, createdAt: 1, updatedAt: 1 },
+  })
+  await expect(goal).toHaveText('Goal · Active · Review saved history')
+  const goalBox = (await goal.boundingBox())!
+  const statusBox = (await status.boundingBox())!
+  expect(goalBox.y).toBeGreaterThanOrEqual(await timeline.evaluate(node => node.getBoundingClientRect().bottom))
+  expect(statusBox.y).toBeGreaterThanOrEqual(goalBox.y + goalBox.height)
+  expect(statusBox.x).toBeCloseTo(goalBox.x, 0)
+  expect(statusBox.width).toBeCloseTo(goalBox.width, 0)
+
+  await reading.evaluate(node => node.scrollIntoView({ block: 'center' }))
+  const readingTop = () => history.evaluate(node => node.scrollTop)
+  const paragraphTop = () => reading.evaluate(node => node.getBoundingClientRect().top)
+  const previousTop = await readingTop()
+  const previousParagraph = await paragraphTop()
+  expect(previousTop).toBeGreaterThan(0)
+  await expect(status).not.toBeInViewport()
+  changeStatus(false)
+  await expect(feedback).toBeHidden()
+  expect(await readingTop()).toBe(previousTop)
+  expect(await paragraphTop()).toBe(previousParagraph)
+  changeStatus(true)
+  await expect(status).toHaveText('Turn running')
+  expect(await readingTop()).toBe(previousTop)
+  expect(await paragraphTop()).toBe(previousParagraph)
 })
 
 test('supports the selection clipboard fallback and reports when copying is unavailable', async ({ page }) => {

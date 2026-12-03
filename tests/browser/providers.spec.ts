@@ -474,6 +474,22 @@ test('recovers provider discovery and catalog failures and opens unavailable-pro
   await expect(page.locator('#conversation-provider')).toContainText('beta')
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+
+  const feedback = page.getByLabel('Conversation history', { exact: true }).locator('#thread-feedback')
+  const retry = feedback.getByRole('button', { name: 'Retry opening thread' })
+  const refresh = feedback.getByRole('button', { name: 'Refresh providers' })
+  const resumes = () => server.frames.filter(frame => frame.method === 'thread/resume' && frame.params.threadId === 'beta').length
+  const resumeCount = resumes()
+  await retry.click()
+  await expect.poll(resumes).toBe(resumeCount + 1)
+  await expect(refresh).toBeEnabled()
+  server.removed.delete('beta')
+  const discoveryCount = server.frames.filter(frame => frame.method === 'modelProvider/list').length
+  await refresh.click()
+  await expect.poll(() => server.frames.filter(frame => frame.method === 'modelProvider/list').length).toBe(discoveryCount + 1)
+  await expect(feedback).toBeHidden()
+  await page.getByRole('textbox', { name: 'Message' }).fill('Resume with the restored provider')
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
 })
 
 test('uses Server default when the current provider name cannot be confirmed', async ({ page }) => {

@@ -138,6 +138,12 @@
           </div>
           <div id="timeline"></div>
           <button id="thread-goal-summary" type="button" aria-haspopup="dialog" hidden></button>
+          <div id="thread-feedback" hidden>
+            <p id="thread-status" role="status"></p>
+            <button id="refresh-thread-providers" type="button" hidden>Refresh providers</button>
+            <button id="retry-thread" type="button" hidden>Retry opening thread</button>
+            <button id="confirm-history" type="button" hidden>I reviewed the history</button>
+          </div>
         </div>
         <section id="new-thread-settings" class="scroll" aria-label="New thread settings" tabindex="0" hidden>
           <div id="new-thread-settings-content">
@@ -202,12 +208,6 @@
               <button id="hide-composer" class="icon-button" type="button" aria-label="Hide message input" title="Hide message input" aria-controls="composer-editor"><span class="ui-icon icon-minus" aria-hidden="true"></span></button>
               <button id="expand-composer" class="icon-button" type="button" aria-label="Expand message input" title="Expand message input" aria-controls="composer-editor" aria-expanded="false"><span class="ui-icon icon-expand" aria-hidden="true"></span></button>
             </div>
-          </div>
-          <div class="composer-feedback" hidden>
-            <p id="thread-status" role="status"></p>
-            <button id="refresh-thread-providers" type="button" hidden>Refresh providers</button>
-            <button id="retry-thread" type="button" hidden>Retry opening thread</button>
-            <button id="confirm-history" type="button" hidden>I reviewed the history</button>
           </div>
           <div class="composer-actions">
             <button id="create-empty-thread" class="icon-button" type="button" aria-label="Create new thread" title="Create new thread" hidden disabled><span class="ui-icon icon-check" aria-hidden="true"></span></button>
