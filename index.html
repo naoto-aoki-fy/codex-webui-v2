@@ -146,6 +146,8 @@
               <button id="refresh-thread-providers" type="button" hidden>Refresh providers</button>
               <button id="retry-thread" type="button" hidden>Retry opening thread</button>
               <button id="confirm-history" type="button" hidden>I reviewed the history</button>
+              <button id="review-stashed-message" type="button" aria-haspopup="dialog" hidden>Review stashed message</button>
+              <button id="restore-stashed-message" type="button" hidden>Restore to draft</button>
             </div>
           </div>
         </div>
@@ -274,6 +276,23 @@
         <section id="workspace-detail" aria-label="File details"></section>
         <form method="dialog" class="dialog-actions"><button>Close</button></form>
       </div>
+    </dialog>
+    <dialog id="restore-message-dialog" aria-labelledby="restore-message-heading">
+      <form id="restore-message-form">
+        <h2 id="restore-message-heading"></h2>
+        <p id="restore-message-body"></p>
+        <ul id="restore-message-attachments"></ul>
+        <p id="restore-message-images" hidden>Reattach images lost when the page was reloaded.</p>
+        <p id="restore-message-conflict" hidden>Your current draft already contains text or attachments.</p>
+        <p id="restore-message-error" class="error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button type="button" id="cancel-restore-message" autofocus>Cancel</button>
+          <button type="submit" value="discard">Discard stashed message</button>
+          <button type="submit" value="replace">Replace current draft and attachments</button>
+          <button type="submit" value="insert">Insert at top</button>
+          <button type="submit" value="restore">Restore to draft</button>
+        </div>
+      </form>
     </dialog>
     <dialog id="fork-dialog" aria-labelledby="fork-heading" aria-describedby="fork-description fork-workspace">
       <form method="dialog">

@@ -580,6 +580,8 @@ dialog::backdrop { background: var(--scrim); }
 dialog form { display: grid; gap: .65rem; min-width: 0; }
 dialog h2 { font-size: 1rem; font-weight: 600; }
 .dialog-actions { justify-content: flex-end; flex-wrap: wrap; margin-block-start: .25rem; }
+#restore-message-body { white-space: pre-wrap; }
+#restore-message-attachments { padding-inline-start: 1.25rem; }
 .user-input-header form { flex: none; }
 .connection-endpoint { overflow-wrap: anywhere; }
 #endpoint-error:empty { display: none; }

@@ -1,6 +1,5 @@
 import { absoluteCommandPath, transferLimit, uploadCountLimit, uploadTotalLimit } from '../workspace/filesystem.ts'
 import { isRecord } from '../rpc/client.ts'
-import type { Preferences } from '../storage/preferences.ts'
 import { imageCountLimit, imageDataUrl, imageFileLimit, imageTotalLimit, imageType, validateRaster } from '../codex/image-input.ts'
 
 export type Attachment = {
@@ -17,47 +16,91 @@ export type Attachment = {
   error?: string
 }
 
+export type SavedAttachment = { name: string; size: number; path: string; checksum: number }
+
+export function savedAttachments(entries: readonly Attachment[]): SavedAttachment[] {
+  return entries.flatMap(entry => entry.reference ? [{ name: entry.name, size: entry.size, ...entry.reference }] : [])
+}
+
+export function readSavedAttachments(saved: unknown[], limit = uploadCountLimit * 2): SavedAttachment[] {
+  const files: SavedAttachment[] = []
+  for (const value of saved.slice(0, limit)) {
+    if (!isRecord(value) || typeof value.name !== 'string' || value.name.length > 255
+      || typeof value.size !== 'number' || !Number.isSafeInteger(value.size) || value.size < 0 || value.size > transferLimit
+      || typeof value.path !== 'string' || !absoluteCommandPath(value.path)
+      || !/\/[a-f0-9]{32}-[a-zA-Z0-9._-]{1,100}$/.test(value.path)
+      || typeof value.checksum !== 'number' || !Number.isInteger(value.checksum)
+      || value.checksum < 0 || value.checksum > 0xffffffff) continue
+    files.push({ name: value.name, size: value.size, path: value.path, checksum: value.checksum })
+  }
+  return files
+}
+
+type AttachmentStorage = {
+  readFiles(key: string): unknown[]
+  writeFiles(key: string, files: SavedAttachment[]): void
+}
+
 const allDraftsLimit = 24 * 1024 * 1024
 
 export class Attachments {
   private serial = 0
   private readonly drafts = new Map<string, { entries: Attachment[]; error?: string }>()
+  private readonly sent = new Map<string, readonly Attachment[]>()
 
-  constructor(private readonly changed: () => void, private readonly preferences?: Preferences) {}
+  constructor(private readonly changed: () => void, private readonly storage?: AttachmentStorage) {}
 
   entries(key: string) { return this.load(key)?.entries ?? [] }
+
+  fromReferences(files: SavedAttachment[]): Attachment[] {
+    return files.map(({ name, size, path, checksum }) => ({
+      id: ++this.serial, kind: 'file', name, size, reference: { path, checksum },
+    }))
+  }
 
   private load(key: string): { entries: Attachment[]; error?: string } | undefined {
     const existing = this.drafts.get(key)
     if (existing) return existing
-    const raw = this.preferences?.get(key)
-    if (!raw || raw.length > 24_000) return
-    try {
-      const saved: unknown = JSON.parse(raw)
-      if (!Array.isArray(saved)) return
-      const entries: Attachment[] = []
-      let total = 0
-      for (const value of saved.slice(0, uploadCountLimit)) {
-        if (!isRecord(value) || typeof value.name !== 'string' || value.name.length > 255
-          || typeof value.size !== 'number' || !Number.isSafeInteger(value.size) || value.size < 0 || value.size > transferLimit
-          || typeof value.path !== 'string' || !absoluteCommandPath(value.path)
-          || !/\/[a-f0-9]{32}-[a-zA-Z0-9._-]{1,100}$/.test(value.path)
-          || typeof value.checksum !== 'number' || !Number.isInteger(value.checksum)
-          || value.checksum < 0 || value.checksum > 0xffffffff || total + value.size > uploadTotalLimit) continue
-        total += value.size
-        entries.push({ id: ++this.serial, kind: 'file', name: value.name, size: value.size,
-          reference: { path: value.path, checksum: value.checksum } })
-      }
-      const draft = { entries }
-      this.drafts.set(key, draft)
-      return draft
-    } catch { return undefined }
+    const entries = this.fromReferences(readSavedAttachments(this.storage?.readFiles(key) ?? []))
+    if (!entries.length) return
+    const draft = { entries }
+    this.drafts.set(key, draft)
+    return draft
   }
 
   private persist(key: string) {
-    const saved = this.entries(key).flatMap(entry => entry.reference
-      ? [{ name: entry.name, size: entry.size, ...entry.reference }] : [])
-    this.preferences?.set(key, saved.length ? JSON.stringify(saved) : '')
+    this.storage?.writeFiles(key, savedAttachments(this.entries(key)))
+  }
+
+  hold(operation: string, entries: readonly Attachment[]) {
+    if (entries.length) this.sent.set(operation, entries)
+  }
+
+  held(operation: string) { return this.sent.get(operation) }
+
+  release(operation: string) { this.sent.delete(operation) }
+
+  replace(key: string, entries: Attachment[], error?: string) {
+    const draft = this.load(key) ?? { entries: [] }
+    for (const entry of draft.entries) {
+      if (!entries.includes(entry)) entry.transfer?.abort(new Error('Attachment removed.'))
+    }
+    // Image validation callbacks also read this object.
+    draft.entries = entries
+    draft.error = error
+    this.drafts.set(key, draft)
+  }
+
+  limitError(key: string) {
+    const entries = this.entries(key)
+    const images = entries.filter(entry => entry.kind === 'image')
+    const files = entries.filter(entry => entry.kind === 'file')
+    if (images.length > imageCountLimit || images.filter(entry => !entry.error).reduce((sum, entry) => sum + entry.size, 0) > imageTotalLimit) {
+      return 'Remove images to keep up to 4 images and 4 MiB total before sending.'
+    }
+    if (files.length > uploadCountLimit || files.reduce((sum, entry) => sum + entry.size, 0) > uploadTotalLimit) {
+      return 'Remove files to keep up to 4 files and 20 MiB total before sending.'
+    }
   }
 
   warn(key: string, message: string) {
@@ -141,7 +184,8 @@ export class Attachments {
     const draft = this.load(key) ?? { entries: [] }
     this.drafts.set(key, draft)
     const added: { file: File; entry: Attachment }[] = []
-    let total = [...this.drafts.values()].flatMap(scope => scope.entries)
+    const draftImages = [...this.drafts.values()].flatMap(scope => scope.entries)
+    let total = [...draftImages, ...[...this.sent.values()].flat()]
       .reduce((sum, entry) => sum + (entry.error || entry.kind !== 'image' ? 0 : entry.size), 0)
     let size = draft.entries.reduce((sum, entry) => sum + (entry.error || entry.kind !== 'image' ? 0 : entry.size), 0)
     let count = draft.entries.filter(entry => entry.kind === 'image').length

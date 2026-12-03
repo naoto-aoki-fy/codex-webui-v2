@@ -19,10 +19,16 @@ export class Preferences {
   }
 
   set(key: string, value: string): boolean {
-    this.memory.set(key, value)
+    const saved = this.setPersistent(key, value)
+    if (!saved) this.memory.set(key, value)
+    return saved
+  }
+
+  setPersistent(key: string, value: string): boolean {
     try {
       if (value) localStorage.setItem(this.prefix + key, value)
       else localStorage.removeItem(this.prefix + key)
+      this.memory.set(key, value)
       return true
     } catch {
       return false

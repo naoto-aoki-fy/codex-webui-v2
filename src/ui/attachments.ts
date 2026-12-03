@@ -87,15 +87,15 @@ export function mountAttachments(app: AppState, composer: HTMLFormElement, draft
     pickFiles.title = capabilities?.upload === false ? 'Recheck Python in Workspace files.' : ''
     if (pick.disabled) stopDrag()
     const entries = app.attachments
-    const warning = app.attachmentError ?? ''
-    const next = JSON.stringify([warning, app.canAttach, destination.source, destination.error, capabilities,
+    const warning = [app.attachmentError, app.attachmentLimitError].filter(Boolean).join(' ')
+    const next = JSON.stringify([warning, !!app.attachmentError, app.canAttach, destination.source, destination.error, capabilities,
       entries.map(entry => [entry.id, app.attachmentReady(entry), entry.error, entry.progress])])
     if (next === signature) return
     signature = next
     region.hidden = !entries.length && !warning
     list.hidden = !entries.length
     status.textContent = warning
-    dismiss.hidden = !warning
+    dismiss.hidden = !app.attachmentError
     const focused = list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.attachment : undefined
     list.replaceChildren(...entries.map(entry => {
       const chip = element('li', 'attachment-chip')

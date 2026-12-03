@@ -1,4 +1,4 @@
-import { expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { AppState } from '../../src/state/app.ts'
 import { fastModel, modes, otherModel } from '../fixtures/composer.ts'
 import type { UserInputRequest } from '../../src/codex/client.ts'
@@ -10,6 +10,16 @@ const thread = (id: string) => ({ id, name: id, status: { type: 'idle' }, canAcc
 const resume = (id: string) => ({
   thread: thread(id), modelProvider: 'fixture-provider', initialTurnsPage: { data: [], nextCursor: null },
 })
+
+beforeEach(() => {
+  const saved = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => saved.set(key, value),
+    removeItem: (key: string) => saved.delete(key),
+  })
+})
+afterEach(() => vi.unstubAllGlobals())
 
 function setup(preferences?: Preferences) {
   const sockets: MockTransport[] = []
@@ -180,7 +190,8 @@ test('reconnect restores selection and draft, and drops stale responses and appr
   const oldApproval = app.approvals.get('approval')!
   socket.disconnect()
   await submitting
-  expect(app.draft).toBe('Keep this prompt')
+  expect(app.draft).toBe('')
+  expect(app.stashedMessage?.body).toBe('Keep this prompt')
   expect(app.approvals.size).toBe(0)
 
   const replacement = await initialize()
@@ -192,7 +203,8 @@ test('reconnect restores selection and draft, and drops stale responses and appr
   expect(app.activeId).toBe('b')
   expect(app.active?.ready).toBe(true)
   expect(app.active?.turns.size).toBe(0)
-  expect(app.draft).toBe('Keep this prompt')
+  expect(app.draft).toBe('')
+  expect(app.stashedMessage?.body).toBe('Keep this prompt')
   expect(replacement.sent.map(frame => frame.method)).toEqual([
     'initialize', 'initialized', 'thread/resume', 'thread/goal/get', 'thread/loaded/list',
     'modelProvider/list', 'collaborationMode/list', 'model/list', 'experimentalFeature/list',
@@ -303,7 +315,8 @@ test('requires authoritative state and explicit review after an uncertain prompt
   socket.receive({ method: 'turn/started', params: { threadId: 'a', turn } })
   socket.reply('turn/start', { turn: {} })
   await submit
-  expect(app.draft).toBe('Prompt')
+  expect(app.draft).toBe('')
+  expect(app.stashedMessage?.body).toBe('Prompt')
   expect(app.canSend).toBe(false)
   app.confirmHistoryReview()
   expect(app.uncertainSubmission).toBe(true)
@@ -316,8 +329,76 @@ test('requires authoritative state and explicit review after an uncertain prompt
   expect(app.canSend).toBe(false)
   expect(app.canConfirmHistoryReview).toBe(true)
   app.confirmHistoryReview()
+  expect(app.canSend).toBe(false)
+  expect(app.recoverMessage(app.stashedMessage!.operation, 'restore')).toBe(true)
+  expect(app.draft).toBe('Prompt')
   expect(app.canSend).toBe(true)
   expect(socket.sent.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
+})
+
+test('keeps a timed-out send separate from the draft and ignores its late acknowledgment', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const opening = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await opening
+  vi.useFakeTimers()
+  try {
+    app.draft = 'Submitted text'
+    const sending = app.submit()
+    expect(app.draft).toBe('')
+    app.draft = 'Next draft'
+    await vi.advanceTimersByTimeAsync(30_001)
+    await sending
+    const stashed = app.stashedMessage
+    expect(stashed).toMatchObject({ body: 'Submitted text', failed: false })
+    socket.reply('turn/start', { turn: { id: 'late', status: 'inProgress', items: [] } })
+    expect(app.stashedMessage).toEqual(stashed)
+    expect(app.draft).toBe('Next draft')
+    expect(app.canSend).toBe(false)
+    expect(socket.sent.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test.each(['true', 'steer'])('keeps the legacy %s marker and its draft readable', async marker => {
+  const preferences = new Preferences()
+  preferences.set('draft.a', 'Legacy message')
+  preferences.set('unconfirmed.a', marker)
+  const { app, initialize } = setup(preferences)
+  const socket = await initialize()
+  const opening = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await opening
+  expect(app.draft).toBe('Legacy message')
+  expect(app.stashedMessage).toBeUndefined()
+  expect(app.canSend).toBe(false)
+  app.confirmHistoryReview()
+  expect(app.canSend).toBe(true)
+  expect(socket.sent.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
+})
+
+test('acknowledging a send leaves draft edits saved by another tab', async () => {
+  const first = setup()
+  const socket = await first.initialize()
+  const opening = first.app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  await opening
+  const second = setup()
+  await second.initialize()
+  second.app.draft = 'Other draft'
+  first.app.draft = 'Submitted text'
+  const sending = first.app.submit()
+  second.app.draft = 'Latest draft'
+  expect(second.app.stashedMessage?.body).toBe('Submitted text')
+  await second.app.submit()
+  expect(second.sockets[0].sent.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
+  socket.reply('turn/start', { turn: { id: 'confirmed', status: 'inProgress', items: [] } })
+  await sending
+  expect(second.app.stashedMessage).toBeUndefined()
+  expect(second.app.draft).toBe('Latest draft')
+  expect(setup().app.draft).toBe('Latest draft')
 })
 
 test('rejects an invalid initialize result and can reconnect cleanly', async () => {
@@ -524,6 +605,9 @@ test('guards steering and preserves newer drafts and late-turn rejections', asyn
   expect(app.canSend).toBe(false)
   socket.receive({ id: request.id, error: { code: -32600, message: 'Turn finished' } })
   await late
+  expect(app.draft).toBe('')
+  expect(app.stashedMessage).toMatchObject({ body: 'Refocus', failed: true })
+  expect(app.recoverMessage(app.stashedMessage!.operation, 'restore')).toBe(true)
   expect(app.draft).toBe('Refocus')
   expect(app.canSend).toBe(true)
   expect(socket.sent.some(frame => frame.method === 'turn/start')).toBe(false)
@@ -542,7 +626,8 @@ test('keeps ambiguous steering unconfirmed while allowing the known running turn
   const steering = app.steer()
   socket.reply('turn/steer', { turnId: 'unexpected' })
   await steering
-  expect(app.draft).toBe('Keep me after an invalid reply')
+  expect(app.draft).toBe('')
+  expect(app.stashedMessage?.body).toBe('Keep me after an invalid reply')
   expect(app.uncertainSubmission).toBe(true)
   expect(app.canSteer).toBe(false)
   expect(app.canStop).toBe(true)
@@ -2600,9 +2685,10 @@ test.each(['send', 'legacy automatic', 'empty', 'navigated', 'different cwd', 'r
       await app.select('created')
     }
     expect(app.activeId).toBe('created')
-    expect(app.draft).toBe('First message')
     const requests = socket.sent.filter(frame => ['fs/getMetadata', 'thread/start', 'turn/start'].includes(frame.method ?? ''))
     if (outcome === 'send' || legacyAutomatic) {
+      expect(app.draft).toBe('')
+      app.draft = 'First message'
       expect(requests.map(frame => frame.method)).toEqual(['fs/getMetadata', 'thread/start', 'turn/start'])
       if (legacyAutomatic) expect(requests[1].params).not.toHaveProperty('config')
       expect(requests[2].params).toMatchObject({
@@ -2611,8 +2697,10 @@ test.each(['send', 'legacy automatic', 'empty', 'navigated', 'different cwd', 'r
       expect(requests[2].params).not.toHaveProperty('model')
       expect(requests[2].params).not.toHaveProperty('effort')
       socket.reply('turn/start', { turn: { id: 'first', status: 'inProgress', items: [] } })
-      await vi.waitFor(() => expect(app.draft).toBe(''))
+      await vi.waitFor(() => expect(app.submitting.size).toBe(0))
+      expect(app.draft).toBe('First message')
     } else {
+      expect(app.draft).toBe('First message')
       expect(requests.map(frame => frame.method)).toEqual(['fs/getMetadata', 'thread/start'])
       if (outcome !== 'empty') expect(app.newThreadFeedback).toContain('Conversation created.')
     }
@@ -2665,7 +2753,8 @@ test.each(['directory', 'rejected creation', 'unknown creation', 'lost creation'
       else socket.disconnect()
       await vi.waitFor(() => expect(app.newThreadFeedback).toContain(outcome === 'rejected send'
         ? 'Could not send the first message' : 'Could not confirm the first message'))
-      expect(app.draft).toBe('First message')
+      expect(app.draft).toBe('')
+      expect(app.stashedMessage?.body).toBe('First message')
       expect(app.uncertainSubmission).toBe(outcome !== 'rejected send')
     }
     if (outcome.startsWith('lost') || outcome.startsWith('unknown')) {

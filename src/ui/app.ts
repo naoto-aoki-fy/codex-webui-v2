@@ -16,6 +16,7 @@ import { projectOptions, workspaceStarts } from './projects.ts'
 import { mountWorkspace, mountWorkspaceFiles } from './workspace.ts'
 import { mountFileCompletion } from './file-search.ts'
 import { mountAttachments } from './attachments.ts'
+import { mountMessageRecovery } from './message-recovery.ts'
 import { newThreadHash, threadHash, type NewThreadTarget } from '../state/thread-route.ts'
 import { mountBrowserNotifications } from './browser-notifications.ts'
 import { mountSidebarLayout } from './sidebar-layout.ts'
@@ -120,6 +121,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const creatingThread = () => !!newDraft
   const completion = mountFileCompletion(app, draft, creatingThread)
   const renderAttachments = mountAttachments(app, composer, draft, creatingThread)
+  const renderMessageRecovery = mountMessageRecovery(app, draft)
   const sendNew = byId<HTMLButtonElement>('send-new-thread')
   const createEmpty = byId<HTMLButtonElement>('create-empty-thread')
   const createError = byId('new-thread-error')
@@ -388,10 +390,14 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     const planIssue = app.composerSettings.planIssue
     const hideRefresh = !connected || archived || !providerIssue
     const hideConfirm = !app.canConfirmHistoryReview
+    const stashed = renderMessageRecovery(!!newDraft)
     refreshThreadProviders.disabled = app.providers.status === 'loading' || app.changingDefaultProvider || !!active?.loading
     const statusText = archived ? 'Archived conversation. Restore to send messages.'
       : id && app.steering.has(id) ? 'Steering…'
       : id && app.submitting.has(id) ? 'Submitting…'
+      : stashed?.failed ? `Send failed. ${providerIssue || 'Review or restore the stashed message.'}`
+      : app.uncertainSubmission ? 'Send unconfirmed. Review the refreshed history before sending again.'
+      : stashed ? 'Send unconfirmed. Review or restore the stashed message.'
       : connected && app.planReservedForNextTurn ? 'The Plan will be applied to the next turn'
       : connected && active?.running && !active.running.started ? 'Turn queued'
       : connected && (active?.running || active?.serverActive) ? 'Turn running'
@@ -399,7 +405,6 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       : active?.compaction?.status === 'unconfirmed' ? 'Compaction unconfirmed. Reconnect and review the conversation.'
       : active?.goal.mutation === 'unconfirmed' ? 'Goal change unconfirmed. Refresh the goal from Thread actions.'
       : providerIssue ? providerIssue
-      : app.uncertainSubmission ? 'Previous message unconfirmed. Review the refreshed history before sending again.'
       : planIssue ? `Plan selected. ${planIssue}`
       : app.checkingComposerSettings ? 'Checking saved execution settings…'
       : connected && active?.ready && !active.acceptsInput ? 'Direct input is unavailable' : ''
@@ -410,7 +415,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
         retry.hidden = hideRetry
         refreshThreadProviders.hidden = hideRefresh
         confirmHistory.hidden = hideConfirm
-        threadFeedback.hidden = hideRetry && hideRefresh && hideConfirm && !statusText
+        threadFeedback.hidden = hideRetry && hideRefresh && hideConfirm && !statusText && !stashed
       })
     }
     if (draftChanged || draftWidthChanged) preserveBottom(resizeComposer)
@@ -761,10 +766,12 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   send.onclick = () => {
     if (!newDraft) void app.submit()
     if (composerView === 'expanded') setComposerView('normal')
+    else if (app.activeId && app.submitting.has(app.activeId)) draft.focus({ preventScroll: true })
   }
   steer.onclick = () => {
     if (!newDraft) void app.steer()
     if (composerView === 'expanded') setComposerView('normal')
+    else if (app.activeId && app.steering.has(app.activeId)) draft.focus({ preventScroll: true })
   }
   function renderNewThread() {
     const draft = newDraft!

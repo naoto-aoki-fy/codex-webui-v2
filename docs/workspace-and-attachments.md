@@ -31,14 +31,14 @@ Use **Attach images**, drop PNG or JPEG files onto the composer, or paste an ima
 | Formats | Static PNG and JPEG |
 | Maximum per image | 2 MiB and 12 megapixels |
 | Maximum per draft | 4 images and 4 MiB of original bytes |
-| Maximum in all open drafts in a tab | 24 MiB of original bytes |
+| Maximum across drafts and stashed messages in a tab | 24 MiB of original bytes |
 | Historical inline preview | Up to 2 MiB and 12 megapixels per static PNG or JPEG |
 
 The browser checks image bytes and dimensions before decoding, then verifies that the image decodes. The composer displays a compact preview and the original filename and size when available. Remove invalid files or dismiss a selection-overflow warning after reviewing the retained files. Pending or invalid attachments block sending and steering. The browser sends original image bytes in native base64 data URLs, adding roughly one third to image payload size. At the draft byte limit, images contribute up to about 5.34 MiB of encoded data plus URL prefixes, JSON framing and any prompt text. Codex may re-encode images internally before sending them to the configured provider.
 
-**Send** and **Steer** support image-only and mixed inputs. The native input list contains the draft text when present, followed by the selected images in order. Steer targets the running turn ID. New turns retain the existing execution settings flow. Successful acknowledgment clears only the submitted attachment IDs and the submitted revision of the text. If an outcome is uncertain, review refreshed history before explicitly sending again. The app keeps the draft and images in the page during reconnect and never replays the request.
+**Send** and **Steer** support image-only and mixed inputs. The native input list contains the draft text when present, followed by the selected images in order. Steer targets the running turn ID. New turns retain the existing execution settings flow. Once the outgoing message is saved, the composer clears and accepts another draft. A successful acknowledgment releases the submitted attachments. A failed or unconfirmed send holds them for explicit recovery. See [Recover a submitted message](protocol.md#recover-a-submitted-message).
 
-Draft images live in the current tab, scoped by endpoint and native thread ID. They survive switching between threads or endpoints in the same page. A reload clears unsent image data. Text drafts and unconfirmed-send markers follow their existing persistence rules. The app sends inline image data as part of a turn without creating a host attachment file. Codex owns storage and retention of the acknowledged inputs in native history.
+Images live in the current tab and survive switching threads, switching endpoints and reconnecting within the same page. A reload clears image data. A stashed message remembers that images were attached and prompts the user to reattach them after reload. Text and uploaded file references are saved independently for the stashed message and the current draft. The app sends inline image data as part of a turn without creating a host attachment file. Codex owns storage and retention of the acknowledged inputs in native history.
 
 ## History and limitations
 

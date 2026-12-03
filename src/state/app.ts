@@ -35,7 +35,8 @@ import type { TurnsPage } from '../protocol/generated/v2/TurnsPage.ts'
 import type { ThreadItemEntry } from '../protocol/generated/v2/ThreadItemEntry.ts'
 import { absoluteCommandPath, WorkspaceFilesystem } from '../workspace/filesystem.ts'
 import { uploadedPathReference } from '../codex/workspace-path.ts'
-import { Attachments } from './attachments.ts'
+import { Attachments, savedAttachments } from './attachments.ts'
+import { MessageDrafts } from './message-drafts.ts'
 import { Projects, type ProjectAction } from './projects.ts'
 import { isAbsoluteWorkspace, workspaceFromUri } from '../codex/workspace-path.ts'
 import { ResponseLog } from '../diagnostics/response-log.ts'
@@ -55,6 +56,7 @@ type Change =
 
 type GoalChange = { objective?: string; tokenBudget?: number | null; status?: 'active' | 'paused' }
 const unconfirmedGoalMessage = 'Goal change unconfirmed. Refresh the goal before trying again.'
+const sendStorageError = 'Could not save the message in browser storage. Free up space or allow local storage before sending.'
 
 export type ThreadAction = 'rename' | 'archive' | 'restore' | 'pin' | 'unpin' | 'read' | 'unread' | 'project'
 
@@ -124,12 +126,12 @@ export class AppState {
   private modes: CollaborationModeMask[] = []
   modesStatus: 'unavailable' | 'loading' | 'ready' = 'unavailable'
   readonly steering = new Set<string>()
+  private readonly messageDrafts: MessageDrafts
   private readonly attachmentDrafts: Attachments
   private filesystem?: WorkspaceFilesystem
   historyMetadata?: HistoryLoading
   private readonly reroutes = new Set<string>()
   private reroutesOverflowed = false
-  private readonly draftRevisions = new Map<string, number>()
   private readonly composerSelections = new Map<string, ComposerSelection>()
   readonly submitting = new Set<string>()
   readonly interrupting = new Map<string, string>()
@@ -156,7 +158,8 @@ export class AppState {
     private readonly preferences = new Preferences(),
     private readonly defaultEndpoint = '/codex/ws',
   ) {
-    this.attachmentDrafts = new Attachments(() => this.emit({ type: 'controls' }), preferences)
+    this.messageDrafts = new MessageDrafts(preferences)
+    this.attachmentDrafts = new Attachments(() => this.emit({ type: 'controls' }), this.messageDrafts)
     this.endpoint = preferences.get('endpoint')
     this.activeId = this.savedSelection()
     this.projects = new Projects(this.savedProjectSort())
@@ -908,20 +911,24 @@ export class AppState {
   }
 
   private setDraft(id: string, value: string) {
-    this.preferences.set(this.preferenceKey(`draft.${id}`), value)
-    this.draftRevisions.set(id, (this.draftRevisions.get(id) ?? 0) + 1)
+    return this.messageDrafts.writeBody(this.attachmentKey(id), this.preferenceKey(`draft.${id}`), value)
   }
 
   get newThreadFeedback() {
     return this.activeId ? this.preferences.get(this.preferenceKey(`new-thread-feedback.${this.activeId}`)) : ''
   }
 
-  private draftFor(id: string) { return this.preferences.get(this.preferenceKey(`draft.${id}`)) }
+  private draftFor(id: string) {
+    return this.messageDrafts.body(this.attachmentKey(id), this.preferenceKey(`draft.${id}`))
+  }
 
   private attachmentKey(id: string) { return this.preferenceKey(`attachments.${id}`) }
   get attachments() { return this.activeId ? this.attachmentDrafts.entries(this.attachmentKey(this.activeId)) : [] }
   get attachmentError() {
     return this.activeId ? this.attachmentDrafts.error(this.attachmentKey(this.activeId)) : undefined
+  }
+  get attachmentLimitError() {
+    return this.activeId ? this.attachmentDrafts.limitError(this.attachmentKey(this.activeId)) : undefined
   }
 
   get canAttach() {
@@ -1003,13 +1010,60 @@ export class AppState {
 
   private get preparedInput() {
     const attachments = this.attachments
-    return !this.attachmentError && attachments.every(entry => this.attachmentReady(entry))
+    return !this.attachmentError && !this.attachmentLimitError && attachments.every(entry => this.attachmentReady(entry))
       && (!!this.draft.trim() || attachments.length > 0)
   }
 
   get uncertainSubmission() {
-    return !!this.activeId && !!this.preferences.get(this.preferenceKey(`unconfirmed.${this.activeId}`))
-      && !this.submitting.has(this.activeId) && !this.steering.has(this.activeId)
+    const id = this.activeId
+    return !!id && !this.submitting.has(id) && !this.steering.has(id)
+      && (this.messageDrafts.get(this.attachmentKey(id))?.reviewRequired
+        ?? !!this.preferences.get(this.preferenceKey(`unconfirmed.${id}`)))
+  }
+
+  get stashedMessage() {
+    const id = this.activeId
+    if (!id || this.submitting.has(id) || this.steering.has(id)) return
+    const sent = this.messageDrafts.get(this.attachmentKey(id))?.sent
+    if (!sent) return
+    const held = this.attachmentDrafts.held(sent.operation)
+    return {
+      operation: sent.operation, body: sent.body, failed: sent.failed,
+      names: held?.map(entry => entry.name || 'Clipboard image') ?? sent.files.map(file => file.name),
+      missingImages: !held && sent.imageCount > 0,
+    }
+  }
+
+  get hasDraftContent() { return !!this.draft || !!this.attachments.length }
+
+  recoverMessage(operation: string, choice: 'restore' | 'insert' | 'replace' | 'discard') {
+    const id = this.activeId
+    const message = this.stashedMessage
+    if (!id || message?.operation !== operation || (choice === 'restore' && this.hasDraftContent)) return false
+    const key = this.attachmentKey(id)
+    const draft = this.messageDrafts.get(key)
+    const sent = draft?.sent
+    if (!draft || sent?.operation !== operation) return false
+    const discard = choice === 'discard'
+    const insert = choice === 'insert'
+    const body = insert ? [sent.body, this.draft].filter(Boolean).join('\n\n') : sent.body
+    const entries = discard ? [] : [
+      ...(this.attachmentDrafts.held(operation) ?? this.attachmentDrafts.fromReferences(sent.files)),
+      ...(insert ? this.attachments : []),
+    ]
+    const next = discard ? { ...draft, sent: undefined }
+      : { body, files: savedAttachments(entries), reviewRequired: draft.reviewRequired }
+    if (!this.messageDrafts.save(key, next, !discard)) return false
+    if (!discard) {
+      const error = insert ? this.attachmentError : undefined
+      const warning = message.missingImages ? 'Reattach the images lost when the page was reloaded.' : ''
+      this.attachmentDrafts.replace(key, entries, [error, warning].filter(Boolean).join(' ') || undefined)
+    }
+    this.attachmentDrafts.release(operation)
+    this.preferences.set(this.preferenceKey(`new-thread-feedback.${id}`), '')
+    this.error = ''
+    this.emit({ type: 'controls' })
+    return true
   }
 
   private get idleThread() {
@@ -1030,7 +1084,7 @@ export class AppState {
   }
 
   private get sendSettings() {
-    if (!this.idleThread || this.activeProviderIssue || this.uncertainSubmission
+    if (!this.idleThread || this.activeProviderIssue || this.uncertainSubmission || this.stashedMessage
       || this.checkingComposerSettings || !this.preparedInput) return
     const { settings, planIssue } = this.composerSettings
     if (!planIssue) return settings
@@ -1050,7 +1104,7 @@ export class AppState {
     const active = this.active
     return !!id && this.connection === 'connected' && !!active?.ready && !this.activeProviderIssue && !this.inputLocked(id) && active.acceptsInput
       && !!active.running?.started && !this.interrupting.has(id) && !this.submitting.has(id)
-      && !this.steering.has(id) && !this.uncertainSubmission && !this.planReservedForNextTurn && this.preparedInput
+      && !this.steering.has(id) && !this.uncertainSubmission && !this.stashedMessage && !this.planReservedForNextTurn && this.preparedInput
       && this.attachments.every(entry => entry.kind === 'image')
   }
 
@@ -1064,8 +1118,13 @@ export class AppState {
   get canConfirmHistoryReview() { return this.idleThread && this.uncertainSubmission }
 
   confirmHistoryReview() {
-    if (!this.canConfirmHistoryReview) return
-    this.preferences.set(this.preferenceKey(`unconfirmed.${this.activeId}`), '')
+    const id = this.activeId
+    if (!id || !this.canConfirmHistoryReview) return
+    const key = this.attachmentKey(id)
+    const draft = this.messageDrafts.get(key)
+    const saved = draft ? this.messageDrafts.save(key, { ...draft, reviewRequired: false })
+      : this.preferences.setPersistent(this.preferenceKey(`unconfirmed.${id}`), '')
+    if (!saved) return this.report('Could not save the history review in browser storage.')
     this.error = ''
     this.emit({ type: 'controls' })
   }
@@ -1161,7 +1220,6 @@ export class AppState {
     this.completedTurnEvents.clear()
     this.submitting.clear()
     this.steering.clear()
-    this.draftRevisions.clear()
     this.catalogs.clear()
     this.removedProviders.clear()
     this.providers = { status: 'unavailable' }
@@ -3005,7 +3063,12 @@ export class AppState {
       }
       const destination = this.activeId === originalSelection && current()
       if (first) {
-        this.setDraft(thread.id, first.text)
+        const saved = this.setDraft(thread.id, first.text)
+        if (first.send && !saved) {
+          this.emit({ type: 'threads' })
+          failed(`Conversation created. ${sendStorageError}`)
+          return thread
+        }
         first.transferred()
         if (first.send && (!conversation.acceptsInput || conversation.serverActive || conversation.running)) {
           discrepancies.push('The new thread cannot accept direct input right now.')
@@ -3069,51 +3132,15 @@ export class AppState {
     settings: NonNullable<AppState['sendSettings']>, attachments: AppState['attachments'], first = false,
   ) {
     const mode = settings.collaborationMode?.mode ?? this.conversation(id).execution.mode
-    const feedback = this.preferenceKey(`new-thread-feedback.${id}`)
-    this.preferences.set(feedback, '')
-    const attachmentKey = this.attachmentKey(id)
-    const images = attachments.flatMap(entry => entry.url ? [entry.url] : [])
-    const sentIds = new Set(attachments.map(entry => entry.id))
-    const revision = this.draftRevisions.get(id)
-    const marker = this.preferenceKey(`unconfirmed.${id}`)
-    this.preferences.set(marker, 'true')
-    this.submitting.add(id)
-    this.error = ''
-    this.emit({ type: 'controls' })
-    try {
-      const paths = attachments.flatMap(entry => entry.reference ? [uploadedPathReference(entry.reference.path)] : [])
-      const text = [draft, ...paths].filter(Boolean).join('\n')
+    const paths = attachments.flatMap(entry => entry.reference ? [uploadedPathReference(entry.reference.path)] : [])
+    const text = [draft, ...paths].filter(Boolean).join('\n')
+    await this.sendDraft(client, id, draft, attachments, this.submitting, async images => {
       const { turn } = await client.startTurn(id, text, settings, images)
-      if (this.client !== client) return
-      this.conversation(id).updateTurn(turn).mode = mode
-      this.preferences.set(marker, '')
-      this.clearSentDraft(id, draft, revision)
-      this.attachmentDrafts.remove(attachmentKey, sentIds)
-      this.emit({ type: 'turn', threadId: id, turnId: turn.id })
-    } catch (error) {
-      const admission = providerError(error)
-      const rejected = !!admission || (first && error instanceof RpcRemoteError
-        && [-32600, -32601, -32602].includes(error.code))
-      if (first) {
-        this.preferences.set(feedback, rejected ? `Could not send the first message. ${this.message(error)}`
-          : `Could not confirm the first message. ${this.message(error)} Review the conversation before sending again.`)
-      }
       if (this.client === client) {
-        const conversation = this.conversation(id)
-        conversation.providerError = admission
-        if (rejected) this.preferences.set(marker, '')
-        else {
-          conversation.ready = false
-          if (this.activeId === id) this.emit({ type: 'composer' })
-        }
-        if (!first && this.activeId === id && !conversation.providerError) this.report(error)
-      } else if (first) this.emit({ type: 'controls' })
-    } finally {
-      if (this.client === client) {
-        this.submitting.delete(id)
-        this.emit({ type: 'controls' })
+        this.conversation(id).updateTurn(turn).mode = mode
+        this.emit({ type: 'turn', threadId: id, turnId: turn.id })
       }
-    }
+    }, first)
   }
 
   async steer() {
@@ -3122,45 +3149,59 @@ export class AppState {
     const turn = this.active?.running
     if (!id || !client || !turn || !this.canSteer) return
     const draft = this.draft
-    const attachments = this.attachments
-    const attachmentKey = this.attachmentKey(id)
+    await this.sendDraft(client, id, draft, this.attachments, this.steering,
+      images => client.steer(id, turn.id, draft, images))
+  }
+
+  private async sendDraft(client: CodexClient, id: string, body: string, attachments: AppState['attachments'],
+    pending: Set<string>, send: (images: string[]) => Promise<unknown>, first = false,
+  ) {
+    const key = this.attachmentKey(id)
+    const previous = this.messageDrafts.get(key)
+    if (previous?.sent || previous?.reviewRequired) {
+      return this.report('Review the previous send before submitting another message.')
+    }
+    const feedback = this.preferenceKey(`new-thread-feedback.${id}`)
     const images = attachments.flatMap(entry => entry.url ? [entry.url] : [])
-    const sentIds = new Set(attachments.map(entry => entry.id))
-    const revision = this.draftRevisions.get(id)
-    const marker = this.preferenceKey(`unconfirmed.${id}`)
-    this.preferences.set(marker, 'steer')
-    this.steering.add(id)
+    const operation = this.messageDrafts.start(key, body, savedAttachments(attachments), images.length)
+    if (!operation) return this.report(sendStorageError)
+
+    pending.add(id)
+    this.attachmentDrafts.hold(operation, attachments)
+    this.attachmentDrafts.replace(key, [])
+    this.preferences.set(this.preferenceKey(`draft.${id}`), '')
+    this.preferences.set(feedback, '')
     this.error = ''
     this.emit({ type: 'controls' })
     try {
-      await client.steer(id, turn.id, draft, images)
-      if (this.client !== client) return
-      this.preferences.set(marker, '')
-      this.clearSentDraft(id, draft, revision)
-      this.attachmentDrafts.remove(attachmentKey, sentIds)
+      await send(images)
+      const saved = this.messageDrafts.acknowledge(key, operation, false)
+      this.attachmentDrafts.release(operation)
+      if (!saved && this.client === client && this.activeId === id) {
+        this.report('App Server confirmed the send, but browser storage could not be updated.')
+      }
     } catch (error) {
-      if (this.client !== client) return
-      if (error instanceof RpcRemoteError) this.preferences.set(marker, '')
-      else {
-        const conversation = this.conversation(id)
-        conversation.steerUnconfirmed = true
-        conversation.ready = false
-        this.emit({ type: 'composer' })
+      const rejected = error instanceof RpcRemoteError
+      if (rejected && !this.messageDrafts.acknowledge(key, operation, true)
+        && this.client === client && this.activeId === id) {
+        this.report('App Server rejected the send, but browser storage could not be updated.')
       }
-      const admission = providerError(error)
-      if (admission) this.conversation(id).providerError = admission
-      else if (this.activeId === id) this.report(`Steering failed. ${this.message(error)}`)
-    } finally {
+      if (first) {
+        this.preferences.set(feedback, rejected ? `Could not send the first message. ${this.message(error)}`
+          : 'Could not confirm the first message. Review the conversation before sending again.')
+      }
       if (this.client === client) {
-        this.steering.delete(id)
-        this.emit({ type: 'controls' })
+        const conversation = this.conversation(id)
+        conversation.providerError = providerError(error)
+        if (!rejected) {
+          conversation.ready = false
+          if (pending === this.steering) conversation.steerUnconfirmed = true
+          if (this.activeId === id) this.emit({ type: 'composer' })
+        }
       }
-    }
-  }
-
-  private clearSentDraft(id: string, draft: string, revision: number | undefined) {
-    if (this.draftRevisions.get(id) === revision && this.draftFor(id) === draft) {
-      this.preferences.set(this.preferenceKey(`draft.${id}`), '')
+    } finally {
+      if (this.client === client) pending.delete(id)
+      this.emit({ type: 'controls' })
     }
   }
 
