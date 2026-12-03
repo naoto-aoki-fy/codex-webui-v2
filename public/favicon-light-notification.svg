@@ -1,7 +1,7 @@
 <!--
-Tabler Icons: cloud and prompt
-Derivatives with adjusted strokes, an inset prompt, and an activity dot.
-Cloud reference (v3.54.0): https://github.com/tabler/tabler-icons/blob/b017fb60d39cdbbbac76cf318feb8b91cd9452df/icons/outline/cloud.svg
+Tabler Icons: Rosette and Prompt
+Rosette with adjusted strokes, a centered half-size Prompt, and an activity badge.
+Rosette reference (v3.54.0): https://github.com/tabler/tabler-icons/blob/b017fb60d39cdbbbac76cf318feb8b91cd9452df/icons/outline/rosette.svg
 Prompt reference (v3.54.0): https://github.com/tabler/tabler-icons/blob/b017fb60d39cdbbbac76cf318feb8b91cd9452df/icons/outline/prompt.svg
 
 MIT License
@@ -27,7 +27,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 -->
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#0d0d0d" stroke-linecap="round" stroke-linejoin="round">
-  <path stroke-width="1.6" d="M6.657 18c-2.572 0 -4.657 -2.007 -4.657 -4.483c0 -2.475 2.085 -4.482 4.657 -4.482c.393 -1.762 1.794 -3.2 3.675 -3.773c1.88 -.572 3.956 -.193 5.444 1c1.488 1.19 2.162 3.007 1.77 4.769h.99c1.913 0 3.464 1.56 3.464 3.486c0 1.927 -1.551 3.487 -3.465 3.487h-11.878" />
-  <path stroke-width="1.6" d="M9.8 10 L12.5 12.2 L9.8 14.4 M14 14.4 H16.5" />
-  <circle cx="19.25" cy="5.75" r="3.2" fill="#2979f1" stroke="#fcfcfc" stroke-width="1.2" />
+  <path stroke-width="1.6" d="M5 7.2a2.2 2.2 0 0 1 2.2 -2.2h1a2.2 2.2 0 0 0 1.55 -.64l.7 -.7a2.2 2.2 0 0 1 3.12 0l.7 .7c.412 .41 .97 .64 1.55 .64h1a2.2 2.2 0 0 1 2.2 2.2v1c0 .58 .23 1.138 .64 1.55l.7 .7a2.2 2.2 0 0 1 0 3.12l-.7 .7a2.2 2.2 0 0 0 -.64 1.55v1a2.2 2.2 0 0 1 -2.2 2.2h-1a2.2 2.2 0 0 0 -1.55 .64l-.7 .7a2.2 2.2 0 0 1 -3.12 0l-.7 -.7a2.2 2.2 0 0 0 -1.55 -.64h-1a2.2 2.2 0 0 1 -2.2 -2.2v-1a2.2 2.2 0 0 0 -.64 -1.55l-.7 -.7a2.2 2.2 0 0 1 0 -3.12l.7 -.7a2.2 2.2 0 0 0 .64 -1.55v-1" />
+  <g transform="translate(6 6) scale(.5)" stroke-width="3.2">
+    <path d="M5 7l5 5l-5 5" />
+    <path d="M13 17l6 0" />
+  </g>
+  <circle cx="18.5" cy="5.5" r="4.5" fill="#2979f1" stroke="#fcfcfc" stroke-width="1.2" />
 </svg>
