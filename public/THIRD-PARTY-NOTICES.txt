@@ -41,7 +41,9 @@ Terminal: https://github.com/lucide-icons/lucide/blob/63ca41480af7e4a76d8d3484b9
 Official license: https://github.com/lucide-icons/lucide/blob/63ca41480af7e4a76d8d3484b9f61fcf96d90f9a/LICENSE
 
 Files: favicon-light.svg, favicon-dark.svg, favicon-light-notification.svg,
-and favicon-dark-notification.svg.
+favicon-dark-notification.svg, favicon-light.png, favicon-dark.png,
+favicon-light-notification.png, favicon-dark-notification.png, and
+apple-touch-icon.png.
 
 ISC License
 

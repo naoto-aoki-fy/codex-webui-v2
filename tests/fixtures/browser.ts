@@ -1,7 +1,13 @@
 import { readFile } from 'node:fs/promises'
-import { test as base } from '@playwright/test'
+import { expect, test as base, type Page } from '@playwright/test'
 
 export { expect, type BrowserContext, type Locator, type Page, type WebSocketRoute } from '@playwright/test'
+
+export async function expectFavicon(page: Page, variant: string) {
+  for (const format of ['png', 'svg']) {
+    await expect(page.locator(`#favicon-${format}`)).toHaveAttribute('href', `./favicon-${variant}.${format}`)
+  }
+}
 
 export const markedUrl = 'https://cdn.jsdelivr.net/npm/marked@18.3.0/lib/marked.umd.js'
 export const markedHeaders = { 'content-type': 'application/javascript', 'access-control-allow-origin': '*' }

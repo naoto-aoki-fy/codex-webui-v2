@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
-import { expect, test as base, type Page } from '../fixtures/browser.ts'
+import { expect, expectFavicon, test as base, type Page } from '../fixtures/browser.ts'
 
 // Use the WebSocket server bundled with the existing browser test harness.
 const { wsServer: WebSocketServer } = createRequire(import.meta.url)('playwright-core/lib/utilsBundle')
@@ -175,6 +175,7 @@ test('shares thread updates and unresolved requests, and keeps a draft across an
   await expect(draft(page)).toBeEnabled()
   const session = server.sessions[0]!
   const other = await context.newPage()
+  await other.emulateMedia({ colorScheme: 'light' })
   const approval = (tab: Page) => tab.locator('#approval-dialog')
   const question = (tab: Page) => tab.locator('#user-input-dialog')
   const requestApproval = (id: string) => send(session, {
@@ -186,7 +187,7 @@ test('shares thread updates and unresolved requests, and keeps a draft across an
   await other.addInitScript(() => { Object.defineProperty(document, 'hidden', { configurable: true, value: true }) })
   await other.goto('/#/thread/beta')
   await expect(other.locator('#approvals')).toContainText('echo fixture')
-  await expect(other.locator('link[rel="icon"]')).not.toHaveAttribute('href', /-notification\.svg$/)
+  await expectFavicon(other, 'light')
   await other.evaluate(() => { location.hash = '#/thread/alpha' })
   await expect(approval(other)).toBeVisible()
   await Promise.all([page, other].map(tab => approval(tab).getByRole('radio', { name: 'Decline', exact: true }).check()))

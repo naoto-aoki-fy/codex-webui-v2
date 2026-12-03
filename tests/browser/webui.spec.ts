@@ -5,7 +5,7 @@ import { replySqlite, replyToThreadCandidates, type CandidateRequest } from '../
 import { readFile } from 'node:fs/promises'
 import { mockWorkspaceCommands } from '../fixtures/workspace-commands.ts'
 import {
-  expect, markedBrowserBuild, markedHeaders, markedUrl, test,
+  expect, expectFavicon, markedBrowserBuild, markedHeaders, markedUrl, test,
   type BrowserContext, type Locator, type Page, type WebSocketRoute,
 } from '../fixtures/browser.ts'
 
@@ -7521,6 +7521,7 @@ for (const width of [1280, 390]) {
 
   test(`freezes both views during standby and restores live state at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 })
+    await page.emulateMedia({ colorScheme: 'light' })
     const fixture = await installFixture(page)
     const history = Array.from({ length: 40 }, (_, index) => 'Saved paragraph ' + index).join('\n\n')
     fixture.setRecentItems([{ ...agent(history), id: 'saved-response' }])
@@ -7565,7 +7566,7 @@ for (const width of [1280, 390]) {
       questions: [{ id: 'q', header: 'Standby question', question: 'Continue?', options: null, isOther: false, isSecret: false }],
     })
     fixture.notify('thread/name/updated', { threadId: 'alpha', threadName: 'Updated during standby' })
-    await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', /-notification\.svg$/)
+    await expectFavicon(page, 'light-notification')
     await page.setViewportSize({ width: width === 390 ? 850 : 390, height: 720 })
     await page.setViewportSize({ width, height: 720 })
     expect(await mutations.evaluate(({ records, observer }) => {
@@ -7585,7 +7586,7 @@ for (const width of [1280, 390]) {
     await expect(page.locator('#approval-summary-request')).toHaveText('1 pending · Command approval')
     await expect(draft).toHaveValue('My unfinished message')
     await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBe(readingTop)
-    await expect(page.locator('link[rel="icon"]')).not.toHaveAttribute('href', /-notification\.svg$/)
+    await expectFavicon(page, 'light')
     expect(operationFrames()).toEqual(beforeResume)
     const questionDialog = page.locator('#user-input-dialog')
     const approvalDialog = page.locator('#approval-dialog')
@@ -7599,7 +7600,7 @@ for (const width of [1280, 390]) {
     fixture.notify('turn/completed', {
       threadId: live.threadId, turn: turn('standby-later', 'completed', [agent('Latest response '.repeat(100))]),
     })
-    await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', /-notification\.svg$/)
+    await expectFavicon(page, 'light-notification')
     const afterLatest = structuredClone(operationFrames())
     await resume.click()
     await expect.poll(() => scroll.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThanOrEqual(1)
@@ -7609,7 +7610,7 @@ for (const width of [1280, 390]) {
 
     await enterStandbyFromSidebar(page)
     await fixture.sockets[0].close({ code: 1011 })
-    await expect(page.locator('link[rel="icon"]')).not.toHaveAttribute('href', /-notification\.svg$/)
+    await expectFavicon(page, 'light')
     await resume.click()
     await expect(page.locator('#status')).toHaveAttribute('data-state', 'disconnected')
     expect(fixture.sockets).toHaveLength(1)

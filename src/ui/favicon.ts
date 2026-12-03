@@ -2,16 +2,21 @@ import type { AppState } from '../state/app.ts'
 import { standby } from './standby.ts'
 
 export function mountFavicon(app: AppState) {
-  const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
-  if (!icon) return
+  const icons = ['png', 'svg'].map(format => ({
+    format,
+    link: document.getElementById(`favicon-${format}`),
+  }))
   const darkTheme = matchMedia('(prefers-color-scheme: dark)')
   let lit = false
   let destination = app.notificationDestinationRevision
 
   const render = () => {
     const theme = darkTheme.matches ? 'dark' : 'light'
-    const href = `./favicon-${theme}${lit ? '-notification' : ''}.svg`
-    if (icon.getAttribute('href') !== href) icon.setAttribute('href', href)
+    const stem = `./favicon-${theme}${lit ? '-notification' : ''}`
+    for (const { format, link } of icons) {
+      const href = `${stem}.${format}`
+      if (link && link.getAttribute('href') !== href) link.setAttribute('href', href)
+    }
   }
 
   darkTheme.addEventListener('change', render)
