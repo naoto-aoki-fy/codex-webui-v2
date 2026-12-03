@@ -4629,6 +4629,7 @@ for (const width of [1280, 390]) {
     const fieldset = settings.locator('fieldset')
     const directory = settings.getByLabel('Working directory on the App Server host')
     const project = settings.getByLabel('Project', { exact: true })
+    const provider = settings.locator('#pick-provider')
     const options = settings.getByRole('button', { name: 'Thread settings' })
     const browse = settings.getByRole('button', { name: 'Browse directory' })
     const composer = page.getByRole('form', { name: 'Composer' })
@@ -4638,7 +4639,7 @@ for (const width of [1280, 390]) {
     await expect(settings).toBeVisible()
     await expect(directory).toBeVisible()
     await expect(composer.locator('#new-thread-settings')).toHaveCount(0)
-    await expect(composer.locator('#pick-provider')).toBeVisible()
+    await expect(composer.locator('#pick-provider')).toHaveCount(0)
     const settingsBox = (await settings.boundingBox())!
     const fieldsetBox = (await fieldset.boundingBox())!
     const composerBox = (await composer.boundingBox())!
@@ -4652,6 +4653,7 @@ for (const width of [1280, 390]) {
     if (width < 768) {
       await expect(options).toHaveAttribute('aria-expanded', 'false')
       await expect(project).toBeHidden()
+      await expect(provider).toBeHidden()
       await expect(browse).toBeHidden()
       await options.click()
       await expect(options).toHaveAttribute('aria-expanded', 'true')
@@ -4659,9 +4661,15 @@ for (const width of [1280, 390]) {
       await expect(options).toBeHidden()
       const projectBox = (await project.boundingBox())!
       const directoryBox = (await directory.boundingBox())!
+      const providerBox = (await provider.boundingBox())!
+      const workspaceBox = (await settings.locator('#thread-workspace').boundingBox())!
       expect(projectBox.y).toBeCloseTo(directoryBox.y, 0)
       expect(projectBox.x + projectBox.width).toBeLessThan(directoryBox.x)
+      expect(providerBox.x).toBeCloseTo(projectBox.x, 0)
+      expect(providerBox.y).toBeGreaterThan(projectBox.y + projectBox.height)
+      expect(workspaceBox.x).toBeCloseTo(directoryBox.x, 0)
     }
+    await expect(provider).toBeVisible()
 
     await project.selectOption('project-b')
     await expect(directory).toHaveValue('/workspace')
@@ -4677,11 +4685,13 @@ for (const width of [1280, 390]) {
     if (width < 768) {
       await options.click()
       await expect(project).toBeHidden()
+      await expect(provider).toBeHidden()
       await expect(browse).toBeHidden()
       await expect(directory).toBeVisible()
       await expect(directory).toHaveValue('/workspace/Team ü')
       await options.click()
       await expect(project).toBeVisible()
+      await expect(provider).toBeVisible()
       await expect(browse).toBeVisible()
     }
 
@@ -4811,12 +4821,12 @@ test('places Create first on desktop and mobile and opens an empty thread with t
   const draft = page.getByRole('textbox', { name: 'Message' })
   const actions = page.locator('.composer-actions')
   const create = actions.getByRole('button', { name: 'Create new thread', exact: true })
-  const provider = actions.locator('#pick-provider')
+  const model = actions.locator('#pick-model')
+  const effort = actions.locator('#pick-effort')
   const send = page.getByRole('button', { name: 'Send', exact: true })
   const attachments = page.getByLabel('Attachments', { exact: true })
   const mutations = () => fixture.frames.filter(frame => frame.method === 'thread/start' || frame.method === 'turn/start')
   await expect(page.getByLabel('Working directory on the App Server host', { exact: true })).toBeVisible()
-  await expect(provider).toBeVisible()
   await expect(actions.locator(':scope > :first-child')).toHaveAttribute('id', 'create-empty-thread')
   await expect(create).toHaveAttribute('title', 'Create new thread')
   await expect(create).toHaveAttribute('aria-label', 'Create new thread')
@@ -4831,12 +4841,16 @@ test('places Create first on desktop and mobile and opens an empty thread with t
     await expect(create).toBeInViewport({ ratio: 1 })
     const rowBox = (await actions.boundingBox())!
     const createBox = (await create.boundingBox())!
-    const providerBox = (await provider.boundingBox())!
     const draftBox = (await draft.boundingBox())!
     expect(createBox.x).toBeCloseTo(rowBox.x, 0)
-    expect(createBox.x + createBox.width).toBeLessThanOrEqual(providerBox.x)
     expect(createBox.y).toBeGreaterThanOrEqual(draftBox.y + draftBox.height)
-    expect(createBox.y + createBox.height / 2).toBeCloseTo(providerBox.y + providerBox.height / 2, 0)
+    let previous = createBox
+    for (const control of [model, effort, send]) {
+      const box = (await control.boundingBox())!
+      expect(previous.x + previous.width).toBeLessThanOrEqual(box.x)
+      expect(createBox.y + createBox.height / 2).toBeCloseTo(box.y + box.height / 2, 0)
+      previous = box
+    }
     await draft.focus()
     await page.keyboard.press('Tab')
     await expect(create).toBeFocused()

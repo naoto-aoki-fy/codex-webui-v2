@@ -261,6 +261,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   window.visualViewport?.addEventListener('scroll', resize)
   mobile.addEventListener('change', () => {
     if (standby.active) return
+    if (mobile.matches && toggleNewSettings.getAttribute('aria-expanded') === 'false') composerSettings.closeProvider()
     resize()
     renderControls()
     approvals.render()
@@ -811,7 +812,9 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     renderControls()
   }
   toggleNewSettings.onclick = () => {
-    toggleNewSettings.setAttribute('aria-expanded', String(toggleNewSettings.getAttribute('aria-expanded') !== 'true'))
+    const expanded = toggleNewSettings.getAttribute('aria-expanded') !== 'true'
+    toggleNewSettings.setAttribute('aria-expanded', String(expanded))
+    if (!expanded) composerSettings.closeProvider()
   }
   function navigateNewThread(target: NewThreadTarget) {
     navigation.openNew(target)

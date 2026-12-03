@@ -769,8 +769,8 @@ select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   background: var(--panel);
   box-shadow: 0 4px 12px #0003;
 }
-.composer-picker-menu button { min-width: 0; text-align: start; overflow-wrap: anywhere; }
-.composer-picker-menu button[aria-pressed="true"] { background: var(--highlight); }
+:is(.composer-picker-menu, #provider-choices) button { min-width: 0; text-align: start; overflow-wrap: anywhere; }
+:is(.composer-picker-menu, #provider-choices) button[aria-pressed="true"] { background: var(--highlight); }
 #pick-effort { max-width: min(9rem, 30%); }
 @media (max-width: 767px) {
   .composer-picker { min-width: 44px; min-height: 44px; }
@@ -778,14 +778,9 @@ select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 @media (max-width: 480px) {
   [data-new-thread] .composer-actions {
     display: grid;
-    grid-template-columns: auto minmax(0, 2fr) minmax(0, 1fr);
+    grid-template-columns: auto repeat(2, minmax(0, 1fr)) auto;
   }
   [data-new-thread] .composer-picker { max-width: 100%; justify-self: start; }
-  #create-empty-thread { grid-area: 1 / 1; }
-  #pick-provider { grid-area: 1 / 2; }
-  [data-new-thread] #pick-model { grid-area: 1 / 3; }
-  [data-new-thread] #pick-effort { grid-area: 2 / 1 / 3 / 3; }
-  #send-new-thread { grid-area: 2 / 3; justify-self: end; }
 }
 .execution-settings, .settings-field, .user-input, #user-input-requests, .user-input-request {
   display: grid;
@@ -1223,6 +1218,21 @@ dialog :is(select, summary):focus-visible {
 }
 #new-thread-settings-fields label { display: block; margin-bottom: .2rem; font-size: .8rem; }
 #new-thread-settings-fields :is(input, select) { width: 100%; min-width: 0; }
+.new-thread-routing-fields { display: grid; gap: .6rem; min-width: 0; }
+#pick-provider {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: .45rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+#pick-provider .ui-icon { flex: none; width: .7rem; height: .7rem; }
+#pick-provider[aria-expanded="true"] .ui-icon { transform: rotate(180deg); }
+#provider-choices { display: grid; gap: .2rem; margin-block-start: .25rem; }
 #new-thread-settings p, #new-thread-composer-feedback p { margin: .3rem 0; font-size: .8rem; }
 #new-thread-settings .workspace-directories { max-height: none; overflow: visible; }
 #thread-workspace { margin-top: .25rem; overflow-wrap: anywhere; }
@@ -1233,7 +1243,7 @@ dialog :is(select, summary):focus-visible {
   #toggle-new-settings[aria-expanded="true"] .ui-icon { transform: rotate(180deg); }
   #new-thread-settings-fields { grid-template-columns: minmax(0, 1fr); }
   #toggle-new-settings[aria-expanded="false"] ~ #new-thread-settings-fields
-    :is(.new-thread-project-field, #thread-workspace) { display: none; }
+    :is(.new-thread-routing-fields, #thread-workspace) { display: none; }
 }
 .default-provider-preview {
   display: grid;

@@ -5,7 +5,7 @@ import { standby } from './standby.ts'
 import type { MenuCloseReason, ModelPickerLog } from './model-picker-log.ts'
 import { element, setText } from './text-block.ts'
 
-function mountPicker(id: string, label: string, defaultSelect: HTMLSelectElement, tools: HTMLDetailsElement,
+function mountPicker(id: string, label: string, defaultSelect: HTMLSelectElement, tools?: HTMLDetailsElement,
   diagnostics?: { log: ModelPickerLog; readSavedModel: () => string | undefined }) {
   let select = defaultSelect
   const trigger = byId<HTMLButtonElement>(id)
@@ -17,7 +17,6 @@ function mountPicker(id: string, label: string, defaultSelect: HTMLSelectElement
   let displayedModel: string | undefined
   let layoutFrame: number | undefined
   const actions = menu.parentElement!
-  const composer = actions.closest('form')!
   const main = actions.closest('main')!
 
   function layoutMenu() {
@@ -72,12 +71,14 @@ function mountPicker(id: string, label: string, defaultSelect: HTMLSelectElement
     })
   }
 
-  const observer = new ResizeObserver(scheduleLayout)
-  observer.observe(actions)
-  observer.observe(composer)
-  window.addEventListener('resize', scheduleLayout)
-  window.visualViewport?.addEventListener('resize', scheduleLayout)
-  window.visualViewport?.addEventListener('scroll', scheduleLayout)
+  if (tools) {
+    const observer = new ResizeObserver(scheduleLayout)
+    observer.observe(actions)
+    observer.observe(tools.closest('form')!)
+    window.addEventListener('resize', scheduleLayout)
+    window.visualViewport?.addEventListener('resize', scheduleLayout)
+    window.visualViewport?.addEventListener('scroll', scheduleLayout)
+  }
 
   function close(reason: MenuCloseReason, focus = false) {
     if (menu.hidden) return
@@ -89,9 +90,11 @@ function mountPicker(id: string, label: string, defaultSelect: HTMLSelectElement
 
   trigger.onclick = () => {
     if (!menu.hidden) return close('button-click')
-    tools.open = false
     menu.hidden = false
-    layoutMenu()
+    if (tools) {
+      tools.open = false
+      layoutMenu()
+    }
     trigger.setAttribute('aria-expanded', 'true')
     log?.opened(select.value, displayedModel)
     const choice = menu.querySelector<HTMLButtonElement>('[aria-pressed="true"]') ?? menu.querySelector('button')
@@ -170,8 +173,7 @@ export function mountComposerSettings(app: AppState, modelLog: ModelPickerLog,
 
   const tools = byId<HTMLDetailsElement>('composer-tools')
   const toolsTrigger = tools.querySelector('summary')!
-  const providerTrigger = byId<HTMLButtonElement>('pick-provider')
-  const providerPicker = mountPicker('pick-provider', 'Model Provider', byId('new-thread-provider'), tools)
+  const providerPicker = mountPicker('pick-provider', 'Model Provider', byId('new-thread-provider'))
   const modelPicker = mountPicker('pick-model', 'Model', model, tools, {
     log: modelLog, readSavedModel: () => creatingThread() ? newModel() : app.composerModelPreference,
   })
@@ -193,7 +195,6 @@ export function mountComposerSettings(app: AppState, modelLog: ModelPickerLog,
 
   function render() {
     providerPicker.close('composer-view')
-    providerTrigger.hidden = true
     const active = app.active
     const enabled = !!active?.ready && app.connection === 'connected'
     trigger.disabled = !enabled
@@ -299,17 +300,20 @@ export function mountComposerSettings(app: AppState, modelLog: ModelPickerLog,
   }) {
     if (dialog.open) dialog.close()
     planLabel.hidden = true
-    providerTrigger.hidden = false
     providerPicker.render(selection.providerLabel, undefined, selection.provider, selection.providerName)
     modelPicker.render(selection.modelLabel, selection.modelId, selection.model)
     effortPicker.render(selection.effortLabel, undefined, selection.effort)
   }
 
-  function closePickers() {
+  function closeProvider() {
     providerPicker.close('composer-view')
+  }
+
+  function closePickers() {
+    closeProvider()
     modelPicker.close('composer-view')
     effortPicker.close('composer-view')
   }
 
-  return { render, renderNew, closePickers }
+  return { render, renderNew, closePickers, closeProvider }
 }

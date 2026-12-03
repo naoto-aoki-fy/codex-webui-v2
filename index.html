@@ -143,11 +143,23 @@
           <div id="new-thread-settings-content">
             <button id="toggle-new-settings" type="button" aria-expanded="false" aria-controls="new-thread-settings-fields">Thread settings <span class="ui-icon icon-chevron" aria-hidden="true"></span></button>
             <fieldset id="new-thread-settings-fields">
-              <div class="new-thread-project-field">
-                <label for="new-thread-project">Project</label>
-                <select id="new-thread-project" aria-describedby="new-thread-project-status"></select>
-                <p id="new-thread-project-status" role="status" hidden></p>
-                <button id="new-thread-retry-projects" type="button" hidden>Retry loading projects</button>
+              <div class="new-thread-routing-fields">
+                <div>
+                  <label for="new-thread-project">Project</label>
+                  <select id="new-thread-project" aria-describedby="new-thread-project-status"></select>
+                  <p id="new-thread-project-status" role="status" hidden></p>
+                  <button id="new-thread-retry-projects" type="button" hidden>Retry loading projects</button>
+                </div>
+                <div>
+                  <label for="pick-provider">Model Provider</label>
+                  <select id="new-thread-provider" hidden></select>
+                  <button id="pick-provider" type="button" aria-label="Model Provider" aria-controls="provider-choices" aria-describedby="new-thread-provider-status" aria-expanded="false" disabled>
+                    <span>Server default</span><span class="ui-icon icon-chevron" aria-hidden="true"></span>
+                  </button>
+                  <div id="provider-choices" role="group" aria-label="Model Provider choices" hidden></div>
+                  <p id="new-thread-provider-status" role="status" hidden></p>
+                  <button id="new-thread-refresh-providers" type="button" hidden>Refresh providers</button>
+                </div>
               </div>
               <div class="new-thread-directory-field">
                 <label for="directory">Working directory on the App Server host</label>
@@ -165,11 +177,8 @@
         <button id="user-input-summary" type="button" aria-haspopup="dialog" hidden></button>
         <form id="composer" aria-label="Composer">
           <div id="new-thread-composer-feedback" hidden>
-            <select id="new-thread-provider" hidden></select>
             <select id="new-thread-model" hidden></select>
             <select id="new-thread-effort" hidden></select>
-            <p id="new-thread-provider-status" role="status" hidden></p>
-            <button id="new-thread-refresh-providers" type="button" hidden>Refresh providers</button>
             <p id="new-thread-model-status" role="status" hidden></p>
             <button id="new-thread-retry-models" type="button" hidden>Retry model catalog</button>
             <p id="new-thread-error" class="error" role="alert" hidden></p>
@@ -217,10 +226,6 @@
               </div>
             </details>
             <span id="composer-plan-label" hidden>Plan</span>
-            <button id="pick-provider" class="composer-picker" type="button" aria-label="Model Provider" aria-controls="provider-choices" aria-describedby="new-thread-provider-status" aria-expanded="false" hidden disabled>
-              <span>Server default</span><span class="ui-icon icon-chevron" aria-hidden="true"></span>
-            </button>
-            <div id="provider-choices" class="composer-picker-menu" role="group" aria-label="Model Provider choices" hidden></div>
             <button id="pick-model" class="composer-picker" type="button" aria-label="Model" aria-controls="model-choices" aria-expanded="false" disabled>
               <span>Model</span><span class="ui-icon icon-chevron" aria-hidden="true"></span>
             </button>
