@@ -317,9 +317,11 @@ Type checking, all 627 TypeScript unit tests, all 51 Python unit tests, all 257 
 
 ## Automatic questions and approvals
 
-The UI opens valid requests for the displayed thread on desktop and mobile. It checks after thread selection, request changes and dialog closure. Questions take priority when both types are pending, and the dialog positions the selected question form first. The existing manual controls and desktop approval cards remain available. A dismissal lasts for the current thread visit. New thread and Standby suspend automatic display.
+The UI opens valid requests for the displayed thread on desktop and mobile. It checks after thread selection, request changes and dialog closure. Questions take priority when both types are pending. The question count, sidebar button and dialog show only unanswered questions for the open thread. The thread list still marks other threads as waiting for input, and partial answers survive switching threads in the same tab. A dismissal lasts for the current thread visit. New thread and Standby suspend automatic display. Desktop approval cards remain available.
 
 Mocked Chrome at 1280 and 390 px verified opening both dialog types, deferring requests from other threads until selection, preserving an answer and focus while approvals arrive, skipping an expired approval, queue priority, and dismissal across re-renders. The mocked suite also verified the desktop card action, suspension in New thread and Standby, request retirement on reconnect, and zero answer or approval responses from automatic opening. Type checking, 305 unit tests, the mocked Chrome suite and the production build passed. Native, authenticated and deployment checks were outside this verification.
+
+The thread-scoping regression checked both question buttons at 1280 and 390 px, per-thread counts and forms, partial answers after switching threads, and closure when the last question in the open thread resolves while another thread is still waiting. It also checked that both buttons are hidden on New thread and with no conversation selected.
 
 ## Completed turn fragments
 

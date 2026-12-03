@@ -168,14 +168,15 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   let streamingFrame: number | undefined
   let routeError = ''
   const conversationVisible = () => !newDraft && composerView !== 'expanded'
-  const autoDisplay = mountRequestAutoDisplay(app, () => newDraft ? undefined : app.activeId)
+  const displayedThread = () => newDraft ? undefined : app.activeId
+  const autoDisplay = mountRequestAutoDisplay(app, displayedThread)
   const approvals = mountApprovals(app, mobile, heading, selectThread, autoDisplay.displayed)
 
   const providers = mountProviderControls(app, () => newDraft, renderControls)
   const composerSettings = mountComposerSettings(app, modelLog, () => providers.choice().modelId, creatingThread)
   const { closePickers } = composerSettings
   const renderConnectionDetails = mountConnectionDetails(app, connectionDialog)
-  const userInput = mountUserInput(app, autoDisplay.displayed)
+  const userInput = mountUserInput(app, displayedThread, autoDisplay.displayed)
   const scheduleRequestDisplay = autoDisplay.watch(userInput.open, approvals.open)
   const { renderThreads, renderActions } = mountThreadSidebar(app, selectThread, navigateNewThread, mobile, openFork, goal.open)
 
@@ -610,6 +611,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     routeError = message
     if (changed || id !== routedThread) {
       routedThread = id
+      userInput.render()
       sidebar.showDrawer(!id && !newDraft, id || newDraft ? heading : undefined)
     }
     renderControls()

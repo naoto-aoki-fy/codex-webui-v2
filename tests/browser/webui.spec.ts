@@ -3762,7 +3762,7 @@ test('steers the current turn and retains the draft after a late rejection', asy
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
 })
 
-test('answers multiple pending native requests across threads while preserving approvals', async ({ page }) => {
+test('answers the open thread’s request while preserving other threads’ requests and approvals', async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/')
   await page.locator('#threads [data-thread-id=alpha]').click()
@@ -3779,13 +3779,8 @@ test('answers multiple pending native requests across threads while preserving a
   fixture.request('approval', 'item/commandExecution/requestApproval', {
     threadId: 'alpha', turnId: 'turn', itemId: 'cmd', command: 'echo fixture',
   })
-  await page.locator('#user-input-dialog').getByRole('button', { name: 'Close' }).click()
-  await page.locator('#approval-dialog').getByRole('button', { name: 'Close' }).click()
-  await page.getByRole('link', { name: 'Waiting for input Beta', exact: true }).click()
-  const approval = page.getByRole('region', { name: 'Pending approvals' })
-  await expect(approval).toContainText('echo fixture')
   const dialog = page.getByRole('dialog', { name: 'Pending questions' })
-  await expect(dialog.getByText('Choose <b>one</b>')).toHaveCount(2)
+  await expect(dialog.getByText('Choose <b>one</b>')).toHaveCount(1)
   await expect(dialog.locator('b')).toHaveCount(0)
   const first = dialog.locator('form').filter({ has: page.getByRole('heading', { name: /Alpha/ }) })
   await first.getByLabel('Answer option').selectOption({ label: 'None of the above' })
@@ -3793,12 +3788,25 @@ test('answers multiple pending native requests across threads while preserving a
   const secret = first.getByRole('group', { name: 'Secret' }).getByLabel('Your answer')
   await expect(secret).toHaveAttribute('type', 'password')
   await secret.fill('An explanation')
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await page.locator('#approval-dialog').getByRole('button', { name: 'Close' }).click()
+  await page.getByRole('link', { name: 'Waiting for input Beta', exact: true }).click()
+  await expect(dialog.getByRole('heading', { name: /Beta/ })).toBeFocused()
+  await expect(dialog.getByText('Choose <b>one</b>')).toHaveCount(1)
+  await expect(dialog.locator('.user-input-request')).toHaveCount(1)
   fixture.notify('serverRequest/resolved', { threadId: 'beta', requestId: 'second' })
-  await expect(dialog.getByRole('heading', { name: /Beta/ })).toHaveCount(0)
+  await expect(dialog).toBeHidden()
+  const approval = page.getByRole('region', { name: 'Pending approvals' })
+  await expect(approval).toContainText('echo fixture')
+  await approval.getByRole('button', { name: 'Decline' }).click()
+  await expect.poll(() => fixture.responses.get('approval')).toEqual({ decision: 'decline' })
+
+  await page.getByRole('link', { name: 'Waiting for input Alpha', exact: true }).click()
+  await expect(dialog.getByRole('heading', { name: /Alpha/ })).toBeFocused()
   await expect(secret).toHaveValue('An explanation')
   await first.getByRole('button', { name: 'Send answers' }).click()
   await expect(dialog).toBeHidden()
-  await expect(page.getByRole('heading', { name: 'Beta', exact: true })).toBeFocused()
+  await expect(page.getByRole('heading', { name: 'Alpha', exact: true })).toBeFocused()
   await expect.poll(() => fixture.responses.get('first')).toEqual({
     answers: {
       choice: { answers: ['None of the above', 'user_note: Something else'] },
@@ -3806,8 +3814,6 @@ test('answers multiple pending native requests across threads while preserving a
     },
   })
   expect(fixture.responses.has('second')).toBe(false)
-  await approval.getByRole('button', { name: 'Decline' }).click()
-  await expect.poll(() => fixture.responses.get('approval')).toEqual({ decision: 'decline' })
 })
 
 test('keeps optional Plan answer details when changing options and correlates them by question ID', async ({ page }) => {
@@ -7533,6 +7539,8 @@ for (const width of [1280, 390]) {
     await expect(page.getByText('Recent history')).toBeVisible()
     const approval = page.locator('#approval-dialog')
     const questions = page.locator('#user-input-dialog')
+    const count = page.locator('#user-input-summary')
+    const sidebarQuestions = page.locator('#sidebar-questions')
     const requestApproval = (id: string, threadId = 'alpha') =>
       fixture.request(id, 'item/commandExecution/requestApproval', {
         threadId, turnId: id, itemId: 'command', command: 'echo ' + id,
@@ -7547,12 +7555,17 @@ for (const width of [1280, 390]) {
 
     requestApproval('other-approval', 'beta')
     requestQuestion('other-question', 'beta')
-    await expect(page.locator('#user-input-summary')).toHaveText('1 pending question request')
+    await expect(page.locator('#threads [data-thread-id=beta]').getByAltText('Waiting for input')).toBeAttached()
+    await expect(count).toBeHidden()
+    await expect(sidebarQuestions).toHaveJSProperty('hidden', true)
     await expect(approval).toBeHidden()
     await expect(questions).toBeHidden()
 
     requestQuestion('current-question')
     await expect(questions).toBeVisible()
+    await expect(count).toHaveText('1 pending question request')
+    await expect(sidebarQuestions).toHaveJSProperty('hidden', false)
+    await expect(questions.locator('.user-input-request')).toHaveCount(1)
     const answer = questions.getByRole('group', { name: 'current-question' }).getByLabel('Your answer')
     await expect(questions.locator('.user-input-request').first()).toContainText('current-question')
     await expect(answer).toBeInViewport()
@@ -7584,15 +7597,23 @@ for (const width of [1280, 390]) {
     await page.locator('#threads [data-thread-id=beta]').click()
     await expect(questions).toBeVisible()
     await expect(questions.getByRole('heading', { name: /Beta/ })).toBeFocused()
+    await expect(questions.locator('.user-input-request')).toHaveCount(1)
+    await expect(count).toHaveText('1 pending question request')
     await expect(approval).toBeHidden()
     await questions.getByRole('button', { name: 'Close' }).click()
     await expect(approval.getByLabel('Approval details')).toHaveText('echo other-approval')
     await approval.getByRole('button', { name: 'Close' }).click()
     expect(fixture.responses.size).toBe(0)
 
-    resolve('other-question', 'beta')
-    resolve('other-approval', 'beta')
     if (width < 768) await page.getByRole('button', { name: 'Threads', exact: true }).click()
+    await expect(sidebarQuestions).toBeVisible()
+    await sidebarQuestions.click()
+    await expect(questions.getByRole('group', { name: 'other-question' })).toBeVisible()
+    resolve('other-question', 'beta')
+    await expect(questions).toBeHidden()
+    await expect(count).toBeHidden()
+    await expect(sidebarQuestions).toBeHidden()
+    resolve('other-approval', 'beta')
     await page.locator('#threads [data-thread-id=alpha]').click()
     await expect(questions).toBeVisible()
     await expect(answer).toHaveValue('Keep my unfinished answer')
@@ -7602,7 +7623,7 @@ for (const width of [1280, 390]) {
   })
 }
 
-test('defers automatic request dialogs until leaving New thread', async ({ page }) => {
+test('hides the question controls with no open thread or while composing a New thread', async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/#/thread/alpha')
   await expect(page.getByText('Recent history')).toBeVisible()
@@ -7611,11 +7632,33 @@ test('defers automatic request dialogs until leaving New thread', async ({ page 
   fixture.request('new-screen-approval', 'item/commandExecution/requestApproval', {
     threadId: 'alpha', turnId: 'turn', itemId: 'command', command: 'echo waiting',
   })
+  fixture.request('new-screen-question', 'item/tool/requestUserInput', {
+    threadId: 'alpha', turnId: 'turn', itemId: 'question', isBlocking: true,
+    questions: [{ id: 'q', header: 'Pending on Alpha', question: 'Continue?', options: null, isOther: false, isSecret: false }],
+  })
   await expect(page.locator('#approval-summary-request')).toHaveText('1 pending · Command approval')
+  await expect(page.locator('#threads [data-thread-id=alpha]').getByAltText('Waiting for input')).toBeVisible()
+  const count = page.locator('#user-input-summary')
+  const sidebarQuestions = page.locator('#sidebar-questions')
+  const questions = page.locator('#user-input-dialog')
   const approval = page.locator('#approval-dialog')
+  await expect(count).toBeHidden()
+  await expect(sidebarQuestions).toBeHidden()
+  await expect(questions).toBeHidden()
   await expect(approval).toBeHidden()
   await page.goBack()
+  await expect(questions.getByRole('group', { name: 'Pending on Alpha' })).toBeVisible()
+  await expect(count).toHaveText('1 pending question request')
+  await questions.getByRole('button', { name: 'Close' }).click()
   await expect(approval.getByLabel('Approval details')).toHaveText('echo waiting')
+  await approval.getByRole('button', { name: 'Close' }).click()
+  await count.click()
+  await expect(questions.getByRole('group', { name: 'Pending on Alpha' })).toBeVisible()
+  await page.evaluate(() => { location.hash = '#/' })
+  await expect(page).toHaveURL(/#\/$/)
+  await expect(count).toBeHidden()
+  await expect(sidebarQuestions).toBeHidden()
+  await expect(questions).toBeHidden()
   expect(fixture.responses.size).toBe(0)
 })
 

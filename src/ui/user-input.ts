@@ -3,7 +3,9 @@ import type { AppState } from '../state/app.ts'
 import { byId } from './elements.ts'
 import { element, setText } from './text-block.ts'
 
-export function mountUserInput(app: AppState, displayed: (request: UserInputRequest) => void) {
+export function mountUserInput(app: AppState, displayedThread: () => string | null | undefined,
+  displayed: (request: UserInputRequest) => void,
+) {
   const trigger = byId<HTMLButtonElement>('user-input-summary')
   const sidebar = byId<HTMLButtonElement>('sidebar-questions')
   const dialog = byId<HTMLDialogElement>('user-input-dialog')
@@ -11,16 +13,18 @@ export function mountUserInput(app: AppState, displayed: (request: UserInputRequ
   const forms = new Map<UserInputRequest, { form: HTMLFormElement; submit: HTMLButtonElement; title: HTMLHeadingElement }>()
 
   let opener: HTMLButtonElement | undefined
+  let openedThread: string | undefined
   for (const button of [trigger, sidebar]) button.onclick = () => {
-    const request = [...forms.keys()].find(request => request.params.threadId === app.activeId)
-      ?? forms.keys().next().value
+    const request = [...forms.keys()].find(request => request.params.threadId === displayedThread())
     if (request) open(request, button)
   }
 
   function open(request: UserInputRequest, source = trigger) {
+    if (request.params.threadId !== displayedThread() || dialog.open) return
     const target = forms.get(request)
-    if (!target) return
+    if (!target?.form.isConnected) return
     opener = source
+    openedThread = request.params.threadId
     if (list.firstElementChild !== target.form) list.prepend(target.form)
     dialog.showModal()
     target.title.focus({ preventScroll: true })
@@ -85,6 +89,7 @@ export function mountUserInput(app: AppState, displayed: (request: UserInputRequ
     form.append(submit)
     form.onsubmit = event => {
       event.preventDefault()
+      if (request.params.threadId !== displayedThread()) return
       const values = new Map<string, { option?: number; text?: string }>()
       for (const { question, choice, text } of fields) {
         if (text.required && !text.value.trim()) {
@@ -101,28 +106,33 @@ export function mountUserInput(app: AppState, displayed: (request: UserInputRequ
     }
     const result = { form, submit, title }
     forms.set(request, result)
-    list.append(form)
     return result
   }
 
   function render() {
     const pending = [...app.requests.values()].filter(request => request.method === 'item/tool/requestUserInput')
+    const threadId = displayedThread()
+    const current = pending.filter(request => request.params.threadId === threadId)
     const live = new Set(pending)
-    const removedFocused = [...forms].some(([request, { form }]) =>
-      !live.has(request) && form.contains(document.activeElement))
+    let removedFocused = false
     for (const [request, { form }] of forms) {
-      if (live.has(request)) continue
-      forms.delete(request)
-      form.remove()
+      const retired = !live.has(request)
+      if (retired) {
+        removedFocused ||= form.contains(document.activeElement)
+        forms.delete(request)
+      }
+      // Keep the form values in memory when another thread is displayed.
+      if (retired || request.params.threadId !== threadId) form.remove()
     }
-    sidebar.hidden = trigger.hidden = !pending.length
-    if (!pending.length && dialog.open) {
+    sidebar.hidden = trigger.hidden = !current.length
+    if (dialog.open && (!current.length || openedThread !== threadId)) {
       dialog.close()
-      byId(opener === sidebar ? 'threads-heading' : 'title').focus({ preventScroll: true })
+      if (openedThread === threadId) byId(opener === sidebar ? 'threads-heading' : 'title').focus({ preventScroll: true })
     } else if (removedFocused) byId('user-input-heading').focus({ preventScroll: true })
-    trigger.textContent = pending.length === 1 ? '1 pending question request' : `${pending.length} pending question requests`
-    for (const request of pending) {
-      const { submit, title } = forms.get(request) ?? createForm(request)
+    setText(trigger, current.length === 1 ? '1 pending question request' : `${current.length} pending question requests`)
+    for (const request of current) {
+      const { form, submit, title } = forms.get(request) ?? createForm(request)
+      if (form.parentElement !== list) list.append(form)
       const { threadId, isBlocking } = request.params
       const thread = app.threadLists.displayThread(threadId)?.title ?? threadId
       setText(title, isBlocking ? `${thread} · Waiting for answers` : thread)

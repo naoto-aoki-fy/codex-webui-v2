@@ -849,10 +849,11 @@ select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 #thread-action-notice { color: var(--muted); }
 .thread-search select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
+.sidebar-requests { display: none; flex-wrap: wrap; gap: .35rem; }
+.sidebar-requests:has(#sidebar-questions:not([hidden])) { display: flex; }
 @media (max-width: 767px) {
   .thread-search input, .thread-search select { min-height: 44px; }
-  .sidebar-requests:has(button:not([hidden])) { display: flex; flex-wrap: wrap; gap: .35rem; }
-  .sidebar-requests:not(:has(button:not([hidden]))) { display: none; }
+  .sidebar-requests:has(button:not([hidden])) { display: flex; }
 }
 
 .history-heading { position: relative; --list-action-size: 2rem; --list-menu-size: 0px; }
@@ -1209,7 +1210,7 @@ dialog :is(select, summary):focus-visible {
 }
 #new-thread-model-status, #new-thread-provider-status, #composer-provider { overflow-wrap: anywhere; }
 [data-new-thread] :is(.conversation-context, .toolbar-actions, #conversation-project, #scroll,
-  main > .fork-feedback, #approvals, #approval-summary, #user-input-summary,
+  main > .fork-feedback, #approvals, #approval-summary,
   #hide-composer, #show-threads-from-expanded) { display: none; }
 [data-new-thread] #draft { min-height: 5rem; padding-inline-end: 3.35rem; }
 .layout[data-composer="expanded"] #new-thread-settings { display: none; }

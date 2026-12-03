@@ -249,8 +249,8 @@ test('delivers all eligible event types only for the hidden tab’s selected thr
   ]
 
   receiveEvents(thread.id, 'no-selection')
-  await expect(pending).toHaveText('1 pending question request')
   await expect(approvals.getByRole('article')).toHaveCount(2)
+  await expect(pending).toBeHidden()
   expect(await messages()).toEqual([])
 
   await select(thread)
@@ -265,7 +265,7 @@ test('delivers all eligible event types only for the hidden tab’s selected thr
   server.complete('unselected-running', 'completed', otherThread.id)
   await expect(otherRow.getByAltText('Running', { exact: true })).toHaveCount(0)
   receiveEvents(otherThread.id, 'unselected-first')
-  await expect(pending).toHaveText('3 pending question requests')
+  await expect(pending).toHaveText('2 pending question requests')
   expect(await messages()).toEqual(expected)
   await expect(approvals.getByRole('button', { name: `Open thread · ${otherThread.name}` })).toHaveCount(2)
 
@@ -279,13 +279,13 @@ test('delivers all eligible event types only for the hidden tab’s selected thr
   receiveEvents(otherThread.id, 'unselected-first')
   receiveEvents(thread.id, 'unselected-second')
   receiveEvents(otherThread.id, 'selected-second')
-  await expect(pending).toHaveText('5 pending question requests')
+  await expect(pending).toHaveText('2 pending question requests')
   await expect(approvals.getByRole('article')).toHaveCount(10)
   expect(await messages()).toEqual([...expected, ...expected])
 
   await page.evaluate(() => { window.notificationMock.hidden = false })
   receiveEvents(otherThread.id, 'visible')
-  await expect(pending).toHaveText('6 pending question requests')
+  await expect(pending).toHaveText('3 pending question requests')
   expect(await messages()).toEqual([...expected, ...expected])
 })
 
@@ -311,9 +311,8 @@ test('uses each hidden tab’s selection independently, including when both sele
     server.complete('second', 'interrupted', otherThread.id)
     server.send(question('processed', otherThread.id))
   }
-  for (const { page } of sessions) {
-    await expect(page.locator('#user-input-summary')).toHaveText('1 pending question request')
-  }
+  await expect(page.locator('#user-input-summary')).toBeHidden()
+  await expect(second.locator('#user-input-summary')).toHaveText('1 pending question request')
   const firstCompletion = 'Codex WebUI A turn completed.'
   const secondCompletion = 'Codex WebUI A turn was interrupted.'
   expect((await page.evaluate(mock)).messages).toEqual([firstCompletion])
@@ -385,6 +384,10 @@ test('ignores late permission results across destination switches and keeps sett
   await expect(page.locator('#browser-notification-status')).toHaveText('Browser notifications are unavailable.')
   await closeSettings(page)
   server.send(question('without-api'))
+  const pendingThread = page.locator(`#threads [data-thread-id="${thread.id}"]`)
+  await expect(pendingThread.getByAltText('Waiting for input')).toBeVisible()
+  await expect(page.locator('#user-input-summary')).toBeHidden()
+  await pendingThread.click()
   await expect(page.getByRole('button', { name: '1 pending question request' })).toBeVisible()
 })
 
