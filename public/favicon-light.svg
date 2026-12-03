@@ -3,7 +3,7 @@ Lucide Badge and Terminal (Terminal is derived from Feather).
 Badge: https://github.com/lucide-icons/lucide/blob/63ca41480af7e4a76d8d3484b9f61fcf96d90f9a/icons/badge.svg
 Terminal: https://github.com/lucide-icons/lucide/blob/63ca41480af7e4a76d8d3484b9f61fcf96d90f9a/icons/terminal.svg
 Official license: https://github.com/lucide-icons/lucide/blob/63ca41480af7e4a76d8d3484b9f61fcf96d90f9a/LICENSE
-Badge with adjusted strokes and a centered half-size Terminal.
+Badge with adjusted strokes and a centered Terminal at 45% scale.
 
 ISC License
 
@@ -44,8 +44,8 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 -->
 <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#0d0d0d" stroke-linecap="round" stroke-linejoin="round">
-  <path transform="translate(1.5 1.5) scale(.875)" stroke-width="2.4" d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76" />
-  <g transform="translate(6 6) scale(.5)" stroke-width="4">
+  <path transform="translate(1.5 1.5) scale(.875)" stroke-width="2.2" d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76" />
+  <g transform="translate(6.6 6.6) scale(.45)" stroke-width="4">
     <path d="M12 19h8" />
     <path d="m4 17 6-6-6-6" />
   </g>

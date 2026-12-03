@@ -21,8 +21,8 @@ for (const [colorScheme, color, border] of [['light', '#0d0d0d', '#fcfcfc'], ['d
       expect(svg).toContain('viewBox="0 0 24 24"')
       expect(svg).toContain(`stroke="${color}"`)
       expect(svg).toContain('stroke-linecap="round"')
-      expect(svg).toContain(`<path transform="translate(1.5 1.5) scale(.875)" stroke-width="2.4" d="${badgePath}"`)
-      expect(svg).toContain('<g transform="translate(6 6) scale(.5)" stroke-width="4">')
+      expect(svg).toContain(`<path transform="translate(1.5 1.5) scale(.875)" stroke-width="2.2" d="${badgePath}"`)
+      expect(svg).toContain('<g transform="translate(6.6 6.6) scale(.45)" stroke-width="4">')
       expect(svg).toContain('d="M12 19h8"')
       expect(svg).toContain('d="m4 17 6-6-6-6"')
       if (notification) {

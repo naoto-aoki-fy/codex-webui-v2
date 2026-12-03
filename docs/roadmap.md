@@ -265,7 +265,7 @@ See the [Phase 9B protocol and verification record](protocol.md#phase-9b-tool-br
 
 See the [provider guide](model-providers.md) and [protocol notes](protocol.md#phase-10-authentication-and-error-evidence).
 
-The four favicon variants use Lucide's Badge outline and center the Feather-derived Lucide Terminal at 50% scale. The notification variants add a blue dot with a theme-specific border in the upper-right corner. Chrome rendered all four production SVGs at 16 and 32 px, with visible space between the Terminal and the outline and between the dot and the outline. Mocked Chrome verified SVG delivery and geometry, theme switching without reloading, and notification activation and clearing. The local production preview served all four SVGs and the Lucide and Feather license notices under `/codex-webui-v2/` and `/codex-webui/`. Hosted deployment verification remains pending.
+The four favicon variants use Lucide's Badge outline with an SVG stroke width of 2.2 and center the Feather-derived Lucide Terminal at 45% scale. The notification variants add a blue dot with a theme-specific border in the upper-right corner. Chrome rendered all four production SVGs at 16 and 32 px, with visible space between the Terminal and the outline and between the dot and the outline. Mocked Chrome verified SVG delivery and geometry, theme switching without reloading, and notification activation and clearing. The local production preview served all four SVGs and the Lucide and Feather license notices under `/codex-webui-v2/` and `/codex-webui/`. Hosted deployment verification remains pending.
 
 ## Tabler operation icons
 
