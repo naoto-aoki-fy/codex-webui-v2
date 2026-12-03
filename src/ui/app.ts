@@ -85,6 +85,8 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const older = byId<HTMLButtonElement>('older')
   const empty = byId('empty')
   const composer = byId<HTMLFormElement>('composer')
+  const conversationPane = byId('conversation-pane')
+  const questionSummary = byId('user-input-summary')
   const draft = byId<HTMLTextAreaElement>('draft')
   const send = byId<HTMLButtonElement>('send')
   const steer = byId<HTMLButtonElement>('steer')
@@ -284,6 +286,9 @@ export function mount(app: AppState, clearFavicon?: () => void) {
 
   function renderControls() {
     if (standby.active) return
+    const collapsed = !newDraft && composerView === 'collapsed'
+    if (collapsed && composer.parentElement !== conversationPane) conversationPane.append(composer)
+    else if (!collapsed && composer.parentElement === conversationPane) questionSummary.after(composer)
     renderActions()
     renderMetadataControls()
     const active = app.active
@@ -370,7 +375,6 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     workspaceFiles.render(!!newDraft)
     completion.render()
     renderAttachments()
-    const collapsed = !newDraft && composerView === 'collapsed'
     showComposer.hidden = !collapsed
     send.hidden = !!newDraft || collapsed || !!active?.running
     send.disabled = !!newDraft || !app.canSend

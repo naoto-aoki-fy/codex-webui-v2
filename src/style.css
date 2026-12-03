@@ -152,7 +152,7 @@ button:hover:not(:disabled) { background: var(--highlight); }
 #sidebar-resize:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
 .layout[data-sidebar="closed"], .layout:not([data-new-thread])[data-composer="expanded"] { grid-template-columns: minmax(0, 1fr); }
 .layout[data-sidebar="closed"] #sidebar-resize,
-.layout:not([data-new-thread])[data-composer="expanded"] :is(.sidebar, #sidebar-resize, .toolbar, .scroll, main > .fork-feedback) { display: none; }
+.layout:not([data-new-thread])[data-composer="expanded"] :is(.sidebar, #sidebar-resize, .toolbar, #conversation-pane, main > .fork-feedback) { display: none; }
 @media (min-width: 768px) {
   .layout[data-sidebar="closed"] .sidebar,
   .layout:not([data-sidebar="closed"]) #show-threads { display: none; }
@@ -270,7 +270,22 @@ main { display: flex; flex-direction: column; min-height: 0; min-width: 0; backg
 [data-connection-status][data-state="connecting"] .ui-icon { display: none; }
 .error { color: var(--error); overflow-wrap: anywhere; white-space: pre-wrap; }
 #error { padding: .6rem 1.25rem; }
+#conversation-pane {
+  --minimized-button-height: 2.25rem;
+  --minimized-bottom: calc(.65rem + env(safe-area-inset-bottom));
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
 .scroll { position: relative; flex: 1; min-height: 0; overflow: auto; padding: .65rem var(--chat-gutter); font-size: .875rem; }
+.layout:not([data-new-thread])[data-composer="collapsed"] #scroll::after {
+  content: "";
+  display: block;
+  block-size: calc(var(--minimized-button-height) + var(--minimized-bottom));
+  overflow-anchor: none;
+}
 #timeline, #history-controls, #thread-goal-summary, #thread-feedback, #new-thread-settings-content {
   width: min(100%, var(--chat-width)); margin-inline: auto;
 }
@@ -520,13 +535,19 @@ textarea { width: 100%; min-height: 3.5rem; max-height: 25dvh; resize: vertical;
 .composer-actions { position: relative; flex: none; gap: .35rem; }
 .round-action { display: grid; place-items: center; flex: none; border-radius: 50%; width: 2.25rem; height: 2.25rem; padding: 0; }
 #send, #send-new-thread, #steer { margin-inline-start: auto; }
-.layout:not([data-new-thread])[data-composer="collapsed"] .composer-actions { justify-content: flex-end; }
-.layout:not([data-new-thread])[data-composer="collapsed"] #composer {
+#conversation-pane > #composer {
+  position: absolute;
+  z-index: 1;
+  inset-inline-end: var(--chat-gutter);
+  inset-block-end: var(--minimized-bottom);
+  width: auto;
+  margin: 0;
   background: transparent;
   border: 0;
   box-shadow: none;
   padding: 0;
 }
+#conversation-pane > #composer .round-action { block-size: var(--minimized-button-height); }
 .layout:not([data-new-thread])[data-composer="collapsed"] :is(#composer-editor, #composer-tools, #composer-plan-label, .composer-picker) { display: none; }
 .layout[data-composer="expanded"] #composer {
   flex: 1;
@@ -712,6 +733,7 @@ dialog h2 { font-size: 1rem; font-weight: 600; }
   button, .icon-button, .thread { min-width: 44px; min-height: 44px; }
   #error, #list-error { max-height: 18dvh; overflow: auto; }
   #error, .scroll { padding: .45rem var(--chat-gutter); }
+  #conversation-pane { --minimized-button-height: 44px; }
   #approval-summary { margin: 0 var(--chat-gutter) .35rem; text-align: start; }
   #approval-summary span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   #composer { padding: .35rem .5rem; gap: .2rem; }
@@ -1209,7 +1231,7 @@ dialog :is(select, summary):focus-visible {
   overflow-wrap: anywhere;
 }
 #new-thread-model-status, #new-thread-provider-status, #composer-provider { overflow-wrap: anywhere; }
-[data-new-thread] :is(.conversation-context, .toolbar-actions, #conversation-project, #scroll,
+[data-new-thread] :is(.conversation-context, .toolbar-actions, #conversation-project, #conversation-pane,
   main > .fork-feedback, #approvals, #approval-summary,
   #hide-composer, #show-threads-from-expanded) { display: none; }
 [data-new-thread] #draft { min-height: 5rem; padding-inline-end: 3.35rem; }

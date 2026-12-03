@@ -59,11 +59,12 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
     const currentGoal = app.activeId ? app.threadGoal(app.activeId) : undefined
     const shown = currentGoal?.read === 'ready' ? currentGoal.value : undefined
     const hidden = !shown
-    if (summary.hidden !== hidden) preserveBottom(() => {
+    const summaryText = shown ? `Goal · ${statuses[shown.status]} · ${shown.objective.replace(/\s+/g, ' ').trim()}` : ''
+    if (summary.hidden !== hidden || summary.textContent !== summaryText) preserveBottom(() => {
       if (hidden && document.activeElement === summary) scroll.focus({ preventScroll: true })
       summary.hidden = hidden
+      setText(summary, summaryText)
     })
-    setText(summary, shown ? `Goal · ${statuses[shown.status]} · ${shown.objective.replace(/\s+/g, ' ').trim()}` : '')
     if (!dialog.open || !opening) return
     const { id } = opening
     const connected = app.connection === 'connected'

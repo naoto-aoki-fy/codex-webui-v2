@@ -124,25 +124,27 @@
         </header>
         <p id="error" class="error" role="alert" hidden></p>
         <div class="fork-feedback" hidden><p role="status"></p><a hidden>Open fork</a></div>
-        <div id="scroll" class="scroll" aria-label="Conversation history" tabindex="0">
-          <div id="history-controls">
-            <details id="history-metadata-controls" hidden>
-              <summary id="history-metadata-summary">Historical metadata</summary>
-              <div class="history-metadata-details">
-                <p id="history-metadata-status" role="status" hidden></p>
-                <button id="refresh-metadata" type="button">Refresh historical metadata</button>
-              </div>
-            </details>
-            <button id="older" type="button" hidden>Load older turns</button>
-            <p id="empty" class="empty">Select or create a thread.</p>
-          </div>
-          <div id="timeline"></div>
-          <button id="thread-goal-summary" type="button" aria-haspopup="dialog" hidden></button>
-          <div id="thread-feedback" hidden>
-            <p id="thread-status" role="status"></p>
-            <button id="refresh-thread-providers" type="button" hidden>Refresh providers</button>
-            <button id="retry-thread" type="button" hidden>Retry opening thread</button>
-            <button id="confirm-history" type="button" hidden>I reviewed the history</button>
+        <div id="conversation-pane">
+          <div id="scroll" class="scroll" aria-label="Conversation history" tabindex="0">
+            <div id="history-controls">
+              <details id="history-metadata-controls" hidden>
+                <summary id="history-metadata-summary">Historical metadata</summary>
+                <div class="history-metadata-details">
+                  <p id="history-metadata-status" role="status" hidden></p>
+                  <button id="refresh-metadata" type="button">Refresh historical metadata</button>
+                </div>
+              </details>
+              <button id="older" type="button" hidden>Load older turns</button>
+              <p id="empty" class="empty">Select or create a thread.</p>
+            </div>
+            <div id="timeline"></div>
+            <button id="thread-goal-summary" type="button" aria-haspopup="dialog" hidden></button>
+            <div id="thread-feedback" hidden>
+              <p id="thread-status" role="status"></p>
+              <button id="refresh-thread-providers" type="button" hidden>Refresh providers</button>
+              <button id="retry-thread" type="button" hidden>Retry opening thread</button>
+              <button id="confirm-history" type="button" hidden>I reviewed the history</button>
+            </div>
           </div>
         </div>
         <section id="new-thread-settings" class="scroll" aria-label="New thread settings" tabindex="0" hidden>

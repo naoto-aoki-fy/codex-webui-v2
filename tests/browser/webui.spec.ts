@@ -1418,6 +1418,96 @@ test('preserves the draft through composer views and can stop with the editor hi
   await expect(draft).toHaveValue('Follow-up draft')
 })
 
+for (const width of [1280, 390]) {
+  test(`floats the minimized Composer above the end of history and request panels at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 })
+    const fixture = await installFixture(page)
+    fixture.setRecentItems([agent(Array.from({ length: 70 }, (_, index) => `History paragraph ${index + 1}`).join('\n\n'))])
+    await page.goto('/#/thread/alpha')
+    const safeBottom = width < 768 ? 24 : 0
+    if (safeBottom) {
+      const chrome = await page.context().newCDPSession(page)
+      await chrome.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: safeBottom } })
+      await chrome.detach()
+    }
+    const main = page.getByRole('main')
+    const history = page.getByLabel('Conversation history', { exact: true })
+    const draft = page.getByRole('textbox', { name: 'Message' })
+    const restore = page.getByRole('button', { name: 'Show message input' })
+    const goal = history.locator('#thread-goal-summary')
+    const status = history.locator('#thread-status')
+    const middle = history.getByText('History paragraph 25', { exact: true })
+    const last = history.getByText('History paragraph 70', { exact: true })
+    const historyTop = () => history.evaluate(node => node.scrollTop)
+    const paragraphTop = () => middle.evaluate(node => node.getBoundingClientRect().top)
+    const rect = (locator: Locator) => locator.evaluate(node => node.getBoundingClientRect().toJSON())
+    const scrollToEnd = () => history.evaluate(node => { node.scrollTop = node.scrollHeight })
+
+    await expect(last).toBeVisible()
+    await draft.fill('Draft over a long conversation')
+    await middle.evaluate(node => node.scrollIntoView({ block: 'center' }))
+    const oldHistoryTop = await historyTop()
+    const oldParagraphTop = await paragraphTop()
+    const oldBottom = (await rect(history)).bottom
+    await page.getByRole('button', { name: 'Hide message input' }).click()
+    await expect(draft).toBeHidden()
+    await expect(restore).toBeFocused()
+    expect(await historyTop()).toBe(oldHistoryTop)
+    expect(await paragraphTop()).toBe(oldParagraphTop)
+    expect((await rect(history)).bottom).toBeGreaterThan(oldBottom)
+    expect((await rect(history)).bottom).toBeCloseTo((await rect(main)).bottom, 0)
+    const initialButton = await rect(restore)
+    expect((await rect(main)).right - initialButton.right).toBeLessThan(20)
+    expect((await rect(history)).bottom - initialButton.bottom).toBeCloseTo(safeBottom + 10.4, 0)
+
+    await scrollToEnd()
+    await expect(last).toBeInViewport({ ratio: 1 })
+    expect((await rect(last)).bottom).toBeLessThanOrEqual(initialButton.top)
+    fixture.notify('thread/goal/updated', {
+      threadId: 'alpha', turnId: null,
+      goal: { threadId: 'alpha', objective: 'Keep the last content visible', status: 'active', tokenBudget: null,
+        tokensUsed: 0, timeUsedSeconds: 0, createdAt: 1, updatedAt: 1 },
+    })
+    await expect(goal).toHaveText('Goal · Active · Keep the last content visible')
+    await expect(goal).toBeInViewport({ ratio: 1 })
+    expect((await rect(goal)).bottom).toBeLessThanOrEqual(initialButton.top)
+
+    fixture.notify('turn/started', { threadId: 'alpha', turn: turn('restore-overlay', 'inProgress') })
+    const stop = page.getByRole('button', { name: 'Stop', exact: true })
+    await expect(stop).toBeVisible()
+    expect((await rect(stop)).right).toBeLessThanOrEqual((await rect(restore)).left)
+    await expect(status).toHaveText('Turn running')
+    await scrollToEnd()
+    expect((await rect(status)).bottom).toBeLessThanOrEqual((await rect(restore)).top)
+
+    fixture.request('overlay-approval', 'item/commandExecution/requestApproval', {
+      threadId: 'alpha', turnId: 'restore-overlay', itemId: 'approval', command: 'echo fixture',
+    })
+    const approvalDialog = page.locator('#approval-dialog')
+    await approvalDialog.getByRole('button', { name: 'Close' }).click()
+    const approvals = page.locator(width < 768 ? '#approval-summary' : '#approvals')
+    await expect(approvals).toBeVisible()
+    expect((await rect(restore)).bottom).toBeLessThan((await rect(approvals)).top)
+
+    fixture.request('overlay-question', 'item/tool/requestUserInput', {
+      threadId: 'alpha', turnId: 'restore-overlay', itemId: 'question', isBlocking: true,
+      questions: [{ id: 'q', header: 'Overlay question', question: 'Continue?', options: null, isOther: false, isSecret: false }],
+    })
+    const summary = page.locator('#user-input-summary')
+    await page.locator('#user-input-dialog').getByRole('button', { name: 'Close' }).click()
+    await expect(summary).toBeVisible()
+    expect((await rect(restore)).bottom).toBeLessThan((await rect(summary)).top)
+    await scrollToEnd()
+    expect((await rect(status)).bottom).toBeLessThanOrEqual((await rect(restore)).top)
+
+    await restore.click()
+    await expect(restore).toBeHidden()
+    await expect(draft).toBeFocused()
+    await expect(draft).toHaveValue('Draft over a long conversation')
+    expect(await history.evaluate(node => getComputedStyle(node, '::after').content)).toBe('none')
+  })
+}
+
 for (const action of ['Send', 'Steer'] as const) {
   test(`inserts a newline with Enter and restores history on ${action} from expanded input`, async ({ page }) => {
     const fixture = await installFixture(page)
