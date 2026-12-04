@@ -1874,12 +1874,16 @@ test('resizes the mobile draft on Shift+Enter and paste, and sends by Enter afte
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
   await draft.press('Shift+Enter')
   await expect(draft).toHaveValue('日本\n')
+  expect(await height()).toBe(oneLine)
+  for (let i = 0; i < 4; i++) await draft.press('Shift+Enter')
+  const multiline = '日本' + '\n'.repeat(5)
+  await expect(draft).toHaveValue(multiline)
   expect(await height()).toBeGreaterThan(oneLine)
 
   const pasted = 'Pasted content\n'.repeat(30)
   await page.evaluate(text => navigator.clipboard.writeText(text), pasted)
   await draft.press('Control+V')
-  await expect(draft).toHaveValue('日本\n' + pasted)
+  await expect(draft).toHaveValue(multiline + pasted)
   expect(await height()).toBe(760 / 4)
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
   const sendBox = (await send.boundingBox())!
@@ -1896,7 +1900,7 @@ test('resizes the mobile draft on Shift+Enter and paste, and sends by Enter afte
   expect(stopBox.width).toBeGreaterThanOrEqual(44)
   expect(stopBox.height).toBeGreaterThanOrEqual(44)
   expect(fixture.frames.filter(frame => frame.method === 'turn/start').map(frame => frame.params)).toMatchObject([
-    { threadId: 'alpha', input: [{ type: 'text', text: '日本\n' + pasted }] },
+    { threadId: 'alpha', input: [{ type: 'text', text: multiline + pasted }] },
   ])
 })
 
@@ -4910,6 +4914,31 @@ test('preserves project thread history, draft, and cwd through moves, pinning, a
 })
 
 for (const width of [1280, 390]) {
+  test(`uses the same draft height and focuses near the action row at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 760 })
+    await installFixture(page)
+    const draft = page.getByRole('textbox', { name: 'Message' })
+    const actions = page.locator('.composer-actions')
+
+    for (const route of ['/thread/alpha', '/new']) {
+      await page.goto('/#' + route)
+      await expect(draft).toBeEditable()
+      await expect(draft).toHaveValue('')
+      const empty = (await draft.boundingBox())!
+      expect(empty.height).toBe(80)
+
+      for (const value of ['', 'One line']) {
+        await draft.fill(value)
+        await draft.evaluate(node => node.blur())
+        await expect(draft).not.toBeFocused()
+        const row = (await actions.boundingBox())!
+        await page.mouse.click(empty.x + empty.width / 2, row.y - 8)
+        await expect(draft).toBeFocused()
+        await expect(draft).toHaveValue(value)
+      }
+    }
+  })
+
   test(`places New thread settings in the message area above the bottom composer at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 640 })
     const fixture = await installFixture(page, '**/codex/ws', false, true, true)
@@ -7031,14 +7060,14 @@ test('keeps code within the conversation column and saves choices from the mobil
   await expect(blocks).toHaveCount(2)
   const column = page.locator('#timeline')
   const composer = page.locator('#composer')
-  for (const [width, height, composerHeight] of [[390, 760, 132], [1440, 900, 138]]) {
+  for (const [width, height, composerHeight] of [[390, 760, 140.4], [1440, 900, 138.8]]) {
     await page.setViewportSize({ width, height })
     const columnWidth = (await column.boundingBox())!.width
     expect((await blocks.first().boundingBox())!.width).toBeLessThan(columnWidth / 1.5)
     expect((await blocks.last().boundingBox())!.width).toBeLessThanOrEqual(columnWidth)
     expect(await blocks.last().locator('pre').evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true)
     expect(await column.evaluate(node => node.scrollWidth)).toBe(columnWidth)
-    expect((await composer.boundingBox())!.height).toBe(composerHeight)
+    expect((await composer.boundingBox())!.height).toBeCloseTo(composerHeight, 1)
   }
 
   await page.setViewportSize({ width: 390, height: 760 })

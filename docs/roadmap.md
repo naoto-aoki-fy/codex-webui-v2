@@ -112,6 +112,8 @@ Type checking, 193 unit tests, 98 mocked Chrome tests and the production build p
 
 The minimized Composer overlays the bottom-right of the conversation pane. **Stop** appears to the left of **Show message input** during generation. The scroll area extends behind these buttons and ends above inline approval and question controls. Trailing scroll space accounts for the button height and bottom safe area, and disappears when the Composer is restored. Mocked Chrome at 1280 and 390 px verified the end of a long conversation with a message, then a Goal, then status. It also checked stable mid-history reading, the panel clearance, Stop, and restoration of the draft and focus. The mobile test simulated a 24 px bottom safe area.
 
+Existing threads and New thread share a 5rem minimum message field height, with right padding for each screen's controls. Mocked Chrome at 1280 and 390 px verifies equal empty field heights and focus when clicking above the action row in an empty or one-line field. The empty conversation composer measures about 139 px on desktop and 140 px on mobile. The mobile input still grows with longer drafts.
+
 ### Reference color scheme
 
 The CSS palette follows the light definitions in `ChatGPT.mhtml.bz2` and the dark definitions in `night.mhtml` through the OS color preference. Conversation and sidebar backgrounds share the same canvas color. Cards, composer, settings, menus and approvals share the panel and border colors. Code blocks and their copy buttons use neutral colors. Links and keyboard focus have separate color variables, and errors and diff additions and removals retain their existing colors.

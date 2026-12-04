@@ -521,15 +521,16 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 #draft {
   display: block;
   width: 100%;
-  min-height: 44px;
-  height: var(--draft-height, 44px);
+  min-height: 5rem;
+  height: var(--draft-height, 5rem);
   max-height: min(10rem, 25dvh);
   resize: none;
   background: transparent;
   border: 0;
-  padding-inline-end: 4.65rem;
   font-size: .875rem;
 }
+.layout:not([data-new-thread]) #draft { padding-inline-end: 4.65rem; }
+[data-new-thread] #draft { padding-inline-end: 3.35rem; }
 #draft:focus-visible { outline-offset: -2px; }
 textarea { width: 100%; min-height: 3.5rem; max-height: 25dvh; resize: vertical; }
 .composer-actions { position: relative; flex: none; gap: .35rem; }
@@ -741,10 +742,8 @@ dialog h2 { font-size: 1rem; font-weight: 600; }
   #composer { padding: .35rem .5rem; gap: .2rem; }
   .layout:not([data-composer="collapsed"], [data-composer="expanded"]) #composer { min-height: min(132px, 42%); }
   #draft, #directory, #endpoint { font-size: 1rem; }
-  #draft {
-    max-height: calc(var(--visual-height, 100dvh) / 4);
-    padding-inline-end: 5.6rem;
-  }
+  #draft { max-height: calc(var(--visual-height, 100dvh) / 4); }
+  .layout:not([data-new-thread]) #draft { padding-inline-end: 5.6rem; }
   .layout:not([data-new-thread])[data-composer="expanded"] #draft { padding-inline-end: 8.4rem; }
   #approval-dialog[open] {
     inset: auto 0 .5rem;
@@ -1236,7 +1235,6 @@ dialog :is(select, summary):focus-visible {
 [data-new-thread] :is(.conversation-context, .toolbar-actions, #conversation-project, #conversation-pane,
   main > .fork-feedback, #approvals, #approval-summary,
   #hide-composer, #show-threads-from-expanded) { display: none; }
-[data-new-thread] #draft { min-height: 5rem; padding-inline-end: 3.35rem; }
 .layout[data-composer="expanded"] #new-thread-settings { display: none; }
 #new-thread-composer-feedback:not(:has(> :not([hidden]))) { display: none; }
 #new-thread-settings-fields {
