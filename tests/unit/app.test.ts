@@ -1801,7 +1801,7 @@ test('requires a deliberate repeat after a malformed acknowledgment and preserve
 
 const forkMarker = 'codex-webui.v2.fork-unconfirmed.a'
 
-test('rechecks the shared fork marker after asynchronous source checks', async () => {
+test.each(['cleared', 'replaced'] as const)('rechecks the shared fork marker %s during asynchronous source checks', async change => {
   const { app, sentForks, checkSource } = await setupFork()
   const first = app.fork('a', 'first')
   localStorage.setItem(forkMarker, 'true')
@@ -1812,6 +1812,7 @@ test('rechecks the shared fork marker after asynchronous source checks', async (
 
   const retry = app.retryFork(app.forkFeedback!.retry!)
   localStorage.removeItem(forkMarker)
+  if (change === 'replaced') expect(new ForkAttempts(new Preferences(), 'fork-unconfirmed.a').start()).toBeDefined()
   await checkSource()
   await retry
   expect(sentForks()).toHaveLength(0)

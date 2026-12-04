@@ -3167,8 +3167,10 @@ export class AppState {
     const saved = attempts.read()
     if (!saved) this.forkFeedback = { message: forkStorageError }
     else if (retry) {
-      const pending = retry.pending.length ? retry.pending.some(key => saved.pending.includes(key)) : saved.marked
-      if (pending) return true
+      const stillPending = retry.pending.length
+        ? retry.pending.some(key => saved.pending.includes(key))
+        : saved.marked && saved.pending.length === 0
+      if (stillPending) return true
       this.forkFeedback = { message: 'The previous fork status changed. Review the thread list before forking.' }
     } else if (saved.marked || saved.pending.length) {
       this.forkFeedback = { message: uncertainForkMessage, retry: { cutoff, pending: saved.pending } }

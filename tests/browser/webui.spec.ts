@@ -6641,6 +6641,51 @@ for (const outcome of ['saved', 'rejected'] as const) {
   })
 }
 
+test('expires a retry for an old fork flag after another tab records a new attempt', async ({ page, context }) => {
+  const first = await installFixture(page, '**/codex/ws', false, true, true)
+  first.enableForks()
+  await page.goto('/#/thread/alpha')
+  await page.evaluate(() => localStorage.setItem('codex-webui.v2.fork-unconfirmed.alpha', 'true'))
+  const fork = page.locator('[data-turn-id=middle]').getByRole('button', { name: 'Fork', exact: true })
+  const retry = page.getByRole('button', { name: 'Fork again', exact: true })
+  const feedback = page.locator('main .fork-feedback')
+  await fork.click()
+  await expect(retry).toBeVisible()
+  const forks = (fixture: typeof first) => fixture.frames.filter(frame => frame.method === 'thread/fork')
+  expect(forks(first)).toHaveLength(0)
+
+  const other = await context.newPage()
+  const second = await installFixture(other, '**/codex/ws', false, true, true)
+  second.enableForks()
+  await other.goto('/#/thread/alpha')
+  const fullFork = other.locator('#fork-thread')
+  await fullFork.click()
+  const otherRetry = other.getByRole('button', { name: 'Fork again', exact: true })
+  await expect(otherRetry).toBeVisible()
+  expect(forks(second)).toHaveLength(0)
+  await otherRetry.click()
+  await expect(other).toHaveURL(/#\/thread\/fork-1$/)
+  await other.getByRole('link', { name: 'Source conversation', exact: true }).click()
+  second.enableForks('uncertain')
+  await fullFork.click()
+  await expect(other.locator('main .fork-feedback')).toContainText('App Server may have created the fork.')
+  expect(forks(second)).toHaveLength(2)
+
+  await retry.click()
+  await expect(feedback).toContainText('The previous fork status changed.')
+  await expect(retry).toBeHidden()
+  expect(forks(first)).toHaveLength(0)
+  await fork.click()
+  await expect(feedback).toContainText('App Server may have created the fork.')
+  await expect(retry).toBeVisible()
+  expect(forks(first)).toHaveLength(0)
+  await retry.click()
+  await expect(page).toHaveURL(/#\/thread\/fork-1$/)
+  expect(forks(first).map(frame => frame.params)).toEqual([
+    { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true, lastTurnId: 'middle' },
+  ])
+})
+
 test('invalidates the offered fork retry when switching conversations or reconnecting', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks('uncertain')
