@@ -11,7 +11,9 @@ const turn = (id: string, status = 'inProgress', rootTurnId: string | null = nul
 const configuration = { sandbox: { type: 'workspaceWrite' }, approvalPolicy: 'on-request',
   activePermissionProfile: { id: ':workspace', extends: null } }
 
-async function fixture(page: Page, { supportsGoals = true, delayGoalSave = false, goalTexts = false, providerIssue = false } = {}) {
+async function fixture(page: Page, {
+  supportsGoals = true, delayGoalSave = false, delayGoalClear = false, goalTexts = false, providerIssue = false,
+} = {}) {
   const frames: Frame[] = []
   const records = [
     { id: 'alpha', name: 'Alpha', canAcceptDirectInput: true },
@@ -23,6 +25,7 @@ async function fixture(page: Page, { supportsGoals = true, delayGoalSave = false
   let compactComplete = () => {}
   let disconnect = () => {}
   let finishGoalSave = (_outcome: 'saved' | 'rejected' | 'malformed') => {}
+  let finishGoalClear = (_outcome: 'cleared' | 'malformed') => {}
   const goals = new Map<string, Goal>()
   const heldGoals = new Map<string, ((code?: number) => void) | undefined>()
   const histories = new Map<string, string>()
@@ -169,9 +172,13 @@ async function fixture(page: Page, { supportsGoals = true, delayGoalSave = false
           return
         }
         case 'thread/goal/clear':
-          goals.delete(threadId)
-          emit('thread/goal/cleared', { threadId })
-          return reply({ cleared: true })
+          finishGoalClear = outcome => {
+            if (outcome === 'malformed') return reply({})
+            goals.delete(threadId)
+            reply({ cleared: true })
+          }
+          if (!delayGoalClear) finishGoalClear('cleared')
+          return
         case 'thread/compact/start': {
           const compact = turn('compact-turn')
           compactComplete = () => {
@@ -226,6 +233,7 @@ async function fixture(page: Page, { supportsGoals = true, delayGoalSave = false
       respond?.()
     },
     finishGoalSave: (outcome: 'saved' | 'rejected' | 'malformed') => finishGoalSave(outcome),
+    finishGoalClear: (outcome: 'cleared' | 'malformed') => finishGoalClear(outcome),
   }
 }
 
@@ -280,7 +288,7 @@ test('opens Phase 9 connection sections on demand and reads only the selected go
 
 test('shows configuration and usage and operates on goals, Compact and Review on mobile', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 })
-  const server = await fixture(page)
+  const server = await fixture(page, { delayGoalClear: true })
   await page.goto('/#/thread/alpha')
   await expect(page.locator('#title')).toHaveText('Alpha')
   const actions = page.locator('#thread-actions-dialog')
@@ -312,19 +320,17 @@ test('shows configuration and usage and operates on goals, Compact and Review on
   await status.selectOption('active')
   await goal.getByRole('button', { name: 'Set goal', exact: true }).click()
   await expect(goal).toContainText('Active · 0 tokens used')
-  await goal.getByRole('button', { name: 'Clear goal…' }).click()
-  await goal.getByRole('button', { name: 'Cancel', exact: true }).click()
-  expect(server.frames.filter(frame => frame.method === 'thread/goal/clear')).toHaveLength(0)
-  await goal.getByRole('button', { name: 'Clear goal…' }).click()
-  server.emit('thread/goal/updated', { threadId: 'alpha', turnId: null, goal: {
-    threadId: 'alpha', objective: 'Complete the mobile fixture', status: 'active', tokenBudget: 1000,
-    tokensUsed: 1, timeUsedSeconds: 0, createdAt: 1, updatedAt: 1,
-  } })
-  await expect(goal.getByText('Active · 1 tokens used')).toBeVisible()
-  await expect(goal.getByRole('button', { name: 'Clear goal', exact: true })).toBeHidden()
-  await goal.getByRole('button', { name: 'Clear goal…' }).click()
-  await goal.getByRole('button', { name: 'Clear goal', exact: true }).click()
+  const clear = goal.getByRole('button', { name: 'Clear goal', exact: true })
+  const clearRequests = () => server.frames.filter(frame => frame.method === 'thread/goal/clear').map(frame => frame.params)
+  await clear.click()
+  await expect.poll(clearRequests).toEqual([{ threadId: 'alpha', origin: 'user' }])
+  await expect(clear).toBeDisabled()
+  await expect(goal).toContainText('Saving goal change…')
+  await clear.evaluate(button => button.click())
+  server.finishGoalClear('cleared')
   await expect(goal.getByText('No goal saved.')).toBeVisible()
+  await expect(clear).toBeHidden()
+  expect(clearRequests()).toEqual([{ threadId: 'alpha', origin: 'user' }])
   await page.keyboard.press('Escape')
   expect(server.frames.filter(frame => /thread\/goal\/(set|clear)/.test(frame.method)).every(
     frame => frame.params?.origin === 'user')).toBe(true)
@@ -662,7 +668,7 @@ for (const width of [1280, 320]) {
     const save = goal.getByRole('button', { name: 'Set goal', exact: true })
     const saveClose = goal.getByRole('button', { name: 'Set goal & Close', exact: true })
     const close = goal.getByRole('button', { name: 'Close', exact: true })
-    const clear = goal.getByRole('button', { name: 'Clear goal…' })
+    const clear = goal.getByRole('button', { name: 'Clear goal', exact: true })
     await expect(objective).toHaveValue('Stored objective')
     await expect(save).toBeDisabled()
     await expect(saveClose).toBeDisabled()
@@ -721,7 +727,7 @@ for (const width of [1280, 320]) {
       goal.getByRole('button', { name: 'Close', exact: true }),
     ]
     await expect(goal).toContainText('No goal saved.')
-    await expect(goal.getByRole('button', { name: 'Clear goal…', exact: true })).toBeHidden()
+    await expect(goal.getByRole('button', { name: 'Clear goal', exact: true })).toBeHidden()
     await expectGoalActionOrder(buttons, width === 320)
     await goal.getByLabel('Objective').fill('Save with Enter')
     await budget.fill('2000')
@@ -835,6 +841,31 @@ for (const { outcome, feedback } of [
     expect(writes()).toHaveLength(1)
   })
 }
+
+test('requires Refresh goal before another clear after an unconfirmed response', async ({ page }) => {
+  const server = await fixture(page, { delayGoalClear: true })
+  server.seedGoal('alpha', 'Stored objective')
+  await page.goto('/#/thread/alpha')
+  await page.locator('#thread-goal-summary').click()
+  const goal = page.getByRole('dialog', { name: 'Thread goal' })
+  const clear = goal.getByRole('button', { name: 'Clear goal', exact: true })
+  const refresh = goal.getByRole('button', { name: 'Refresh goal' })
+  const methods = () => server.phaseFrames().map(frame => frame.method)
+
+  await clear.click()
+  await expect.poll(methods).toEqual(['thread/goal/get', 'thread/goal/clear'])
+  await expect(refresh).toBeDisabled()
+  server.finishGoalClear('malformed')
+  await expect(goal).toContainText('Goal change unconfirmed. Refresh the goal before trying again.')
+  await expect(clear).toBeDisabled()
+  await expect(goal.getByLabel('Objective')).toHaveValue('Stored objective')
+  expect(methods()).toEqual(['thread/goal/get', 'thread/goal/clear'])
+
+  await refresh.click()
+  await expect(clear).toBeEnabled()
+  await expect(goal.locator('#thread-goal-feedback')).toBeHidden()
+  expect(methods()).toEqual(['thread/goal/get', 'thread/goal/clear', 'thread/goal/get'])
+})
 
 test('a late save acknowledgment leaves a reopened goal editor open', async ({ page }) => {
   const server = await fixture(page, { delayGoalSave: true })

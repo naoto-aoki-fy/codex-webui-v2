@@ -23,9 +23,6 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
   const saveClose = byId<HTMLButtonElement>('save-close-thread-goal')
   const toggle = byId<HTMLButtonElement>('toggle-thread-goal')
   const clear = byId<HTMLButtonElement>('clear-thread-goal')
-  const confirmation = byId('confirm-goal-clear')
-  const cancel = byId<HTMLButtonElement>('cancel-goal-clear')
-  const apply = byId<HTMLButtonElement>('apply-goal-clear')
   const management = byId<HTMLDetailsElement>('manage-goal-texts')
   const close = byId<HTMLButtonElement>('close-thread-goal')
   let opening: { id: string; endpoint: string; directory: string; fromSummary: boolean } | undefined
@@ -64,7 +61,6 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
     if (threadId !== app.activeId || app.connection !== 'connected') return
     opening = { id: threadId, endpoint: app.connectionEndpoint, directory: app.goalTextDirectory, fromSummary }
     signature = ''
-    confirmation.hidden = true
     management.inert = false
     dialog.showModal()
     library.open()
@@ -116,7 +112,6 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
         if (!edited.has(field)) fields[field].value = baseline[field]
       }
       signature = current
-      confirmation.hidden = true
     }
     const status = state?.read === 'loading' ? 'Loading goal…'
       : state?.read === 'unsupported' ? 'This App Server does not support thread goals.'
@@ -134,7 +129,7 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
     feedback.hidden = !message
     setText(feedback, message ?? '')
     refresh.disabled = !connected || state?.read === 'loading' || state?.mutation === 'pending'
-    objective.disabled = budget.disabled = statusField.disabled = !editable || !confirmation.hidden
+    objective.disabled = budget.disabled = statusField.disabled = !editable
     close.disabled = library.writing
     const change = draftChange()
     const dirty = Object.values(change).some(value => value !== undefined)
@@ -146,8 +141,7 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
     toggle.textContent = selectedStatus() === 'active' ? 'Pause goal' : 'Resume goal'
     toggle.disabled = statusField.disabled
     clear.hidden = !goal
-    clear.disabled = !editable || !confirmation.hidden
-    apply.disabled = !editable || !goal || confirmation.hidden
+    clear.disabled = !editable
     library.render()
   }
 
@@ -164,7 +158,6 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
   }
   refresh.onclick = () => {
     if (!opening) return
-    confirmation.hidden = true
     library.cancelCopy()
     void app.readGoal(opening.id)
   }
@@ -196,23 +189,10 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
   }
   saveClose.onclick = () => { void saveGoal(true) }
   clear.onclick = () => {
-    library.cancelCopy()
-    confirmation.hidden = false
-    render()
-    cancel.focus()
-  }
-  cancel.onclick = () => {
-    confirmation.hidden = true
-    render()
-    clear.focus()
-  }
-  apply.onclick = () => {
-    const id = opening?.id
-    if (!id || apply.disabled) return
-    confirmation.hidden = true
     const submitted = opening
+    if (!submitted || clear.disabled || clear.hidden) return
     library.cancelCopy()
-    void app.changeGoal(id, 'clear').then(saved => {
+    void app.changeGoal(submitted.id, 'clear').then(saved => {
       if (!saved || opening !== submitted) return
       signature = ''
       render()

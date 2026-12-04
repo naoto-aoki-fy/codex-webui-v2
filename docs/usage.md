@@ -26,6 +26,10 @@ The conversation timeline renders Codex replies as Markdown with copyable code b
 
 Historical messages show recorded item times and, where available, the recorded model and reasoning effort. Select a timestamp to inspect its full local date and time with milliseconds and the time zone. The WebUI can recover additional metadata using fixed read-only Python scripts on the App Server host. [Historical response metadata, host requirements and configuration](historical-response-metadata.md)
 
+## Clear a thread goal
+
+Open **Thread goal** from the Goal summary, **Conversation actions** or the composer's **+** menu. Select **Clear goal** once to remove the current goal and its usage totals. After App Server confirms the clear, the dialog stays open, shows **No goal saved.** and hides **Clear goal**. If the change is unconfirmed, use **Refresh goal** to check the saved state before trying again.
+
 ## Open a subagent conversation
 
 Select **Subagents** in the conversation header to see non-archived descendants, their status and a short excerpt when a result is available. Agent paths identify nested agents. If the list fails to load, use **Retry loading subagents**. An open list refreshes when you reconnect.
