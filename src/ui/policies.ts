@@ -20,9 +20,18 @@ export function mountPolicies(app: AppState, newDraft: () => NewThreadDraft | un
   const currentApproval = byId('effective-approval')
   const currentSandbox = byId('effective-sandbox')
   const indicator = byId('pending-policy-indicator')
-  const details = byId<HTMLDetailsElement>('composer-policies')
+  const trigger = byId<HTMLButtonElement>('composer-policies')
+  const dialog = byId<HTMLDialogElement>('thread-policies-dialog')
+  const tools = byId<HTMLDetailsElement>('composer-tools')
+  const toolsTrigger = tools.querySelector('summary')!
   let shownId: string | undefined
 
+  trigger.onclick = () => {
+    if (!shownId || !tools.open) return
+    tools.open = false
+    toolsTrigger.focus({ preventScroll: true })
+    dialog.showModal()
+  }
   newApproval.onchange = () => newDraft()?.setPolicy('approval',
     newApproval.value === 'server-default' ? 'server-default' : approvalSelection(newApproval.value))
   newSandbox.onchange = () => newDraft()?.setPolicy('sandbox',
@@ -45,9 +54,9 @@ export function mountPolicies(app: AppState, newDraft: () => NewThreadDraft | un
       newSandbox.value = draft.policies.sandbox ?? ''
     },
     renderExisting(id: string | undefined, collapsed: boolean) {
-      if (id !== shownId) details.open = false
+      if ((id !== shownId || collapsed) && dialog.open) dialog.close()
       shownId = id
-      details.hidden = !id || collapsed
+      trigger.hidden = !id
       if (!id) return
       const config = app.threadRunConfiguration(id)
       const approval = config?.approvalPolicy

@@ -67,10 +67,13 @@ async function connected(page: Page) {
 }
 
 async function openPolicies(page: Page) {
-  await page.locator('#composer-policies > summary').click()
+  await page.getByLabel('Attachments', { exact: true }).click()
+  await page.getByRole('button', { name: /^Thread policies/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Thread policies' })
   return {
-    approval: page.getByLabel('Approval policy for next turn'),
-    sandbox: page.getByLabel('Sandbox policy for next turn'),
+    approval: dialog.getByLabel('Approval policy for next turn'),
+    sandbox: dialog.getByLabel('Sandbox policy for next turn'),
+    done: () => dialog.getByRole('button', { name: 'Done' }).click(),
   }
 }
 
@@ -122,12 +125,13 @@ test('reverts a preset, carries pending changes through Steer, and renders effec
   const server = await mockServer(page)
   await page.goto('/#/thread/a')
   await connected(page)
-  const { approval, sandbox } = await openPolicies(page)
+  const { approval, sandbox, done } = await openPolicies(page)
   await expect(page.locator('#effective-approval')).toHaveText('granular')
   await expect(page.locator('#effective-sandbox')).toHaveText('workspace-write (custom settings)')
   await sandbox.selectOption('read-only')
   await sandbox.selectOption({ label: 'Keep current' })
   await approval.selectOption('on-request')
+  await done()
 
   const running = { id: 'other-client', status: 'inProgress', items: [] }
   server.notify('turn/started', { threadId: 'a', turn: running })
@@ -139,12 +143,15 @@ test('reverts a preset, carries pending changes through Steer, and renders effec
   expect(steering).toHaveLength(1)
   expect(steering[0]?.params).toEqual({ threadId: 'a', expectedTurnId: 'other-client',
     input: [{ type: 'text', text: 'Steer this turn', text_elements: [] }] })
+  await openPolicies(page)
   await expect(approval).toHaveValue('on-request')
+  await done()
   server.notify('turn/completed', { threadId: 'a', turn: { ...running, status: 'completed' } })
 
   const send = page.getByRole('button', { name: 'Send', exact: true })
   await message.fill('Apply the approval change')
   await send.click()
+  await openPolicies(page)
   await expect(approval).toHaveValue('')
   await expect(page.locator('#effective-approval')).toHaveText('granular')
   expect(server.requests('turn/start')[0]?.params).toEqual({ threadId: 'a', approvalPolicy: 'on-request',
@@ -153,6 +160,7 @@ test('reverts a preset, carries pending changes through Steer, and renders effec
   server.notify('thread/settings/updated', { threadId: 'a', threadSettings: { approvalPolicy: 'on-request', sandboxPolicy } })
   await expect(page.locator('#effective-approval')).toHaveText('on-request')
   await expect(page.locator('#effective-sandbox')).toHaveText('workspace-write (custom settings)')
+  await done()
 
   await message.fill('Inherit the resulting settings')
   await send.click()
@@ -167,9 +175,10 @@ for (const outcome of ['reject', 'disconnect'] as const) {
     server.setOutcome(outcome)
     await page.goto('/#/thread/a')
     await connected(page)
-    const { approval, sandbox } = await openPolicies(page)
+    const { approval, sandbox, done } = await openPolicies(page)
     await sandbox.selectOption('workspace-write')
     await approval.selectOption('never')
+    await done()
     const message = page.getByRole('textbox', { name: 'Message', exact: true })
     const send = page.getByRole('button', { name: 'Send', exact: true })
     await message.fill('Keep this body')
@@ -181,11 +190,14 @@ for (const outcome of ['reject', 'disconnect'] as const) {
     await openPolicies(page)
     await expect(approval).toHaveValue('never')
     await expect(sandbox).toHaveValue('workspace-write')
+    await done()
     await expect(send).toBeDisabled()
     await page.getByRole('button', { name: 'Restore to draft' }).click()
     await expect(message).toHaveValue('Keep this body')
+    await openPolicies(page)
     await expect(approval).toHaveValue('never')
     await expect(sandbox).toHaveValue('workspace-write')
+    await done()
 
     await page.goto('/#/thread/b')
     await expect(page.getByRole('heading', { name: 'Thread b' })).toBeVisible()

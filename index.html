@@ -212,21 +212,6 @@
             <button id="new-thread-retry-models" type="button" hidden>Retry model catalog</button>
             <p id="new-thread-error" class="error" role="alert" hidden></p>
           </div>
-          <details id="composer-policies" hidden>
-            <summary>Thread policies<span id="pending-policy-indicator" hidden> · Changes for next turn</span></summary>
-            <div class="policy-fields">
-              <div>
-                <p>Current approval policy: <strong id="effective-approval"></strong></p>
-                <label for="pending-approval">Approval policy for next turn</label>
-                <select id="pending-approval"></select>
-              </div>
-              <div>
-                <p>Current sandbox policy: <strong id="effective-sandbox"></strong></p>
-                <label for="pending-sandbox">Sandbox policy for next turn</label>
-                <select id="pending-sandbox"></select>
-              </div>
-            </div>
-          </details>
           <div id="composer-editor">
             <div class="composer-scroll">
               <section id="composer-attachments" aria-label="Draft attachments" hidden>
@@ -260,6 +245,9 @@
                 <button id="composer-plan-mode" type="button" aria-pressed="false" disabled>Plan mode <span class="ui-icon icon-check" aria-hidden="true" hidden></span></button>
                 <button id="composer-thread-goal" type="button" aria-haspopup="dialog" disabled>Thread goal…</button>
                 <button id="composer-settings" type="button" aria-haspopup="dialog" disabled>Execution settings</button>
+                <button id="composer-policies" type="button" aria-haspopup="dialog" hidden>
+                  Thread policies<span id="pending-policy-indicator" hidden> · Changes for next turn</span>
+                </button>
               </div>
             </details>
             <span id="composer-plan-label" hidden>Plan</span>
@@ -492,6 +480,26 @@
           <label for="composer-tier">Speed</label>
           <select id="composer-tier" aria-describedby="composer-tier-info"></select>
           <p id="composer-tier-info"></p>
+        </div>
+        <form method="dialog" class="dialog-actions">
+          <button type="submit">Done</button>
+        </form>
+      </div>
+    </dialog>
+    <dialog id="thread-policies-dialog" aria-labelledby="thread-policies-heading">
+      <div class="execution-settings">
+        <h2 id="thread-policies-heading" tabindex="-1" autofocus>Thread policies</h2>
+        <div class="policy-fields">
+          <div>
+            <p>Current approval policy: <strong id="effective-approval"></strong></p>
+            <label for="pending-approval">Approval policy for next turn</label>
+            <select id="pending-approval"></select>
+          </div>
+          <div>
+            <p>Current sandbox policy: <strong id="effective-sandbox"></strong></p>
+            <label for="pending-sandbox">Sandbox policy for next turn</label>
+            <select id="pending-sandbox"></select>
+          </div>
         </div>
         <form method="dialog" class="dialog-actions">
           <button type="submit">Done</button>
