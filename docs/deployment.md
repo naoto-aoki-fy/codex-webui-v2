@@ -9,6 +9,58 @@ codex --version
 codex app-server --listen ws://127.0.0.1:4500
 ```
 
+## Connect a published WebUI with Nginx
+
+Start here if you already have a published WebUI URL, such as a GitHub Pages site. The published host serves the frontend over HTTPS. The browser connects separately to Tailscale Serve over WSS. Serve terminates TLS and passes the upgrade to WebSocket-only Nginx on `127.0.0.1:5902`. Nginx checks the request and forwards `/codex/ws` to `/` on App Server at `127.0.0.1:4500`. [Publish the WebUI yourself on GitHub Pages](#publish-the-webui-to-github-pages)
+
+Allowlisting an Origin trusts all content served with that scheme, host and port. Use a dedicated published Origin if other projects on the same host are outside your trust boundary. Endpoint preferences and drafts live in browser storage for that Origin. Keep credentials out of endpoint URLs, drafts and shared diagnostics.
+
+### Configure the PC
+
+1. Start the [App Server](#app-server) bound to `127.0.0.1:4500`.
+2. Use the existing WebSocket-only template. Run the commands below from the repository root, or place the downloaded template at `deploy/nginx.pages.conf.example` in your setup directory. Copy it to the separate runtime directory before editing. [Pages Nginx template](../deploy/nginx.pages.conf.example)
+
+   Replace `https://username.github.io` in the copy with the exact Origin of the published page, including the scheme and any non-default port. For `https://username.github.io/codex-webui-v2/`, use `https://username.github.io`. Keep the listener on loopback. Nginx returns HTTP 403 for a missing or different Origin or a request without a WebSocket upgrade. It removes the Origin header before forwarding a verified upgrade to Codex.
+
+   ```sh
+   mkdir -p .nginx/pages/logs .nginx/pages/tmp
+   cp -n deploy/nginx.pages.conf.example .nginx/pages/nginx.conf
+   # Edit .nginx/pages/nginx.conf before continuing.
+   nginx -p "$PWD/.nginx/pages/" -c nginx.conf -e stderr -t
+   nginx -p "$PWD/.nginx/pages/" -c nginx.conf -e stderr
+   ```
+
+3. **Optional.** If needed, update your tailnet policy so that only approved client devices can reach the PC on TCP port `443`. [Tailscale access control](https://tailscale.com/docs/features/access-control)
+
+4. On the PC, enable MagicDNS and HTTPS for Serve and check for existing mappings at the HTTPS root. Use Tailscale Serve for tailnet-only access. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
+
+   ```sh
+   tailscale serve status
+   tailscale serve --bg http://127.0.0.1:5902
+   tailscale serve status
+   ```
+
+5. Take the hostname from the displayed HTTPS URL. For example, `https://pc.example-tailnet.ts.net` becomes `wss://pc.example-tailnet.ts.net/codex/ws`.
+
+### Verify the published WebUI connection
+
+1. Connect an approved client device to Tailscale, then open the published WebUI URL in its browser.
+2. In **Connection Settings**, enter the Serve URL in **WebSocket URL**, for example `wss://pc.example-tailnet.ts.net/codex/ws`. Select **Save and Connect**. If the browser requests local network access for this site, allow it.
+3. Confirm **Connected** and that **Threads** shows the App Server's conversations. Inspect the successful WSS upgrade in the browser's Network panel and reload to confirm the saved connection is used.
+4. From an approved device, request an upgrade with a different Origin and verify HTTP 403. Replace the hostname in this command with your Serve hostname.
+
+   ```sh
+   curl --http1.1 -i --max-time 3 \
+     -H 'Connection: Upgrade' \
+     -H 'Upgrade: websocket' \
+     -H 'Sec-WebSocket-Version: 13' \
+     -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+     -H 'Origin: https://unapproved.example' \
+     https://pc.example-tailnet.ts.net/codex/ws
+   ```
+
+If the browser connection fails, check that the client belongs to the correct tailnet and can reach the PC on TCP `443`. Compare the WebSocket request's Origin in the browser's Network panel with the configured value. Check `.nginx/pages/logs/access.log` for a 403. A 502 points to the loopback App Server listener. Review the browser and device's local network access settings if needed. [Chrome Local Network Access](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access)
+
 ## Self-host the WebUI with Nginx
 
 Nginx serves the WebUI files and forwards the same-origin `/codex/ws` upgrade to App Server. Use rootless Nginx for a trusted local or private setup. For production, use the TLS, authentication and Origin checks in the production configuration.
@@ -93,58 +145,6 @@ Access to the App Server exposes the conversation history and workspace actions 
 2. In **Connection Settings**, leave **WebSocket URL** blank. If a saved URL is present, clear it and select **Save and Connect**. On an initial failure to open the default WebSocket after fallback, the WebUI opens Connection Settings once.
 3. Reload with the browser's Network panel open. Confirm that the page and JavaScript and CSS under `assets/` load successfully with their expected MIME types. Under **WS**, check that the successful `/codex/ws` upgrade uses the page's hostname and port and returns HTTP 101. The browser uses `ws://` for HTTP pages and `wss://` for HTTPS pages.
 4. Confirm **Connected** and that **Threads** shows the App Server's thread list. If the server has saved threads, open one to check that its history loads.
-
-## Connect a published WebUI with Nginx
-
-Start here if you already have a published WebUI URL, such as a GitHub Pages site. The published host serves the frontend over HTTPS. The browser connects separately to Tailscale Serve over WSS. Serve terminates TLS and passes the upgrade to WebSocket-only Nginx on `127.0.0.1:5902`. Nginx checks the request and forwards `/codex/ws` to `/` on App Server at `127.0.0.1:4500`. [Publish the WebUI yourself on GitHub Pages](#publish-the-webui-to-github-pages)
-
-Allowlisting an Origin trusts all content served with that scheme, host and port. Use a dedicated published Origin if other projects on the same host are outside your trust boundary. Endpoint preferences and drafts live in browser storage for that Origin. Keep credentials out of endpoint URLs, drafts and shared diagnostics.
-
-### Configure the PC
-
-1. Start the [App Server](#app-server) bound to `127.0.0.1:4500`.
-2. Use the existing WebSocket-only template. Run the commands below from the repository root, or place the downloaded template at `deploy/nginx.pages.conf.example` in your setup directory. Copy it to the separate runtime directory before editing. [Pages Nginx template](../deploy/nginx.pages.conf.example)
-
-   Replace `https://username.github.io` in the copy with the exact Origin of the published page, including the scheme and any non-default port. For `https://username.github.io/codex-webui-v2/`, use `https://username.github.io`. Keep the listener on loopback. Nginx returns HTTP 403 for a missing or different Origin or a request without a WebSocket upgrade. It removes the Origin header before forwarding a verified upgrade to Codex.
-
-   ```sh
-   mkdir -p .nginx/pages/logs .nginx/pages/tmp
-   cp -n deploy/nginx.pages.conf.example .nginx/pages/nginx.conf
-   # Edit .nginx/pages/nginx.conf before continuing.
-   nginx -p "$PWD/.nginx/pages/" -c nginx.conf -e stderr -t
-   nginx -p "$PWD/.nginx/pages/" -c nginx.conf -e stderr
-   ```
-
-3. **Optional.** If needed, update your tailnet policy so that only approved client devices can reach the PC on TCP port `443`. [Tailscale access control](https://tailscale.com/docs/features/access-control)
-
-4. On the PC, enable MagicDNS and HTTPS for Serve and check for existing mappings at the HTTPS root. Use Tailscale Serve for tailnet-only access. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
-
-   ```sh
-   tailscale serve status
-   tailscale serve --bg http://127.0.0.1:5902
-   tailscale serve status
-   ```
-
-5. Take the hostname from the displayed HTTPS URL. For example, `https://pc.example-tailnet.ts.net` becomes `wss://pc.example-tailnet.ts.net/codex/ws`.
-
-### Verify the published WebUI connection
-
-1. Connect an approved client device to Tailscale, then open the published WebUI URL in its browser.
-2. In **Connection Settings**, enter the Serve URL in **WebSocket URL**, for example `wss://pc.example-tailnet.ts.net/codex/ws`. Select **Save and Connect**. If the browser requests local network access for this site, allow it.
-3. Confirm **Connected** and that **Threads** shows the App Server's conversations. Inspect the successful WSS upgrade in the browser's Network panel and reload to confirm the saved connection is used.
-4. From an approved device, request an upgrade with a different Origin and verify HTTP 403. Replace the hostname in this command with your Serve hostname.
-
-   ```sh
-   curl --http1.1 -i --max-time 3 \
-     -H 'Connection: Upgrade' \
-     -H 'Upgrade: websocket' \
-     -H 'Sec-WebSocket-Version: 13' \
-     -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
-     -H 'Origin: https://unapproved.example' \
-     https://pc.example-tailnet.ts.net/codex/ws
-   ```
-
-If the browser connection fails, check that the client belongs to the correct tailnet and can reach the PC on TCP `443`. Compare the WebSocket request's Origin in the browser's Network panel with the configured value. Check `.nginx/pages/logs/access.log` for a 403. A 502 points to the loopback App Server listener. Review the browser and device's local network access settings if needed. [Chrome Local Network Access](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access)
 
 ## Publish the WebUI to GitHub Pages
 
