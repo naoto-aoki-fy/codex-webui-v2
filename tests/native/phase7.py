@@ -80,10 +80,17 @@ class Server:
         if url is None:
             env = {"PATH": os.environ["PATH"], "CODEX_HOME": str(home),
                    "HOME": str(home), "XDG_CACHE_HOME": str(home / "cache")}
+            if sys.platform == "win32":
+                for key in ("SystemRoot", "ComSpec", "PATHEXT"):
+                    if key in os.environ:
+                        env[key] = os.environ[key]
+                env.update(USERPROFILE=str(home), APPDATA=str(home), LOCALAPPDATA=str(home),
+                           TEMP=str(workspace), TMP=str(workspace))
             if sqlite_home is not None:
                 env["CODEX_SQLITE_HOME"] = str(sqlite_home)
             self.native = subprocess.Popen([cli, *config_overrides, "app-server", "--listen", "ws://127.0.0.1:0"], cwd=workspace,
-                                           env=env, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                                           env=env, encoding="utf-8", errors="replace",
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
             announcements = queue.Queue()
 
             def endpoint():
@@ -97,7 +104,7 @@ class Server:
         try:
             self.url = url or announcements.get(timeout=10)
             self.process = subprocess.Popen(["node", "--input-type=module", "-e", WEBSOCKET_CLIENT, self.url],
-                                            text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                                            encoding="utf-8", stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         except BaseException:
             self.stop_native()
             raise

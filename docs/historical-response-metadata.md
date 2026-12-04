@@ -56,11 +56,18 @@ Run `python3 -B -m unittest discover -s tests/python -p 'test_thread_list.py'` a
 
 | Host | Native App Server coverage |
 | --- | --- |
-| Linux | The disposable 0.171.0 sidebar and history fixtures ran over loopback. The sidebar matched native indexed order, receipts and project roots. The history fixture covered completed and held in-progress attribution, lineage, compression, the SQLite override and inherited environment, and command cancellation. Nested bubblewrap blocked the default-policy deny-read control. |
+| Linux | Disposable 0.171.0 fixtures ran over loopback. The sidebar matched native indexed order, receipts and project roots. The history fixture covered lineage, compression, the SQLite override and inherited environment, and command cancellation. Production Chrome verified that the bundled commands returned the sidebar and indexed past-turn metadata from a SQLite directory containing spaces and Japanese characters, and recovered model and effort during a held turn. Nested bubblewrap blocked the default-policy deny-read control. |
 | macOS | Mocked Chrome covers missing Python and fallback to native lists and timestamps. Python fixture execution and real-device App Server verification remain pending. |
 | Windows | Mocked Chrome covers saving a drive path for another endpoint, selecting and sharing the launcher, streaming Unicode requests, native list fallback and independent metadata recovery. Python fixture execution and real-device App Server verification remain pending, including a mapped share and decoder termination under App Server. |
 
-Run the project typecheck, Vitest, mocked Chrome and production build alongside the Python tests. The existing credential-free native fixtures run on Linux.
+Run the project typecheck, Vitest, mocked Chrome and production build alongside the Python tests. The portable production Chrome fixture uses a disposable Codex home, an inherited SQLite directory, and a loopback model provider. Run it with the native Codex 0.171.0 executable and Chrome installed on the target OS. The fixture checks the command replies as well as the UI, so a standard RPC fallback cannot pass the SQLite checks. Use the same arguments with the installed Python 3 executable on Windows.
+
+```sh
+npm run build
+python3 -B tests/native/local_history_storage.py --codex /path/to/codex
+```
+
+The more extensive sidebar comparison and history fixtures run on Linux.
 
 ```sh
 python3 -B -m unittest discover -s tests/python
