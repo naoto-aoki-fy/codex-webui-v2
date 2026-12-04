@@ -3,7 +3,7 @@ Lucide Badge and Terminal (Terminal is derived from Feather).
 Badge: https://github.com/lucide-icons/lucide/blob/63ca41480af7e4a76d8d3484b9f61fcf96d90f9a/icons/badge.svg
 Terminal: https://github.com/lucide-icons/lucide/blob/63ca41480af7e4a76d8d3484b9f61fcf96d90f9a/icons/terminal.svg
 Official license: https://github.com/lucide-icons/lucide/blob/63ca41480af7e4a76d8d3484b9f61fcf96d90f9a/LICENSE
-Badge with adjusted strokes and a centered Terminal at 45% scale. The blue notification dot has a theme-specific border.
+Badge with adjusted strokes and a centered Terminal at 45% scale. The blue notification dot is borderless.
 
 ISC License
 
@@ -49,5 +49,5 @@ SOFTWARE.
     <path d="M12 19h8" />
     <path d="m4 17 6-6-6-6" />
   </g>
-  <circle cx="13.9" cy="10.1" r="8" fill="#2979f1" stroke="#fcfcfc" stroke-width="4" />
+  <circle cx="13.9" cy="10.1" r="8" fill="#2979f1" stroke="none" />
 </svg>

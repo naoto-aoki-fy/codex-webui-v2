@@ -2,7 +2,10 @@ import { expect, expectFavicon, test } from '../fixtures/browser.ts'
 
 const badgePath = 'M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76'
 
-for (const [colorScheme, color, border] of [['light', '#0d0d0d', '#fcfcfc'], ['dark', '#ededed', '#0e0e0e']] as const) {
+for (const [colorScheme, color, circleStroke] of [
+  ['light', '#0d0d0d', 'stroke="none"'],
+  ['dark', '#ededed', 'stroke="#0e0e0e" stroke-width="4"'],
+] as const) {
   test(`uses the ${colorScheme} favicons at startup and serves both states`, async ({ page }) => {
     await page.emulateMedia({ colorScheme })
     await page.goto('/')
@@ -35,19 +38,18 @@ for (const [colorScheme, color, border] of [['light', '#0d0d0d', '#fcfcfc'], ['d
       expect(svg).toContain('d="M12 19h8"')
       expect(svg).toContain('d="m4 17 6-6-6-6"')
       if (notification) {
-        expect(svg).toContain(`</g>\n  <circle cx="13.9" cy="10.1" r="8" fill="#2979f1" stroke="${border}" stroke-width="4" />`)
+        expect(svg).toContain(`</g>\n  <circle cx="13.9" cy="10.1" r="8" fill="#2979f1" ${circleStroke} />`)
       } else {
         expect(svg).not.toContain('<circle')
       }
     }
   })
 
-  test(`renders the ${colorScheme} notification SVG and PNG at 16 and 32 px`, async ({ page }) => {
+  test(`renders the ${colorScheme} notification SVG and PNG at 16, 32, and 192 px`, async ({ page }) => {
     await page.route('**/favicon-preview', route => route.fulfill({
       contentType: 'text/html', body: '<!doctype html><title>Favicon preview</title>',
     }))
     await page.goto('/favicon-preview')
-    const borderChannel = Number.parseInt(border.slice(1, 3), 16)
     for (const [format, intrinsicSize] of [['svg', 24], ['png', 192]] as const) {
       const rendered = await page.evaluate(async ({ format, colorScheme }) => {
         const results = []
@@ -66,8 +68,9 @@ for (const [colorScheme, color, border] of [['light', '#0d0d0d', '#fcfcfc'], ['d
           ).data)
           results.push({
             size, displaySize: [width, height], dimensions: [image.naturalWidth, image.naturalHeight],
-            center: pixel(12, 12), chevron: pixel(8.4, 9.3), underscore: pixel(13, 15.15),
+            center: pixel(13.9, 10.1), chevron: pixel(8.4, 9.3), underscore: pixel(13, 15.15),
             border: pixel(4.9, 10.1), corners: [pixel(0, 0)[3], pixel(23.9, 0)[3], pixel(23.9, 23.9)[3]],
+            formerBorder: [pixel(13.9, 1.2)[3], pixel(22.9, 10.1)[3]],
             northEdge: pixel(13.9, 0)[3], eastEdge: pixel(23.9, 10.1)[3],
           })
         }
@@ -83,10 +86,15 @@ for (const [colorScheme, color, border] of [['light', '#0d0d0d', '#fcfcfc'], ['d
           expect(green).toBeGreaterThan(red)
         }
         expect(sample.corners).toEqual([0, 0, 0])
-        if (sample.size === 192) expect(sample.border).toEqual([borderChannel, borderChannel, borderChannel, 255])
-        for (const alpha of [sample.northEdge, sample.eastEdge]) {
-          expect(alpha).toBeGreaterThan(0)
-          expect(alpha).toBeLessThan(255)
+        if (colorScheme === 'light') {
+          expect(sample.formerBorder).toEqual([0, 0])
+          expect([sample.northEdge, sample.eastEdge]).toEqual([0, 0])
+        } else {
+          if (sample.size === 192) expect(sample.border).toEqual([14, 14, 14, 255])
+          for (const alpha of [sample.northEdge, sample.eastEdge]) {
+            expect(alpha).toBeGreaterThan(0)
+            expect(alpha).toBeLessThan(255)
+          }
         }
       }
     }
