@@ -115,35 +115,7 @@ Allowlisting an Origin trusts all content served with that scheme, host and port
    nginx -p "$PWD/.nginx/pages/" -c nginx.conf -e stderr
    ```
 
-3. In the tailnet policy, permit TCP port `443` on the PC only from approved client devices belonging to the intended users. This example selects a laptop and phone by their tailnet IPv4 addresses. Check their owners in the Tailscale admin console and update the grant if ownership changes. Include the PC among the sources if its browser will use Pages. Add the matching source and destination tailnet IPv6 addresses if your clients use IPv6. Remove any broader grants or ACLs that also permit access to this destination and port. [Tailscale targets and selectors](https://tailscale.com/docs/reference/targets-and-selectors)
-
-   ```json
-   {
-     "src": ["100.101.102.10", "100.101.102.11"],
-     "dst": ["100.101.102.20"],
-     "ip": ["tcp:443"]
-   }
-   ```
-
-   If your plan supports custom device posture attributes, you can enforce the user identity and device approval together. Replace the IP-based grant with the following policy entries and set `custom:codexClient` to `true` on each approved client through the device posture API. [Tailscale device posture attributes](https://tailscale.com/docs/features/tailscale-accessbot-jit) · [Grants syntax](https://tailscale.com/docs/reference/syntax/grants)
-
-   ```json
-   {
-     "postures": {
-       "posture:codexClient": {
-         "assertions": ["custom:codexClient == true"]
-       }
-     },
-     "grants": [
-       {
-         "src": ["alice@example.com"],
-         "srcPosture": ["posture:codexClient"],
-         "dst": ["100.101.102.20"],
-         "ip": ["tcp:443"]
-       }
-     ]
-   }
-   ```
+3. **Optional.** If needed, update your tailnet policy so that only approved client devices can reach the PC on TCP port `443`. [Tailscale access control](https://tailscale.com/docs/features/access-control)
 
 4. On the PC, enable MagicDNS and HTTPS for Serve and check for existing mappings at the HTTPS root. Use Tailscale Serve for tailnet-only access. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve)
 
