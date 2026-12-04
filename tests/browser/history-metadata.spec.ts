@@ -158,6 +158,7 @@ test('shows native item times while recovery runs and keeps historical attributi
   let reject = false
   let hold = true
   let requests: string[][] = []
+  const forkRequests: unknown[] = []
   const route = '**/codex/ws'
   await page.routeWebSocket(route, socket => {
     socket.onMessage(raw => {
@@ -172,6 +173,9 @@ test('shows native item times while recovery runs and keeps historical attributi
           reasoningEffort: 'medium', initialTurnsPage: { data: [turn], nextCursor: 'older' } })
         case 'thread/read': return reply({ thread })
         case 'thread/turns/list': return reply({ data: [older], nextCursor: null })
+        case 'thread/fork':
+          forkRequests.push(frame.params)
+          return fail()
         case 'model/list': return reply({ data: [fastModel, otherModel], nextCursor: null })
         case 'collaborationMode/list': return reply({ data: modes })
         case 'command/exec': {
@@ -314,8 +318,9 @@ test('shows native item times while recovery runs and keeps historical attributi
   expect(mobile.fits).toBe(true)
   expect(mobile.detailsBelow).toBe(true)
   await fork.press('Enter')
-  await expect(page.getByRole('dialog', { name: 'Fork', exact: true })).toBeVisible()
-  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('main .fork-feedback')).toContainText('Could not fork the conversation.')
+  expect(forkRequests).toEqual([{ threadId: id, lastTurnId: turn.id, modelProvider: 'fixture-provider', excludeTurns: true }])
   await expect(fork).toBeFocused()
   await page.setViewportSize({ width: 360, height: 800 })
   const intermediate = replies.filter({ hasText: 'Intermediate reply' })
