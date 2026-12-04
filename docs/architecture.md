@@ -30,6 +30,8 @@ After a failure, the tabs retire pending operations for the old socket. **Reconn
 
 A custom endpoint scopes selection, composer preferences, drafts and unconfirmed-send state. The same-origin endpoint retains its original browser keys. Local storage is readable by scripts on the same browser origin. In a shared browser profile, use a dedicated trusted origin and avoid storing credentials in endpoint URLs or drafts.
 
+The socket transport distinguishes failed upgrades and opening timeouts after fallback from errors after a socket opens. The SharedWorker forwards the opening failure reason with the tab's binding token. The tab discards messages for retired bindings. Only the active page-load attempt with a blank WebSocket URL can prompt the tab to open Connection Settings. Opening Settings manually or leaving the page suppresses that prompt for the current document.
+
 ## Browser notifications and connection diagnostics
 
 Desktop notifications are off by default. Connection Settings applies the toggle immediately to the current destination. Only the Enable button can prompt for browser permission. An asynchronous permission result can update the preference only if the destination has stayed the same. The browser manages permission at the page origin.

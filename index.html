@@ -517,8 +517,10 @@
           <button type="button" data-settings-tab="account" aria-controls="settings-account" aria-pressed="false">Account</button>
         </div>
         <div id="settings-content">
-          <section id="settings-connection" class="settings-section" data-settings-category="connection" aria-label="Connection">
+          <section id="settings-connection" class="settings-section" data-settings-category="connection" aria-labelledby="settings-connection-heading">
+            <h3 id="settings-connection-heading" class="mobile-only">Connection</h3>
             <p class="connection-endpoint">Current destination <code id="connection-endpoint"></code></p>
+            <p id="default-websocket-failure" class="error" hidden>Could not connect to the default WebSocket URL.</p>
             <label for="endpoint">WebSocket URL</label>
             <input id="endpoint" name="endpoint" inputmode="url" autocomplete="off"
               autocapitalize="off" spellcheck="false" placeholder="wss://pc.example.ts.net/codex/ws"

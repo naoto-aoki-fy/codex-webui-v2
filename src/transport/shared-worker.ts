@@ -2,7 +2,7 @@ import { initializeParams } from '../codex/initialize.ts'
 import { validInitializeResult } from '../codex/wire.ts'
 import { isRecord, isRpcId, type RpcId } from '../rpc/client.ts'
 import type { TabMessage, WorkerMessage } from './shared-messages.ts'
-import { parseWebSocketEndpoint, WebSocketTransport } from './websocket.ts'
+import { parseWebSocketEndpoint, TransportError, WebSocketOpenError, WebSocketTransport } from './websocket.ts'
 
 type Frame = Record<string, unknown>
 type Participant = { port: MessagePort; group?: Target; binding?: Binding }
@@ -42,7 +42,7 @@ function open(binding: Binding, connection: Connection) {
   })
 }
 
-function retire(connection: Connection, message: string, keep?: Binding) {
+function retire(connection: Connection, error: Error, keep?: Binding) {
   const { target, socket } = connection
   if (target.connection !== connection) return
   target.connection = undefined
@@ -52,7 +52,10 @@ function retire(connection: Connection, message: string, keep?: Binding) {
     const binding = participant.binding
     if (!binding || binding === keep) continue
     participant.binding = undefined
-    post(binding.port, { type: 'disconnect', token: binding.token, message })
+    post(binding.port, {
+      type: 'disconnect', token: binding.token, message: error.message,
+      openFailure: error instanceof WebSocketOpenError ? error.reason : undefined,
+    })
   }
 }
 
@@ -61,7 +64,7 @@ function send(connection: Connection, frame: Frame) {
     connection.socket.send(JSON.stringify(frame))
     return true
   } catch {
-    retire(connection, 'WebSocket could not send the message.')
+    retire(connection, new TransportError('WebSocket could not send the message.'))
     return false
   }
 }
@@ -78,12 +81,12 @@ function start(target: Target) {
   }
   void socket.connect({
     message: raw => { if (target.connection === connection) receive(connection, raw) },
-    disconnected: error => retire(connection, error.message),
+    disconnected: error => retire(connection, error),
   }).then(() => {
     if (target.connection !== connection) return
-    connection.initializeTimer = setTimeout(() => retire(connection, 'App Server initialization timed out.'), 30_000)
+    connection.initializeTimer = setTimeout(() => retire(connection, new TransportError('App Server initialization timed out.')), 30_000)
     send(connection, { id: 0, method: 'initialize', params: initializeParams })
-  }).catch(() => retire(connection, 'Could not open the App Server WebSocket.'))
+  }).catch(() => retire(connection, new TransportError('Could not open the App Server WebSocket.')))
 }
 
 function unbind(participant: Participant, terminate = true) {
@@ -110,7 +113,7 @@ function leave(participant: Participant) {
   unbind(participant, !!target.participants.size)
   participant.group = undefined
   if (target.participants.size) return
-  if (target.connection) retire(target.connection, 'WebSocket disconnected.')
+  if (target.connection) retire(target.connection, new TransportError('WebSocket disconnected.'))
   targets.delete(target.endpoint)
 }
 
@@ -144,7 +147,7 @@ function join(participant: Participant, message: Extract<TabMessage, { type: 'jo
   // asking to replace that generation join the same replacement.
   const replace = current?.initialization && current.generation === message.generation
     && (intent === 'reconnect' || (intent === 'settings' && target.participants.size === 1))
-  if (replace) retire(current, 'The shared connection is reconnecting.', binding)
+  if (replace) retire(current, new TransportError('The shared connection is reconnecting.'), binding)
   if (!target.connection) start(target)
   else if (target.connection.initialization) open(binding, target.connection)
 }
@@ -250,7 +253,7 @@ function receive(connection: Connection, raw: string) {
   if (!connection.initialization && id === 0 && !('method' in frame)) {
     clearTimeout(connection.initializeTimer)
     if ('error' in frame || !isRecord(result) || !validInitializeResult(result)) {
-      retire(connection, 'App Server initialization failed. Check the proxy and Codex version.')
+      retire(connection, new TransportError('App Server initialization failed. Check the proxy and Codex version.'))
     } else if (send(connection, { method: 'initialized' })) {
       connection.initialization = result
       for (const { binding } of connection.target.participants) if (binding) open(binding, connection)
@@ -260,7 +263,7 @@ function receive(connection: Connection, raw: string) {
     const previous = connection.requests.get(id)
     if (previous) {
       if (previous.method !== method || JSON.stringify(previous.params) !== JSON.stringify(params)) {
-        retire(connection, 'Conflicting server requests. Reconnect to refresh pending requests.')
+        retire(connection, new TransportError('Conflicting server requests. Reconnect to refresh pending requests.'))
       }
       return
     }

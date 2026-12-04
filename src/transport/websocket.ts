@@ -24,6 +24,10 @@ export interface Transport {
 
 export class TransportError extends Error {}
 
+export class WebSocketOpenError extends TransportError {
+  constructor(readonly reason: 'failed' | 'timeout', message: string) { super(message) }
+}
+
 export function defaultWebSocketEndpoint(page: Location): string {
   const url = new URL('/codex/ws', page.href)
   url.protocol = page.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -87,30 +91,34 @@ export class WebSocketTransport implements Transport {
         reject(error)
         events.disconnected(error)
       }
-      const timeout = setTimeout(() => retire(new TransportError('WebSocket connection timed out.')), this.timeoutMs)
+      let opened = false
+      const timeout = setTimeout(() => {
+        const message = 'WebSocket connection timed out.'
+        retire(opened ? new TransportError(message) : new WebSocketOpenError('timeout', message))
+      }, this.timeoutMs)
       this.retire = retire
 
       const attempt = (offerProtocols: boolean) => {
+        opened = false
         let socket: WebSocket
         try {
           socket = offerProtocols
             ? new WebSocket(this.endpoint, [jsonProtocol, zstdProtocol])
             : new WebSocket(this.endpoint)
         } catch {
-          retire(new TransportError('The browser could not open this WebSocket URL. Check the address and HTTPS settings.'))
+          retire(new WebSocketOpenError('failed', 'The browser could not open this WebSocket URL. Check the address and HTTPS settings.'))
           return
         }
 
         this.socket = socket
         socket.binaryType = 'arraybuffer'
-        let opened = false
-        const failed = (error: Error, allowFallback = !opened) => {
+        const failed = (message: string, allowFallback = !opened) => {
           if (this.socket !== socket) return
           if (allowFallback && offerProtocols) {
             detach()
             attempt(false)
           } else {
-            retire(error)
+            retire(opened ? new TransportError(message) : new WebSocketOpenError('failed', message))
           }
         }
 
@@ -130,7 +138,7 @@ export class WebSocketTransport implements Transport {
               clearTimeout(timeout)
               resolve()
             } catch {
-              failed(new TransportError('Could not initialize WebSocket compression.'), true)
+              failed('Could not initialize WebSocket compression.', true)
             }
           } else {
             clearTimeout(timeout)
@@ -159,8 +167,8 @@ export class WebSocketTransport implements Transport {
           }
           events.message(raw)
         }
-        socket.onerror = () => failed(new TransportError('WebSocket failed. Check network access, the proxy and App Server.'))
-        socket.onclose = ({ code }) => failed(new TransportError(`WebSocket closed (${code}).`))
+        socket.onerror = () => failed('WebSocket failed. Check network access, the proxy and App Server.')
+        socket.onclose = ({ code }) => failed(`WebSocket closed (${code}).`)
       }
       attempt(this.useCompression)
     })

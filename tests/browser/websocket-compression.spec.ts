@@ -229,7 +229,7 @@ test('negotiates binary and text upgrades, falls back once on a legacy proxy, an
   await page.goto('/')
   const expectedTypes = { disabled: json, legacy: '', compressed: zstd }
   for (const [mode, protocol] of Object.entries(expectedTypes)) {
-    await page.getByRole('button', { name: 'Connection Settings' }).click()
+    if (mode !== 'disabled') await page.getByRole('button', { name: 'Connection Settings' }).click()
     await page.getByLabel('WebSocket URL').fill(`${endpoint}/${mode}`)
     await page.getByRole('button', { name: 'Save and Connect' }).click()
     await expect(page.locator('#status')).toHaveText('Connected')
@@ -297,7 +297,6 @@ test('saves a text-only preference per endpoint and restores automatic compressi
 
   await page.routeWebSocket('**/codex/ws', socket => socket.close())
   await page.goto('/')
-  await settings.click()
   await url.fill(`${endpoint}/compressed`)
   await expect(compression).toBeChecked()
   await compression.uncheck()
@@ -384,7 +383,6 @@ test('falls back to text before RPC when the CDN codec fails integrity verificat
     })
   })
   await page.goto('/')
-  await page.getByRole('button', { name: 'Connection Settings' }).click()
   await page.getByLabel('WebSocket URL').fill(`${endpoint}/compressed`)
   await page.getByRole('button', { name: 'Save and Connect' }).click()
   await expect(page.locator('#status')).toHaveText('Connected')

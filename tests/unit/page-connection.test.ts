@@ -1,9 +1,41 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { reconnectOnPageReturn } from '../../src/page-connection.ts'
-import type { AppState } from '../../src/state/app.ts'
+import { AppState } from '../../src/state/app.ts'
+import { WebSocketOpenError } from '../../src/transport/websocket.ts'
 
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
+
+test('a superseded startup failure never reaches the UI', async () => {
+  const fail: ((error: Error) => void)[] = []
+  const app = new AppState(() => ({
+    connect(events) {
+      const opening = Promise.withResolvers<void>()
+      fail.push(error => {
+        opening.reject(error)
+        events.disconnected(error)
+      })
+      return opening.promise
+    },
+    close() {},
+    send() {},
+  }))
+  const changes: string[] = []
+  app.subscribe(({ type }) => changes.push(type))
+
+  const initial = app.connect('initial')
+  const reconnect = app.connect('reconnect')
+  fail[0](new WebSocketOpenError('timeout', 'Old WebSocket timed out.'))
+  await initial
+  expect(app.connection).toBe('connecting')
+  expect(app.error).toBe('')
+
+  fail[1](new WebSocketOpenError('failed', 'New WebSocket failed.'))
+  await reconnect
+  expect(app.connection).toBe('disconnected')
+  expect(app.error).toContain('New WebSocket failed.')
+  expect(changes).not.toContain('defaultWebSocketOpenFailure')
+})
 
 function setup(connection: AppState['connection'], visibilityState: DocumentVisibilityState = 'visible') {
   type Listener = Parameters<AppState['subscribe']>[0]

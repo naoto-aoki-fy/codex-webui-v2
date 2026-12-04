@@ -39,6 +39,9 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const reconnect = document.querySelectorAll<HTMLButtonElement>('[data-reconnect]')
   const settings = document.querySelectorAll<HTMLButtonElement>('[data-settings]')
   const connectionDialog = byId<HTMLDialogElement>('connection-dialog')
+  const defaultWebSocketFailure = byId('default-websocket-failure')
+  let connectionPromptDismissed = false
+  window.addEventListener('pagehide', () => { connectionPromptDismissed = true }, { once: true })
   const connectionForm = byId<HTMLFormElement>('connection-form')
   const settingsContent = byId('settings-content')
   const settingsTabs = connectionForm.querySelectorAll<HTMLButtonElement>('[data-settings-tab]')
@@ -56,6 +59,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const modelLog = new ModelPickerLog()
   const renderConnectionDiagnostics = mountConnectionDiagnostics(app, connectionDialog, modelLog)
   const endpoint = byId<HTMLInputElement>('endpoint')
+  const endpointDescription = endpoint.getAttribute('aria-describedby') ?? ''
   const useCompression = byId<HTMLInputElement>('websocket-compression')
   const attachmentDirectory = byId<HTMLInputElement>('attachment-directory')
   const goalTextDirectory = byId<HTMLInputElement>('goal-text-directory')
@@ -471,6 +475,9 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     }
     if (standby.active) return
     switch (change.type) {
+      case 'defaultWebSocketOpenFailure':
+        if (!connectionPromptDismissed) openConnectionSettings(true)
+        break
       case 'reconnecting':
         followReconnect = followAfterDisconnect ?? (conversationVisible() && timeline.nearBottom())
         followAfterDisconnect = undefined
@@ -690,32 +697,35 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     historyDirectory.removeAttribute('aria-invalid')
     goalTextDirectory.removeAttribute('aria-invalid')
   }
-  for (const button of settings) {
-    button.onclick = () => {
-      byId('connection-endpoint').textContent = app.connectionEndpoint
-      endpoint.value = app.customEndpoint
-      useCompression.checked = app.useCompressionFor(endpoint.value)
-      attachmentDirectory.value = app.attachmentDirectory
-      historyDirectory.value = app.historyDirectory
-      goalTextDirectory.value = app.goalTextDirectory
-      clearEndpointError()
-      const os = app.historyHostOS
-      if (os && historyDirectory.value && !historyPath(historyDirectory.value, os)) {
-        endpointError.textContent = os === 'windows'
-          ? 'Use an absolute Windows drive path for the SQLite history directory.'
-          : 'Use an absolute Unix path for the SQLite history directory.'
-        historyDirectory.setAttribute('aria-invalid', 'true')
-      }
-      showSettingsCategory('connection')
-      connectionDialog.showModal()
-      settingsContent.scrollTop = 0
-      renderBrowserNotifications()
-      renderConnectionDiagnostics()
-      providers.renderServer()
-      renderConnectionDetails()
-      if (!mobile.matches) endpoint.focus()
+  function openConnectionSettings(automatic = false) {
+    connectionPromptDismissed = true
+    if (connectionDialog.open) return
+    defaultWebSocketFailure.hidden = !automatic
+    endpoint.setAttribute('aria-describedby', automatic ? `${defaultWebSocketFailure.id} ${endpointDescription}` : endpointDescription)
+    byId('connection-endpoint').textContent = app.connectionEndpoint
+    endpoint.value = app.customEndpoint
+    useCompression.checked = app.useCompressionFor(endpoint.value)
+    attachmentDirectory.value = app.attachmentDirectory
+    historyDirectory.value = app.historyDirectory
+    goalTextDirectory.value = app.goalTextDirectory
+    clearEndpointError()
+    const os = app.historyHostOS
+    if (os && historyDirectory.value && !historyPath(historyDirectory.value, os)) {
+      endpointError.textContent = os === 'windows'
+        ? 'Use an absolute Windows drive path for the SQLite history directory.'
+        : 'Use an absolute Unix path for the SQLite history directory.'
+      historyDirectory.setAttribute('aria-invalid', 'true')
     }
+    showSettingsCategory('connection')
+    connectionDialog.showModal()
+    settingsContent.scrollTop = 0
+    renderBrowserNotifications()
+    renderConnectionDiagnostics()
+    providers.renderServer()
+    renderConnectionDetails()
+    if (!mobile.matches) endpoint.focus()
   }
+  for (const button of settings) button.onclick = () => openConnectionSettings()
   for (const id of ['close-connection', 'cancel-connection']) {
     byId(id).onclick = () => connectionDialog.close()
   }

@@ -1,5 +1,5 @@
 import type { RpcId } from '../rpc/client.ts'
-import type { SocketInfo } from './websocket.ts'
+import type { SocketInfo, WebSocketOpenError } from './websocket.ts'
 
 export type ConnectionIntent = 'join' | 'reconnect' | 'settings'
 
@@ -15,4 +15,4 @@ export type WorkerMessage =
   | { type: 'reconnect' }
   | { type: 'open'; token: number; generation: number; socket: SocketInfo | undefined }
   | { type: 'frame'; token: number; raw: string; restored?: true }
-  | { type: 'disconnect'; token: number; message: string }
+  | { type: 'disconnect'; token: number; message: string; openFailure?: WebSocketOpenError['reason'] }

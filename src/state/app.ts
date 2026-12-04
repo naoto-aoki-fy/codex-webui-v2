@@ -23,7 +23,7 @@ import type { Thread } from '../protocol/generated/v2/Thread.ts'
 import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
 import { RpcRemoteError } from '../rpc/client.ts'
 import { Preferences } from '../storage/preferences.ts'
-import { parseWebSocketEndpoint, type Transport } from '../transport/websocket.ts'
+import { parseWebSocketEndpoint, WebSocketOpenError, type Transport } from '../transport/websocket.ts'
 import { readComposerPreferences, resolveComposer, type ComposerPreferences, type EffectiveSettings } from './composer.ts'
 import {
   cwdOrders, forkTitle, pinnedSectionId, sidebarViews, threadListSort, threadOrders, ThreadLists, ThreadPage,
@@ -46,6 +46,7 @@ import { validGoalDirectory, validGoalText } from '../goals/goal-texts.ts'
 type Status = 'disconnected' | 'connecting' | 'connected'
 type Change =
   | { type: 'controls' | 'threads' | 'selection' | 'requests' | 'composer' | 'metadata' | 'diagnostics' }
+  | { type: 'defaultWebSocketOpenFailure' }
   | { type: 'notification'; threadId: string; kind: 'completed' | 'failed' | 'interrupted' | 'approval' | 'question' }
   | { type: 'history'; threadId: string; pageTurnIds?: string[] }
   | { type: 'reconnecting'; retiredReads: ReadonlyMap<string, readonly string[]> }
@@ -1133,7 +1134,8 @@ export class AppState {
     this.emit({ type: 'controls' })
   }
 
-  async connect(intent: ConnectionIntent = 'join') {
+  async connect(intent: ConnectionIntent | 'initial' = 'join') {
+    const usingInitialDefault = intent === 'initial' && !this.endpoint
     let endpoint: string
     try {
       endpoint = this.endpoint ? parseWebSocketEndpoint(this.endpoint) : this.defaultEndpoint
@@ -1235,7 +1237,8 @@ export class AppState {
     this.modesStatus = 'unavailable'
     this.interrupting.clear()
     let initializing = false
-    const client = new CodexClient(this.transport(endpoint, this.useCompression(endpoint), intent), {
+    const transport = this.transport(endpoint, this.useCompression(endpoint), intent === 'initial' ? 'join' : intent)
+    const client = new CodexClient(transport, {
       notification: event => { if (this.client === client) this.notify(event) },
       request: (request, restored) => {
         if (this.client !== client) return
@@ -1318,6 +1321,7 @@ export class AppState {
         for (const page of this.projects.pages.values()) page.loading = false
         this.emit({ type: 'requests' })
         this.emit({ type: 'threads' })
+        if (usingInitialDefault && error instanceof WebSocketOpenError) this.emit({ type: 'defaultWebSocketOpenFailure' })
       },
       warning: error => { if (this.client === client) this.report(error) },
       responseTime: () => { if (this.client === client) this.emit({ type: 'diagnostics' }) },

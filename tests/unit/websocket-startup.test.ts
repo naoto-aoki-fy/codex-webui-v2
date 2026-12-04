@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { WebSocketTransport } from '../../src/transport/websocket.ts'
+import { WebSocketOpenError, WebSocketTransport } from '../../src/transport/websocket.ts'
 import type { createZstdStreams } from '../../src/transport/zstd.ts'
 
 type Streams = Awaited<ReturnType<typeof createZstdStreams>>
@@ -150,6 +150,7 @@ test.each(['disconnect', 'socket close', 'timeout', 'late rejection'])(
     expect(module.createStreams).not.toHaveBeenCalled()
     expect(sockets).toEqual([first])
     expect(events.disconnected).toHaveBeenCalledTimes(1)
+    expect(events.disconnected.mock.calls[0][0]).not.toBeInstanceOf(WebSocketOpenError)
   },
 )
 

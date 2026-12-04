@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { WebSocketTransport } from '../../src/transport/websocket.ts'
+import { TransportError, WebSocketOpenError, WebSocketTransport } from '../../src/transport/websocket.ts'
 import { createZstdStreams } from '../../src/transport/zstd.ts'
 
 class Socket {
@@ -10,11 +10,11 @@ class Socket {
   onopen?: (() => void) | null
   onerror?: (() => void) | null
   onmessage?: ((message: { data: unknown }) => void) | null
-  onclose?: (() => void) | null
+  onclose?: ((event: { code: number }) => void) | null
   send = vi.fn()
   close = vi.fn()
 
-  constructor(_endpoint: string, readonly protocols?: string[]) {
+  constructor(readonly url: string, readonly protocols?: string[]) {
     Socket.instances.push(this)
   }
 
@@ -128,7 +128,7 @@ test('a failed upgrade allows one protocol-free attempt within the original time
   vi.useFakeTimers()
   const { events, ready, socket } = connect(100)
   expect(socket.protocols).toEqual(['codex-json', 'codex-zstd-stream-v1'])
-  const timedOut = expect(ready).rejects.toThrow('timed out')
+  const timedOut = expect(ready).rejects.toMatchObject({ reason: 'timeout' })
   await vi.advanceTimersByTimeAsync(90)
   socket.onerror?.()
   const fallback = Socket.instances.at(-1)!
@@ -136,8 +136,34 @@ test('a failed upgrade allows one protocol-free attempt within the original time
   expect(events.disconnected).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(10)
   await timedOut
-  expect(events.disconnected).toHaveBeenCalledTimes(1)
+  expect(events.disconnected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason: 'timeout' }))
+  expect(events.disconnected.mock.calls[0][0]).toBeInstanceOf(WebSocketOpenError)
   expect(Socket.instances).toEqual([socket, fallback])
+})
+
+test('reports a WebSocket opening failure only after both upgrades fail', async () => {
+  const { events, ready, socket } = connect()
+  socket.onerror?.()
+  expect(events.disconnected).not.toHaveBeenCalled()
+  const fallback = Socket.instances.at(-1)!
+  expect(fallback.protocols).toBeUndefined()
+  fallback.onclose?.({ code: 1006 })
+  await expect(ready).rejects.toBeInstanceOf(WebSocketOpenError)
+  expect(events.disconnected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reason: 'failed' }))
+})
+
+test('a successful protocol-free upgrade produces no opening failure', async () => {
+  const { transport, events, ready, socket } = connect()
+  socket.onerror?.()
+  const fallback = Socket.instances.at(-1)!
+  fallback.open('')
+  await ready
+  expect(transport.socketInfo).toEqual({ scheme: 'ws', protocol: '' })
+  expect(events.disconnected).not.toHaveBeenCalled()
+  fallback.onclose?.({ code: 1001 })
+  const error = events.disconnected.mock.calls[0][0]
+  expect(error).toBeInstanceOf(TransportError)
+  expect(error).not.toBeInstanceOf(WebSocketOpenError)
 })
 
 test('plain connections close on a binary frame without falling back', async () => {

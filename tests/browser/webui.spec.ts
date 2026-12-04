@@ -1813,7 +1813,7 @@ test('recovers a failed initial connection from the list and keeps it open on re
   await expect(statusIcon).toHaveCSS('mask-image', /icons\/cloud-off\.svg/)
   await settings.press('Enter')
   const dialog = page.getByRole('dialog', { name: 'Connection Settings' })
-  await expect(dialog.getByRole('heading')).toBeFocused()
+  await expect(dialog.getByRole('heading', { name: 'Connection Settings' })).toBeFocused()
   await dialog.getByLabel('WebSocket URL').fill(remoteEndpoint)
   await dialog.getByRole('button', { name: 'Save and Connect' }).click()
   const alphaButton = page.locator('#threads [data-thread-id=alpha]')

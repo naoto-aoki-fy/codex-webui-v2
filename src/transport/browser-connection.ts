@@ -1,5 +1,5 @@
 import type { ConnectionIntent, TabMessage, WorkerMessage } from './shared-messages.ts'
-import { TransportError, WebSocketTransport, type SocketInfo, type Transport, type TransportEvents } from './websocket.ts'
+import { TransportError, WebSocketOpenError, WebSocketTransport, type SocketInfo, type Transport, type TransportEvents } from './websocket.ts'
 
 type Binding = {
   token: number; events: TransportEvents; resolve(): void; reject(error: Error): void; socket?: SocketInfo
@@ -53,7 +53,9 @@ class SharedConnection {
             binding.events.message(data.raw, data.restored)
             break
           case 'disconnect':
-            this.disconnect(new TransportError(data.message))
+            this.disconnect(data.openFailure
+              ? new WebSocketOpenError(data.openFailure, data.message)
+              : new TransportError(data.message))
             break
         }
       }

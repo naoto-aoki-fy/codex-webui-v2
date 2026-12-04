@@ -45,9 +45,9 @@ Follow the deployment guide for [GitHub Pages with Tailscale Serve](docs/deploym
 
 ## 3. Set up the first connection
 
-1. In the WebUI, open **Connection Settings** and enter the proxy's WebSocket URL in **WebSocket URL**. Use an address reachable from your browser. For GitHub Pages, use `wss://`. The Nginx examples use the path `/codex/ws`.
-2. Select **Save and Connect**.
-3. When the **Threads** list finishes loading, setup is complete.
+1. Open the WebUI. With **WebSocket URL** blank, it first tries `/codex/ws` on the same origin. If the WebSocket cannot open after fallback, **Connection Settings** opens once for that page load. If you already opened Settings, the WebUI leaves your edits and dismissal in place.
+2. To use a separate proxy, enter its browser-reachable address in **WebSocket URL** and select **Save and Connect**. You can also open **Connection Settings** from the sidebar. For GitHub Pages, use `wss://`. The Nginx examples use the path `/codex/ws`.
+3. When the **Threads** list finishes loading, setup is complete. Saved URLs are used on reload. This includes an explicitly entered and saved same-origin URL. The WebUI displays reconnect and App Server initialization failures in the main view or mobile sidebar.
 
 ## Documentation
 

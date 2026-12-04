@@ -13,5 +13,5 @@ const app = new AppState(
 )
 mount(app, mountFavicon(app))
 window.addEventListener('storage', event => app.handleComposerStorage(event))
-void app.connect()
+void app.connect('initial')
 reconnectOnPageReturn(app, document, window)
