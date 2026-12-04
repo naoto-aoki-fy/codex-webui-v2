@@ -25,6 +25,7 @@ After the module loads, codec initialization fetches the pinned `zstd-codec@0.1.
 | Connection | `initialize`, `initialized` |
 | Thread list and subscription | `thread/list`, `thread/loaded/list`, `thread/read`, `thread/start`, `thread/resume`, thread started, name and status notifications |
 | Native conversation forks | `thread/fork`, `thread/started`, `thread/turns/list` |
+| Subagent conversations | Descendant-filtered `thread/list`, `thread/turns/list`, `collabAgentToolCall` and `subAgentActivity` item lifecycle |
 | Thread management | `thread/name/set`, `thread/archive`, `thread/unarchive`, `threadSection/list`, `thread/section/move`, `thread/search`, `thread/readState/update` and associated notifications |
 | Projects and assignment | `project/list`, `project/read`, `project/create`, `project/update`, `project/move`, `project/delete`, `thread/metadata/update`, `project/changed`, `thread/project/updated` |
 | Workspace selection and file discovery | `fs/readDirectory`, `fs/getMetadata`, `fuzzyFileSearch`, and optional `environment/info` for the local environment’s initial cwd |
@@ -56,6 +57,18 @@ The generator lists the exact methods and retained definitions. Runtime checks a
 A move to Pinned replaces any existing section membership. Project assignment is a separate native field. Codex retains pinned membership when archiving; the pin becomes visible again on restoration. Discovery hides pin actions when the server lacks the built-in section. A deleted-thread notification prunes the row and returns to the list if the thread was selected. This client exposes no deletion action.
 
 The server has no atomic idle-only archive option. The browser checks native activity before sending the mutation and keeps its local prompt controls guarded while archive is pending. Another client can still start work between the check and the archive RPC. The pinned server’s default `created_at` message-search cursor can omit or repeat results at a page boundary. The verified `updated_at` cursor retains subsecond precision. The client follows opaque cursors and stops on repeated cursors.
+
+## Subagent conversations
+
+The header list pages through `thread/list` with the selected `ancestorThreadId`, `sourceKinds: ["subAgentThreadSpawn"]`, `archived: false` and all model providers. Each row uses the spawned agent path, then its nickname and role, then its Thread ID. The list can read one recent `thread/turns/list` summary per child with up to four reads in flight. Opening a specific child uses the ordinary resume and history flow. The pre-archive check continues to query both active and archived descendants across all sources.
+
+List rows and delegation items use the native child ID. `collabAgentToolCall.receiverThreadIds` supplies the targets for each operation, and `subAgentActivity.agentThreadId` supplies its activity target. Live waits retain the targets from their start when the completion reports a subset. Saved history exposes the IDs present in the saved item. App Server 0.171.0 can persist only the wait completion subset. If a saved event has no target IDs, its operation summary remains available. [Pinned wait implementation](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/core/src/tools/handlers/multi_agents/wait.rs)
+
+A completed `spawnAgent` operation acknowledges the launch. Per-child `agentsStates`, activity items and child turn results supply outcome evidence. An idle thread without an observed outcome shows its idle state. An open list re-reads after reconnect. The browser retires in-flight reads when their connection, selection or list request changes. Names, results and event bodies remain in memory and render as text.
+
+The child uses the same `#/thread/<id>` route. `parentThreadId` drives the parent link. Archived children use the read-only history fallback. An explicit `canAcceptDirectInput: false` disables direct turn controls. An observed managed agent path also disables input when capability information is missing. Existing request objects retain their original thread and RPC request IDs.
+
+Run `python3 -B tests/native/subagents.py /path/to/codex --browser` with the production build and an installed App Server 0.171.0. A local Responses fixture drives two native V1 spawns and a multi-target wait, then a V2 spawn using a fixture model catalog entry. It compares generated IDs across descendant pages, live delegation events, stored items and opened history. Production Chrome follows the list and stored operation links and verifies that the V2 child is view-only. Mocked Chrome covers reconnect and parent draft and scroll restoration at desktop and mobile widths. Authenticated providers and hosted deployment are outside this verification.
 
 ## Saved history and tool output
 

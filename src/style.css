@@ -261,6 +261,21 @@ main { display: flex; flex-direction: column; min-height: 0; min-width: 0; backg
 .conversation-context { display: flex; gap: .35rem .75rem; min-width: 0; font-size: .75rem; }
 .conversation-context p { font-size: inherit; }
 .toolbar-actions { flex: none; margin-inline-start: auto; }
+#back-to-parent { flex: none; }
+#subagents {
+  max-height: 42dvh;
+  overflow: auto;
+  padding: .5rem .75rem;
+  border-block: 1px solid var(--divider);
+}
+#subagents-status:not(:empty) { margin-bottom: .35rem; }
+#subagent-rows, .subagent-links { margin: 0; padding: 0; list-style: none; }
+#subagent-rows li { padding-block: .3rem; overflow-wrap: anywhere; }
+#subagent-rows li + li { border-top: 1px solid var(--divider); }
+.subagent-row-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem; }
+.subagent-row-heading span, .subagent-excerpt { color: var(--muted); font-size: .85rem; }
+.subagent-links a { display: inline-block; overflow-wrap: anywhere; }
+.layout:not([data-new-thread])[data-composer="expanded"] #subagents, [data-new-thread] #subagents { display: none; }
 .conversation-heading a, .fork-feedback { overflow-wrap: anywhere; }
 .fork-feedback { padding: .4rem .85rem; }
 .fork-feedback a { display: inline-block; padding-block: .3rem; }
@@ -728,6 +743,11 @@ dialog h2 { font-size: 1rem; font-weight: 600; }
   .sidebar-scroll { padding: .5rem; }
   #conversation-provider { display: none; }
   .toolbar-actions button { padding-inline: .35rem; }
+  :is(#back-to-parent, #subagent-rows a, .subagent-links a) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
   #active-thread-actions { background: transparent; }
   #active-thread-actions:hover { background: var(--highlight); }
   .conversation-title { gap: .35rem; }

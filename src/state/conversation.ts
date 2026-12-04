@@ -12,6 +12,7 @@ import type { TurnsPage } from '../protocol/generated/v2/TurnsPage.ts'
 import type { Turn } from '../protocol/generated/v2/Turn.ts'
 import { structuredTurnErrorMessage } from '../codex/turn-errors.ts'
 import type { TurnPlanUpdatedNotification } from '../protocol/generated/v2/TurnPlanUpdatedNotification.ts'
+import { withSubagentTargets } from './subagents.ts'
 
 export type ItemView = {
   id: string
@@ -224,7 +225,7 @@ export class Conversation {
         if (finished || !view.live || !view.item || (view.stream && view.stream !== item.type)) {
           if (finished || (view.stream && view.stream !== item.type)) clearStream(view)
           if (!previous) view.startedAtMs = view.completedAtMs = undefined
-          view.item = item
+          view.item = withSubagentTargets(item, previous)
           if (full) {
             view.outputDeferred = undefined
             view.outputRead = undefined
@@ -293,7 +294,7 @@ export class Conversation {
         const retained = view.fetchedOutput ? view.item : this.retainedOutputs.get(turn.id)?.get(item.id)
         if (!previous) view.startedAtMs = view.completedAtMs = undefined
         if (reconnect || finishFragment) clearStream(view)
-        view.item = item
+        view.item = withSubagentTargets(item, previous)
         view.completed = (reconnect ? false : view.completed) || finished
         if (reconnect || finishFragment) view.retainedPartial = !finished || undefined
         view.outputDeferred = outputDeferred || undefined
@@ -399,7 +400,8 @@ export class Conversation {
       if (!previous) view.startedAtMs = view.completedAtMs = undefined
       if (completed || (view.stream && view.stream !== item.type)) clearStream(view)
       if (completed) view.retainedPartial = undefined
-      view.item = withItemTimes(item, item.startedAtMs ?? previous?.startedAtMs, item.completedAtMs ?? previous?.completedAtMs)
+      view.item = withItemTimes(withSubagentTargets(item, previous),
+        item.startedAtMs ?? previous?.startedAtMs, item.completedAtMs ?? previous?.completedAtMs)
       view.live = true
       view.outputDeferred = undefined
       view.outputRead = undefined

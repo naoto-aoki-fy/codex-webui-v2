@@ -141,6 +141,10 @@ export class CodexClient {
     return this.pages(cursor => this.listThreads(cursor, filters))
   }
 
+  listSubagents(ancestorThreadId: string) {
+    return this.listThreadPages({ ancestorThreadId, archived: false, modelProviders: [], sourceKinds: ['subAgentThreadSpawn'] })
+  }
+
   listThreadByArchive(threadId: string, archived: boolean) {
     return this.listThreads(null, {
       archived, includedThreadIds: [threadId], modelProviders: [], sourceKinds: allSources,

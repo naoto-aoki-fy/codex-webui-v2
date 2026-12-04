@@ -26,6 +26,7 @@ import { pageTitle } from './page-title.ts'
 import { standby } from './standby.ts'
 import { mountRequestAutoDisplay } from './request-auto-display.ts'
 import { mountComposerSkills, mountSkillSettings } from './skills.ts'
+import { mountSubagents } from './subagents.ts'
 
 export function mount(app: AppState, clearFavicon?: () => void) {
   const layout = document.querySelector<HTMLElement>('.layout')!
@@ -144,7 +145,9 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     ids => app.setVisibleHistoryTurns(ids),
     turnId => app.retryHistoryItems(turnId),
     (turnId, itemId) => { void app.readHistoryOutput(turnId, itemId) },
-    () => ({ filesystem: conversationFilesystem, cwd: app.workspaceCwd, signal: fileSession.signal }))
+    () => ({ filesystem: conversationFilesystem, cwd: app.workspaceCwd, signal: fileSession.signal }),
+    (id, path) => app.subagentName(id, path))
+  const renderSubagents = mountSubagents(app)
   const sidebar = mountSidebarLayout(layout, mobile, !app.activeId)
   const composerTools = byId<HTMLDetailsElement>('composer-tools')
   const composerToolsTrigger = composerTools.querySelector('summary')!
@@ -174,7 +177,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const showThreadsFromExpanded = byId<HTMLButtonElement>('show-threads-from-expanded')
   const showComposer = byId<HTMLButtonElement>('show-composer')
   let composerView: 'normal' | 'collapsed' | 'expanded' = 'normal'
-  const historyPositions = new Map<string, number>()
+  const historyPositions = new Map<string, { top: number; operations: ReturnType<Timeline['openOperations']> }>()
   let renderedThread: string | undefined
   let restoreTop: number | undefined
   const streamingItems = new Map<string, Set<string>>()
@@ -357,6 +360,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     const sourceId = thread?.forkedFromId
     forkSource.hidden = !sourceId || sourceId === id
     if (sourceId) forkSource.href = threadHash(sourceId)
+    renderSubagents()
     if (forkDialog.open && (!forkIntent || forkIntent.id !== id || forkIntent.owner !== app.threadLists
       || !app.forkAvailable(forkIntent.cutoff))) {
       forkDialog.close('cancel')
@@ -377,7 +381,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       : active?.ready ? 'Send a message to start the conversation.'
       : active?.historyLoaded ? 'This conversation has no stored turns.'
       : id ? 'Conversation history is unavailable.' : 'Select or create a thread.'
-    draft.disabled = newDraft ? app.creating : !id || app.verifyingForkHistory
+    draft.disabled = newDraft ? app.creating : !id || app.verifyingForkHistory || app.subagentViewOnly
     const value = newDraft ? newDraft.body : app.draft
     const draftChanged = draft.value !== value
     const stopHidden = !!newDraft || !active?.running
@@ -416,7 +420,8 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       : providerIssue ? providerIssue
       : planIssue ? `Plan selected. ${planIssue}`
       : app.checkingComposerSettings ? 'Checking saved execution settings…'
-      : connected && active?.ready && !active.acceptsInput ? 'Direct input is unavailable' : ''
+      : connected && (app.subagentViewOnly || (active?.ready && !active.acceptsInput))
+        ? 'Direct input is unavailable' : ''
     if (threadStatus.textContent !== statusText || retry.hidden !== hideRetry
       || refreshThreadProviders.hidden !== hideRefresh || confirmHistory.hidden !== hideConfirm) {
       preserveBottom(() => {
@@ -493,13 +498,16 @@ export function mount(app: AppState, clearFavicon?: () => void) {
         followReconnect = false
         followAfterDisconnect = undefined
         cancelStreamingFrame()
-        if (mobile.matches && renderedThread && restoreTop === undefined) {
-          historyPositions.set(renderedThread, scroll.scrollTop)
+        const nextThread = app.activeId ? JSON.stringify([app.connectionEndpoint, app.activeId]) : undefined
+        const switched = renderedThread !== nextThread
+        if (switched && renderedThread && restoreTop === undefined) {
+          historyPositions.set(renderedThread, { top: scroll.scrollTop, operations: timeline.openOperations() })
         }
         metadataControls.open = false
-        renderedThread = app.activeId ? JSON.stringify([app.connectionEndpoint, app.activeId]) : undefined
-        restoreTop = mobile.matches && renderedThread ? historyPositions.get(renderedThread) : undefined
-        timeline.reset()
+        renderedThread = nextThread
+        const position = switched && renderedThread ? historyPositions.get(renderedThread) : undefined
+        restoreTop = position?.top
+        timeline.reset(position?.operations)
         timeline.history(app.active)
         recordResponseDom()
         renderThreads()
@@ -512,9 +520,15 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       case 'threads':
         renderThreads()
         renderControls()
+        timeline.refreshAgentLinks()
         approvals.render()
         userInput.render()
         if (!newDraft) composerSettings.render()
+        break
+      case 'subagents':
+        renderSubagents()
+        timeline.refreshAgentLinks()
+        if (app.activeId && !newDraft && app.subagentViewOnly !== draft.disabled) renderControls()
         break
       case 'composer':
         if (!newDraft) composerSettings.render()
@@ -540,6 +554,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
         if (change.threadId === app.activeId) {
           const keepPosition = change.pageTurnIds !== undefined
           timeline.history(app.active, keepPosition, renderControls)
+          timeline.refreshAgentLinks()
           recordResponseDom(undefined, undefined, true)
           restoreHistoryPosition()
         }
@@ -548,6 +563,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
         if (change.threadId === app.activeId) {
           renderStreamingItems()
           timeline.reconcileHistory(app.active, change.itemsByTurn, followReconnect && conversationVisible())
+          timeline.refreshAgentLinks()
           for (const id of change.itemsByTurn.keys()) recordResponseDom(id, undefined, true)
           approvals.render()
           renderControls()
@@ -562,6 +578,8 @@ export function mount(app: AppState, clearFavicon?: () => void) {
           const follow = change.itemId === undefined && !!turn.savedHistory?.page.reconnect
             && followReconnect && conversationVisible()
           timeline.updateSavedItems(turn, change.itemId, follow)
+          timeline.refreshAgentLinks()
+          if (app.subagents.open) renderSubagents()
           recordResponseDom(change.turnId, change.itemId, true)
         }
         break
@@ -575,7 +593,10 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       }
       case 'turn':
       case 'item': {
-        if (change.type === 'turn') renderThreads()
+        if (change.type === 'turn') {
+          renderThreads()
+          if (app.subagents.open) renderSubagents()
+        }
         if (change.type === 'item' && !change.streaming && Array.from(app.approvals.values()).some(
           ({ params }) => params.threadId === change.threadId && params.turnId === change.turnId
             && params.itemId === change.itemId,
@@ -916,12 +937,15 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     layout.hidden = false
     const thread = app.activeId ? JSON.stringify([app.connectionEndpoint, app.activeId]) : undefined
     if (thread !== renderedThread) {
-      if (renderedThread && standbyPosition) historyPositions.set(renderedThread, standbyPosition.top)
+      if (renderedThread && standbyPosition) {
+        historyPositions.set(renderedThread, { top: standbyPosition.top, operations: timeline.openOperations() })
+      }
       renderedThread = thread
-      restoreTop = mobile.matches && thread ? historyPositions.get(thread) : undefined
+      const position = thread ? historyPositions.get(thread) : undefined
+      restoreTop = position?.top
       standbyPosition = undefined
       metadataControls.open = false
-      timeline.reset()
+      timeline.reset(position?.operations)
     }
     const { id, message, newThread } = displayedRoute
     renderRoute(id, message, newThread, false)

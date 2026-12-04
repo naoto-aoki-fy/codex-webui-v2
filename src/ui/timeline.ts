@@ -105,6 +105,8 @@ class TurnElement {
     private readonly markdown: MarkdownView,
     private readonly inspectFile?: (path: string, trigger: HTMLButtonElement) => void,
     private readonly files?: ConversationFiles,
+    private readonly agentName?: (id: string, path?: string) => string,
+    private readonly restoredGroups?: Set<string>,
   ) {
     this.plan.hidden = true
     this.fork.hidden = this.attribution.hidden = this.breakdown.hidden = this.footer.hidden = true
@@ -171,7 +173,7 @@ class TurnElement {
       if (!item) continue
       let view = this.items.get(id)
       if (!view) {
-        view = new ItemElement(this.markdown, this.inspectFile, this.loadOutput, this.files)
+        view = new ItemElement(this.markdown, this.inspectFile, this.loadOutput, this.files, this.agentName)
         this.items.set(id, view)
         arrange = true
       }
@@ -188,6 +190,14 @@ class TurnElement {
     return node?.dataset.type === 'agentMessage' ? node : undefined
   }
 
+  refreshAgentLinks() {
+    for (const item of this.items.values()) item.refreshAgentLinks()
+  }
+
+  openOperations() {
+    return new Set([...this.groups].filter(([, group]) => group.node.open).map(([id]) => id))
+  }
+
   private arrangeItems(turn: TurnView) {
     const focused = document.activeElement
     const expanded = new Set([...this.groups.values()].filter(group => group.node.open))
@@ -199,7 +209,9 @@ class TurnElement {
       if (run.length >= 2 && run.some(({ node }) => node.dataset.type !== 'reasoning')) {
         const group = run.find(entry => entry.group && !used.has(entry.group))?.group ?? new OperationGroup()
         // Keep expanded runs and visible individual details open when history changes a run.
-        group.node.open = run.some(({ node, group }) => node.querySelector(':scope > .conversation-file:not([hidden])')
+        let restored = false
+        for (const { id } of run) restored = this.restoredGroups?.delete(id) || restored
+        group.node.open = restored || run.some(({ node, group }) => node.querySelector(':scope > .conversation-file:not([hidden])')
           || (group ? expanded.has(group) : node.querySelector(':scope > details[open]')))
         used.add(group)
         for (const { id } of run) next.set(id, group)
@@ -290,6 +302,7 @@ export class Timeline {
 
   private forksAvailable = false
   private snapshot?: Snapshot
+  private restoredOperations?: ReadonlyMap<string, ReadonlySet<string>>
 
   constructor(
     private readonly root: HTMLElement,
@@ -302,6 +315,7 @@ export class Timeline {
     private readonly retryItems: (turnId: string) => void,
     private readonly loadOutput: (turnId: string, itemId: string) => void,
     private readonly files: ConversationFiles,
+    private readonly agentName: (id: string, path?: string) => string,
   ) {
     this.markdown = createMarkdownView(root, render => {
       standby.render(() => this.preserveReadingPosition(render, true, '.markdown'))
@@ -341,13 +355,23 @@ export class Timeline {
     for (const view of this.turns.values()) view.updateFork(available)
   }
 
-  reset() {
+  openOperations() {
+    const result = new Map<string, ReadonlySet<string>>()
+    for (const [id, turn] of this.turns) {
+      const open = turn.openOperations()
+      if (open.size) result.set(id, open)
+    }
+    return result
+  }
+
+  reset(openOperations?: ReadonlyMap<string, ReadonlySet<string>>) {
     for (const turn of this.turns.values()) turn.dispose()
     this.observer.disconnect()
     this.visible.clear()
     this.root.replaceChildren()
     this.turns.clear()
     this.snapshot = undefined
+    this.restoredOperations = openOperations
   }
 
   history(conversation: Conversation | undefined, keepPosition = false, updateControls?: () => void) {
@@ -495,12 +519,17 @@ export class Timeline {
     return this.scroll.scrollHeight - this.scroll.scrollTop - this.scroll.clientHeight < 80
   }
 
+  refreshAgentLinks() {
+    for (const turn of this.turns.values()) turn.refreshAgentLinks()
+  }
+
   private turn(turn: TurnView) {
     let view = this.turns.get(turn.id)
     if (!view) {
       const id = turn.id
       view = new TurnElement(trigger => this.onFork(trigger, id),
-        () => this.retryItems(id), itemId => this.loadOutput(id, itemId), this.markdown, this.inspectFile, this.files)
+        () => this.retryItems(id), itemId => this.loadOutput(id, itemId), this.markdown, this.inspectFile, this.files, this.agentName,
+        new Set(this.restoredOperations?.get(id)))
       view.node.dataset.turnId = id
       view.updateHeader(turn)
       this.updateMetadata(view, turn)

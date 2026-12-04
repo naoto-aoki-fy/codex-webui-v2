@@ -3,6 +3,7 @@ import { ItemTimestamp } from './item-timestamp.ts'
 import type { TurnMetadata } from '../history/metadata.ts'
 import { uploadedPaths } from '../codex/workspace-path.ts'
 import type { UserInput } from '../protocol/generated/v2/UserInput.ts'
+import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
 import type { TurnPlanUpdatedNotification } from '../protocol/generated/v2/TurnPlanUpdatedNotification.ts'
 import type { FileUpdateChange } from '../protocol/generated/v2/FileUpdateChange.ts'
 import { commandOutputLimit, type ItemView } from '../state/conversation.ts'
@@ -456,6 +457,11 @@ function fileChanges(node: HTMLElement, signal: AbortSignal): Renderer {
 export class ItemElement {
   readonly node = element('article', 'item')
   private groupDetails?: HTMLElement
+  private agentLinks?: {
+    list: HTMLUListElement
+    links: Map<string, HTMLAnchorElement>
+    path?: string
+  }
   private renderer?: Renderer
   private events?: AbortController
   private timestamp?: ItemTimestamp
@@ -465,12 +471,48 @@ export class ItemElement {
     private readonly inspectFile?: (path: string, trigger: HTMLButtonElement) => void,
     private readonly loadOutput?: (id: string) => void,
     private readonly files?: ConversationFiles,
+    private readonly agentName?: (id: string, path?: string) => string,
   ) {}
 
   dispose() { this.events?.abort() }
 
   updateMetadata(view: ItemView, turn?: TurnMetadata) {
     this.timestamp?.update(view, turn?.items.get(view.id))
+  }
+
+  refreshAgentLinks() {
+    if (!this.agentLinks) return
+    const { links, path } = this.agentLinks
+    for (const [id, link] of links) setText(link, this.agentName?.(id, path) ?? id)
+  }
+
+  private updateAgentLinks(item?: ThreadItem) {
+    const targets = subagentTargets(item)
+    if (!this.agentLinks && !targets.length) return
+    if (!this.agentLinks) {
+      const list = element('ul', 'subagent-links')
+      this.node.append(list)
+      this.agentLinks = { list, links: new Map() }
+    }
+    const { list, links } = this.agentLinks
+    this.agentLinks.path = item?.type === 'subAgentActivity' ? item.agentPath : undefined
+    const previous = [...links.keys()]
+    if (targets.length !== previous.length || targets.some((id, index) => id !== previous[index])) {
+      const rows = []
+      const ordered = new Map<string, HTMLAnchorElement>()
+      for (const id of targets) {
+        const link = links.get(id) ?? element('a')
+        link.href = threadHash(id)
+        const row = element('li')
+        row.append(link)
+        rows.push(row)
+        ordered.set(id, link)
+      }
+      list.replaceChildren(...rows)
+      this.agentLinks.links = ordered
+    }
+    list.hidden = !targets.length
+    this.refreshAgentLinks()
   }
 
   update(view: ItemView, turn?: TurnMetadata) {
@@ -482,6 +524,7 @@ export class ItemElement {
       this.node.dataset.type = type
       this.node.replaceChildren()
       this.groupDetails = undefined
+      this.agentLinks = undefined
       const hasCopyFooter = type === 'userMessage' || type === 'agentMessage' || type === 'plan'
       const footer = element('footer', hasCopyFooter ? 'message-footer' : 'item-time')
       const { signal } = this.events
@@ -529,6 +572,9 @@ export class ItemElement {
       this.timestamp = new ItemTimestamp(footer)
     }
     this.renderer(view)
+    if (type === 'collabAgentToolCall' || type === 'subAgentActivity') this.updateAgentLinks(view.item)
     this.updateMetadata(view, turn)
   }
 }
+import { subagentTargets } from '../state/subagents.ts'
+import { threadHash } from '../state/thread-route.ts'

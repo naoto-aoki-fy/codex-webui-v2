@@ -26,6 +26,14 @@ The conversation timeline renders Codex replies as Markdown with copyable code b
 
 Historical messages show recorded item times and, where available, the recorded model and reasoning effort. Select a timestamp to inspect its full local date and time with milliseconds and the time zone. The WebUI can recover additional metadata using fixed read-only Python scripts on the App Server host. [Historical response metadata, host requirements and configuration](historical-response-metadata.md)
 
+## Open a subagent conversation
+
+Select **Subagents** in the conversation header to see non-archived descendants, their status and a short excerpt when a result is available. Agent paths identify nested agents. If the list fails to load, use **Retry loading subagents**. An open list refreshes when you reconnect.
+
+Select an agent in the list or open a launch, wait or activity event in the timeline and follow its agent link. A saved event can still open an archived child. **Back to parent** opens the immediate parent, including from a direct child link or a nested agent. Browser Back retraces the conversations you visited. Drafts and reading position are restored when you return.
+
+The child view loads its own history. When direct input is unavailable, prompts, steering and stopping are disabled. Approvals and questions still belong to the conversation that requested them. [Subagent protocol and verification](protocol.md#subagent-conversations)
+
 ## Fork a conversation
 
 Use **Fork** in an idle, stored conversation to open a separate native conversation with its history. Use **Fork** in the footer of a completed, interrupted or failed turn to include history through that turn. Any live work, approvals and questions stay in the source conversation. The fork starts with its own empty draft. Its title uses the parent’s displayed title with a generation prefix such as `Fork: ` or `Fork[2]: `.
