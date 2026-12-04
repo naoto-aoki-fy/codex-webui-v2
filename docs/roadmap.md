@@ -128,9 +128,11 @@ Mocked Chrome verified the bubble and its Markdown colors through light → dark
 
 ### Composer and thread list menu dismissal
 
-The composer’s “+” menu and the sidebar’s List options menu close when a click or tap lands outside them. The same action can focus the message input or open another thread. The triggers still toggle their menus, the description and list settings stay usable while open, and Escape returns focus to the trigger. Dialogs opened from either menu retain their existing focus behavior.
+The composer’s “+” menu and the sidebar’s List options menu close when a click or tap lands outside them. The same action can focus the message input or open another thread. The triggers still toggle their menus, list settings stay usable while open, and Escape returns focus to the trigger. Dialogs opened from either menu retain their existing focus behavior.
 
 Mocked Chrome covers desktop clicks at 1440 × 900 and touch input at 390 × 760, including conversation whitespace, typing after dismissal, one-action thread selection, changing the sidebar view and sort order, and focus after Escape and dialog close.
+
+**Attach files** uses its native tooltip as its accessible description. An unsuccessful Python check adds a recheck instruction until upload support returns. Mocked Chrome covers the tooltip text and focus before and after the recheck on desktop and mobile.
 
 Type checking, all 233 unit tests, all 123 mocked Chrome tests, and the production and GitHub Pages builds passed locally.
 

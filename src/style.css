@@ -1067,7 +1067,6 @@ dialog :is(select, summary):focus-visible {
 }
 #composer-plan-mode .ui-icon { vertical-align: text-bottom; }
 .attachment-menu button { background: transparent; border-color: transparent; text-align: start; }
-#attachment-memory { color: var(--muted); padding: .2rem .45rem; }
 .file-completion { inset-inline: 0; }
 @media (max-width: 767px) {
   .composer-tools summary { min-width: 44px; min-height: 44px; }

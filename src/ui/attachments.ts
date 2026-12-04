@@ -6,6 +6,7 @@ import { element } from './text-block.ts'
 export function mountAttachments(app: AppState, composer: HTMLFormElement, draft: HTMLTextAreaElement, newThread: () => boolean) {
   const pick = byId<HTMLButtonElement>('attach-images')
   const pickFiles = byId<HTMLButtonElement>('attach-files')
+  const attachFilesTitle = pickFiles.title
   const fileInput = byId<HTMLInputElement>('general-attachment-input')
   const input = byId<HTMLInputElement>('attachment-input')
   const region = byId('composer-attachments')
@@ -76,6 +77,7 @@ export function mountAttachments(app: AppState, composer: HTMLFormElement, draft
   return () => {
     if (newThread()) {
       pick.disabled = pickFiles.disabled = region.hidden = true
+      pickFiles.title = attachFilesTitle
       signature = ''
       stopDrag()
       return
@@ -84,7 +86,9 @@ export function mountAttachments(app: AppState, composer: HTMLFormElement, draft
     const destination = app.attachmentUploadDestination
     pick.disabled = !app.canAttach
     pickFiles.disabled = !app.canAttach || capabilities?.upload === false
-    pickFiles.title = capabilities?.upload === false ? 'Recheck Python in Workspace files.' : ''
+    pickFiles.title = capabilities?.upload === false
+      ? `${attachFilesTitle}\nRecheck Python in Workspace files.`
+      : attachFilesTitle
     if (pick.disabled) stopDrag()
     const entries = app.attachments
     const warning = [app.attachmentError, app.attachmentLimitError].filter(Boolean).join(' ')
