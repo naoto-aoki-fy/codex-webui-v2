@@ -2,6 +2,7 @@
 
 UUID_RE = re.compile(UUID)
 EFFORTS = {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
+MODES = {"default", "plan"}
 MISSING = object()
 MAX_TURNS = 25
 MAX_ITEMS = 160
@@ -272,10 +273,13 @@ class Reader:
                 active = False
             elif active and (exact or (event == "model_reroute" and "turn_id" not in payload)):
                 evidence.observe(record, turn, {}, owner)
-        if (active and evidence.context and not evidence.complete and not evidence.ambiguous
+        mode = evidence.mode_field()
+        if (active and (evidence.context or mode) and not evidence.complete and not evidence.ambiguous
                 and evidence.owners in (set(), {owner})
                 and (self.mode != "legacy" or not (self.fork or evidence.copied) or evidence.owners == {owner})):
             self.live = {"id": turn, "model": evidence.model_field(), "effort": field(evidence.effort, effort=True)}
+            if mode:
+                self.live["mode"] = mode
 
     def index_ranges(self, stream, index, header_end, first, size, owner):
         projection, positions, previous = index
@@ -408,6 +412,7 @@ class Evidence:
     def __init__(self):
         self.model = set()
         self.effort = set()
+        self.modes = set()
         self.current_context = None
         self.response_contexts = set()
         self.items = {}
@@ -423,6 +428,9 @@ class Evidence:
         exact = payload.get("turn_id") == turn
         if kind == "turn_context":
             self.context |= exact
+            collaboration = payload.get("collaboration_mode")
+            if exact and collaboration is not None:
+                self.observe_mode(collaboration.get("mode") if isinstance(collaboration, dict) else MISSING)
             model = payload.get("model")
             effort = payload.get("effort", MISSING)
             valid_effort = effort is None or (isinstance(effort, str) and effort in EFFORTS)
@@ -441,6 +449,7 @@ class Evidence:
             if event == "task_started" and exact:
                 self.ambiguous |= self.started or self.complete
                 self.started = True
+                self.observe_mode(payload.get("collaboration_mode_kind"))
             elif event in ("task_complete", "turn_aborted") and exact:
                 self.ambiguous |= not self.started or self.complete
                 self.complete = True
@@ -472,6 +481,16 @@ class Evidence:
                 times.add(value if positive(value) and value <= 8640000000000000 else None)
                 if item_type == "agentMessage":
                     contexts.update(response_contexts if self.started and not self.complete else {None})
+
+    def observe_mode(self, value):
+        if value is not None:
+            self.modes.add(value if isinstance(value, str) and value in MODES else MISSING)
+
+    def mode_field(self):
+        if MISSING in self.modes or len(self.modes) > 1:
+            return {"status": "conflict"}
+        if self.modes:
+            return {"status": "recorded", "value": next(iter(self.modes))}
 
     def model_field(self):
         return {"status": "conflict"} if self.rerouted else field(self.model)
@@ -507,6 +526,9 @@ class Evidence:
                     item.update(model=item_model, effort=item_effort)
                 items.append(item)
         result = {"id": turn, "ownerId": owner, "inherited": owner != thread, "items": items}
+        collaboration = self.mode_field()
+        if collaboration:
+            result["mode"] = collaboration
         if self.context:
             result["attribution"] = {"model": model, "effort": effort}
         if mode == "legacy" and self.responses == 1 and self.context:

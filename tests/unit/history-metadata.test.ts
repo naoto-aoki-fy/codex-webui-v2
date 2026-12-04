@@ -30,7 +30,8 @@ test('validates exact identifiers and independent field statuses', () => {
   ]) expect(() => parseMetadata(invalid, id, targets)).toThrow('invalid historical metadata')
 })
 
-const live = { id: 'turn', model: { status: 'recorded', value: 'gpt-6.2-astra' }, effort: { status: 'unspecified' } }
+const live = { id: 'turn', model: { status: 'recorded', value: 'gpt-6.2-astra' }, effort: { status: 'unspecified' },
+  mode: { status: 'recorded', value: 'plan' } }
 const liveReply = { ...reply, turns: [], inProgress: live }
 
 test('keeps in-progress replies scoped to the requested turn and separate from completed evidence', () => {
@@ -39,6 +40,18 @@ test('keeps in-progress replies scoped to the requested turn and separate from c
   expect(() => parseInProgressMetadata(liveReply, id, 'other')).toThrow('invalid historical metadata')
   expect(() => parseInProgressMetadata(reply, id, 'turn')).toThrow('invalid historical metadata')
   expect(() => parseMetadata(liveReply, id, targets)).toThrow('invalid historical metadata')
+})
+
+test('validates recorded collaboration modes and conflicts in live and saved turns', () => {
+  for (const mode of [live.mode, { status: 'recorded', value: 'default' }, { status: 'conflict' }]) {
+    expect(parseInProgressMetadata({ ...liveReply, inProgress: { ...live, mode } }, id, 'turn')?.mode).toEqual(mode)
+    const saved = { ...reply, turns: [{ ...reply.turns[0], mode }] }
+    expect(parseMetadata(saved, id, targets).turns.get('turn')?.mode).toEqual(mode)
+  }
+  for (const mode of [null, { status: 'recorded', value: 'unknown' }, { status: 'conflict', value: 'plan' }]) {
+    expect(() => parseInProgressMetadata({ ...liveReply, inProgress: { ...live, mode } }, id, 'turn')).toThrow()
+    expect(() => parseMetadata({ ...reply, turns: [{ ...reply.turns[0], mode }] }, id, targets)).toThrow()
+  }
 })
 
 test('keeps native item timestamps independent and suppresses migrated completion estimates', () => {
@@ -160,10 +173,32 @@ test('clears the visible recovery state immediately when switching history', asy
   }
 })
 
-test('retries missing and changed live evidence on schedule and retires it at turn end', async () => {
+test('retiring a reconnected history source removes recorded and submitted mode evidence', () => {
+  const previous = new Conversation()
+  const turn = previous.getOrCreateTurn('turn')
+  turn.submittedMode = 'plan'
+  turn.rolloutMode = { status: 'recorded', value: 'default' }
+  turn.provisionalPlanRejected = true
+  previous.getOrCreateTurn('without-mode')
+  const retained = new Conversation()
+  retained.retainDisplayedHistory(previous)
+  expect(retained.turns.get('turn')).toMatchObject({
+    submittedMode: 'plan', rolloutMode: { status: 'recorded', value: 'default' }, provisionalPlanRejected: true,
+  })
+  expect(retained.retireHistorySource()).toEqual(new Set(['turn']))
+  expect(retained.turns.get('turn')).toMatchObject({
+    submittedMode: undefined, rolloutMode: undefined, provisionalPlanRejected: undefined,
+  })
+  const retried = new Conversation()
+  retried.retainDisplayedHistory(retained)
+  expect(retried.reconnectMetadataRefresh).toBe(true)
+})
+
+test('publishes partial live evidence, retries missing fields on schedule and retires it at turn end', async () => {
   const { client, transport, last } = await prepared()
   vi.useFakeTimers()
-  const loading = new HistoryLoading(client, '/history', vi.fn())
+  const changed = vi.fn()
+  const loading = new HistoryLoading(client, '/history', changed)
   const conversation = new Conversation()
   const turn = conversation.getOrCreateTurn('turn')
   const requestCount = () => transport.sent.filter(frame => frame.method === 'command/exec').length
@@ -182,13 +217,20 @@ test('retries missing and changed live evidence on schedule and retires it at tu
   try {
     loading.syncInProgress(id, conversation, '')
     expect(turn.items.size).toBe(0)
-    await finish({ ...liveReply, inProgress: null }, true)
-    expect(loading.inProgress(id, 'turn')).toBeUndefined()
+    const startOnly = { id: 'turn', mode: live.mode, model: { status: 'unavailable' }, effort: { status: 'unavailable' } }
+    await finish({ ...liveReply, inProgress: startOnly }, true)
+    expect(loading.inProgress(id, 'turn')).toEqual(startOnly)
+    expect(changed).toHaveBeenLastCalledWith({
+      threadId: id, inProgress: true, modes: new Map([[turn.id, startOnly.mode]]),
+    })
+    changed.mockClear()
     await vi.advanceTimersByTimeAsync(499)
     expect(transport.sent.filter(frame => frame.method === 'thread/read')).toHaveLength(2)
     await vi.advanceTimersByTimeAsync(1)
     await finish({ version: 1, threadId: id, status: 'changed' }, false)
     expect(requestCount()).toBe(2)
+    expect(loading.inProgress(id, 'turn')).toEqual(startOnly)
+    expect(changed).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1999)
     expect(transport.sent.filter(frame => frame.method === 'thread/read')).toHaveLength(3)
     await vi.advanceTimersByTimeAsync(1)
@@ -207,19 +249,38 @@ test('retries missing and changed live evidence on schedule and retires it at tu
     const restoredTurn = restored.getOrCreateTurn('turn')
     loading.syncInProgress(id, restored, '')
     const missing = { ...liveReply, inProgress: null }
-    await finish(missing, true)
+    const modeMissing = { id: 'turn', model: live.model, effort: live.effort }
+    await finish({ ...liveReply, inProgress: modeMissing }, true)
+    expect(loading.inProgress(id, 'turn')).toEqual(modeMissing)
+    expect(changed).toHaveBeenLastCalledWith({
+      threadId: id, inProgress: true, modes: new Map([[turn.id, undefined]]),
+    })
     await vi.advanceTimersByTimeAsync(500)
-    await finish(missing, true)
+    await finish({ version: 1, threadId: id, status: 'changed' }, false)
+    expect(loading.inProgress(id, 'turn')).toEqual(modeMissing)
     await vi.advanceTimersByTimeAsync(2000)
     await finish(missing, true)
-    expect(loading.inProgress(id, 'turn')).toEqual({
-      id: 'turn', model: { status: 'unavailable' }, effort: { status: 'unavailable' },
-    })
+    const unavailable = { id: 'turn', model: { status: 'unavailable' }, effort: { status: 'unavailable' } }
+    expect(loading.inProgress(id, 'turn')).toEqual(unavailable)
     await vi.advanceTimersByTimeAsync(5000)
     expect(requestCount()).toBe(6)
     restoredTurn.failed = true
     loading.syncInProgress(id, restored, '')
     expect(loading.inProgress(id, 'turn')).toBeUndefined()
+
+    restoredTurn.failed = false
+    loading.syncInProgress(id, restored, '')
+    await finish({ ...liveReply, inProgress: startOnly }, true)
+    expect(loading.inProgress(id, 'turn')).toEqual(startOnly)
+    await vi.advanceTimersByTimeAsync(500)
+    await finish(missing, true)
+    expect(loading.inProgress(id, 'turn')).toBeUndefined()
+    expect(changed).toHaveBeenLastCalledWith({
+      threadId: id, inProgress: true, modes: new Map([[turn.id, undefined]]),
+    })
+    await vi.advanceTimersByTimeAsync(2000)
+    await finish(missing, true)
+    expect(loading.inProgress(id, 'turn')).toEqual(unavailable)
   } finally {
     loading.clear()
     client.close()

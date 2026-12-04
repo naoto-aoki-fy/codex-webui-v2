@@ -1,5 +1,6 @@
 import type { CodexClient } from '../codex/client.ts'
 import type { Thread } from '../protocol/generated/v2/Thread.ts'
+import type { ModeKind } from '../protocol/generated/ModeKind.ts'
 import { isRecord, RpcRemoteError } from '../rpc/client.ts'
 import { HistoryCommand, historyPath, historyStorage, type HistoryOS } from './command.ts'
 import extract from './scripts/extract.py?raw'
@@ -12,12 +13,14 @@ const outputLimit = 128 * 1024
 export type MessageKind = 'userMessage' | 'agentMessage'
 export type Field = { status: 'recorded'; value: string } | { status: 'conflict' | 'unspecified' | 'unavailable' }
 export type Attribution = { model: Field; effort: Field }
-export type InProgressMetadata = Attribution & { id: string }
+export type TurnMode = { status: 'recorded'; value: ModeKind } | { status: 'conflict' }
+export type InProgressMetadata = Attribution & { id: string; mode?: TurnMode }
 export type ItemMetadata = { timestamp: number | null; model?: Field; effort?: Field }
 export type TurnMetadata = {
   ownerId: string
   inherited: boolean
   items: Map<string, ItemMetadata>
+  mode?: TurnMode
   attribution?: Attribution
   singleResponse?: Attribution
 }
@@ -67,6 +70,18 @@ function attribution(value: unknown): Attribution {
   return { model, effort }
 }
 
+function turnMode(entry: Record<string, unknown>): TurnMode | undefined {
+  if (!('mode' in entry)) return
+  const mode = entry.mode
+  if (isRecord(mode)) {
+    if (mode.status === 'recorded' && (mode.value === 'plan' || mode.value === 'default')) {
+      return { status: 'recorded', value: mode.value }
+    }
+    if (mode.status === 'conflict' && !('value' in mode)) return { status: 'conflict' }
+  }
+  throw new Error(invalid)
+}
+
 function metadataReply(value: unknown, threadId: string) {
   if (!isRecord(value) || value.version !== 1 || value.threadId !== threadId) throw new Error(invalid)
   if (value.status === 'changed') throw new HistoryChanged()
@@ -85,7 +100,8 @@ export function parseInProgressMetadata(raw: unknown, threadId: string, turnId: 
   const entry = value.payload.inProgress
   if (entry === null) return
   if (!isRecord(entry) || entry.id !== turnId) throw new Error(invalid)
-  return { id: turnId, ...attribution(entry) }
+  const mode = turnMode(entry)
+  return { id: turnId, ...attribution(entry), ...(mode && { mode }) }
 }
 
 export function parseMetadata(raw: unknown, threadId: string, targets: Target[], legacy = false): Snapshot {
@@ -115,6 +131,7 @@ export function parseMetadata(raw: unknown, threadId: string, targets: Target[],
     if (!legacy && 'singleResponse' in turn) throw new Error(invalid)
     turns.set(turn.id, {
       ownerId: turn.ownerId, inherited: turn.inherited, items,
+      mode: turnMode(turn),
       attribution: 'attribution' in turn ? attribution(turn.attribution) : undefined,
       singleResponse: 'singleResponse' in turn ? attribution(turn.singleResponse) : undefined,
     })

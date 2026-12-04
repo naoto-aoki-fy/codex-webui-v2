@@ -545,7 +545,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
         renderControls()
         break
       case 'metadata':
-        timeline.metadata(app.active, app.historyMetadata?.snapshot)
+        timeline.metadata(app.active, app.historyMetadata?.snapshot, change.modeTurns)
         renderMetadataControls()
         break
       case 'history':

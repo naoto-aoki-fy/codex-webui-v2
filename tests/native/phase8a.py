@@ -73,6 +73,7 @@ def steer_turn(server, commands, script, home, db, thread):
         assert evidence["status"] == "ok" and evidence["inProgress"] == {
             "id": turn, "model": {"status": "recorded", "value": "gpt-5.4"},
             "effort": {"status": "recorded", "value": "low"},
+            "mode": {"status": "recorded", "value": "default"},
         }, evidence
         print("Native in-progress turn model and effort match the held response.")
         queued = server.result("turn/steer", threadId=thread, expectedTurnId=turn,

@@ -1,18 +1,24 @@
 import { HistoryCommand } from './command.ts'
 import {
   HistoryChanged, recoverInProgressMetadata, recoverMetadata, unavailableInProgressMetadata,
-  type InProgressMetadata, type Snapshot, type Target,
+  type InProgressMetadata, type Snapshot, type Target, type TurnMode,
 } from './metadata.ts'
 import type { CodexClient } from '../codex/client.ts'
-import type { Conversation } from '../state/conversation.ts'
+import type { Conversation, TurnView } from '../state/conversation.ts'
 
 const encoder = new TextEncoder()
 const liveRetryDelays = [500, 2000]
 type LiveRead = {
   threadId: string
+  turn: TurnView
   controller: AbortController
   timer?: ReturnType<typeof setTimeout>
   result?: InProgressMetadata
+}
+type ModeRecovery = {
+  threadId: string
+  inProgress: boolean
+  modes: ReadonlyMap<string, TurnMode | undefined>
 }
 
 export function metadataBatches(conversation: Conversation, priority: readonly string[] = [], onlyTargets = false) {
@@ -61,7 +67,8 @@ export class HistoryLoading {
   get loading() { return !!this.running && !this.running.signal.aborted }
 
   constructor(
-    private readonly client: CodexClient, private readonly codexHome: string, private readonly changed: () => void,
+    private readonly client: CodexClient, private readonly codexHome: string,
+    private readonly changed: (recovery?: ModeRecovery) => void,
     private readonly command = new HistoryCommand(client, 'linux'),
   ) {}
 
@@ -103,12 +110,12 @@ export class HistoryLoading {
   syncInProgress(threadId: string | null, conversation: Conversation | undefined, sqliteHome: string) {
     for (const [id, read] of this.liveReads) {
       const turn = conversation?.turns.get(id)
-      if (read.threadId !== threadId || turn?.status !== 'inProgress' || turn.failed) this.retireLive(id, read)
+      if (read.threadId !== threadId || turn !== read.turn || turn.status !== 'inProgress' || turn.failed) this.retireLive(id, read)
     }
     if (!threadId || !conversation) return
     for (const turn of conversation.turns.values()) {
       if (turn.status !== 'inProgress' || (conversation.reconnectingHistory && !turn.started) || turn.failed || this.liveReads.has(turn.id)) continue
-      const read = { threadId, controller: new AbortController() }
+      const read = { threadId, turn, controller: new AbortController() }
       this.liveReads.set(turn.id, read)
       void this.readLive(turn.id, read, sqliteHome, 0)
     }
@@ -123,20 +130,25 @@ export class HistoryLoading {
   private async readLive(id: string, read: LiveRead, sqliteHome: string, attempt: number) {
     const { signal } = read.controller
     let result: InProgressMetadata | undefined
+    let verified = false
     let retry = true
     try {
       result = await recoverInProgressMetadata(this.client, this.codexHome, sqliteHome, read.threadId, id, signal, this.command)
+      verified = true
     } catch (error) {
       retry = error instanceof HistoryChanged
     }
     if (signal.aborted) return
+    if (verified) read.result = result
     const delay = liveRetryDelays[attempt]
-    if (!result && retry && delay !== undefined) {
+    const needsRetry = retry && delay !== undefined && (!result?.mode || result.model.status === 'unavailable'
+      || result.effort.status === 'unavailable')
+    if (!needsRetry) read.result ??= unavailableInProgressMetadata(id)
+    if (verified) this.changed({ threadId: read.threadId, inProgress: true, modes: new Map([[id, result?.mode]]) })
+    else if (!needsRetry) this.changed()
+    if (needsRetry && !signal.aborted) {
       read.timer = setTimeout(() => void this.readLive(id, read, sqliteHome, attempt + 1), delay)
-      return
     }
-    read.result = result ?? unavailableInProgressMetadata(id)
-    this.changed()
   }
 
   request(threadId: string, conversation: Conversation, sqliteHome: string, priority?: readonly string[], onlyTargets = false) {
@@ -162,6 +174,7 @@ export class HistoryLoading {
     this.running = controller
     this.status = 'Recovering historical metadata…'
     this.changed()
+    let recovery: ModeRecovery | undefined
     try {
       const { threadId, batches, sqliteHome, onlyTargets } = next
       const targets = new Map(batches.flat().map(target => [target.id, JSON.stringify(target.items)]))
@@ -173,8 +186,9 @@ export class HistoryLoading {
         this.changed()
         return
       }
-      let result = await recoverMetadata(this.client, this.codexHome, sqliteHome, threadId,
-        missing.length ? missing : batches, controller.signal, this.command)
+      let covered = missing.length ? missing : batches
+      let result = await recoverMetadata(this.client, this.codexHome, sqliteHome, threadId, covered,
+        controller.signal, this.command)
       controller.signal.throwIfAborted()
       if (previous && onlyTargets) {
         // The saved Turn IDs verified by reconciliation remain valid across an append.
@@ -192,7 +206,9 @@ export class HistoryLoading {
           this.snapshot = undefined
           this.cachedTargets.clear()
           this.changed()
-          result = await recoverMetadata(this.client, this.codexHome, sqliteHome, threadId, batches, controller.signal, this.command)
+          covered = batches
+          result = await recoverMetadata(this.client, this.codexHome, sqliteHome, threadId, covered,
+            controller.signal, this.command)
         }
       }
       if (!controller.signal.aborted) {
@@ -200,6 +216,7 @@ export class HistoryLoading {
         this.cachedTargets = onlyTargets
           ? new Map([...this.cachedTargets, ...targets]) : targets
         this.status = result.incompleteLineage ? 'Some inherited history could not be read.' : ''
+        recovery = { threadId, inProgress: false, modes: new Map(covered.flat().map(({ id }) => [id, result.turns.get(id)?.mode])) }
       }
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -212,7 +229,7 @@ export class HistoryLoading {
       }
     } finally {
       this.running = undefined
-      if (!controller.signal.aborted) this.changed()
+      if (!controller.signal.aborted) this.changed(recovery)
       void this.run()
     }
   }

@@ -140,7 +140,10 @@ test('shows native item times while recovery runs and keeps historical attributi
       visit('reply', 'Final reply', ms + 3),
     ],
   }
-  const older = { ...turn, id: 'older', items: [visit('archived-reply', 'Older reply', ms - 8)] }
+  const older = { ...turn, id: 'older', items: [
+    { id: 'older-user', type: 'userMessage', startedAtMs: ms - 9, content: [{ type: 'text', text: 'Older prompt' }] },
+    visit('archived-reply', 'Older reply', ms - 8),
+  ] }
   let release: (() => void) | undefined
   let reject = false
   let hold = true
@@ -178,11 +181,12 @@ test('shows native item times while recovery runs and keeps historical attributi
               incompleteLineage: true,
               turns: args.turns.map((turn: { id: string; items: Record<string, string> }) => ({
                 id: turn.id, ownerId: sourceId, inherited: true,
+                mode: turn.id === 'older' ? { status: 'recorded', value: 'plan' } : undefined,
                 attribution: {
                   model: turn.id === 'recent' ? { status: 'conflict' } : { status: 'recorded', value: '<historical-model>' },
                   effort: { status: 'recorded', value: 'none' },
                 },
-                items: Object.keys(turn.items).filter(id => id !== 'user').map(id => ({
+                items: Object.keys(turn.items).filter(id => turn.items[id] === 'agentMessage').map(id => ({
                   id, timestamp: null, model: { status: 'recorded', value: id === 'intermediate' ? longModel : '<historical-model>' },
                   effort: id !== 'intermediate' ? { status: 'recorded', value: 'none' } : { status: 'unavailable' },
                 })),
@@ -209,7 +213,7 @@ test('shows native item times while recovery runs and keeps historical attributi
   const draft = page.getByRole('textbox', { name: 'Message' })
   await draft.fill('Draft while recovering')
   await expect(draft).toBeFocused()
-  const userMessage = page.locator('[data-type=userMessage]')
+  const userMessage = page.locator('[data-turn-id=recent] [data-type=userMessage]')
   const user = userMessage.locator('time')
   await expect(user).toHaveAttribute('datetime', new Date(ms).toISOString())
   const replies = page.locator('[data-type=agentMessage]')
@@ -288,6 +292,8 @@ test('shows native item times while recovery runs and keeps historical attributi
   await page.getByRole('button', { name: 'Load older turns' }).click()
   await expect(page.getByText('Older reply')).toBeVisible()
   await expect.poll(() => requests.at(-1)).toEqual(['older'])
+  await expect(page.locator('[data-turn-id=older] .message-plan-mode')).toBeVisible()
+  await expect(userMessage.locator('.message-plan-mode')).toBeHidden()
   await expect(page.locator('[data-type=agentMessage]').last().locator('.message-time')).toHaveAttribute('aria-pressed', 'true')
 
   await page.setViewportSize({ width: 320, height: 800 })
@@ -347,6 +353,8 @@ test('shares live turn evidence across streaming responses and retires it on nav
   const turnId = 'same-turn-id'
   const completedModel = 'provider-name/gpt-long-context-reasoning-model-2026'
   const inProgress = { id: turnId, status: 'inProgress', itemsView: 'full', error: null, items: [] }
+  const post = { id: 'user', type: 'userMessage', startedAtMs: 1795916535492,
+    content: [{ type: 'text', text: 'Original user post', text_elements: [] }] }
   const first = { id: 'first', type: 'agentMessage', text: 'First streaming reply', startedAtMs: 1795916535492 }
   const second = { ...first, id: 'second', text: 'Second streaming reply' }
   const turns = new Map<string, object>()
@@ -385,11 +393,14 @@ test('shares live turn evidence across streaming responses and retires it on nav
             expect(args.turns).toEqual([])
             const attempt = (attempts.get(args.threadId) ?? 0) + 1
             attempts.set(args.threadId, attempt)
-            value.inProgress = args.threadId === ids[0] && attempt === 1 ? null : { id: turnId,
-              model: recorded(args.threadId === ids[0] ? 'gpt-6.2-astra' : 'other-thread-model'), effort: recorded('high') }
+            const selected = args.threadId === ids[0]
+            value.inProgress = selected && attempt === 1 ? { id: turnId, mode: recorded('plan'),
+              model: { status: 'unavailable' }, effort: { status: 'unavailable' } } : { id: turnId,
+              model: recorded(selected ? 'gpt-6.2-astra' : 'other-thread-model'), effort: recorded('high'),
+              mode: recorded(selected ? 'plan' : 'default') }
           } else {
             value.turns.push({ id: turnId, ownerId: args.threadId, inherited: false,
-              attribution: { model: recorded(completedModel), effort: recorded('low') },
+              attribution: { model: recorded(completedModel), effort: recorded('low') }, mode: recorded('plan'),
               items: [{ id: 'first', timestamp: null, model: recorded(completedModel), effort: recorded('low') }] })
           }
           const send = () => {
@@ -410,8 +421,8 @@ test('shares live turn evidence across streaming responses and retires it on nav
   await page.getByRole('link', { name: /^Live conversation/ }).click()
   await page.getByRole('textbox', { name: 'Message' }).fill('Local draft')
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
-  turns.set(ids[0]!, { ...inProgress, items: [first, second] })
-  notify!('turn/started', { threadId: ids[0], turn: inProgress })
+  turns.set(ids[0]!, { ...inProgress, items: [post, first, second] })
+  notify!('turn/started', { threadId: ids[0], turn: { ...inProgress, items: [post] } })
   await expect.poll(() => attempts.get(ids[0]!)).toBe(1)
   const replies = page.locator('[data-type=agentMessage]')
   const footer = page.locator('.turn-footer')
@@ -422,6 +433,8 @@ test('shares live turn evidence across streaming responses and retires it on nav
   hold = false
   held!()
   held = undefined
+  const badge = page.locator('.message-plan-mode')
+  await expect(badge).toBeVisible()
   await expect(footer).toContainText('Turn model: gpt-6.2-astra')
   await expect(footer).toContainText('Effort: high')
   const fields = footer.locator('.turn-attribution-field')
@@ -446,11 +459,12 @@ test('shares live turn evidence across streaming responses and retires it on nav
   await page.getByRole('button', { name: 'Refresh historical metadata' }).click()
   await expect.poll(() => !!held).toBe(true)
   await expect(footer.locator('.turn-attribution')).toBeHidden()
-  turns.set(ids[1]!, { ...inProgress, items: [{ ...first, text: 'Other conversation reply' }] })
+  turns.set(ids[1]!, { ...inProgress, items: [post, { ...first, text: 'Other conversation reply' }] })
   await page.getByRole('link', { name: /^Other conversation/ }).click()
   await expect(footer).toContainText('Turn model: other-thread-model')
   held!()
   await expect(footer).not.toContainText('gpt-6.2-astra')
+  await expect(badge).toBeHidden()
 
   hold = false
   await page.getByRole('link', { name: /^Running Live conversation/ }).click()
@@ -458,13 +472,14 @@ test('shares live turn evidence across streaming responses and retires it on nav
   await page.reload()
   await expect(footer).toContainText('Turn model: gpt-6.2-astra')
   await expect(footer).toContainText('Effort: high')
+  await expect(badge).toBeVisible()
 
   hold = true
   held = undefined
   await page.locator('#history-metadata-summary').click()
   await page.getByRole('button', { name: 'Refresh historical metadata' }).click()
   await expect.poll(() => !!held).toBe(true)
-  const finished = { ...inProgress, status: 'completed', items: [completedFirst, second] }
+  const finished = { ...inProgress, status: 'completed', items: [post, completedFirst, second] }
   turns.set(ids[0]!, finished)
   notify!('turn/completed', { threadId: ids[0], turn: finished })
   await expect(footer).toContainText(`Turn model: ${completedModel}`)
@@ -495,6 +510,381 @@ test('shares live turn evidence across streaming responses and retires it on nav
     await expect(replies.filter({ hasText: label })).toHaveCount(0)
   }
 })
+
+test('retains metadata on a matching reconnect and recovers stable saved turns after a history source change', async ({ page }) => {
+  await page.clock.install()
+  const id = '00000000-0000-4000-a000-000000000018'
+  const turnId = 'stable-turn'
+  const turn = { id: turnId, status: 'completed', itemsView: 'full', error: null, items: [
+    { id: 'prompt', type: 'userMessage', startedAtMs: 1795916535492, content: [{ type: 'text', text: 'Retained post' }] },
+    { id: 'reply', type: 'agentMessage', text: 'Retained answer' },
+  ] }
+  let codexHome = '/history-a'
+  let platformOs = 'linux'
+  let sockets = 0
+  let drop: (() => Promise<void>) | undefined
+  let releaseResume: (() => void) | undefined
+  let releaseOld: (() => void) | undefined
+  let releaseNew: (() => void) | undefined
+  let holdOld = false
+  const reads: { home: string; path: string; turns: string[] }[] = []
+  await page.routeWebSocket('**/codex/ws', socket => {
+    const connection = ++sockets
+    const home = codexHome
+    const os = platformOs
+    const thread = { id, name: 'Retained history mode', cwd: '/workspace', path: `${home}/rollout.jsonl`,
+      historyMode: 'paginated', status: { type: 'idle' } }
+    drop = () => socket.close({ code: 1011, reason: 'fixture drop' })
+    socket.onMessage(raw => {
+      const frame = JSON.parse(String(raw))
+      if (frame.id === undefined) return
+      const reply = (result: unknown) => socket.send(JSON.stringify({ id: frame.id, result }))
+      const fail = () => socket.send(JSON.stringify({ id: frame.id, error: { code: -32601, message: 'fixture' } }))
+      switch (frame.method) {
+        case 'initialize': return reply({ userAgent: 'fixture', codexHome: home, platformFamily: 'unix', platformOs: os })
+        case 'thread/list': return reply({ data: [thread], nextCursor: null })
+        case 'thread/read': return reply({ thread })
+        case 'thread/resume': {
+          expect(frame.params).toMatchObject({ initialTurnsPage: { limit: connection === 1 ? 25 : 1 } })
+          const send = () => reply({ thread, model: fastModel.model, reasoningEffort: 'medium',
+            initialTurnsPage: { data: [turn], nextCursor: null, backwardsCursor: turnId } })
+          if (connection === 3) releaseResume = send
+          else send()
+          return
+        }
+        case 'command/exec/terminate': return reply({})
+        case 'command/exec': {
+          const args = JSON.parse(frame.params.command[4])
+          const command = { id: frame.id, processId: frame.params.processId }
+          if (typeof args.archived === 'boolean') return replyToThreadCandidates(socket, command, args, [{ ...thread, createdAt: 1 }])
+          if (args.feature) return replySqlite(socket, command, { status: 'unsupported' })
+          reads.push({ home: args.codexHome, path: args.rolloutPath, turns: args.turns.map(({ id }: { id: string }) => id) })
+          const value = home === '/history-a' ? 'plan' : 'default'
+          const send = () => replySqlite(socket, command, {
+            version: 1, threadId: id, status: 'ok', source: 'a'.repeat(64), indexUsed: false,
+            turns: [{ id: turnId, ownerId: id, inherited: false, items: [], mode: { status: 'recorded', value } }],
+          })
+          if (connection === 3) releaseNew = send
+          else if (holdOld) releaseOld = send
+          else send()
+          return
+        }
+        default: return fail()
+      }
+    })
+  })
+
+  await page.goto(`/#/thread/${id}`)
+  const post = page.locator('[data-type=userMessage]')
+  const postNode = await post.elementHandle()
+  const badge = post.locator('.message-plan-mode')
+  const details = page.getByText('Turn details', { exact: true })
+  const mode = page.locator('.turn-mode-field > span')
+  const connected = page.locator('#status')
+  const reconnect = () => page.getByRole('button', { name: 'Reconnect', exact: true }).filter({ visible: true }).click()
+  await expect(badge).toBeVisible()
+  await details.click()
+  await expect(mode).toHaveText('Plan')
+  const oldRead = { home: '/history-a', path: '/history-a/rollout.jsonl', turns: [turnId] }
+  expect(reads).toEqual([oldRead])
+
+  await drop!()
+  await reconnect()
+  await expect(connected).toHaveText('Connected')
+  await page.clock.runFor(250)
+  expect(reads).toEqual([oldRead])
+  await expect(badge).toBeVisible()
+
+  holdOld = true
+  await page.locator('#history-metadata-summary').click()
+  await page.getByRole('button', { name: 'Refresh historical metadata' }).click()
+  await expect.poll(() => !!releaseOld).toBe(true)
+  await expect(badge).toBeVisible()
+  await drop!()
+  codexHome = '/history-b'
+  await reconnect()
+  await expect.poll(() => !!releaseResume).toBe(true)
+  await expect(badge).toBeHidden()
+  await expect(mode).toHaveText('No record')
+  await page.clock.runFor(250)
+  expect(reads).toEqual([oldRead, oldRead])
+  expect(await postNode!.evaluate(node => node.isConnected)).toBe(true)
+
+  releaseResume!()
+  await expect.poll(() => !!releaseNew).toBe(true)
+  expect(reads).toEqual([oldRead, oldRead, { home: '/history-b', path: '/history-b/rollout.jsonl', turns: [turnId] }])
+  releaseOld!()
+  await page.clock.runFor(250)
+  await expect(badge).toBeHidden()
+  await expect(mode).toHaveText('No record')
+  releaseNew!()
+  await expect(mode).toHaveText('Default')
+  await expect(badge).toBeHidden()
+
+  await drop!()
+  platformOs = 'unsupported'
+  await reconnect()
+  await expect(connected).toHaveText('Connected')
+  await expect(mode).toHaveText('No record')
+  await expect(badge).toBeHidden()
+  await page.clock.runFor(250)
+  expect(reads).toHaveLength(3)
+})
+
+test('refresh replaces mode evidence only for verified saved history targets', async ({ page }) => {
+  const id = '00000000-0000-4000-a000-000000000017'
+  const thread = { id, name: 'Refreshed execution mode', cwd: '/workspace', path: '/history/refresh-mode.jsonl',
+    historyMode: 'paginated', status: { type: 'idle' } }
+  const turn = (turnId: string) => ({ id: turnId, status: 'completed', itemsView: 'full', error: null,
+    items: [{ id: `${turnId}-post`, type: 'userMessage', startedAtMs: 1795916535492,
+      content: [{ type: 'text', text: `Post from ${turnId}`, text_elements: [] }] }] })
+  let recentMode = true
+  let policyFailure = false
+  let omitRecent = false
+  const requests: string[][] = []
+  const field = (value: string) => ({ status: 'recorded', value })
+  await page.routeWebSocket('**/codex/ws', socket => {
+    socket.onMessage(raw => {
+      const frame = JSON.parse(String(raw))
+      if (frame.id === undefined) return
+      const reply = (result: unknown) => socket.send(JSON.stringify({ id: frame.id, result }))
+      const fail = (code: number) => socket.send(JSON.stringify({ id: frame.id, error: { code, message: 'fixture' } }))
+      switch (frame.method) {
+        case 'initialize': return reply({ userAgent: 'fixture', codexHome: '/history', platformFamily: 'unix', platformOs: 'linux' })
+        case 'thread/list': return reply({ data: [thread], nextCursor: null })
+        case 'thread/read': return reply({ thread })
+        case 'thread/resume': return reply({ thread, initialTurnsPage: { data: [turn('recent')], nextCursor: 'older' } })
+        case 'thread/turns/list': return reply({ data: [turn('older')], nextCursor: null })
+        case 'command/exec': {
+          const args = JSON.parse(frame.params.command[4])
+          const command = { id: frame.id, processId: frame.params.processId }
+          if (typeof args.archived === 'boolean') return replyToThreadCandidates(socket, command, args, [{ ...thread, createdAt: 1 }])
+          if (args.feature) return replySqlite(socket, command, { status: 'unsupported' })
+          const ids = args.turns.map((target: { id: string }) => target.id) as string[]
+          requests.push(ids)
+          if (policyFailure) return fail(-32602)
+          return replySqlite(socket, command, {
+            version: 1, threadId: id, status: 'ok', source: 'a'.repeat(64), indexUsed: false,
+            turns: ids.filter(turnId => !omitRecent || turnId !== 'recent').map(turnId => ({
+              id: turnId, ownerId: id, inherited: false, items: [],
+              mode: turnId === 'older' ? field('default') : recentMode ? field('plan') : undefined,
+              attribution: { model: field(recentMode ? 'original-model' : 'updated-model'), effort: field('low') },
+            })),
+          })
+        }
+        default: return fail(-32601)
+      }
+    })
+  })
+
+  await page.goto(`/#/thread/${id}`)
+  const recent = page.locator('[data-turn-id=recent]')
+  const badge = recent.locator('.message-plan-mode')
+  const recentDetails = recent.getByText('Turn details', { exact: true })
+  const recentModeLabel = recent.locator('.turn-mode-field > span')
+  const refresh = page.getByRole('button', { name: 'Refresh historical metadata' })
+  await expect(badge).toBeVisible()
+  await recentDetails.click()
+  await expect(recentModeLabel).toHaveText('Plan')
+
+  recentMode = false
+  await page.getByRole('button', { name: 'Load older turns' }).click()
+  await expect(page.locator('[data-turn-id=older] .turn-attribution')).toContainText('updated-model')
+  expect(requests.at(-1)).toEqual(['older'])
+  await expect(badge).toBeVisible()
+  await expect(recentModeLabel).toHaveText('Plan')
+
+  policyFailure = true
+  await page.locator('#history-metadata-summary').click()
+  await refresh.click()
+  await expect(page.getByText(/App Server rejected the outside-sandbox/)).toBeVisible()
+  await expect(badge).toBeVisible()
+
+  policyFailure = false
+  await refresh.click()
+  await expect(recent.locator('.turn-attribution')).toContainText('updated-model')
+  await expect(recentModeLabel).toHaveText('No record')
+  await expect(badge).toBeHidden()
+
+  recentMode = true
+  await refresh.click()
+  await expect(badge).toBeVisible()
+  omitRecent = true
+  await refresh.click()
+  await expect(recentModeLabel).toHaveText('No record')
+  await expect(badge).toBeHidden()
+})
+
+for (const recordedMode of ['default', 'conflict', 'missing', 'before-ack'] as const) {
+  test(`corrects acknowledged Plan posts from rollout ${recordedMode} evidence`, async ({ page }) => {
+    const id = '00000000-0000-4000-a000-000000000016'
+    const thread = { id, name: 'Plan evidence', cwd: '/workspace', path: '/history/plan-evidence.jsonl',
+      historyMode: 'paginated', status: { type: 'idle' } }
+    const turnId = 'mode-evidence'
+    const datetime = 1795916535492
+    const post = (id: string, text: string) => ({ id, type: 'userMessage', startedAtMs: datetime,
+      content: [{ type: 'text', text, text_elements: [] }] })
+    const original = post('original', 'Original Plan submission')
+    const supplement = { ...post('supplement', 'Supplementary input'),
+      startedAtMs: recordedMode === 'conflict' ? undefined : datetime }
+    const turn = { id: turnId, status: 'inProgress', itemsView: 'full', error: null, items: [original] }
+    let saved: object[] = []
+    let reject = true
+    let holdLive = true
+    let liveRequests = 0
+    let acknowledge: (() => void) | undefined
+    let evidence: (() => void) | undefined
+    let complete: (() => void) | undefined
+    const field = (value: string) => ({ status: 'recorded', value })
+    const mode = recordedMode === 'conflict' || recordedMode === 'before-ack' ? { status: 'conflict' } : field('default')
+    let liveMode = recordedMode === 'missing' ? undefined : mode
+    let savedMode: typeof mode | undefined = mode
+    await page.routeWebSocket('**/codex/ws', socket => {
+      const notify = (method: string, params: object) => socket.send(JSON.stringify({ method, params }))
+      socket.onMessage(raw => {
+        const frame = JSON.parse(String(raw))
+        if (frame.id === undefined) return
+        const reply = (result: unknown) => socket.send(JSON.stringify({ id: frame.id, result }))
+        const fail = (code: number) => socket.send(JSON.stringify({ id: frame.id, error: { code, message: 'fixture' } }))
+        switch (frame.method) {
+          case 'initialize': return reply({ userAgent: 'fixture', codexHome: '/history', platformFamily: 'unix', platformOs: 'linux' })
+          case 'thread/list': return reply({ data: [thread], nextCursor: null })
+          case 'thread/read': return reply({ thread })
+          case 'thread/resume': return reply({ thread, model: fastModel.model, reasoningEffort: 'medium',
+            initialTurnsPage: { data: saved, nextCursor: null } })
+          case 'model/list': return reply({ data: [fastModel], nextCursor: null })
+          case 'collaborationMode/list': return reply({ data: modes })
+          case 'turn/start': {
+            expect(frame.params.collaborationMode.mode).toBe('plan')
+            if (reject) return fail(-32602)
+            notify('turn/started', { threadId: id, turn })
+            acknowledge = () => reply({ turn })
+            complete = () => {
+              const finished = { ...turn, status: 'completed', items: [original, supplement] }
+              saved = [finished]
+              notify('turn/completed', { threadId: id, turn: finished })
+            }
+            return
+          }
+          case 'turn/steer': {
+            expect(frame.params.expectedTurnId).toBe(turnId)
+            expect(frame.params.input[0].text).toBe('Supplementary input')
+            notify('item/completed', { threadId: id, turnId, item: supplement,
+              startedAtMs: supplement.startedAtMs, completedAtMs: datetime })
+            return reply({ turnId })
+          }
+          case 'command/exec/terminate': return reply({})
+          case 'command/exec': {
+            const args = JSON.parse(frame.params.command[4])
+            const command = { id: frame.id, processId: frame.params.processId }
+            if (typeof args.archived === 'boolean') return replyToThreadCandidates(socket, command, args, [{ ...thread, createdAt: 1 }])
+            if (args.feature) return replySqlite(socket, command, { status: 'unsupported' })
+            if (args.inProgressTurnId) liveRequests++
+            const result = { version: 1, threadId: id, status: 'ok', source: 'a'.repeat(64), indexUsed: false,
+              turns: args.inProgressTurnId ? [] : [{ id: turnId, ownerId: id, inherited: false, items: [], mode: savedMode }],
+              inProgress: args.inProgressTurnId ? { id: turnId, model: field('test-model'), effort: field('low'),
+                mode: liveMode } : undefined }
+            const send = () => replySqlite(socket, command, result)
+            if (holdLive && args.inProgressTurnId) evidence = send
+            else send()
+            return
+          }
+          default: return fail(-32601)
+        }
+      })
+    })
+
+    await page.goto(`/#/thread/${id}`)
+    const draft = page.getByRole('textbox', { name: 'Message' })
+    const send = page.getByRole('button', { name: 'Send', exact: true })
+    const tools = page.getByLabel('Attachments', { exact: true })
+    await tools.click()
+    await page.getByRole('button', { name: 'Plan mode', exact: true }).click()
+    await draft.fill('Original Plan submission')
+    await send.click()
+    await page.getByRole('button', { name: 'Review stashed message' }).click()
+    await page.getByRole('dialog', { name: 'Send failed' }).getByRole('button', { name: 'Restore to draft' }).click()
+    await expect(draft).toHaveValue('Original Plan submission')
+    const badges = page.locator('.message-footer .message-time + .message-plan-mode')
+    await expect(badges).toHaveCount(0)
+    reject = false
+    await send.click()
+    await expect(page.locator('[data-type=userMessage]').getByText('Original Plan submission', { exact: true })).toBeVisible()
+    await expect(badges.first()).toBeHidden()
+    await expect.poll(() => !!acknowledge && !!evidence).toBe(true)
+    const details = page.getByText('Turn details', { exact: true })
+    const modeDetail = page.locator('.turn-mode-field > span')
+    if (recordedMode === 'before-ack') {
+      await details.click()
+      holdLive = false
+      evidence!()
+      await expect(modeDetail).toHaveText('Record inconsistency')
+      liveMode = undefined
+      await page.locator('#history-metadata-summary').click()
+      await page.getByRole('button', { name: 'Refresh historical metadata' }).click()
+      await expect(modeDetail).toHaveText('No record')
+      acknowledge!()
+      await draft.fill('Input possible after acknowledgment')
+      await expect(page.getByRole('button', { name: 'Steer', exact: true })).toBeEnabled()
+      await expect(badges.first()).toBeHidden()
+      return
+    }
+    acknowledge!()
+    await expect(badges.first()).toBeVisible()
+
+    await tools.click()
+    await page.getByRole('button', { name: 'Plan mode', exact: true }).click()
+    await expect(page.locator('#composer-plan-label')).toBeHidden()
+    await expect(badges.first()).toBeVisible()
+    await draft.fill('Supplementary input')
+    await page.getByRole('button', { name: 'Steer', exact: true }).click()
+    await expect(badges.filter({ visible: true })).toHaveCount(2)
+    const explanation = badges.last().locator('span')
+    await expect(badges.first().locator('span')).toBeHidden()
+    await expect(badges.last().locator('strong')).toHaveText('Plan')
+    await expect(explanation).toHaveText('is the execution mode for this turn.')
+    await expect(explanation).toBeVisible()
+    await expect(explanation).toHaveCSS('font-weight', '400')
+    if (recordedMode === 'conflict') await expect(badges.last().locator('..').locator('time')).toBeHidden()
+    await details.click()
+    await expect(modeDetail).toHaveText('No record')
+    holdLive = false
+    evidence!()
+    const expected = recordedMode === 'conflict' ? 'Record inconsistency' : 'Default'
+    if (recordedMode === 'missing') {
+      await expect.poll(() => liveRequests).toBe(3)
+      await expect(modeDetail).toHaveText('No record')
+      await expect(badges.filter({ visible: true })).toHaveCount(2)
+    } else {
+      await expect(modeDetail).toHaveText(expected)
+      await expect(badges.filter({ visible: true })).toHaveCount(0)
+      await expect(explanation).toBeHidden()
+      savedMode = undefined
+    }
+    complete!()
+    await expect(page.locator(`[data-turn-id=${turnId}]`)).toHaveAttribute('data-status', 'completed')
+    const savedLabel = recordedMode === 'missing' ? expected : 'No record'
+    await expect(modeDetail).toHaveText(savedLabel)
+    await expect(badges.filter({ visible: true })).toHaveCount(0)
+    if (recordedMode === 'default') {
+      await page.locator('#history-metadata-summary').click()
+      const refresh = page.getByRole('button', { name: 'Refresh historical metadata' })
+      savedMode = field('plan')
+      await refresh.click()
+      await expect(modeDetail).toHaveText('Plan')
+      await expect(badges.filter({ visible: true })).toHaveCount(2)
+      savedMode = undefined
+      await refresh.click()
+      await expect(modeDetail).toHaveText('No record')
+      await expect(badges.filter({ visible: true })).toHaveCount(0)
+    }
+    await page.reload()
+    await details.click()
+    await expect(modeDetail).toHaveText(savedLabel)
+    await expect(badges).toHaveCount(2)
+    await expect(badges.filter({ visible: true })).toHaveCount(0)
+  })
+}
 
 test('timestamps live plans and operations and restores their turn footers after interruption and reload', async ({ page }) => {
   const id = '00000000-0000-4000-a000-000000000005'

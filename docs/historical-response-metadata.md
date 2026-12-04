@@ -8,6 +8,20 @@ User posts show submission time. Assistant responses and Proposed plans show com
 
 Live notifications supply item lifecycle times keyed by thread, turn and item ID. Saved history uses the native item's or saved entry's `startedAtMs` and `completedAtMs`, in Unix milliseconds. The reader can also recover user and assistant times from exact `item_completed` records by source owner, turn ID, item ID and type. Migration in 0.171.0 can synthesize assistant completion from a legacy rollout line timestamp while leaving the start unset. The UI withholds those approximations.
 
+### Collaboration mode on user posts
+
+When App Server acknowledges a `turn/start` that explicitly sends `collaborationMode.mode: "plan"`, **Plan** appears next to the user post's timestamp. The acknowledged native turn ID ties the marker to the post. Later changes to the composer affect future sends. The acknowledged mode lives only in memory. Browser history storage and the App Server API are unchanged.
+
+The rollout reader compares `task_started.collaboration_mode_kind` with `turn_context.collaboration_mode.mode` for the same turn. It uses either explicit value alone, accepts agreement, and reports **Record inconsistency** when explicit values disagree or cannot be interpreted as a supported mode. A verified start event can establish **Plan** before the execution context or response exists. A recorded **Default** or inconsistency removes the provisional **Plan** marker for that turn, even if later reads lack mode evidence. A subsequent verified Plan can supply the marker directly. On reload, the rollout supplies the evidence again.
+
+A successful read replaces mode evidence for the turns it covered. If such a read returns no mode, **Turn details** shows **No record** and the marker falls back to an acknowledged Plan only while its provisional evidence is still valid. Pending reads, failed reads, and reads for other turns preserve the last verified value.
+
+On reconnect to the same WebSocket address, a different Codex home or server OS invalidates the retained mode evidence as soon as App Server identifies the new source. After history reconciliation, WebUI refreshes metadata for the retained turns, prioritizing the visible page. Reconnects with the same source read metadata for changed turns.
+
+Each user post in a Plan turn gets the marker. On supplementary posts, visible text beside **Plan** explains that it is the execution mode for the turn, even when the post has no timestamp. **Turn details** displays the rollout status as **Plan**, **Default**, **No record**, or **Record inconsistency**.
+
+### Model and effort
+
 The historical footer takes model and effort from validated `turn_context` records within the turn's execution history. This also covers turns containing only a Proposed plan or operations. For paginated history, response attribution requires an exact assistant item and execution context before its completion. If multiple contexts can account for the same response, the corresponding field shows **conflicting evidence**. Legacy replay can synthesize item IDs, so the reader supplies a per-response fallback only when both the rollout and the full native turn contain exactly one assistant response. [Original behavior reference](https://github.com/naoto-aoki-fy/codex-webui/blob/7f43ec1b7a5382da24b92f94db00742fd8b0b994/docs/turn-generation-metadata.md)
 
 **Model and effort by response** appears when at least one response differs from the turn footer in either field. An absent field and an explicitly **unavailable** field count as the same display. Recorded `null` effort shows **unspecified**, explicit `none` shows **none**, and **conflicting evidence** is a separate value. When the footer and all responses show the same model and unavailable effort, the footer alone provides that information. A footer showing **high** with an **unavailable** response effort also shows the breakdown.
@@ -36,7 +50,7 @@ macOS checks local mount flags, owners, mode bits and ACLs along the resolved pa
 
 The reader rejects symbolic links and Windows reparse points for the database, WAL, shared-memory and rollback-journal files. It checks directory and file identities before and after a read. Live WAL coordination requires accessible shared memory. SQLite can initialize its WAL coordination files when opening a clean WAL-mode database. Reads preserve the database and WAL contents without checkpointing, migration or repair. If the files or directory are replaced, the list offers a retry. Lock and other temporary database failures are also retryable. [SQLite read-only WAL](https://www.sqlite.org/wal.html#read_only_databases)
 
-On all three OSes, locations that fail the storage checks and unsupported schemas use standard App Server lists. On macOS and Windows, missing Python or SQLite also triggers that fallback. A readable rollout can still supply verified model, effort and timestamps when its SQLite projection is unavailable.
+On all three OSes, locations that fail the storage checks and unsupported schemas use standard App Server lists. On macOS and Windows, missing Python or SQLite also triggers that fallback. A readable rollout can still supply verified collaboration mode, model, effort and timestamps when its SQLite projection is unavailable.
 
 A fresh pinned plain projection can locate the requested turn and the preceding interval after the last indexed turn. The reader validates byte and ordinal bounds and compares matching lifecycle endpoints. Missing or stale rows, unsupported ranges and synthesized migration records fall back to bounded rollout scanning. For compressed histories it streams logical JSONL and checks comparable projected boundaries against observed positions. Positions refer to decompressed JSONL bytes, including each newline. [Pinned rollout migration](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/thread-store/src/local/rollout_migration.rs)
 
@@ -90,9 +104,9 @@ Authenticated-provider and remote deployment acceptance remain pending. Native a
 
 ## In-progress turn metadata
 
-The selected thread starts recovery when a turn starts or is restored after reconnect or navigation. The footer shows the generating turn's **Turn model** and **Effort** as soon as the record is available, including before the first text response. The reader scans the selected rollout within the existing limits and requires a `task_started` followed by a `turn_context` with the same turn ID. It checks that the lifecycle is still open and reads no fork ancestors. Legacy forks with copied records require durable ownership evidence for the selected thread. A model reroute changes the model to **conflicting evidence** and preserves independently verified effort.
+The selected thread starts recovery when a turn starts or is restored after reconnect or navigation. The reader scans the selected rollout within the existing limits. It checks the matching `task_started` and that the lifecycle is still open. The footer can show model and effort from a matching `turn_context` before the first text response. Collaboration mode can appear from the start alone. Live recovery uses the selected rollout. Legacy forks with copied records require durable ownership evidence for the selected thread. A model reroute changes the model to **conflicting evidence** and preserves independently verified effort.
 
-Missing evidence or a changing source triggers a retry after 500 ms and a final retry 2 seconds later. **Refresh historical metadata** restarts recovery. The footer fields stay hidden while live recovery runs and show **unavailable** when the source cannot be verified or the retries run out. Results stay in memory for the selected thread and connection. Completion, interruption and failure retire live attribution and use validated saved evidence as it becomes available.
+Mode, model and effort appear independently. A verified reply that no longer establishes a matching open turn retires all three live values. A missing field or a changing source triggers a retry after 500 ms and a final retry 2 seconds later. **Refresh historical metadata** restarts recovery, and completion requests saved metadata, including any mode still missing after the live retries. A thread switch or reconnect discards pending results from the prior selection or connection. Completion, interruption and failure retire live model and effort and use validated saved evidence as it becomes available.
 
 ### Live verification
 
@@ -109,3 +123,16 @@ Mocked Chrome covers normal and multiple responses, Proposed plan only, operatio
 Type checking, 260 unit tests, 43 Python tests, 151 mocked Chrome tests and the production build passed for this change.
 
 The response breakdown regression uses a synthetic Qwen-shaped history with empty response text. Mocked Chrome verifies that equal displayed values hide the breakdown, including when a field is absent or explicitly unavailable. It also verifies that the breakdown opens for differences in model, recorded effort, unspecified effort and conflicting evidence. Type checking, the unit suite, the mocked Chrome suite and the production build passed.
+
+### Plan badge verification
+
+```sh
+npm run build
+python3 -B tests/native/plan-posts.py /path/to/codex
+```
+
+Production Chrome with native App Server 0.171.0 and a loopback Responses provider showed **Plan** after the native acknowledgment. Chrome reloaded while the provider held the response and restored the marker at the original post with the same turn ID and timestamp. The turn was still running when the fixture released the response. Chrome then sent an explicit Default turn and completed another reload with the marker visible only on the earlier Plan post.
+
+Python regressions cover start-only evidence, mode disagreement, source ownership, archived ancestors and compression. All six focused rollout tests pass. The full Python suite reports the same 20 SQLite storage failures on this runner as the pristine baseline because the sandbox exposes `/` as UID 65534. The native Chrome fixture recovers mode from the verified rollout through the ordinary App Server connection.
+
+Type checking, 345 unit tests, 328 mocked Chrome tests and the production build pass. Unit tests cover validated modes, independent partial evidence and both retry delays. Mocked Chrome covers send rejection, pre-acknowledgment and acknowledged posts, composer changes, supplementary inputs, conflicting or missing rollout evidence, completion, thread switches, pagination of inherited history, and replacement of stale mode evidence after refresh. Reconnect coverage verifies that an unchanged source avoids rereading unchanged turns and that a different home rereads those turns after reconciliation. Changing to an unsupported OS clears the retained mode even when no reader is available.

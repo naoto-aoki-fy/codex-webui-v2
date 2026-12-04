@@ -55,7 +55,8 @@ type SubagentList = {
   refreshPending?: boolean
 }
 type Change =
-  | { type: 'controls' | 'threads' | 'selection' | 'requests' | 'composer' | 'metadata' | 'diagnostics' | 'subagents' }
+  | { type: 'controls' | 'threads' | 'selection' | 'requests' | 'composer' | 'diagnostics' | 'subagents' }
+  | { type: 'metadata'; modeTurns?: ReadonlySet<string> }
   | { type: 'defaultWebSocketOpenFailure' }
   | { type: 'notification'; threadId: string; kind: 'completed' | 'failed' | 'interrupted' | 'approval' | 'question' }
   | { type: 'history'; threadId: string; pageTurnIds?: string[] }
@@ -165,7 +166,7 @@ export class AppState {
   private readonly forkHistoryChecks = new Map<string, ForkHistoryCheck>()
   private historyEndpoint?: string
   private sidebarHistoryDirectory?: string
-  private sidebarSource?: string
+  private historySource?: string
   private sidebarRefreshOnConnect = false
   private endpoint: string
   private destinationRevision = 0
@@ -360,10 +361,13 @@ export class AppState {
       this.syncInProgressMetadata()
       this.emit({ type: 'metadata' })
     }
-    if (this.activeId && this.active) this.historyMetadata?.request(this.activeId, this.active, this.historyDirectory, pageTurnIds, onlyTargets)
+    if (this.activeId && this.active && !this.active.reconnectMetadataRefresh) {
+      this.historyMetadata?.request(this.activeId, this.active, this.historyDirectory, pageTurnIds, onlyTargets)
+    }
   }
 
   private syncInProgressMetadata() {
+    if (this.active?.reconnectMetadataRefresh) return
     this.historyMetadata?.syncInProgress(this.activeId, this.active, this.historyDirectory)
   }
 
@@ -1326,10 +1330,14 @@ export class AppState {
       }
     }
     let retiredReads: ReadonlyMap<string, readonly string[]> | undefined
+    let retainedConversation: Conversation | undefined
     if (this.activeId && previousHistory) {
       const conversation = this.conversation(this.activeId)
       conversation.retainHistoryReads(previousHistory)
-      if (retainDisplay) retiredReads = conversation.retainDisplayedHistory(previousHistory)
+      if (retainDisplay) {
+        retainedConversation = conversation
+        retiredReads = conversation.retainDisplayedHistory(previousHistory)
+      }
     }
     this.savedItemReads.clear()
     this.fullHistoryReads = new WeakMap()
@@ -1461,10 +1469,12 @@ export class AppState {
       const os = this.historyHostOS = historyOS(info.platformOs)
       const codexHome = typeof info.codexHome === 'string' ? info.codexHome : ''
       const command = os && new HistoryCommand(client, os)
-      const sidebarSource = os ? JSON.stringify([os, codexHome]) : ''
-      const retainDirectories = this.sidebarSource === sidebarSource ? previousDirectories : undefined
-      if (retainSidebar && this.sidebarSource !== undefined && this.sidebarSource !== sidebarSource) this.resetSidebar()
-      this.sidebarSource = sidebarSource
+      const historySource = JSON.stringify([info.platformOs ?? '', codexHome])
+      const sourceChanged = this.historySource !== undefined && this.historySource !== historySource
+      const retainDirectories = sourceChanged ? undefined : previousDirectories
+      if (retainSidebar && sourceChanged) this.resetSidebar()
+      this.historySource = historySource
+      const retiredModes = sourceChanged ? retainedConversation?.retireHistorySource() : undefined
       if (command && (!historyDirectory || historyPath(historyDirectory, command.os))) {
         this.sqliteSidebar = new SqliteSidebar(client, codexHome, historyDirectory, command)
         this.directories = new DirectoryThreads(this.sqliteSidebar, this.threadLists,
@@ -1482,13 +1492,25 @@ export class AppState {
         this.directories = undefined
       }
       if (command && historyPath(codexHome, command.os)) {
-        this.historyMetadata = new HistoryLoading(client, codexHome, () => {
-          if (this.client === client) this.emit({ type: 'metadata' })
+        this.historyMetadata = new HistoryLoading(client, codexHome, recovery => {
+          if (this.client !== client || !this.activeId) return
+          const modeTurns = new Set<string>()
+          if (recovery?.threadId === this.activeId) {
+            for (const [id, mode] of recovery.modes) {
+              const turn = this.active?.turns.get(id)
+              if (!turn || (turn.status === 'inProgress') !== recovery.inProgress) continue
+              turn.rolloutMode = mode
+              if (mode && (mode.status === 'conflict' || mode.value === 'default')) turn.provisionalPlanRejected = true
+              modeTurns.add(id)
+            }
+          }
+          this.emit({ type: 'metadata', modeTurns })
         }, command)
-        if (this.active?.reconnectingHistory && retainSidebar) this.historyMetadata.retain(previousMetadata)
+        if (this.active?.reconnectingHistory && retainSidebar && !sourceChanged) this.historyMetadata.retain(previousMetadata)
       } else {
         this.historyMetadata = undefined
       }
+      if (retiredModes && this.active === retainedConversation) this.emit({ type: 'metadata', modeTurns: retiredModes })
     } catch (error) {
       if (this.client === client) {
         client.close()
@@ -2800,7 +2822,14 @@ export class AppState {
     conversation.saveLatestHistory(history.latest)
     conversation.reconnectingHistory = false
     conversation.rewindRevision = 0
-    if (id === this.activeId && changed.size) this.refreshHistoricalMetadata(false, [...changed.keys()], true)
+    const refreshMetadata = conversation.reconnectMetadataRefresh
+    conversation.reconnectMetadataRefresh = false
+    if (id === this.activeId) {
+      if (refreshMetadata) {
+        this.syncInProgressMetadata()
+        this.refreshHistoricalMetadata(false, this.visibleHistoryTurns)
+      } else if (changed.size) this.refreshHistoricalMetadata(false, [...changed.keys()], true)
+    }
   }
 
   private async readReconnectItems(client: CodexClient, id: string, turn: TurnView): Promise<{
@@ -3368,13 +3397,16 @@ export class AppState {
   private async submitDraft(client: CodexClient, id: string, draft: string,
     settings: NonNullable<AppState['sendSettings']>, attachments: AppState['attachments'], skills: SkillSelection[], first = false,
   ) {
-    const mode = settings.collaborationMode?.mode ?? this.conversation(id).execution.mode
+    const requestedMode = settings.collaborationMode?.mode
+    const mode = requestedMode ?? this.conversation(id).execution.mode
     const paths = attachments.flatMap(entry => entry.reference ? [uploadedPathReference(entry.reference.path)] : [])
     const text = [draft, ...paths].filter(Boolean).join('\n')
     await this.sendDraft(client, id, draft, attachments, skills, this.submitting, async images => {
       const { turn } = await client.startTurn(id, text, settings, images, skills)
       if (this.client === client) {
-        this.conversation(id).updateTurn(turn).mode = mode
+        const updated = this.conversation(id).updateTurn(turn)
+        updated.mode = mode
+        updated.submittedMode = requestedMode
         this.emit({ type: 'turn', threadId: id, turnId: turn.id })
       }
     }, first)

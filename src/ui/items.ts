@@ -467,6 +467,7 @@ export class ItemElement {
   private renderer?: Renderer
   private events?: AbortController
   private timestamp?: ItemTimestamp
+  private planMode?: { badge: HTMLElement; explanation: HTMLElement }
 
   constructor(
     private readonly markdown: MarkdownView,
@@ -480,6 +481,12 @@ export class ItemElement {
 
   updateMetadata(view: ItemView, turn?: TurnMetadata) {
     this.timestamp?.update(view, turn?.items.get(view.id))
+  }
+
+  updatePlanMode(visible: boolean, supplementary: boolean) {
+    if (!this.planMode) return
+    this.planMode.badge.hidden = !visible
+    this.planMode.explanation.hidden = !supplementary
   }
 
   refreshAgentLinks() {
@@ -527,6 +534,7 @@ export class ItemElement {
       this.node.replaceChildren()
       this.groupDetails = undefined
       this.agentLinks = undefined
+      this.planMode = undefined
       const hasCopyFooter = type === 'userMessage' || type === 'agentMessage' || type === 'plan'
       const footer = element('footer', hasCopyFooter ? 'message-footer' : 'item-time')
       const { signal } = this.events
@@ -572,6 +580,17 @@ export class ItemElement {
       }
       if (!hasCopyFooter) this.node.append(footer)
       this.timestamp = new ItemTimestamp(footer)
+      if (type === 'userMessage') {
+        const badge = element('span', 'message-plan-mode')
+        const label = element('strong')
+        const explanation = element('span')
+        badge.hidden = explanation.hidden = true
+        label.textContent = 'Plan'
+        explanation.textContent = ' is the execution mode for this turn.'
+        badge.append(label, explanation)
+        this.planMode = { badge, explanation }
+        footer.append(badge)
+      }
     }
     this.renderer(view)
     if (type === 'collabAgentToolCall' || type === 'subAgentActivity') this.updateAgentLinks(view.item)

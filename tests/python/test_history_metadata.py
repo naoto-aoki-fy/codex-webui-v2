@@ -146,6 +146,17 @@ class HistoricalMetadata(unittest.TestCase):
             write(self.path, records)
             self.assertIsNone(self.recover_live(), records)
 
+    def test_live_turn_no_longer_returns_evidence_after_an_ambiguous_start_or_foreign_owner(self):
+        start, context = lifecycle_records()[:2]
+        start[1]["collaboration_mode_kind"] = "plan"
+        foreign = ("token_usage_record", {"turn_id": TURN, "thread_id": CHILD})
+        for later in (start, foreign):
+            with self.subTest(later=later):
+                write(self.path, [start, context])
+                self.assertEqual(self.recover_live()["mode"]["value"], "plan")
+                write(self.path, [start, context, later])
+                self.assertIsNone(self.recover_live())
+
     def test_live_turn_validates_each_field_independently(self):
         for effort, expected in ((None, {"status": "unspecified"}),
                                  ("none", {"status": "recorded", "value": "none"}),
@@ -164,6 +175,45 @@ class HistoricalMetadata(unittest.TestCase):
         self.assertEqual(self.recover_live(), {
             "id": TURN, "model": {"status": "recorded", "value": "valid"}, "effort": {"status": "unavailable"},
         })
+
+    def test_turn_mode_combines_only_explicit_same_turn_records(self):
+        for start_mode, context_mode, expected in (
+            ("plan", None, {"status": "recorded", "value": "plan"}),
+            (None, "plan", {"status": "recorded", "value": "plan"}),
+            ("default", "default", {"status": "recorded", "value": "default"}),
+            ("plan", "default", {"status": "conflict"}),
+            ("default", "plan", {"status": "conflict"}),
+            ("unknown", "plan", {"status": "conflict"}),
+            (None, None, None),
+        ):
+            with self.subTest(start=start_mode, context=context_mode):
+                start = event("task_started", turn_id=TURN, collaboration_mode_kind=start_mode)
+                context = ("turn_context", {"turn_id": TURN, "model": "model1", "effort": "low",
+                                            "collaboration_mode": {"mode": context_mode}})
+                other = ("turn_context", {"turn_id": "another-turn", "collaboration_mode": {"mode": "default"}})
+                write(self.path, [start, other, context])
+                live = self.recover_live()
+                self.assertEqual(live.get("mode"), expected)
+                self.assertEqual(live["model"]["value"], "model1")
+                self.assertEqual(live["effort"]["value"], "low")
+                write(self.path, [start, other, context, event("task_complete", turn_id=TURN)])
+                self.assertEqual(self.recover()["turns"][0].get("mode"), expected)
+
+    def test_start_only_mode_keeps_other_fields_unavailable_and_checks_owner(self):
+        start = event("task_started", turn_id=TURN, collaboration_mode_kind="plan")
+        for mode in ("paginated", "legacy"):
+            write(self.path, [start], mode=mode)
+            self.assertEqual(self.recover_live(mode=mode), {
+                "id": TURN, "mode": {"status": "recorded", "value": "plan"},
+                "model": {"status": "unavailable"}, "effort": {"status": "unavailable"},
+            })
+        write(self.path, [start, event("task_complete", turn_id=TURN)])
+        saved = self.recover()["turns"][0]
+        self.assertEqual(saved["mode"], {"status": "recorded", "value": "plan"})
+        self.assertNotIn("attribution", saved)
+        child = rollout(self.home, CHILD)
+        write(child, [start], mode="legacy", owner=CHILD, fork=OWNER)
+        self.assertIsNone(self.recover_live(mode="legacy", threadId=CHILD, forkedFromId=OWNER, rolloutPath=str(child)))
 
     def test_live_turn_never_reads_from_fork_sources(self):
         records = lifecycle_records()[:2]
@@ -330,7 +380,9 @@ class HistoricalMetadata(unittest.TestCase):
 
     def test_archived_lineage_exact_cutoffs_and_cycles(self):
         archive = rollout(self.home, archive=True)
-        lengths = write(archive, lifecycle_records())
+        records = lifecycle_records()
+        records[0][1]["collaboration_mode_kind"] = "plan"
+        lengths = write(archive, records)
         child = rollout(self.home, CHILD)
         bookmark = {"thread_id": OWNER, "end_ordinal_exclusive": 6, "end_byte_offset": sum(lengths)}
         args = {"threadId": CHILD, "forkedFromId": OWNER, "rolloutPath": str(child)}
@@ -338,6 +390,7 @@ class HistoricalMetadata(unittest.TestCase):
         item = self.recover(**args)["turns"][0]
         self.assertTrue(item["inherited"])
         self.assertEqual(item["ownerId"], OWNER)
+        self.assertEqual(item["mode"], {"status": "recorded", "value": "plan"})
         write(child, [], owner=CHILD, fork=OWNER, base=dict(bookmark, end_byte_offset=sum(lengths) - 1), first=6)
         self.assertEqual(self.recover(**args)["status"], "lineage")
         write(child, [], owner=CHILD, fork=OWNER, base=dict(bookmark, thread_id=CHILD), first=6)
@@ -360,11 +413,14 @@ class HistoricalMetadata(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("zstd"), "zstd is unavailable")
     def test_compression_preserves_logical_offsets_and_rejects_corruption(self):
-        write(self.path, lifecycle_records())
+        records = lifecycle_records()
+        records[1][1]["collaboration_mode"] = {"mode": "plan"}
+        write(self.path, records)
         compressed = self.path.with_suffix(".jsonl.zst")
         compressed.write_bytes(subprocess.check_output(["zstd", "-qc", str(self.path)]))
         self.path.unlink()
         good = compressed.read_bytes()
+        self.assertEqual(self.recover()["turns"][0]["mode"], {"status": "recorded", "value": "plan"})
         self.assertEqual(next(item for item in self.recover()["turns"][0]["items"] if item["id"] == "a")["effort"]["value"], "none")
         request = copy.deepcopy(self.request)
         with patch.dict(MODULE, {"find_zstd": lambda: None}):

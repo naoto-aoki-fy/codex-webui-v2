@@ -3,6 +3,7 @@ import type { ThreadTokenUsage } from '../protocol/generated/v2/ThreadTokenUsage
 import type { runConfiguration } from '../codex/run-configuration.ts'
 import type { ProviderError } from '../codex/providers.ts'
 import type { EffectiveSettings } from './composer.ts'
+import type { TurnMode } from '../history/metadata.ts'
 import type { FileUpdateChange } from '../protocol/generated/v2/FileUpdateChange.ts'
 import type { ThreadItemEntry } from '../protocol/generated/v2/ThreadItemEntry.ts'
 import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
@@ -44,6 +45,9 @@ export type HistoryPage = { cursor: string | null; sortDirection?: 'asc' | 'desc
 export type TurnView = {
   modelRerouted?: boolean
   mode?: EffectiveSettings['mode']
+  submittedMode?: EffectiveSettings['mode']
+  provisionalPlanRejected?: boolean
+  rolloutMode?: TurnMode
   id: string
   status: Turn['status']
   rootTurnId?: string
@@ -101,6 +105,7 @@ export class Conversation {
   cursor: string | null = null
   latestHistory?: { id?: string; cursor: string | null }
   reconnectingHistory = false
+  reconnectMetadataRefresh = false
   rewindRevision = 0
   ready = false
   historyLoaded = false
@@ -133,6 +138,7 @@ export class Conversation {
     this.latestHistory = previous.latestHistory
     this.cursor = previous.cursor
     this.reconnectingHistory = true
+    this.reconnectMetadataRefresh = previous.reconnectMetadataRefresh
     this.rewindRevision = previous.rewindRevision
     const retiredReads = new Map<string, string[]>()
     for (const [id, turn] of previous.turns) {
@@ -151,6 +157,20 @@ export class Conversation {
       })
     }
     return retiredReads
+  }
+
+  retireHistorySource() {
+    this.reconnectMetadataRefresh = true
+    const modeTurns = new Set<string>()
+    for (const turn of this.turns.values()) {
+      if (turn.rolloutMode !== undefined || turn.submittedMode !== undefined || turn.provisionalPlanRejected) {
+        modeTurns.add(turn.id)
+      }
+      turn.rolloutMode = undefined
+      turn.submittedMode = undefined
+      turn.provisionalPlanRejected = undefined
+    }
+    return modeTurns
   }
 
   saveLatestHistory(page: TurnsPage) {

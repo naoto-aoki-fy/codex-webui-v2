@@ -95,6 +95,8 @@ class TurnElement {
   private readonly inherited = element('span')
   private readonly breakdown = element('details', 'response-attribution')
   private readonly responses = element('ol')
+  private readonly details = element('details', 'turn-mode-details')
+  private readonly mode = element('span')
   private terminal = false
   private metadata?: TurnMetadata
 
@@ -109,13 +111,18 @@ class TurnElement {
     private readonly restoredGroups?: Set<string>,
   ) {
     this.plan.hidden = true
-    this.fork.hidden = this.attribution.hidden = this.breakdown.hidden = this.footer.hidden = true
+    this.fork.hidden = this.attribution.hidden = this.breakdown.hidden = this.details.hidden = this.footer.hidden = true
     this.inherited.textContent = 'Inherited'
     const summary = element('summary')
     summary.textContent = 'Model and effort by response'
     this.breakdown.append(summary, this.responses)
     this.attribution.append(this.model.node, this.effort.node, this.inherited)
-    this.footer.append(this.fork, this.attribution, this.breakdown)
+    const detailsSummary = element('summary')
+    detailsSummary.textContent = 'Turn details'
+    const modeDescription = element('div', 'turn-mode-field')
+    modeDescription.append('Execution mode ', this.mode)
+    this.details.append(detailsSummary, modeDescription)
+    this.footer.append(this.fork, this.attribution, this.breakdown, this.details)
     this.loading.setAttribute('role', 'status')
     this.retry.type = 'button'
     this.retry.textContent = 'Retry saved items'
@@ -182,7 +189,26 @@ class TurnElement {
       view.update(item, this.metadata)
       arrange ||= previousType !== view.node.dataset.type || wasHidden !== view.node.hidden
     }
-    if (arrange) this.arrangeItems(turn)
+    if (arrange) {
+      this.arrangeItems(turn)
+      this.updatePostModes(turn)
+    }
+  }
+
+  private updatePostModes(turn: TurnView) {
+    const mode = turn.rolloutMode
+    const plan = mode ? mode.status === 'recorded' && mode.value === 'plan'
+      : turn.submittedMode === 'plan' && !turn.provisionalPlanRejected
+    let hasPost = false
+    for (const [id, item] of turn.items) {
+      if (item.item?.type !== 'userMessage') continue
+      this.items.get(id)?.updatePlanMode(plan, hasPost)
+      hasPost = true
+    }
+    this.details.hidden = !hasPost
+    setText(this.mode, mode?.status === 'conflict' ? 'Record inconsistency'
+      : mode?.value === 'plan' ? 'Plan' : mode?.value === 'default' ? 'Default' : 'No record')
+    this.updateFooterVisibility()
   }
 
   responseElement(itemId: string) {
@@ -278,12 +304,16 @@ class TurnElement {
         return row
       }))
     }
-    this.footer.hidden = this.fork.hidden && this.attribution.hidden
+    this.updatePostModes(turn)
   }
 
   updateFork(available: boolean) {
     this.fork.hidden = !this.terminal || !available
-    this.footer.hidden = this.fork.hidden && this.attribution.hidden
+    this.updateFooterVisibility()
+  }
+
+  private updateFooterVisibility() {
+    this.footer.hidden = this.fork.hidden && this.attribution.hidden && this.details.hidden
   }
 }
 
@@ -332,12 +362,13 @@ export class Timeline {
     }, { root: scroll, threshold: [0, 0.00001] })
   }
 
-  metadata(conversation: Conversation | undefined, snapshot?: Snapshot) {
+  metadata(conversation: Conversation | undefined, snapshot?: Snapshot, modeTurns?: ReadonlySet<string>) {
     const previous = this.snapshot
     this.snapshot = snapshot
     for (const turn of conversation?.turns.values() ?? []) {
       const view = this.turns.get(turn.id)
       if (view && (turn.status === 'inProgress'
+        || modeTurns?.has(turn.id)
         || previous?.turns.get(turn.id) !== snapshot?.turns.get(turn.id))) this.updateMetadata(view, turn)
     }
   }
