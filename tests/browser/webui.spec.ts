@@ -152,7 +152,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
   let summarizeForkHistory = false
   let pendingFork: (() => void) | undefined
   let deferForkTitle = false
-  let failForkTitle: ((failure: 'rejected' | 'malformed') => void) | undefined
+  let finishForkTitle: ((result: 'saved' | 'rejected' | 'malformed') => void) | undefined
   let firstThread = remote
     ? { ...alpha, name: 'Remote Alpha' }
     : alpha
@@ -368,17 +368,19 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
             ? [{ thread: managed.get('beta'), snippet: 'message needle' }] : []))
           break
         case 'thread/name/set': {
+          const save = () => {
+            const thread = managed.get(threadId)!
+            thread.name = String(frame.params?.name).trim()
+            reply({})
+            notify('thread/name/updated', { threadId, threadName: thread.name })
+          }
           if (deferForkTitle && forkHistories.has(threadId)) {
-            failForkTitle = failure => {
-              if (failure === 'rejected') rejected(-32603)
+            finishForkTitle = result => {
+              if (result === 'saved') save()
+              else if (result === 'rejected') rejected(-32603)
               else reply({ malformed: true })
             }
-            break
-          }
-          const thread = managed.get(threadId)!
-          thread.name = String(frame.params?.name).trim()
-          reply({})
-          notify('thread/name/updated', { threadId, threadName: thread.name })
+          } else save()
           break
         }
         case 'thread/section/move': {
@@ -603,7 +605,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
     setRecentItems(items: object[]) { recentItems = items },
     setForkSourceTitle(title: string) { managed.get('alpha')!.name = title },
     deferForkTitle() { deferForkTitle = true },
-    failForkTitle(failure: 'rejected' | 'malformed') { failForkTitle!(failure) },
+    finishForkTitle(result: 'saved' | 'rejected' | 'malformed') { finishForkTitle!(result) },
     enableForks(mode: typeof forkMode = 'normal', planOnly = false) {
       forkMode = mode
       Object.assign(managed.get('alpha')!, {
@@ -6214,6 +6216,48 @@ test('forks full native history into its project and preserves back, forward, re
   ])
 })
 
+for (const titleSave of ['completed', 'delayed success', 'delayed rejection'] as const) {
+  test(`dismisses fork feedback on navigation with ${titleSave} title save`, async ({ page }) => {
+    const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+    fixture.enableForks()
+    if (titleSave !== 'completed') fixture.deferForkTitle()
+    await page.goto('/#/thread/alpha')
+    await page.locator('#fork-thread').click()
+    await page.getByRole('button', { name: 'Create fork' }).click()
+    await expect(page).toHaveURL(/#\/thread\/fork-1$/)
+
+    const regions = [page.locator('#sidebar .fork-feedback'), page.locator('main .fork-feedback')]
+    for (const region of regions) {
+      await expect(region).toBeVisible()
+      await expect(region).toContainText(titleSave === 'completed' ? 'Fork title saved.' : 'Saving fork title…')
+    }
+    const expectDismissed = async () => {
+      for (const region of regions) {
+        await expect(region).toBeHidden()
+        await expect(region.getByRole('link', { name: 'Open fork' })).toHaveCount(0)
+      }
+    }
+
+    await page.locator('[data-thread-id=beta]').click()
+    await expect(page).toHaveURL(/#\/thread\/beta$/)
+    await expect(page.locator('#title')).toHaveText('Beta')
+    await expectDismissed()
+
+    if (titleSave !== 'completed') {
+      fixture.finishForkTitle(titleSave === 'delayed success' ? 'saved' : 'rejected')
+      // Wait for a later server event to reach the page before checking for stale feedback.
+      fixture.notify('thread/name/updated', { threadId: 'beta', threadName: 'Renamed Beta' })
+      await expect(page.locator('#title')).toHaveText('Renamed Beta')
+      await expectDismissed()
+    }
+
+    await page.locator('[data-thread-id=fork-1]').click()
+    await expect(page).toHaveURL(/#\/thread\/fork-1$/)
+    await expect(page.locator('#title')).toHaveText(titleSave === 'delayed rejection' ? 'Conversation fork-1' : 'Fork: Alpha')
+    await expectDismissed()
+  })
+}
+
 test('persists the same next generation for sibling forks from a selected turn', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks()
@@ -6261,7 +6305,7 @@ for (const failure of ['rejected', 'malformed'] as const) {
     const feedback = page.locator('main .fork-feedback')
     await expect(feedback).toContainText('Saving fork title…')
     await expect.poll(() => fixture.frames.filter(frame => frame.method === 'thread/name/set').length).toBe(1)
-    fixture.failForkTitle(failure)
+    fixture.finishForkTitle(failure)
     await expect(feedback).toContainText(failure === 'rejected'
       ? 'App Server rejected the fork title save.' : 'Could not confirm that the fork title was saved.')
     await page.reload()
@@ -6413,9 +6457,12 @@ test('keeps the destination accessible when navigation changes during a pending 
   fixture.releaseFork()
   const open = page.getByRole('main').getByRole('link', { name: 'Open fork' })
   await expect(open).toBeVisible()
+  await expect(open).toHaveAttribute('href', '#/thread/fork-1')
   await expect(page).toHaveURL(/#\/thread\/beta$/)
   await open.click()
+  await expect(page).toHaveURL(/#\/thread\/fork-1$/)
   await expect(page.getByText('Middle answer', { exact: true })).toBeVisible()
+  await expect(page.locator('main .fork-feedback')).toContainText('Fork title saved.')
   expect(fixture.frames.filter(frame => frame.method === 'thread/fork')).toHaveLength(1)
 })
 

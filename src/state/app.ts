@@ -2242,6 +2242,7 @@ export class AppState {
     this.terminals?.list.reset()
     this.terminals = undefined
     this.historyMetadata?.clear()
+    if (id !== this.activeId && id !== this.forkFeedback?.destinationId) this.forkFeedback = undefined
     this.activeId = id
     if (id) this.refreshComposerSelection(this.preferenceKey(`composer.${id}`))
     this.visibleHistoryTurns = []

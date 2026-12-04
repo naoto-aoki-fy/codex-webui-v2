@@ -1558,6 +1558,32 @@ test('forks stored native history once, merges early notifications, and keeps so
   expect(app.draft).toBe('Source-only draft')
   expect(app.composerSettings.preferredModel?.id).toBe(otherModel.id)
   expect([...app.active!.turns.keys()]).toEqual(['first', 'second'])
+  expect(app.forkFeedback).toBeUndefined()
+  await app.select('forked')
+  expect(app.forkFeedback).toBeUndefined()
+})
+
+test('refreshes the saved fork title without reviving feedback after leaving the fork', async () => {
+  const { app, socket, sentForks, checkSource } = await setupFork()
+  const operation = app.fork('a')
+  await checkSource()
+  await vi.waitFor(() => expect(sentForks()).toHaveLength(1))
+  socket.reply('thread/fork', forkResult)
+  await operation
+  expect(app.activeId).toBe('forked')
+  const feedback = app.forkFeedback
+  expect(feedback?.message).toContain('Saving fork title…')
+
+  await app.select('a')
+  expect(app.forkFeedback).toBeUndefined()
+  socket.reply('thread/name/set', {})
+  await vi.waitFor(() => expect(socket.sent).toContainEqual(expect.objectContaining({
+    method: 'thread/read', params: { threadId: 'forked', includeTurns: false },
+  })))
+  socket.reply('thread/read', { thread: { ...forkDestination, name: 'Fork: a' } })
+  await vi.waitFor(() => expect(app.threads.get('forked')?.name).toBe('Fork: a'))
+  expect(feedback?.message).toContain('Saving fork title…')
+  expect(app.forkFeedback).toBeUndefined()
 })
 
 test.each(['completed', 'interrupted', 'failed', 'inProgress'] as const)(
@@ -1631,11 +1657,15 @@ test('keeps a valid destination discoverable after newer navigation, including l
   socket.reply('thread/read', { thread: { ...forkDestination, name: 'Fork: a' } })
   await vi.waitFor(() => expect(app.threads.get('forked')?.name).toBe('Fork: a'))
   expect(app.activeId).toBe('a')
-  expect(app.forkFeedback?.destinationId).toBe('forked')
+  const feedback = app.forkFeedback
+  expect(feedback?.destinationId).toBe('forked')
+  await app.select('a')
+  expect(app.forkFeedback).toBe(feedback)
   const opening = app.select('forked')
   socket.reply('thread/turns/list', historyPage(forkHistory('second')))
   await opening
   expect(app.active?.ready).toBe(true)
+  expect(app.forkFeedback).toBe(feedback)
 })
 
 test.each([undefined, 'first'])('rechecks navigation ownership before submitting a fork at %s', async cutoff => {
