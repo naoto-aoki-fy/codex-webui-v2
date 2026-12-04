@@ -279,7 +279,7 @@ trust_level = "trusted"
                 assert len(model_images(browser_request)) == 3
                 assert any(part.get("text") == f'Inspect "{sample}" '
                            for item in browser_request["input"] for part in item.get("content", []))
-                print("Production Chrome verified workspace browsing, completion, inline send and reload.")
+                print("Production Chrome verified Workspace files search and insertion, inline send and reload.")
         assert sample.read_text() == "hello\n" and image.read_bytes() == base64.b64decode(PNG)
     print("Phase 7 native filesystem, search, model input, reconnect and fork probe passed.")
 

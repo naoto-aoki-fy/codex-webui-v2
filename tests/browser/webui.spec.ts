@@ -5141,7 +5141,6 @@ test('isolates the new draft from a running conversation across Back, tabs and r
   await draft.fill('   ')
   await expect(page.getByRole('button', { name: 'Send' })).toBeDisabled()
   await draft.fill('@space')
-  await expect(page.locator('#file-completion')).toBeHidden()
   await draft.evaluate((input, data) => {
     const files = new DataTransfer()
     files.items.add(new File([Uint8Array.from(atob(data), char => char.charCodeAt(0))], 'ignored.png', { type: 'image/png' }))
@@ -5190,6 +5189,7 @@ test('places Create first on desktop and mobile and opens an empty thread with t
   const attachments = page.getByLabel('Attachments', { exact: true })
   const mutations = () => fixture.frames.filter(frame => frame.method === 'thread/start' || frame.method === 'turn/start')
   await expect(page.getByLabel('Working directory on the App Server host', { exact: true })).toBeVisible()
+  await expect(draft).toHaveAttribute('placeholder', 'Type a message…')
   await expect(actions.locator(':scope > :first-child')).toHaveAttribute('id', 'create-empty-thread')
   await expect(create).toHaveAttribute('title', 'Create new thread')
   await expect(create).toHaveAttribute('aria-label', 'Create new thread')
@@ -5233,14 +5233,18 @@ test('places Create first on desktop and mobile and opens an empty thread with t
   await expect(page.getByRole('button', { name: 'Attach images' })).toBeEnabled()
   await page.locator('#attachment-input').setInputFiles({ name: 'new.png', mimeType: 'image/png', buffer: png })
   await expect(page.getByRole('region', { name: 'Draft attachments' })).toContainText('new.png')
-  await draft.fill('New draft @space')
-  await page.getByRole('button', { name: 'space é.txt' }).click()
-  await expect(draft).toHaveValue(/New draft .*space é\.txt/)
+  await attachments.click()
+  await page.getByRole('button', { name: 'Workspace files' }).click()
+  const workspace = page.getByRole('dialog', { name: 'Workspace files' })
+  await workspace.getByLabel('Search files in the conversation workspace').fill('space')
+  await workspace.getByLabel('File search results').getByRole('button', { name: 'space é.txt' }).click()
+  await workspace.getByRole('button', { name: 'Insert path reference' }).click()
+  await expect(draft).toHaveValue('New draft "/workspace/new/space é.txt" ')
   expect(mutations().map(frame => frame.method)).toEqual(['thread/start'])
   await send.click()
   await expect.poll(() => mutations().map(frame => frame.method)).toEqual(['thread/start', 'turn/start'])
   expect(mutations()[1].params).toMatchObject({ threadId: 'new', input: [
-    { type: 'text', text: expect.stringMatching(/New draft .*space é\.txt/) },
+    { type: 'text', text: 'New draft "/workspace/new/space é.txt" ' },
     { type: 'image' },
   ] })
 })
@@ -6418,7 +6422,7 @@ test('reconciles an ambiguous fork and requires explicit confirmation to create 
   expect(fixture.frames.filter(frame => frame.method === 'thread/fork')).toHaveLength(1)
 })
 
-test('browses server files and inserts safe path references using native search', async ({ page }) => {
+test('browses server files, copies paths, and recovers from directory errors', async ({ page }) => {
   const fixture = await installFixture(page)
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', { value: {
@@ -6444,11 +6448,6 @@ test('browses server files and inserts safe path references using native search'
   await expect(page.locator('html')).toHaveAttribute('data-clipboard', 'space é.txt')
   await dialog.getByRole('button', { name: 'Copy absolute path' }).click()
   await expect(page.locator('html')).toHaveAttribute('data-clipboard', '/workspace/alpha/space é.txt')
-  await dialog.getByRole('button', { name: 'Insert path reference' }).click()
-  const draft = page.getByRole('textbox', { name: 'Message' })
-  await expect(draft).toBeFocused()
-  await expect(draft).toHaveValue('"/workspace/alpha/space é.txt" ')
-  await workspace.click()
   await path.fill('/workspace/alpha/denied')
   await dialog.getByRole('button', { name: 'Go to directory' }).click()
   await expect(dialog.getByText('Permission denied while reading the directory.')).toBeVisible()
@@ -6456,113 +6455,63 @@ test('browses server files and inserts safe path references using native search'
   await expect.poll(() => fixture.frames.filter(frame => frame.params?.path === '/workspace/alpha/denied').length).toBe(2)
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(workspace).toBeFocused()
-
-  await draft.fill('Review @old')
-  await expect.poll(() => fixture.frames.some(frame => frame.method === 'fuzzyFileSearch' && frame.params?.query === 'old')).toBe(true)
-  await draft.fill('Review @spa')
-  const completion = page.getByRole('region', { name: 'Workspace path completion' })
-  await expect(completion.getByRole('button', { name: 'space é.txt' })).toBeVisible()
-  fixture.releaseSearch()
-  await draft.press('ArrowDown')
-  await page.keyboard.down('Enter')
-  await expect(draft).toHaveValue('Review "/workspace/alpha/space é.txt" ')
-  await expect(completion).toBeHidden()
-  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
-  await page.keyboard.down('Enter')
-  await page.keyboard.up('Enter')
-  await expect(draft).toHaveValue('Review "/workspace/alpha/space é.txt" ')
-  expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
-  expect(fixture.frames.findLast(frame => frame.method === 'fuzzyFileSearch')?.params).toMatchObject({
-    roots: ['/workspace/alpha'], query: 'spa',
-  })
-  expect(fixture.frames.some(frame => frame.method === 'fs/readFile' || frame.method === 'fs/writeFile')).toBe(false)
-  await draft.dispatchEvent('compositionstart')
-  await draft.fill('@ime')
-  await expect(completion).toBeHidden()
-  await draft.dispatchEvent('compositionend')
-  await expect(completion.getByRole('button', { name: 'space é.txt' })).toBeVisible()
 })
 
-test.describe('file completion on a touch viewport', () => {
-  test.use({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true })
-
-  test('confirms a tap after destinationless focusout and ignores a canceled touch', async ({ page, context }) => {
-    const fixture = await installFixture(page)
-    await page.goto('/#/thread/alpha')
-    const draft = page.getByRole('textbox', { name: 'Message' })
-    const completion = page.getByRole('region', { name: 'Workspace path completion' })
-    const candidate = completion.getByRole('button', { name: 'space é.txt' })
-    await draft.fill('Review @spa')
-    await expect(candidate).toBeVisible()
-    await draft.evaluate(node => {
-      node.dataset.insertions = '0'
-      node.addEventListener('input', () => { node.dataset.insertions = String(Number(node.dataset.insertions) + 1) })
-    })
-
-    await cancelTouch(context, page, candidate)
-    await expect(candidate).toBeVisible()
-    await expect(draft).toHaveValue('Review @spa')
-    await expect(draft).toHaveAttribute('data-insertions', '0')
-
-    await tapAfterFocusout(completion, candidate)
-    await expect(draft).toHaveValue('Review "/workspace/alpha/space é.txt" ')
-    await expect(draft).toHaveAttribute('data-insertions', '1')
-    await expect(draft).toBeFocused()
-    await expect(completion).toBeHidden()
-    expect(fixture.frames.some(frame => frame.method === 'turn/start')).toBe(false)
-  })
-})
-
-test('dismisses file completion on outside press or Tab and retires a pending reply', async ({ page }) => {
+test('searches Workspace files and inserts a quoted path over selected draft text', async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/#/thread/alpha')
   const draft = page.getByRole('textbox', { name: 'Message' })
-  const completion = page.getByRole('region', { name: 'Workspace path completion' })
-  const candidate = completion.getByRole('button', { name: 'space é.txt' })
-  const picker = page.locator('#pick-model')
-  const models = page.locator('#model-choices')
+  await draft.fill('Review FILE next')
+  await draft.evaluate((input: HTMLTextAreaElement) => input.setSelectionRange(7, 11))
+  await page.getByLabel('Attachments', { exact: true }).click()
+  await page.getByRole('button', { name: 'Workspace files' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Workspace files' })
+  const search = dialog.getByLabel('Search files in the conversation workspace')
+  const results = dialog.getByLabel('File search results')
 
-  await draft.fill('@spa')
-  await expect(candidate).toBeVisible()
-  const candidatePoint = (await candidate.boundingBox())!
-  await page.mouse.move(candidatePoint.x + candidatePoint.width / 2, candidatePoint.y + candidatePoint.height / 2)
-  await page.mouse.down()
-  await expect(draft).toBeFocused()
-  await expect(draft).toHaveValue('@spa')
-  await page.mouse.up()
-  await expect(draft).toHaveValue('"/workspace/alpha/space é.txt" ')
-  await expect(draft).toBeFocused()
-
-  await draft.fill('@space')
-  await expect(candidate).toBeVisible()
-  await page.keyboard.press('Tab')
-  await expect(candidate).toBeFocused()
-  await page.keyboard.press('Tab')
-  await expect(completion).toBeHidden()
-  await expect(page.locator('#hide-composer')).toBeFocused()
-
-  await draft.fill('@sp')
-  await expect(candidate).toBeVisible()
-  await draft.press('Escape')
-  await expect(completion).toBeHidden()
-  await expect(draft).toBeFocused()
-  await expect(draft).toHaveValue('@sp')
-
-  await draft.fill('@old')
+  await search.fill('old')
   await expect.poll(() => fixture.frames.some(frame => frame.method === 'fuzzyFileSearch' && frame.params?.query === 'old')).toBe(true)
-  await expect(completion).toContainText('Searching workspace…')
-  const pickerPoint = (await picker.boundingBox())!
-  await page.mouse.move(pickerPoint.x + pickerPoint.width / 2, pickerPoint.y + pickerPoint.height / 2)
-  await page.mouse.down()
-  await expect(completion).toBeHidden()
-  await expect(models).toBeHidden()
-  await page.mouse.up()
-  await expect(models).toBeVisible()
+  await search.fill('spa')
+  const match = results.getByRole('button', { name: 'space é.txt' })
+  await expect(match).toBeVisible()
+  expect(fixture.frames.findLast(frame => frame.method === 'fuzzyFileSearch')?.params).toMatchObject({
+    roots: ['/workspace/alpha'], query: 'spa',
+  })
   fixture.releaseSearch()
   fixture.notify('thread/name/updated', { threadId: 'alpha', threadName: 'Search reply delivered' })
   await expect(page).toHaveTitle(/Search reply delivered/)
-  await expect(completion).toBeHidden()
-  await expect(draft).toHaveValue('@old')
+  await expect(results.getByRole('button')).toHaveCount(1)
+  await match.click()
+  await expect(dialog.getByText('Symbolic link · Regular file')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Insert path reference' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(draft).toBeFocused()
+  await expect(draft).toHaveValue('Review "/workspace/alpha/space é.txt" next')
+  expect(fixture.frames.some(frame => ['fs/readFile', 'fs/writeFile', 'turn/start'].includes(frame.method ?? ''))).toBe(false)
+})
+
+test('types and sends a literal @filename once from the normal composer', async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/#/thread/alpha')
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  await expect(draft).toHaveAttribute('placeholder', 'Type a message…')
+  await expect(page.getByRole('button', { name: 'Expand message input' })).toHaveAttribute('aria-expanded', 'false')
+  await page.clock.install()
+  await draft.pressSequentially('@README')
+  await expect(draft).toHaveValue('@README')
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
+  await page.clock.runFor(300)
+  await expect(page.getByRole('region', { name: 'Workspace path completion' })).toHaveCount(0)
+  expect(fixture.frames.filter(frame => frame.method === 'fuzzyFileSearch')).toHaveLength(0)
+
+  await draft.press('Enter')
+  const starts = () => fixture.frames.filter(frame => frame.method === 'turn/start')
+  await expect.poll(() => starts().map(frame => frame.params?.input)).toEqual([
+    [{ type: 'text', text: '@README', text_elements: [] }],
+  ])
+  await expect(draft).toHaveValue('')
+  expect(starts()).toHaveLength(1)
+  expect(fixture.frames.filter(frame => frame.method === 'fuzzyFileSearch')).toHaveLength(0)
 })
 
 test('validates picker, drop and paste images and clears only the acknowledged draft inputs', async ({ page }) => {

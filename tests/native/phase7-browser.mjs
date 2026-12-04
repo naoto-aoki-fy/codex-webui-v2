@@ -12,19 +12,16 @@ await verifyInChrome(nativeUrl, async (page, origin) => {
 
 async function verifyInlineImages(page, url) {
   await page.goto(url)
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  await draft.fill('Inspect ')
+  await page.getByLabel('Attachments', { exact: true }).click()
   await page.getByRole('button', { name: 'Workspace files' }).click()
   const dialog = page.getByRole('dialog', { name: 'Workspace files' })
   await expect(dialog.getByLabel('Absolute directory path')).toHaveValue(workspace)
-  await dialog.getByRole('button', { name: 'File · space é.txt' }).click()
+  await dialog.getByLabel('Search files in the conversation workspace').fill('space')
+  await dialog.getByLabel('File search results').getByRole('button', { name: 'space é.txt', exact: true }).click()
   await expect(dialog.getByText('Regular file', { exact: false })).toBeVisible()
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
-
-  const draft = page.getByRole('textbox', { name: 'Message' })
-  await draft.fill('Inspect @space')
-  await expect(page.getByRole('region', { name: 'Workspace path completion' })
-    .getByRole('button', { name: 'space é.txt' })).toBeVisible()
-  await draft.press('ArrowDown')
-  await draft.press('Enter')
+  await dialog.getByRole('button', { name: 'Insert path reference' }).click()
   assert.equal(await draft.inputValue(), `Inspect "${workspace}/space é.txt" `)
 
   await page.locator('#attachment-input').setInputFiles({

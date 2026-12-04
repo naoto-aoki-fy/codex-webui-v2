@@ -15,7 +15,6 @@ import { mountThreadNavigation, type NewThreadRoute } from './thread-navigation.
 import { Timeline, type ReadingPosition } from './timeline.ts'
 import { projectOptions, workspaceStarts } from './projects.ts'
 import { mountWorkspace, mountWorkspaceFiles } from './workspace.ts'
-import { mountFileCompletion } from './file-search.ts'
 import { mountAttachments } from './attachments.ts'
 import { mountMessageRecovery } from './message-recovery.ts'
 import { newThreadHash, threadHash, type NewThreadTarget } from '../state/thread-route.ts'
@@ -124,7 +123,6 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   let optionsSignature = ''
   let workspaceContext = ''
   const creatingThread = () => !!newDraft
-  const completion = mountFileCompletion(app, draft, creatingThread)
   const renderAttachments = mountAttachments(app, composer, draft, creatingThread)
   const renderMessageRecovery = mountMessageRecovery(app, draft)
   const sendNew = byId<HTMLButtonElement>('send-new-thread')
@@ -373,14 +371,12 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       : active?.historyLoaded ? 'This conversation has no stored turns.'
       : id ? 'Conversation history is unavailable.' : 'Select or create a thread.'
     draft.disabled = newDraft ? app.creating : !id || app.verifyingForkHistory
-    draft.placeholder = newDraft ? 'Type a message…' : 'Type a message… (@ for files)'
     const value = newDraft ? newDraft.body : app.draft
     const draftChanged = draft.value !== value
     const stopHidden = !!newDraft || !active?.running
     const draftWidthChanged = stop.hidden !== stopHidden
     if (draftChanged) draft.value = value
     workspaceFiles.render(!!newDraft)
-    completion.render()
     renderAttachments()
     showComposer.hidden = !collapsed
     send.hidden = !!newDraft || collapsed || !!active?.running
@@ -771,7 +767,6 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   let composingDraft = false
   draft.addEventListener('compositionstart', () => { composingDraft = true })
   draft.addEventListener('compositionend', () => { composingDraft = false })
-  // File completion handles keydown first and prevents its default when choosing a path.
   draft.addEventListener('keydown', event => {
     if (event.key !== 'Enter' || event.defaultPrevented || event.shiftKey || event.ctrlKey || event.altKey
       || event.metaKey || composingDraft || event.isComposing || event.keyCode === 229 || composerView === 'expanded') return
@@ -896,7 +891,6 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     if (standby.active || document.querySelector('dialog[open]')) return
     standbyPosition = timeline.readingPosition(conversationVisible())
     cancelStreamingFrame()
-    completion.clear()
     closePickers()
     standby.enter()
     layout.hidden = true

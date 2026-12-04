@@ -559,7 +559,6 @@ textarea { width: 100%; min-height: 3.5rem; max-height: 25dvh; resize: vertical;
 .layout[data-composer="expanded"] .composer-scroll { display: flex; flex-direction: column; }
 .layout[data-composer="expanded"] #draft { max-height: none; }
 .layout:not([data-new-thread])[data-composer="expanded"] #draft { padding-inline-end: 6.65rem; }
-.layout:not([data-new-thread])[data-composer="expanded"] .file-completion { top: 2.75rem; bottom: auto; }
 #approvals { display: grid; gap: .45rem; max-height: 30dvh; overflow: auto; margin-block-end: .35rem; }
 .approval { border-radius: .85rem; }
 .approval-target { color: var(--muted); overflow-wrap: anywhere; }
@@ -999,10 +998,9 @@ dialog :is(select, summary):focus-visible {
   gap: .35rem;
 }
 #composer[data-file-drag] { outline: 2px dashed var(--focus); outline-offset: -3px; }
-#composer-attachments, .file-completion { min-width: 0; }
-#composer-attachments { padding-inline-end: 4.65rem; }
-#composer-attachments p, .file-completion p { margin: .2rem 0; color: var(--muted); }
-.workspace-browser p:empty, #composer-attachments p:empty, .file-completion p:empty,
+#composer-attachments { min-width: 0; padding-inline-end: 4.65rem; }
+#composer-attachments p { margin: .2rem 0; color: var(--muted); }
+.workspace-browser p:empty, #composer-attachments p:empty,
 .workspace-directories:empty { display: none; }
 .attachment-list {
   display: flex;
@@ -1026,8 +1024,6 @@ dialog :is(select, summary):focus-visible {
 .attachment-state:not(:empty) { flex-basis: 100%; }
 .historical-image { display: block; max-width: 100%; max-height: 22rem; object-fit: contain; }
 .historical-reference { overflow-wrap: anywhere; }
-.file-completion .workspace-directories { max-height: 7rem; }
-.file-completion button[data-active] { outline: 2px solid var(--focus); outline-offset: -2px; }
 #workspace-files-dialog { max-height: 90dvh; overflow: auto; }
 #workspace-detail:empty { display: none; }
 .workspace-file-actions:empty { display: none; }
@@ -1050,7 +1046,7 @@ dialog :is(select, summary):focus-visible {
   font-size: .75rem;
   white-space: nowrap;
 }
-.attachment-menu, .file-completion {
+.attachment-menu {
   position: absolute;
   z-index: 1;
   bottom: calc(100% + .4rem);
@@ -1059,15 +1055,12 @@ dialog :is(select, summary):focus-visible {
   background: var(--panel);
   box-shadow: 0 4px 12px #0003;
   padding: .4rem;
-}
-.attachment-menu {
   display: grid;
   gap: .2rem;
   width: min(16rem, 75vw);
 }
 #composer-plan-mode .ui-icon { vertical-align: text-bottom; }
 .attachment-menu button { background: transparent; border-color: transparent; text-align: start; }
-.file-completion { inset-inline: 0; }
 @media (max-width: 767px) {
   .composer-tools summary { min-width: 44px; min-height: 44px; }
   .composer-actions:has(#composer-plan-label:not([hidden])):has(#steer:not([hidden])) { flex-wrap: wrap; }
