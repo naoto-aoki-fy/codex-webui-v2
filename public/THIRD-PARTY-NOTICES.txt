@@ -5,7 +5,7 @@ Official license: https://github.com/tabler/tabler-icons/blob/b017fb60d39cdbbbac
 
 Files in icons/:
   ai-agents.svg, arrow-down.svg, arrow-up.svg, brain-ai.svg, check.svg, chevron-down.svg,
-  chevron-right.svg, chevrons-down.svg, circle-dot.svg, clock.svg,
+  chevron-right.svg, chevrons-down.svg, circle-filled.svg, clock.svg,
   cloud-check.svg, cloud-off.svg, copy.svg, dots.svg, exclamation-circle.svg, gauge.svg,
   git-fork.svg, layout-bottombar.svg, layout-sidebar.svg, maximize.svg,
   minus.svg, pencil-plus.svg, pencil.svg, player-stop.svg, plus.svg, quote.svg,

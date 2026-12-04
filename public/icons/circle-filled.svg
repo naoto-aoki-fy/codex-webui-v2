@@ -1,6 +1,6 @@
 <!--
-Tabler Icons: circle-dot
-Shape verification reference (v3.54.0): https://github.com/tabler/tabler-icons/blob/b017fb60d39cdbbbac76cf318feb8b91cd9452df/icons/outline/circle-dot.svg
+Tabler Icons: circle-filled
+Shape verification reference (v3.54.0): https://github.com/tabler/tabler-icons/blob/b017fb60d39cdbbbac76cf318feb8b91cd9452df/icons/filled/circle.svg
 
 MIT License
 
@@ -25,22 +25,15 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 -->
 <!--
-tags: [radio, radio-button, selected, record, target, bullseye, dot, point, circle, round]
-category: Shapes
-version: "1.49"
-unicode: "efb1"
+version: "2.0"
+unicode: "f671"
 -->
 <svg
   xmlns="http://www.w3.org/2000/svg"
   width="24"
   height="24"
   viewBox="0 0 24 24"
-  fill="none"
-  stroke="#2568eb"
-  stroke-width="2"
-  stroke-linecap="round"
-  stroke-linejoin="round"
+  fill="#2568eb"
 >
-  <path d="M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" />
-  <path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0" />
+  <path d="M7 3.34a10 10 0 1 1 -4.995 8.984l-.005 -.324l.005 -.324a10 10 0 0 1 4.995 -8.336z" />
 </svg>

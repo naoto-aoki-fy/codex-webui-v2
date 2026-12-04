@@ -5770,6 +5770,15 @@ test('shows sidebar status icons in order and updates them as execution and read
     threadId: 'alpha', status: { type: 'active', activeFlags },
   })
   await expect(unread).toBeVisible()
+  await expect(unread).toHaveAttribute('src', /\/circle-filled\.svg$/)
+  expect(await unread.evaluate(async (image: HTMLImageElement) => {
+    await image.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 16
+    const context = canvas.getContext('2d')!
+    context.drawImage(image, 0, 0, 16, 16)
+    return Array.from(context.getImageData(8, 5, 1, 1).data)
+  })).toEqual([37, 104, 235, 255])
   fixture.notify('thread/name/updated', { threadId: 'alpha', threadName: 'A long thread title '.repeat(12).trim() })
   updateStatus([])
   await expect(running).toBeVisible()

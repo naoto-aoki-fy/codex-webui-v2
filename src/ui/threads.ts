@@ -18,7 +18,7 @@ const actions: Record<ThreadAction, string> = {
 }
 
 const statusIcons = {
-  Unread: 'circle-dot',
+  Unread: 'circle-filled',
   Running: 'loader-2',
   'Waiting for input': 'exclamation-circle',
   'Waiting for approval': 'exclamation-circle',
