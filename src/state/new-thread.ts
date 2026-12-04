@@ -1,6 +1,7 @@
 import { isRecord } from '../rpc/client.ts'
 import { readComposerPreferences, type ComposerPreferences } from './composer.ts'
 import type { NewThreadTarget } from './thread-route.ts'
+import { approvalSelection, sandboxSelection, type NewThreadPolicies } from '../codex/policies.ts'
 
 export function newThreadDirectory(linkPath: string | undefined, projectRoot: string | undefined,
   lastWorkspace: string, manualPath?: string,
@@ -37,6 +38,16 @@ export class NewThreadDraft {
   set project(value: string) { this.update('project', value) }
   get provider() { return this.read('provider') }
   set provider(value: string | undefined) { this.update('provider', value) }
+  get policies(): NewThreadPolicies {
+    const approval = this.read('approval')
+    const sandbox = this.read('sandbox')
+    return {
+      approval: approval === 'server-default' ? approval : approvalSelection(approval),
+      sandbox: sandbox === 'server-default' ? sandbox : sandboxSelection(sandbox),
+    }
+  }
+
+  setPolicy<K extends keyof NewThreadPolicies>(field: K, value: NewThreadPolicies[K]) { this.update(field, value) }
   cwd(root: string | undefined, lastWorkspace: string) {
     return newThreadDirectory(this.read('project') === undefined ? this.target?.cwd : undefined,
       root, lastWorkspace || this.discoveredWorkspace, this.read('manualPath'))

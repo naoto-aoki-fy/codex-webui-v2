@@ -27,6 +27,7 @@ import { standby } from './standby.ts'
 import { mountRequestAutoDisplay } from './request-auto-display.ts'
 import { mountComposerSkills, mountSkillSettings } from './skills.ts'
 import { mountSubagents } from './subagents.ts'
+import { mountPolicies } from './policies.ts'
 
 export function mount(app: AppState, clearFavicon?: () => void) {
   const layout = document.querySelector<HTMLElement>('.layout')!
@@ -195,6 +196,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const approvals = mountApprovals(app, mobile, heading, selectThread, autoDisplay.displayed)
 
   const providers = mountProviderControls(app, () => newDraft, renderControls)
+  const policies = mountPolicies(app, () => newDraft)
   const composerSettings = mountComposerSettings(app, modelLog, () => providers.choice().modelId, creatingThread)
   const { closePickers } = composerSettings
   const renderConnectionDetails = mountConnectionDetails(app, connectionDialog)
@@ -335,6 +337,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     create.setAttribute('aria-disabled', String(creationDisabled))
     create.tabIndex = creationDisabled ? -1 : 0
     if (newDraft) renderNewThread()
+    policies.renderExisting(newDraft ? undefined : id ?? undefined, collapsed)
     if (connectionDialog.open) {
       providers.renderServer()
       connectionSkills.render()
@@ -735,6 +738,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     endpoint.setAttribute('aria-describedby', automatic ? `${defaultWebSocketFailure.id} ${endpointDescription}` : endpointDescription)
     byId('connection-endpoint').textContent = app.connectionEndpoint
     endpoint.value = app.customEndpoint
+    policies.renderConnection(endpoint.value)
     useCompression.checked = app.useCompressionFor(endpoint.value)
     attachmentDirectory.value = app.attachmentDirectory
     historyDirectory.value = app.historyDirectory
@@ -761,6 +765,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   }
   endpoint.oninput = () => {
     clearEndpointError()
+    policies.renderConnection(endpoint.value)
     useCompression.checked = app.useCompressionFor(endpoint.value)
     attachmentDirectory.value = app.attachmentDirectoryFor(endpoint.value)
     historyDirectory.value = app.historyDirectoryFor(endpoint.value)
@@ -772,7 +777,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     event.preventDefault()
     try {
       void app.saveEndpoint(endpoint.value, attachmentDirectory.value, historyDirectory.value,
-        useCompression.checked, goalTextDirectory.value)
+        useCompression.checked, goalTextDirectory.value, policies.connectionChoice())
       connectionDialog.close()
     } catch (error) {
       endpointError.textContent = error instanceof Error ? error.message : String(error)
@@ -850,6 +855,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     retryProjects.hidden = !unavailable || status === 'loading'
     retryProjects.disabled = app.connection !== 'connected'
     newFields.disabled = app.creating
+    policies.renderNew(draft)
     composerSettings.renderNew(providers.renderNew())
     createEmpty.disabled = app.connection !== 'connected' || app.creating || app.threadStartUnconfirmed
       || cancelingNewThread || unavailable || !isAbsoluteWorkspace(location, app.platformFamily) || !providers.validNew()
@@ -907,7 +913,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       && !!route && location.hash === route.hash
     if (!body || !current() || (send ? sendNew.disabled : createEmpty.disabled)) return
     body.error = ''
-    await app.create(directory.value, body.project || undefined, providers.choice(), current, {
+    await app.create(directory.value, body.project || undefined, { ...providers.choice(), policies: body.policies }, current, {
       text: body.body, send,
       transferred: () => {
         body.clear()

@@ -511,6 +511,85 @@ test('uses the resumed provider and retains newer native settings during resume'
   await submitting
 })
 
+test('isolates new thread defaults by normalized connection and ignores invalid stored options', async () => {
+  const preferences = new Preferences()
+  preferences.set('new-thread-policies', JSON.stringify({ approval: 'unknown', sandbox: 'bogus' }))
+  const { app, sockets } = setup(preferences)
+  expect(app.newThreadPolicies).toEqual({})
+  const one = 'wss://one.example.test'
+  const two = 'wss://two.example.test/'
+  const first = app.saveEndpoint(one, undefined, undefined, undefined, undefined, { approval: 'on-request' })
+  sockets[0]!.disconnect()
+  await first
+  const second = app.saveEndpoint(two, undefined, undefined, undefined, undefined, { sandbox: 'read-only' })
+  sockets[1]!.disconnect()
+  await second
+  expect(setup().app.newThreadPolicies).toEqual({ sandbox: 'read-only' })
+  expect(app.newThreadPoliciesFor(one + '/')).toEqual({ approval: 'on-request' })
+  expect(app.newThreadPoliciesFor('wss://three.example.test')).toEqual({})
+})
+
+test.each([
+  [{}, {}, {}],
+  [{ approval: 'on-request', sandbox: 'read-only' }, {}, { approvalPolicy: 'on-request', sandbox: 'read-only' }],
+  [{ approval: 'on-request', sandbox: 'read-only' }, { approval: 'untrusted' }, { approvalPolicy: 'untrusted', sandbox: 'read-only' }],
+  [{ approval: 'on-request', sandbox: 'workspace-write' }, { approval: 'server-default', sandbox: 'danger-full-access' },
+    { sandbox: 'danger-full-access' }],
+  [{ approval: 'never', sandbox: 'read-only' }, { sandbox: 'server-default' }, { approvalPolicy: 'never' }],
+  [{}, { sandbox: 'workspace-write' }, { sandbox: 'workspace-write' }],
+] as const)('resolves thread/start policy fields from defaults %j and choices %j', async (defaults, policies, expected) => {
+  const preferences = new Preferences()
+  preferences.set('new-thread-policies', JSON.stringify(defaults))
+  const { app, initialize } = setup(preferences)
+  const socket = await initialize()
+  const creating = app.create('/workspace', undefined, { policies })
+  socket.reply('fs/getMetadata', { isDirectory: true, isFile: false, isSymlink: false, createdAtMs: 0, modifiedAtMs: 0 })
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/start'))
+  expect(socket.sent.at(-1)?.params).toEqual({ cwd: '/workspace', historyMode: 'paginated', ...expected })
+  socket.reply('thread/start', { ...resume('new'), thread: { ...thread('new'), cwd: '/workspace' } })
+  await creating
+})
+
+const granular = {
+  granular: { sandbox_approval: true, rules: false, skill_approval: true, request_permissions: false, mcp_elicitations: true },
+}
+const detailedSandbox = {
+  type: 'workspaceWrite', writableRoots: ['/additional'], networkAccess: true, excludeTmpdirEnvVar: true, excludeSlashTmp: true,
+}
+
+test.each([
+  [undefined, undefined, {}],
+  ['untrusted', undefined, { approvalPolicy: 'untrusted' }],
+  ['on-request', 'read-only', { approvalPolicy: 'on-request', sandboxPolicy: { type: 'readOnly', networkAccess: false } }],
+  [undefined, 'workspace-write', { sandboxPolicy: { type: 'workspaceWrite', writableRoots: [], networkAccess: false,
+    excludeTmpdirEnvVar: false, excludeSlashTmp: false } }],
+  ['never', 'danger-full-access', { approvalPolicy: 'never', sandboxPolicy: { type: 'dangerFullAccess' } }],
+] as const)('submits only changed turn policies (%s, %s) while keeping effective details until notified', async (approval, sandbox, expected) => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const opening = app.select('a')
+  socket.reply('thread/resume', { ...resume('a'), approvalPolicy: granular, sandbox: detailedSandbox })
+  await opening
+  expect(socket.sent.find(frame => frame.method === 'thread/resume')?.params).not.toHaveProperty('approvalPolicy')
+  expect(socket.sent.find(frame => frame.method === 'thread/resume')?.params).not.toHaveProperty('sandboxPolicy')
+  expect(app.active?.runConfiguration).toMatchObject({ approvalPolicy: granular, sandbox: detailedSandbox })
+  app.setThreadPolicy('approval', approval)
+  app.setThreadPolicy('sandbox', sandbox)
+  app.draft = 'Prompt'
+  const sending = app.submit()
+  expect(socket.sent.at(-1)).toMatchObject({ method: 'turn/start' })
+  expect(socket.sent.at(-1)?.params).toEqual({ threadId: 'a',
+    input: [{ type: 'text', text: 'Prompt', text_elements: [] }], ...expected })
+  socket.reply('turn/start', { turn: { id: 'one', status: 'completed', items: [] } })
+  await sending
+  expect(app.pendingPolicies).toEqual({})
+  expect(app.active?.runConfiguration).toMatchObject({ approvalPolicy: granular, sandbox: detailedSandbox })
+  const accepted = { approvalPolicy: approval ?? granular, sandboxPolicy: 'sandboxPolicy' in expected
+    ? expected.sandboxPolicy : detailedSandbox }
+  socket.receive({ method: 'thread/settings/updated', params: { threadId: 'a', threadSettings: accepted } })
+  expect(app.active?.runConfiguration).toMatchObject({ approvalPolicy: accepted.approvalPolicy, sandbox: accepted.sandboxPolicy })
+})
+
 test.each(['model/list', 'collaborationMode/list'])('blocks direct submission while %s is delayed or failed', async method => {
   const preferences = new Preferences()
   preferences.set('composer.a', JSON.stringify({ mode: 'plan', modelProvider: 'fixture-provider' }))

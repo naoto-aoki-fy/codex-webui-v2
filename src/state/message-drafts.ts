@@ -1,5 +1,6 @@
 import { imageCountLimit } from '../codex/image-input.ts'
 import type { SkillSelection } from '../codex/client.ts'
+import { readPolicySelection, type PolicySelection } from '../codex/policies.ts'
 import { isRecord } from '../rpc/client.ts'
 import type { Preferences } from '../storage/preferences.ts'
 import { readSavedAttachments, type SavedAttachment } from './attachments.ts'
@@ -17,6 +18,7 @@ type MessageDraft = {
   body: string
   files: unknown[]
   skills: SkillSelection[]
+  policies?: PolicySelection
   sent?: StashedMessage
   reviewRequired: boolean
 }
@@ -35,12 +37,18 @@ function readSkills(value: unknown) {
     && typeof item.path === 'string' && item.path.trim() ? [{ name: item.name, path: item.path }] : []))
 }
 
+function remainingPolicies(pending?: PolicySelection, applied?: PolicySelection) {
+  const approval = pending?.approval === applied?.approval ? undefined : pending?.approval
+  const sandbox = pending?.sandbox === applied?.sandbox ? undefined : pending?.sandbox
+  return approval || sandbox ? { ...(approval && { approval }), ...(sandbox && { sandbox }) } : undefined
+}
+
 // The attachment key used to hold only an array of uploaded references. Once a send
 // starts, one record commits both the detached message and the new editable draft.
 export class MessageDrafts {
   private readonly parsed = new Map<string, { raw: string; draft?: MessageDraft; legacyFiles?: unknown[] }>()
   private readonly bodies = new Map<string, string>()
-  private readonly unsettledStorage = new Map<string, { operation: string; failed: boolean }>()
+  private readonly unsettledStorage = new Map<string, { operation: string; failed: boolean; applied?: PolicySelection }>()
 
   constructor(private readonly preferences: Preferences) {}
 
@@ -53,8 +61,9 @@ export class MessageDrafts {
       const value: unknown = raw ? JSON.parse(raw) : undefined
       if (Array.isArray(value)) result.legacyFiles = value
       if (isRecord(value) && typeof value.body === 'string' && Array.isArray(value.files)) {
+        const policies = remainingPolicies(readPolicySelection(value.policies))
         result.draft = { body: value.body, files: value.files, skills: readSkills(value.skills),
-          reviewRequired: value.reviewRequired === true }
+          ...(policies && { policies }), reviewRequired: value.reviewRequired === true }
         const sent = value.sent
         if (isRecord(sent) && typeof sent.operation === 'string' && typeof sent.body === 'string'
           && Array.isArray(sent.files) && typeof sent.imageCount === 'number'
@@ -74,7 +83,8 @@ export class MessageDrafts {
     const draft = this.read(key).draft
     const settled = this.unsettledStorage.get(key)
     if (!draft?.sent || settled?.operation !== draft.sent.operation) return draft
-    return { ...draft, sent: settled.failed ? { ...draft.sent, failed: true } : undefined, reviewRequired: false }
+    return { ...draft, sent: settled.failed ? { ...draft.sent, failed: true } : undefined,
+      policies: remainingPolicies(draft.policies, settled.applied), reviewRequired: false }
   }
 
   body(key: string, legacyKey: string) {
@@ -102,10 +112,15 @@ export class MessageDrafts {
     return this.save(key, { ...draft, body: this.body(key, legacyKey), skills })
   }
 
+  writePolicies(key: string, legacyKey: string, policies: PolicySelection, reviewRequired: boolean) {
+    const draft = this.get(key) ?? { files: this.readFiles(key), skills: [], reviewRequired }
+    return this.save(key, { ...draft, body: this.body(key, legacyKey), policies })
+  }
+
   start(key: string, body: string, files: SavedAttachment[], imageCount: number, skills: SkillSelection[] = []) {
     const operation = String(crypto.getRandomValues(new Uint32Array(4)))
     const sent = { operation, body, files, skills, imageCount, failed: false }
-    if (!this.save(key, { body: '', files: [], skills: [], sent, reviewRequired: true })) return
+    if (!this.save(key, { body: '', files: [], skills: [], policies: this.get(key)?.policies, sent, reviewRequired: true })) return
     this.bodies.set(key, '')
     return operation
   }
@@ -117,12 +132,13 @@ export class MessageDrafts {
     return true
   }
 
-  acknowledge(key: string, operation: string, failed: boolean) {
+  acknowledge(key: string, operation: string, failed: boolean, applied: PolicySelection = {}) {
     const draft = this.get(key)
     if (draft?.sent?.operation !== operation) return true
     const sent = failed ? { ...draft.sent, failed } : undefined
-    if (this.save(key, { ...draft, sent, reviewRequired: false })) return true
-    this.unsettledStorage.set(key, { operation, failed })
+    const policies = remainingPolicies(draft.policies, failed ? undefined : applied)
+    if (this.save(key, { ...draft, sent, policies, reviewRequired: false })) return true
+    this.unsettledStorage.set(key, { operation, failed, applied: failed ? undefined : applied })
     return false
   }
 }

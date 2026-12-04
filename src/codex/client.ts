@@ -28,8 +28,9 @@ export type ApprovalDecision = 'accept' | 'decline' | 'cancel'
 export type UserInputRequest = Extract<ServerRequest, { method: 'item/tool/requestUserInput' }>
 export type Approval = Exclude<ServerRequest, UserInputRequest>
 export type UserInputAnswers = ReadonlyMap<string, { option?: number; text?: string }>
-export type NewThreadSettings = Pick<ThreadStartParams, 'modelProvider' | 'model'> & { effort?: string }
-export type TurnSettings = Pick<TurnStartParams, 'model' | 'effort' | 'collaborationMode' | 'serviceTierForTurn'>
+export type NewThreadSettings = Pick<ThreadStartParams, 'modelProvider' | 'model' | 'approvalPolicy' | 'sandbox'> & { effort?: string }
+export type TurnSettings = Pick<TurnStartParams,
+  'model' | 'effort' | 'collaborationMode' | 'serviceTierForTurn' | 'approvalPolicy' | 'sandboxPolicy'>
 export type SkillSelection = Pick<Extract<UserInput, { type: 'skill' }>, 'name' | 'path'>
 
 type NativeAnswers = ServerRequestResults[UserInputRequest['method']]['answers']
@@ -270,9 +271,9 @@ export class CodexClient {
     if (!metadata.isDirectory) throw new Error('Working directory must be a directory on the App Server host.')
   }
 
-  createThread(cwd: string, projectId?: string, { modelProvider, model, effort }: NewThreadSettings = {}) {
+  createThread(cwd: string, projectId?: string, { modelProvider, model, effort, approvalPolicy, sandbox }: NewThreadSettings = {}) {
     return this.call('thread/start', {
-      cwd, projectId, historyMode: 'paginated', modelProvider, model,
+      cwd, projectId, historyMode: 'paginated', modelProvider, model, approvalPolicy, sandbox,
       config: effort === undefined ? undefined : { model_reasoning_effort: effort },
     })
   }

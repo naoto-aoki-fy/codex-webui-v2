@@ -185,6 +185,16 @@
                 <input id="directory" name="directory" placeholder="/path/to/workspace" autocomplete="off" spellcheck="false" aria-required="true">
                 <div id="thread-workspace"></div>
               </div>
+              <div id="new-thread-policies" class="policy-fields">
+                <div>
+                  <label for="new-thread-approval">Approval policy</label>
+                  <select id="new-thread-approval"></select>
+                </div>
+                <div>
+                  <label for="new-thread-sandbox">Sandbox policy</label>
+                  <select id="new-thread-sandbox"></select>
+                </div>
+              </div>
             </fieldset>
           </div>
         </section>
@@ -202,6 +212,21 @@
             <button id="new-thread-retry-models" type="button" hidden>Retry model catalog</button>
             <p id="new-thread-error" class="error" role="alert" hidden></p>
           </div>
+          <details id="composer-policies" hidden>
+            <summary>Thread policies<span id="pending-policy-indicator" hidden> · Changes for next turn</span></summary>
+            <div class="policy-fields">
+              <div>
+                <p>Current approval policy: <strong id="effective-approval"></strong></p>
+                <label for="pending-approval">Approval policy for next turn</label>
+                <select id="pending-approval"></select>
+              </div>
+              <div>
+                <p>Current sandbox policy: <strong id="effective-sandbox"></strong></p>
+                <label for="pending-sandbox">Sandbox policy for next turn</label>
+                <select id="pending-sandbox"></select>
+              </div>
+            </div>
+          </details>
           <div id="composer-editor">
             <div class="composer-scroll">
               <section id="composer-attachments" aria-label="Draft attachments" hidden>
@@ -553,6 +578,19 @@
               aria-describedby="endpoint-help endpoint-error">
             <label for="websocket-compression"><input id="websocket-compression" type="checkbox" checked> Use zstd compression when available</label>
             <p id="endpoint-help">Leave blank to use the default same-origin connection.</p>
+            <fieldset class="provider-settings">
+              <legend>New thread policy defaults</legend>
+              <div class="policy-fields">
+                <div>
+                  <label for="default-approval">Default approval policy</label>
+                  <select id="default-approval"></select>
+                </div>
+                <div>
+                  <label for="default-sandbox">Default sandbox policy</label>
+                  <select id="default-sandbox"></select>
+                </div>
+              </div>
+            </fieldset>
             <details id="connection-diagnostics">
               <summary>Connection diagnostics</summary>
               <dl>

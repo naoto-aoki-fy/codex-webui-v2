@@ -5,9 +5,8 @@ export function runConfiguration(settings: Pick<ThreadStartResponse, 'approvalPo
   & { sandbox?: ThreadStartResponse['sandbox']; sandboxPolicy?: ThreadSettings['sandboxPolicy'] }) {
   const sandbox = settings.sandboxPolicy ?? settings.sandbox
   return {
-    sandbox: sandbox?.type,
-    approvalPolicy: typeof settings.approvalPolicy === 'object' && settings.approvalPolicy
-      ? 'granular' : settings.approvalPolicy,
+    sandbox,
+    approvalPolicy: settings.approvalPolicy,
     profile: settings.activePermissionProfile === null ? null : settings.activePermissionProfile?.id,
   }
 }

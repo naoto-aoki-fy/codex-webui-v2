@@ -1323,6 +1323,18 @@ dialog :is(select, summary):focus-visible {
 #new-thread-settings-fields label { display: block; margin-bottom: .2rem; font-size: .8rem; }
 #new-thread-settings-fields :is(input, select) { width: 100%; min-width: 0; }
 .new-thread-routing-fields { display: grid; gap: .6rem; min-width: 0; }
+.policy-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem;
+}
+.policy-fields label { display: block; margin-bottom: .2rem; }
+.policy-fields select { width: 100%; min-width: 0; }
+#new-thread-policies { grid-column: 1 / -1; }
+#composer-policies { font-size: .8rem; }
+#composer-policies p { margin: .3rem 0; }
+#composer-policies summary { cursor: pointer; }
+#pending-policy-indicator { color: var(--muted); }
 #pick-provider {
   display: flex;
   align-items: center;
@@ -1347,7 +1359,7 @@ dialog :is(select, summary):focus-visible {
   #toggle-new-settings[aria-expanded="true"] .ui-icon { transform: rotate(180deg); }
   #new-thread-settings-fields { grid-template-columns: minmax(0, 1fr); }
   #toggle-new-settings[aria-expanded="false"] ~ #new-thread-settings-fields
-    :is(.new-thread-routing-fields, #thread-workspace) { display: none; }
+    :is(.new-thread-routing-fields, #thread-workspace, #new-thread-policies) { display: none; }
 }
 .default-provider-preview {
   display: grid;

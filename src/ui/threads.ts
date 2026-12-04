@@ -389,8 +389,9 @@ export function mountThreadSidebar(
     const configuration = app.threadRunConfiguration(id)
     byId('thread-run-configuration').hidden = !!confirmation
     const unavailable = configuration ? 'Not reported' : 'Not retrieved'
-    setText(byId('thread-sandbox'), configuration?.sandbox ?? unavailable)
-    setText(byId('thread-approval-policy'), configuration?.approvalPolicy ?? unavailable)
+    const approvalPolicy = configuration?.approvalPolicy
+    setText(byId('thread-sandbox'), configuration?.sandbox?.type ?? unavailable)
+    setText(byId('thread-approval-policy'), approvalPolicy && typeof approvalPolicy === 'object' ? 'granular' : approvalPolicy ?? unavailable)
     setText(byId('thread-permission-profile'), configuration?.profile === null ? 'None reported' : configuration?.profile ?? unavailable)
     review.trigger.hidden = !!confirmation || id !== app.activeId
     const reviewStatus = id === app.activeId ? app.active?.reviewStatus : undefined

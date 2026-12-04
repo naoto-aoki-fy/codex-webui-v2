@@ -27,6 +27,8 @@ test('retains the manual path, body and per-provider settings by destination and
   draft.setDirectory('/manual ')
   draft.project = ''
   draft.body = 'First message'
+  draft.setPolicy('approval', 'untrusted')
+  draft.setPolicy('sandbox', 'server-default')
   draft.provider = ''
   draft.setModelChoice('alpha', { modelId: 'a', effort: 'high' })
   const betaSaved = { modelId: 'b', effort: 'medium' }
@@ -37,12 +39,14 @@ test('retains the manual path, body and per-provider settings by destination and
 
   const restored = new NewThreadDraft(endpoint, hash, target)
   expect(restored.body).toBe('First message')
+  expect(restored.policies).toEqual({ approval: 'untrusted', sandbox: 'server-default' })
   expect(restored.project).toBe('')
   expect(restored.cwd(undefined, '/last')).toBe('/manual ')
   expect(restored.provider).toBe('')
   expect(restored.modelChoice('alpha', {}).modelId).toBe('a')
   expect(new NewThreadDraft(endpoint, '#/new', null).body).toBe('')
-  expect(new NewThreadDraft('wss://local/two', hash, target).body).toBe('')
+  expect(new NewThreadDraft('wss://local/two', hash, target).policies).toEqual({})
   restored.clear()
   expect(new NewThreadDraft(endpoint, hash, target).body).toBe('')
+  expect(new NewThreadDraft(endpoint, hash, target).policies).toEqual({})
 })

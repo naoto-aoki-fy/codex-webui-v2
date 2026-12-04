@@ -6,6 +6,10 @@ import type { ReviewTarget } from '../protocol/generated/v2/ReviewTarget.ts'
 import { ConnectionDetails } from './connection-details.ts'
 import { structuredTurnErrorMessage } from '../codex/turn-errors.ts'
 import { runConfiguration } from '../codex/run-configuration.ts'
+import {
+  matchesSandboxPreset, readPolicySelection, resolveNewThreadPolicies, sandboxMode, sandboxSelection, turnPolicySettings,
+  type NewThreadPolicies, type PolicySelection,
+} from '../codex/policies.ts'
 import { defaultWriteError, providerError, providerErrorMessage, providerLabel, type ProviderError, type ProviderList } from '../codex/providers.ts'
 import {
   CodexClient, userInputAnswers, type Approval, type ApprovalDecision, type SkillSelection, type UserInputAnswers, type UserInputRequest,
@@ -75,7 +79,7 @@ export type ThreadAction = 'rename' | 'archive' | 'restore' | 'pin' | 'unpin' | 
 
 type Catalog = { status: 'loading' | 'ready' | 'error'; models: Model[]; providerError?: ProviderError }
 type ProviderDiscovery = { status: 'loading' | 'ready' | 'error' | 'unavailable'; list?: ProviderList }
-type NewThreadChoice = Pick<ComposerPreferences, 'modelId' | 'effort'> & { provider?: string }
+type NewThreadChoice = Pick<ComposerPreferences, 'modelId' | 'effort'> & { provider?: string; policies?: NewThreadPolicies }
 type FirstMessage = {
   text: string
   send: boolean
@@ -237,7 +241,23 @@ export class AppState {
     return this.preferences.get(this.preferenceKey('websocket-compression', endpoint)) !== 'disabled'
   }
 
-  saveEndpoint(input: string, directory?: string, historyDirectory?: string, useCompression?: boolean, goalTextDirectory?: string) {
+  private readNewThreadPolicies(endpoint: string) {
+    try {
+      return readPolicySelection(JSON.parse(this.preferences.get(this.preferenceKey('new-thread-policies', endpoint))))
+    } catch { return {} }
+  }
+
+  get newThreadPolicies() { return this.readNewThreadPolicies(this.connectionEndpoint) }
+
+  newThreadPoliciesFor(input: string) {
+    try {
+      return this.readNewThreadPolicies(parseWebSocketEndpoint(input) || this.defaultEndpoint)
+    } catch { return {} }
+  }
+
+  saveEndpoint(input: string, directory?: string, historyDirectory?: string, useCompression?: boolean, goalTextDirectory?: string,
+    policies?: PolicySelection,
+  ) {
     const endpoint = parseWebSocketEndpoint(input)
     if (directory && !absoluteCommandPath(directory)) throw new Error('Use a normalized absolute Linux path for the attachment directory.')
     if (historyDirectory && !historyPath(historyDirectory, 'linux') && !historyPath(historyDirectory, 'windows')) {
@@ -261,6 +281,8 @@ export class AppState {
     if (useCompression !== undefined) {
       this.preferences.setShared(this.preferenceKey('websocket-compression'), useCompression ? '' : 'disabled')
     }
+    if (policies !== undefined) this.preferences.setShared(this.preferenceKey('new-thread-policies'),
+      JSON.stringify(readPolicySelection(policies)))
     return this.connect('settings')
   }
 
@@ -980,6 +1002,30 @@ export class AppState {
   }
 
   private attachmentKey(id: string) { return this.preferenceKey(`attachments.${id}`) }
+
+  get pendingPolicies(): PolicySelection {
+    return this.activeId ? this.messageDrafts.get(this.attachmentKey(this.activeId))?.policies ?? {} : {}
+  }
+
+  get canEditThreadPolicies() {
+    const id = this.activeId
+    return !!id && this.connection === 'connected' && !!this.active?.ready && this.active.acceptsInput
+      && !this.inputLocked(id) && !this.submitting.has(id) && !this.steering.has(id)
+  }
+
+  setThreadPolicy<K extends keyof PolicySelection>(field: K, value: PolicySelection[K]) {
+    const id = this.activeId
+    if (!id || !this.canEditThreadPolicies) return
+    const current = this.active?.runConfiguration
+    const sandbox = sandboxSelection(value)
+    const same = field === 'approval' ? current?.approvalPolicy === value
+      : !!sandbox && !current?.profile && matchesSandboxPreset(current?.sandbox, sandbox)
+    const policies = readPolicySelection({ ...this.pendingPolicies, [field]: same ? undefined : value })
+    if (!this.messageDrafts.writePolicies(this.attachmentKey(id), this.preferenceKey(`draft.${id}`), policies, this.uncertainSubmission)) {
+      this.report('Could not save the policy change in browser storage.')
+    }
+    this.emit({ type: 'controls' })
+  }
   get attachments() { return this.activeId ? this.attachmentDrafts.entries(this.attachmentKey(this.activeId)) : [] }
   get attachmentError() {
     return this.activeId ? this.attachmentDrafts.error(this.attachmentKey(this.activeId)) : undefined
@@ -1168,8 +1214,8 @@ export class AppState {
       ...(insert ? this.attachments : []),
     ]
     const next = discard ? { ...draft, sent: undefined }
-      : { body, files: savedAttachments(entries), skills: insert ? uniqueSkills([...sent.skills, ...draft.skills]) : sent.skills,
-        reviewRequired: draft.reviewRequired }
+      : { ...draft, body, files: savedAttachments(entries), sent: undefined,
+        skills: insert ? uniqueSkills([...sent.skills, ...draft.skills]) : sent.skills }
     if (!this.messageDrafts.save(key, next, !discard)) return false
     if (!discard) {
       const error = insert ? this.attachmentError : undefined
@@ -3257,6 +3303,7 @@ export class AppState {
     this.emit({ type: 'controls' })
     let sent = false
     const { provider, modelId, effort } = choice
+    const policies = resolveNewThreadPolicies(choice.policies ?? {}, this.newThreadPolicies)
     const expectedProvider = this.newThreadProviderId(provider)
     const expectedCatalog = this.newThreadCatalog(provider)
     try {
@@ -3276,7 +3323,7 @@ export class AppState {
       const selectedEffort = effort ?? undefined
       sent = true
       const result = await client.createThread(cwd, projectId, {
-        modelProvider: provider, model: model?.model, effort: selectedEffort,
+        modelProvider: provider, model: model?.model, effort: selectedEffort, ...policies,
       })
       const { thread } = result
       if (this.client !== client) return
@@ -3315,6 +3362,13 @@ export class AppState {
       if (model && result.model !== model.model) discrepancies.push(`App Server selected model ${result.model}.`)
       if (selectedEffort !== undefined && result.reasoningEffort !== selectedEffort) {
         discrepancies.push(`App Server returned reasoning effort ${result.reasoningEffort ?? 'Automatic'}.`)
+      }
+      const configuration = conversation.runConfiguration
+      if (policies.approvalPolicy && configuration?.approvalPolicy !== policies.approvalPolicy) {
+        discrepancies.push('App Server did not confirm the requested approval policy.')
+      }
+      if (policies.sandbox && sandboxMode(configuration?.sandbox) !== policies.sandbox) {
+        discrepancies.push('App Server did not confirm the requested sandbox mode.')
       }
       if ((thread.projectId || undefined) !== projectId) {
         discrepancies.push(projectId
@@ -3392,25 +3446,26 @@ export class AppState {
     const settings = this.sendSettings
     const skills = this.skillInput
     if (!settings || !skills) return
-    return this.submitDraft(client, id, draft, settings, this.attachments, skills)
+    return this.submitDraft(client, id, draft, settings, this.attachments, skills, false, this.pendingPolicies)
   }
 
   private async submitDraft(client: CodexClient, id: string, draft: string,
     settings: NonNullable<AppState['sendSettings']>, attachments: AppState['attachments'], skills: SkillSelection[], first = false,
+    policies: PolicySelection = {},
   ) {
     const requestedMode = settings.collaborationMode?.mode
     const mode = requestedMode ?? this.conversation(id).execution.mode
     const paths = attachments.flatMap(entry => entry.reference ? [uploadedPathReference(entry.reference.path)] : [])
     const text = [draft, ...paths].filter(Boolean).join('\n')
     await this.sendDraft(client, id, draft, attachments, skills, this.submitting, async images => {
-      const { turn } = await client.startTurn(id, text, settings, images, skills)
+      const { turn } = await client.startTurn(id, text, { ...settings, ...turnPolicySettings(policies) }, images, skills)
       if (this.client === client) {
         const updated = this.conversation(id).updateTurn(turn)
         updated.mode = mode
         updated.submittedMode = requestedMode
         this.emit({ type: 'turn', threadId: id, turnId: turn.id })
       }
-    }, first)
+    }, first, policies)
   }
 
   async steer() {
@@ -3426,6 +3481,7 @@ export class AppState {
 
   private async sendDraft(client: CodexClient, id: string, body: string, attachments: AppState['attachments'],
     skills: SkillSelection[], pending: Set<string>, send: (images: string[]) => Promise<unknown>, first = false,
+    policies: PolicySelection = {},
   ) {
     const key = this.attachmentKey(id)
     const previous = this.messageDrafts.get(key)
@@ -3446,7 +3502,7 @@ export class AppState {
     this.emit({ type: 'controls' })
     try {
       await send(images)
-      const saved = this.messageDrafts.acknowledge(key, operation, false)
+      const saved = this.messageDrafts.acknowledge(key, operation, false, policies)
       this.attachmentDrafts.release(operation)
       if (!saved && this.client === client && this.activeId === id) {
         this.report('App Server confirmed the send, but browser storage could not be updated.')
