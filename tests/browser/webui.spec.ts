@@ -5777,8 +5777,12 @@ test('shows sidebar status icons in order and updates them as execution and read
     canvas.width = canvas.height = 16
     const context = canvas.getContext('2d')!
     context.drawImage(image, 0, 0, 16, 16)
-    return Array.from(context.getImageData(8, 5, 1, 1).data)
-  })).toEqual([37, 104, 235, 255])
+    return {
+      center: Array.from(context.getImageData(8, 8, 1, 1).data),
+      nearTop: context.getImageData(8, 3, 1, 1).data[3],
+      nearLeft: context.getImageData(3, 8, 1, 1).data[3],
+    }
+  })).toEqual({ center: [37, 104, 235, 255], nearTop: 0, nearLeft: 0 })
   fixture.notify('thread/name/updated', { threadId: 'alpha', threadName: 'A long thread title '.repeat(12).trim() })
   updateStatus([])
   await expect(running).toBeVisible()
