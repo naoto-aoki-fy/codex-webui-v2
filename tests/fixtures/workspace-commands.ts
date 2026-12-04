@@ -4,7 +4,7 @@ import type { WebSocketRoute } from '@playwright/test'
 type Frame = { id?: string | number; method?: string; params?: Record<string, unknown> }
 const fixtureName = '0123456789abcdef0123456789abcdef'
 const capText = 256 * 1024
-const contents = new Map<string, Buffer>([
+const defaultContents = new Map<string, Buffer>([
   ['example.txt', Buffer.from('line 1\n\t<img src="x">\n')],
   ['large.log', Buffer.alloc(capText + 17, 97)],
   ['binary.zip', Buffer.from([0, 255, 128, 10, 13, 1])],
@@ -12,6 +12,7 @@ const contents = new Map<string, Buffer>([
 ])
 
 export function mockWorkspaceCommands() {
+  const contents = new Map(defaultContents)
   let available = false
   let hold: string | undefined
   const operations = new WeakMap<WebSocketRoute, Map<string, {
@@ -97,13 +98,18 @@ export function mockWorkspaceCommands() {
         return
       }
       const [path, mode, offset, max] = args
-      const content = uploaded.get(path) ?? contents.get(path.split('/').at(-1)!)
+      const content = uploaded.get(path) ?? contents.get(path) ?? contents.get(path.split('/').at(-1)!)
       if (!content) {
         output('stderr', JSON.stringify({ error: 'io', errno: 2 }))
         done(frame.id, 1)
         return
       }
       const info = { kind: 'file', size: content.length, modifiedMs: 1_000_000 }
+      if (mode === 'complete' && content.length > Number(max)) {
+        output('stderr', JSON.stringify({ error: 'too_large' }))
+        done(frame.id, 1)
+        return
+      }
       if (hold && mode === 'complete' && path.endsWith('/' + hold)) {
         hold = undefined
         running.set(processId, { id: frame.id, write() {} })

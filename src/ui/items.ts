@@ -14,7 +14,7 @@ import { historicalImageUrl } from '../codex/image-input.ts'
 import { parseMarkdown, type MarkdownView } from './markdown.ts'
 import type { MarkdownLexer } from './markdown-loader.ts'
 import { copyAction, copyableBlock, element, scrollableText, setText } from './text-block.ts'
-import { conversationFile, type ConversationFiles } from './conversation-file.ts'
+import { conversationFile, skillTextReader, type ConversationFiles } from './conversation-file.ts'
 import { decorativeIcon } from './elements.ts'
 
 export { element }
@@ -56,14 +56,77 @@ function sameUserInput(before: UserInput, after: UserInput) {
   return fields.every(field => old[field] === next[field])
 }
 
+function renderUserSkills(node: HTMLElement, skills: Extract<UserInput, { type: 'skill' }>[],
+  signal: AbortSignal, files?: ConversationFiles,
+) {
+  node.hidden = !skills.length
+  if (!skills.length) {
+    node.replaceChildren()
+    return
+  }
+  const single = skills.length === 1
+  const pathsByLabel = new Map<string, string>()
+  const ambiguousLabels = new Set<string>()
+  const entries = skills.map(skill => {
+    const name = typeof skill.name === 'string' && skill.name ? skill.name : 'Unnamed skill'
+    const path = typeof skill.path === 'string' ? skill.path : ''
+    // Make otherwise indistinguishable characters visible without confusing literal percent escapes.
+    const displayPath = path.replace(/%|^ +| +$| {2,}|[^\S ]|[\p{Cc}\p{Default_Ignorable_Code_Point}]/gu, encodeURIComponent)
+    const key = JSON.stringify([name.normalize('NFC'), displayPath.normalize('NFC')])
+    const existingPath = pathsByLabel.get(key)
+    if (existingPath === undefined) pathsByLabel.set(key, path)
+    else if (existingPath !== path) ambiguousLabels.add(key)
+    return { name, path, displayPath, key }
+  })
+  function skillAction({ name, path, displayPath, key }: (typeof entries)[number]) {
+    // Encode non-ASCII scalar values and leave existing escapes and lone surrogates alone.
+    if (ambiguousLabels.has(key)) displayPath = displayPath.replace(/[\u0080-\uD7FF\uE000-\u{10FFFF}]/gu, encodeURIComponent)
+
+    const label = element('code')
+    label.textContent = name
+    const status = element('p', 'user-skill-status')
+    status.setAttribute('role', 'status')
+    const read = skillTextReader(files, signal, status)
+    const button = element('button', single ? 'user-skill-badge' : 'user-skill-name')
+    button.type = 'button'
+    button.setAttribute('aria-label', single ? `Skill ${name}, open complete text in a new tab`
+      : `Open complete text for ${name}${displayPath ? ` at ${displayPath}` : ''} in a new tab`)
+    if (single) button.append('Skill ')
+    button.append(label)
+    button.onclick = () => read(path)
+    return { button, displayPath, status }
+  }
+  if (single) {
+    const { button, status } = skillAction(entries[0])
+    node.replaceChildren(button, status)
+    return
+  }
+  const details = element('details')
+  const summary = element('summary', 'user-skill-badge')
+  summary.textContent = `Skills (${skills.length})`
+  const list = element('ul')
+  list.append(...entries.map(skill => {
+    const { button, displayPath, status } = skillAction(skill)
+    const row = element('li')
+    const pathText = element('code', 'user-skill-path')
+    pathText.textContent = displayPath || 'Path unavailable'
+    row.append(button, pathText, status)
+    return row
+  }))
+  details.append(summary, list)
+  node.replaceChildren(details)
+}
+
 function userMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal, markdown: MarkdownView,
   inspectFile?: (path: string, trigger: HTMLButtonElement) => void, files?: ConversationFiles): Renderer {
   titled(node, 'You')
+  const skills = element('div', 'user-skills')
+  skills.hidden = true
   const content = element('div', 'user-content')
   const copies = element('div', 'message-copy-actions')
   copies.hidden = true
   footer.append(copies)
-  node.append(content, footer)
+  node.append(skills, content, footer)
   let previous: ItemView['item']
   let inputs: AbortController | undefined
   return ({ item }) => {
@@ -75,12 +138,15 @@ function userMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal
     inputs = new AbortController()
     const inputLifetime = AbortSignal.any([signal, inputs.signal])
     const textInputs = item.content.filter(input => input.type === 'text')
+    renderUserSkills(skills, item.content.filter(input => input.type === 'skill'), inputLifetime, files)
     copies.replaceChildren(...textInputs.map((input, index) => {
       const number = textInputs.length > 1 ? ` ${index + 1}` : ''
       return copyAction(`Copy message text${number}`, () => input.text, inputLifetime)
     }))
     copies.hidden = !textInputs.length
-    content.replaceChildren(...item.content.map(input => {
+    const body = item.content.filter(input => input.type !== 'skill')
+    content.hidden = !body.length && !skills.hidden
+    content.replaceChildren(...body.map(input => {
       if (input.type === 'text') {
         const text = element('div', 'markdown user-text')
         markdown.renderBody(text, inputLifetime, files)(input.text)
@@ -133,8 +199,7 @@ function userMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal
             ? input.path : 'Path unavailable'} · Content unavailable`
           break
         case 'mention':
-        case 'skill':
-          reference.textContent = [input.type === 'mention' ? 'Native mention' : 'Skill',
+          reference.textContent = ['Native mention',
             typeof input.name === 'string' ? input.name : '', typeof input.path === 'string' ? input.path : ''].filter(Boolean).join(' · ')
           break
         case 'audio':

@@ -603,6 +603,8 @@ test('selects, deselects, sends and steers with native skills on a narrow screen
       skills: [skillRow(firstSkill), skillRow(secondSkill), skillRow(thirdSkill, false)] }] })
     else if (frame.method === 'turn/start') {
       server.emit('turn/started', { threadId: 'alpha', turn: nativeTurn })
+      server.emit('item/started', { threadId: 'alpha', turnId: 'live',
+        item: { id: 'prompt', type: 'userMessage', content: frame.params?.input } })
       reply({ turn: nativeTurn })
     } else if (frame.method === 'turn/steer') reply({ turnId: 'live' })
     else fail(-32601)
@@ -655,6 +657,13 @@ test('selects, deselects, sends and steers with native skills on a narrow screen
   await expect.poll(() => sent().map(frame => frame.params?.input)).toEqual([[
     { type: 'skill', name: 'shared', path: secondSkill }, { type: 'skill', name: 'shared', path: firstSkill },
   ]])
+  const sentSkills = page.locator('.item[data-type=userMessage] .user-skills')
+  const sentSummary = sentSkills.getByText('Skills (2)', { exact: true })
+  await expect(sentSummary).toBeVisible()
+  await sentSummary.click()
+  await expect(sentSkills.locator('.user-skill-name')).toHaveText(['shared', 'shared'])
+  await expect(sentSkills.locator('.user-skill-path')).toHaveText([secondSkill, firstSkill])
+  await expect(page.locator('.item[data-type=userMessage] .user-content')).toBeHidden()
   await expect(chips).toBeHidden()
   await tabTo(draft)
   await page.keyboard.type('Review "/fixture/path with spaces.txt"')
