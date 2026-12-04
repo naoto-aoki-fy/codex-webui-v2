@@ -184,6 +184,8 @@ Follow the [published WebUI connection steps](#connect-a-published-webui-with-ng
 
 ## Tailscale access
 
+Add the host's Tailscale IP to the Nginx listeners only when connecting directly over HTTP from the tailnet. With Tailscale Serve, use the default `listen 127.0.0.1:5901;` regardless of which port Serve exposes to the tailnet.
+
 **Direct HTTP over Tailscale.** On the host, run `tailscale ip -4` to find its Tailscale IPv4 address. Add a second listener in the same `server` block of `.nginx/nginx.conf`, replacing the example IP with yours.
 
 ```nginx
@@ -191,16 +193,29 @@ listen 127.0.0.1:5901;
 listen 100.101.102.103:5901;
 ```
 
-Validate and reload, then open `http://100.101.102.103:5901` with the actual address from an authorized tailnet device. You can also use the host's MagicDNS name if it resolves to a listening address. Restrict access to TCP port `5901` to authorized devices and users in the tailnet policy.
+Validate and reload, then open `http://100.101.102.103:5901/` with the actual address from an authorized tailnet device. You can also use the host's MagicDNS name if it resolves to a listening address. Restrict access to TCP port `5901` on the host to authorized devices and users in the tailnet policy.
 
-**HTTPS through Tailscale Serve.** Keep the default loopback-only Nginx listener. Use an existing Tailscale setup with MagicDNS and HTTPS enabled and an account authorized to manage Serve on the host. On Linux this can be an already configured Tailscale operator. Check `tailscale serve status` first so you can avoid replacing an existing route at the HTTPS root. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) · [Linux operator permissions](https://tailscale.com/docs/reference/troubleshooting/linux/linux-operator-permission)
+**HTTPS through Tailscale Serve.** Use an existing Tailscale setup with MagicDNS and HTTPS enabled and an account authorized to manage Serve on the host. On Linux this can be an already configured Tailscale operator. In **Connection Settings**, leave **WebSocket URL** blank so the WebUI connects to `/codex/ws` over WSS on the page's host and port. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) · [Linux operator permissions](https://tailscale.com/docs/reference/troubleshooting/linux/linux-operator-permission)
+
+**Standard Serve HTTPS on port `443`.** Run `tailscale serve status` first to check whether Serve already uses port `443`. If it is free, run the following commands.
 
 ```sh
 tailscale serve --bg http://127.0.0.1:5901
 tailscale serve status
 ```
 
-Open the displayed HTTPS URL from an authorized tailnet device. Tailscale terminates TLS and forwards to loopback Nginx. The browser uses `wss://` for `/codex/ws`. Tailnet policy should allow the intended clients to reach Serve on TCP port `443`. [Tailscale Serve CLI](https://tailscale.com/docs/reference/tailscale-cli/serve)
+Open `https://<host>.<tailnet>.ts.net/` from an authorized tailnet device, using the hostname shown by Serve. Serve terminates TLS and proxies HTTP and WebSocket upgrades to Nginx at `127.0.0.1:5901`. Allow the intended clients to reach the host on TCP port `443` in the tailnet policy. [Tailscale Serve CLI](https://tailscale.com/docs/reference/tailscale-cli/serve)
+
+**Serve HTTPS on port `5901` alongside an existing `443` configuration.** Run `tailscale serve status` first and confirm that port `5901` is free in Serve. Then configure a TLS-terminated TCP forwarder to the same loopback listener.
+
+```sh
+tailscale serve --bg --tls-terminated-tcp=5901 tcp://127.0.0.1:5901
+tailscale serve status
+```
+
+Open `https://<host>.<tailnet>.ts.net:5901/` from an authorized tailnet device. Serve terminates TLS and forwards the connection to Nginx at `127.0.0.1:5901`. The default WebSocket endpoint is `wss://<host>.<tailnet>.ts.net:5901/codex/ws`. Allow the intended clients to reach the host on TCP port `5901` in the tailnet policy. [Tailscale Serve CLI](https://tailscale.com/docs/reference/tailscale-cli/serve)
+
+Live Tailscale Serve connectivity remains unverified for both HTTPS examples.
 
 ## Live development with Vite
 
@@ -239,7 +254,7 @@ __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS=host.example-tailnet.ts.net \
   npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
-If a local Vite config overrides the HMR address, remove that override to let the client use the page's address. For an explicit single entry point, set `server.ws.clientPort` to `5901` for direct HTTP or `443` for Serve HTTPS, and use `server.ws.protocol: 'wss'` for HTTPS if the scheme also needs an override. Keep Vite and its HMR listener on loopback. Restore the template's `location /` and remove the map to return to serving `dist/`. [Vite WebSocket options](https://vite.dev/config/server-options.html#server-ws)
+If a local Vite config overrides the HMR address, remove that override to let the client use the page's address. If you set `server.ws.clientPort` explicitly, use the port visible to the browser. Use `5901` for direct HTTP, `443` for the standard Serve HTTPS example, or `5901` for Serve HTTPS alongside an existing `443` configuration. Set `server.ws.protocol: 'wss'` for HTTPS if the scheme also needs an override. Keep Vite and its HMR listener on loopback. Restore the template's `location /` and remove the map to return to serving `dist/`. [Vite WebSocket options](https://vite.dev/config/server-options.html#server-ws)
 
 ## Shared browser connection
 
