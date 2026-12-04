@@ -1,4 +1,5 @@
 import { imageCountLimit } from '../codex/image-input.ts'
+import type { SkillSelection } from '../codex/client.ts'
 import { isRecord } from '../rpc/client.ts'
 import type { Preferences } from '../storage/preferences.ts'
 import { readSavedAttachments, type SavedAttachment } from './attachments.ts'
@@ -7,6 +8,7 @@ type StashedMessage = {
   operation: string
   body: string
   files: SavedAttachment[]
+  skills: SkillSelection[]
   imageCount: number
   failed: boolean
 }
@@ -14,8 +16,23 @@ type StashedMessage = {
 type MessageDraft = {
   body: string
   files: unknown[]
+  skills: SkillSelection[]
   sent?: StashedMessage
   reviewRequired: boolean
+}
+
+export function uniqueSkills(skills: readonly SkillSelection[]) {
+  const byPath = new Map<string, SkillSelection>()
+  for (const skill of skills) {
+    if (!byPath.has(skill.path)) byPath.set(skill.path, skill)
+  }
+  return [...byPath.values()]
+}
+
+function readSkills(value: unknown) {
+  if (!Array.isArray(value)) return []
+  return uniqueSkills(value.flatMap(item => isRecord(item) && typeof item.name === 'string' && item.name.trim()
+    && typeof item.path === 'string' && item.path.trim() ? [{ name: item.name, path: item.path }] : []))
 }
 
 // The attachment key used to hold only an array of uploaded references. Once a send
@@ -36,13 +53,14 @@ export class MessageDrafts {
       const value: unknown = raw ? JSON.parse(raw) : undefined
       if (Array.isArray(value)) result.legacyFiles = value
       if (isRecord(value) && typeof value.body === 'string' && Array.isArray(value.files)) {
-        result.draft = { body: value.body, files: value.files, reviewRequired: value.reviewRequired === true }
+        result.draft = { body: value.body, files: value.files, skills: readSkills(value.skills),
+          reviewRequired: value.reviewRequired === true }
         const sent = value.sent
         if (isRecord(sent) && typeof sent.operation === 'string' && typeof sent.body === 'string'
           && Array.isArray(sent.files) && typeof sent.imageCount === 'number'
           && Number.isInteger(sent.imageCount) && sent.imageCount >= 0 && sent.imageCount <= imageCountLimit) {
           result.draft.sent = { operation: sent.operation, body: sent.body, files: readSavedAttachments(sent.files, 4),
-            imageCount: sent.imageCount, failed: sent.failed === true }
+            skills: readSkills(sent.skills), imageCount: sent.imageCount, failed: sent.failed === true }
         }
       }
     } catch {
@@ -79,10 +97,15 @@ export class MessageDrafts {
     this.preferences.set(key, draft ? JSON.stringify({ ...draft, files }) : files.length ? JSON.stringify(files) : '')
   }
 
-  start(key: string, body: string, files: SavedAttachment[], imageCount: number) {
+  writeSkills(key: string, legacyKey: string, skills: SkillSelection[], reviewRequired: boolean) {
+    const draft = this.get(key) ?? { files: this.readFiles(key), reviewRequired }
+    return this.save(key, { ...draft, body: this.body(key, legacyKey), skills })
+  }
+
+  start(key: string, body: string, files: SavedAttachment[], imageCount: number, skills: SkillSelection[] = []) {
     const operation = String(crypto.getRandomValues(new Uint32Array(4)))
-    const sent = { operation, body, files, imageCount, failed: false }
-    if (!this.save(key, { body: '', files: [], sent, reviewRequired: true })) return
+    const sent = { operation, body, files, skills, imageCount, failed: false }
+    if (!this.save(key, { body: '', files: [], skills: [], sent, reviewRequired: true })) return
     this.bodies.set(key, '')
     return operation
   }

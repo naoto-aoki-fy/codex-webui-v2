@@ -7,6 +7,7 @@ import type {
 import type { ThreadStartParams } from '../protocol/generated/v2/ThreadStartParams.ts'
 import type { ThreadListParams } from '../protocol/generated/v2/ThreadListParams.ts'
 import type { TurnStartParams } from '../protocol/generated/v2/TurnStartParams.ts'
+import type { UserInput } from '../protocol/generated/v2/UserInput.ts'
 import type { ProjectUpdateParams } from '../protocol/generated/v2/ProjectUpdateParams.ts'
 import type { ProjectCreateParams } from '../protocol/generated/v2/ProjectCreateParams.ts'
 import type { ProjectSortKey } from '../protocol/generated/v2/ProjectSortKey.ts'
@@ -29,6 +30,7 @@ export type Approval = Exclude<ServerRequest, UserInputRequest>
 export type UserInputAnswers = ReadonlyMap<string, { option?: number; text?: string }>
 export type NewThreadSettings = Pick<ThreadStartParams, 'modelProvider' | 'model'> & { effort?: string }
 export type TurnSettings = Pick<TurnStartParams, 'model' | 'effort' | 'collaborationMode' | 'serviceTierForTurn'>
+export type SkillSelection = Pick<Extract<UserInput, { type: 'skill' }>, 'name' | 'path'>
 
 type NativeAnswers = ServerRequestResults[UserInputRequest['method']]['answers']
 
@@ -385,14 +387,20 @@ export class CodexClient {
 
   reloadMcp() { return this.call('config/mcpServer/reload', undefined) }
 
-  async listSkills(cwd: string, forceReload: boolean) {
-    const { data } = await this.call('skills/list', { cwds: [cwd], ...(forceReload ? { forceReload } : {}) })
-    return {
-      skills: data.flatMap(entry => entry.skills.map(({ name, description, path, scope, pluginId, enabled }) => ({
+  async listSkills(cwd?: string, forceReload = false) {
+    const { data } = await this.call('skills/list', { cwds: cwd === undefined ? [] : [cwd], ...(forceReload ? { forceReload } : {}) })
+    return data.map(entry => ({
+      cwd: entry.cwd,
+      skills: entry.skills.map(({ name, description, path, scope, pluginId, enabled }) => ({
         name, description, path, scope, pluginId, enabled,
-      }))),
-      errors: data.reduce((sum, entry) => sum + entry.errors.length, 0),
-    }
+      })),
+      errors: entry.errors.length,
+    }))
+  }
+
+  async writeSkill(path: string, enabled: boolean) {
+    const result = await this.call('skills/config/write', { path, enabled })
+    return result.effectiveEnabled
   }
 
   async listInstalledPlugins(cwd: string) {
@@ -496,19 +504,24 @@ export class CodexClient {
     return turn
   }
 
-  startTurn(threadId: string, text: string, settings: TurnSettings, images: readonly string[] = []) {
-    return this.call('turn/start', { threadId, input: this.turnInput(text, images), ...settings })
+  startTurn(threadId: string, text: string, settings: TurnSettings, images: readonly string[] = [],
+    skills: readonly SkillSelection[] = [],
+  ) {
+    return this.call('turn/start', { threadId, input: this.turnInput(text, images, skills), ...settings })
   }
 
-  async steer(threadId: string, expectedTurnId: string, text: string, images: readonly string[] = []) {
-    const { turnId } = await this.call('turn/steer', { threadId, expectedTurnId, input: this.turnInput(text, images) })
+  async steer(threadId: string, expectedTurnId: string, text: string, images: readonly string[] = [],
+    skills: readonly SkillSelection[] = [],
+  ) {
+    const { turnId } = await this.call('turn/steer', { threadId, expectedTurnId, input: this.turnInput(text, images, skills) })
     if (turnId !== expectedTurnId) throw new RpcProtocolError('Unexpected turn in turn/steer response.')
   }
 
-  private turnInput(text: string, images: readonly string[]): TurnStartParams['input'] {
+  private turnInput(text: string, images: readonly string[], skills: readonly SkillSelection[]): TurnStartParams['input'] {
     const input: TurnStartParams['input'] = []
-    if (text || !images.length) input.push({ type: 'text', text, text_elements: [] })
+    if (text || (!images.length && !skills.length)) input.push({ type: 'text', text, text_elements: [] })
     for (const url of images) input.push({ type: 'image', url })
+    for (const { name, path } of skills) input.push({ type: 'skill', name, path })
     return input
   }
 

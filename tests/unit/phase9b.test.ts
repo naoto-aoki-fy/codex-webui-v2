@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import { CodexClient } from '../../src/codex/client.ts'
 import { ConnectionDetails } from '../../src/state/connection-details.ts'
 import { ThreadCatalogs } from '../../src/state/thread-catalogs.ts'
+import { SkillCatalogs } from '../../src/state/skills.ts'
 import type { AppInfo } from '../../src/protocol/generated/v2/AppInfo.ts'
 import { ThreadMcp } from '../../src/state/thread-mcp.ts'
 import { BackgroundTerminals } from '../../src/state/background-terminals.ts'
@@ -138,16 +139,11 @@ test('Apps coalesces matching native broadcasts and rejects a mismatched pending
   expect(transport.sent.filter(frame => frame.method === 'app/list')).toHaveLength(4)
 })
 
-test('cwd retirement discards plugin detail and partial Skills keep usable rows', async () => {
+test('cwd retirement discards plugin detail', async () => {
   const { client, transport } = await connect()
   let current = true
   const catalogs = new ThreadCatalogs('alpha', '/fixture/alpha', client, () => current, () => {})
   catalogs.visible = () => true
-  const skills = catalogs.readSkills()
-  transport.reply('skills/list', { data: [{ cwd: '/fixture/alpha', errors: [{ message: 'secret' }],
-    skills: [{ name: 'sample', description: 'Fixture', path: '/skill', scope: 'repo', enabled: true, pluginId: 'p@market' }] }] })
-  await skills
-  expect(catalogs.skills.value).toMatchObject({ skills: [{ name: 'sample', pluginId: 'p@market' }], errors: 1 })
   const load = catalogs.readPlugins()
   const summary = { id: 'p@market', name: 'p', enabled: true, installed: true }
   transport.reply('plugin/installed', { marketplaces: [{ name: 'market', path: '/market', plugins: [summary] }],
@@ -159,6 +155,79 @@ test('cwd retirement discards plugin detail and partial Skills keep usable rows'
     description: 'Stale', skills: [], apps: [], mcpServers: [] } })
   await detail
   expect([...catalogs.pluginDetails.values()][0]?.value).toBeUndefined()
+})
+
+const skillListMethod = 'skills/list'
+const skillWriteMethod = 'skills/config/write'
+const skill = (path: string, enabled: boolean) => ({ name: 'sample', description: 'Fixture', path, enabled, scope: 'repo', pluginId: 'p@market' })
+const skillData = (cwd: string, skills = [skill('/first/SKILL.md', true), skill('/second/SKILL.md', true)], errors: object[] = []) =>
+  ({ cwd, skills, errors })
+
+test('skills reads are scoped and keep partial rows while connection and thread owners retire late results', async () => {
+  const { client, transport } = await connect()
+  let current = true
+  const catalogs = new SkillCatalogs(client, () => current, () => {})
+  expect(transport.sent.some(frame => frame.method === skillListMethod)).toBe(false)
+  const connection = catalogs.connection.open()
+  expect(transport.sent.at(-1)?.params).toEqual({ cwds: [] })
+  transport.reply(skillListMethod, { data: [skillData('/default'), skillData('/missing', [], [{ message: 'private error' }])] })
+  await connection
+  expect(catalogs.connection.groups).toMatchObject([{ cwd: '/default', errors: 0 }, { cwd: '/missing', errors: 1 }])
+  expect(catalogs.connection.rows.map(row => row.path)).toEqual(['/first/SKILL.md', '/second/SKILL.md'])
+  expect(catalogs.connection.groups[1].errors).toBe(1)
+
+  const first = catalogs.forThread('alpha', '/workspace', () => true)
+  const old = first.open()
+  const oldFrame = transport.sent.at(-1)
+  expect(oldFrame?.params).toEqual({ cwds: ['/workspace'] })
+  const second = catalogs.forThread('beta', '/workspace', () => true)
+  const fresh = second.open()
+  transport.receive({ id: oldFrame?.id, result: { data: [skillData('/workspace')] } })
+  await old
+  expect(first.detail.value).toBeUndefined()
+  transport.reply(skillListMethod, { data: [skillData('/workspace', [skill('/second/SKILL.md', false)]), skillData('/other')] })
+  await fresh
+  expect(second.rows).toMatchObject([{ path: '/second/SKILL.md', enabled: false }])
+
+  const retired = second.read()
+  current = false
+  transport.reply(skillListMethod, { data: [skillData('/workspace')] })
+  await retired
+  expect(second.rows).toMatchObject([{ path: '/second/SKILL.md', enabled: false }])
+})
+
+test('skill writes lock both lists, reconcile ambiguous acknowledgments and preserve path identity', async () => {
+  const { client, transport } = await connect()
+  const catalogs = new SkillCatalogs(client, () => true, () => {})
+  const connection = catalogs.connection
+  const thread = catalogs.forThread('alpha', '/workspace', () => true)
+  for (const [scope, cwd] of [[connection, '/default'], [thread, '/workspace']] as const) {
+    const loading = scope.open()
+    transport.reply(skillListMethod, { data: [skillData(cwd)] })
+    await loading
+  }
+  const requests = () => transport.sent.filter(frame => frame.method === skillWriteMethod)
+  const initialReads = transport.sent.filter(frame => frame.method === skillListMethod).length
+  const save = catalogs.write(thread, thread.rows[0], false)
+  await catalogs.write(connection, connection.rows[1], false)
+  expect(requests().map(frame => frame.params)).toEqual([{ path: '/first/SKILL.md', enabled: false }])
+  catalogs.invalidate()
+  expect(transport.sent.filter(frame => frame.method === skillListMethod)).toHaveLength(initialReads)
+  transport.reply(skillWriteMethod, { effectiveEnabled: 'malformed' })
+  await expect.poll(() => transport.sent.filter(frame => frame.method === skillListMethod).length).toBe(initialReads + 2)
+  const reads = transport.sent.filter(frame => frame.method === skillListMethod).slice(-2)
+  expect(reads.map(frame => frame.params)).toEqual([{ cwds: [], forceReload: true }, { cwds: ['/workspace'], forceReload: true }])
+  transport.receive({ id: reads[0].id, result: { data: [skillData('/default', [skill('/first/SKILL.md', false)])] } })
+  await expect.poll(() => connection.detail.state).toBe('ready')
+  expect(catalogs.canChange(connection)).toBe(false)
+  transport.receive({ id: reads[1].id, result: { data: [
+    skillData('/workspace', [skill('/first/SKILL.md', false), skill('/second/SKILL.md', true)]),
+  ] } })
+  await save
+  expect(thread.feedback).toContain('Could not confirm')
+  expect(thread.rows.map(row => row.enabled)).toEqual([false, true])
+  expect(catalogs.canChange(thread)).toBe(true)
+  expect(requests()).toHaveLength(1)
 })
 
 test('provider capabilities are projected, validated, and discarded on retirement', async () => {

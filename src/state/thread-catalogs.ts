@@ -2,7 +2,6 @@ import { appDisplay, type CodexClient } from '../codex/client.ts'
 import type { AppListUpdatedNotification } from '../protocol/generated/v2/AppListUpdatedNotification.ts'
 import { Detail, PagedDetail } from './detail.ts'
 
-type Skills = Awaited<ReturnType<CodexClient['listSkills']>>
 type Plugins = Awaited<ReturnType<CodexClient['listInstalledPlugins']>>
 type Plugin = Plugins['plugins'][number]
 type PluginInventory = Awaited<ReturnType<CodexClient['readPlugin']>>
@@ -12,13 +11,11 @@ export const pluginKey = ({ marketplace, marketplacePath, name }: Plugin) =>
   JSON.stringify([marketplacePath ? 'local' : 'remote', marketplacePath ?? marketplace, name])
 
 export class ThreadCatalogs {
-  readonly skills = new Detail<Skills>(() => this.changed(), () => this.current())
   readonly plugins = new Detail<Plugins>(() => this.changed(), () => this.current())
   readonly apps = new PagedDetail<App>(() => this.changed(), () => this.current())
   readonly pluginDetails = new Map<string, Detail<PluginInventory>>()
-  visible?: (section: 'skills' | 'plugins' | 'apps') => boolean
+  visible?: (section: 'plugins' | 'apps') => boolean
   private appNotice?: App[]
-  private skillsDirty = false
 
   constructor(
     readonly threadId: string,
@@ -34,25 +31,10 @@ export class ThreadCatalogs {
   }
 
   reset() {
-    this.skills.reset()
     this.plugins.reset()
     this.apps.reset()
     this.resetPlugins()
     this.appNotice = undefined
-  }
-
-  async readSkills(forceReload = false) {
-    if (!this.cwd || !this.current() || !this.visible?.('skills')) return
-    if (await this.skills.read(() => this.client.listSkills(this.cwd, forceReload || this.skillsDirty))) {
-      this.skillsDirty = false
-    }
-  }
-
-  invalidateSkills() {
-    this.skillsDirty = true
-    this.skills.reset()
-    if (this.visible?.('skills')) void this.readSkills(true)
-    else this.changed()
   }
 
   readPlugins() {

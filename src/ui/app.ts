@@ -25,6 +25,7 @@ import { ModelPickerLog } from './model-picker-log.ts'
 import { pageTitle } from './page-title.ts'
 import { standby } from './standby.ts'
 import { mountRequestAutoDisplay } from './request-auto-display.ts'
+import { mountComposerSkills, mountSkillSettings } from './skills.ts'
 
 export function mount(app: AppState, clearFavicon?: () => void) {
   const layout = document.querySelector<HTMLElement>('.layout')!
@@ -46,12 +47,16 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const settingsTabs = connectionForm.querySelectorAll<HTMLButtonElement>('[data-settings-tab]')
   const settingsSections = settingsContent.querySelectorAll<HTMLElement>('[data-settings-category]')
   let settingsCategory = 'connection'
+  const connectionSkills = mountSkillSettings(app, byId('settings-skills'),
+    () => connectionDialog.open && (!mobile.matches || settingsCategory === 'skills'), () => app.skillCatalogs?.connection)
 
   function showSettingsCategory(category = settingsCategory) {
     settingsCategory = category
     for (const section of settingsSections) section.hidden = mobile.matches && section.dataset.settingsCategory !== category
     for (const tab of settingsTabs) tab.setAttribute('aria-pressed', String(tab.dataset.settingsTab === category))
     settingsContent.scrollTop = 0
+    if (mobile.matches && category === 'skills') connectionSkills.node.open = true
+    connectionSkills.render()
   }
   for (const tab of settingsTabs) tab.onclick = () => showSettingsCategory(tab.dataset.settingsTab)
   const renderBrowserNotifications = mountBrowserNotifications(app)
@@ -143,6 +148,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const sidebar = mountSidebarLayout(layout, mobile, !app.activeId)
   const composerTools = byId<HTMLDetailsElement>('composer-tools')
   const composerToolsTrigger = composerTools.querySelector('summary')!
+  const renderComposerSkills = mountComposerSkills(app, composerTools)
   const listOptions = byId<HTMLDetailsElement>('history-options')
   // Check the original target before a control can rerender the page.
   layout.addEventListener('click', event => {
@@ -322,6 +328,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     if (newDraft) renderNewThread()
     if (connectionDialog.open) {
       providers.renderServer()
+      connectionSkills.render()
     }
     renderConnectionDetails()
     const message = routeError || (newDraft ? (app.connection !== 'connected' ? app.error : '')
@@ -378,6 +385,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     if (draftChanged) draft.value = value
     workspaceFiles.render(!!newDraft)
     renderAttachments()
+    renderComposerSkills(!!newDraft)
     showComposer.hidden = !collapsed
     send.hidden = !!newDraft || collapsed || !!active?.running
     send.disabled = !!newDraft || !app.canSend
@@ -712,9 +720,8 @@ export function mount(app: AppState, clearFavicon?: () => void) {
         : 'Use an absolute Unix path for the SQLite history directory.'
       historyDirectory.setAttribute('aria-invalid', 'true')
     }
-    showSettingsCategory('connection')
     connectionDialog.showModal()
-    settingsContent.scrollTop = 0
+    showSettingsCategory('connection')
     renderBrowserNotifications()
     renderConnectionDiagnostics()
     providers.renderServer()

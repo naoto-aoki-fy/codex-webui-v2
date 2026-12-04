@@ -51,6 +51,7 @@ const operations = {
   'mcpServerStatus/list': 'ListMcpServerStatusResponse',
   'config/mcpServer/reload': 'McpServerRefreshResponse',
   'skills/list': 'SkillsListResponse',
+  'skills/config/write': 'SkillsConfigWriteResponse',
   'plugin/installed': 'PluginInstalledResponse',
   'plugin/read': 'PluginReadResponse',
   'app/list': 'AppsListResponse',

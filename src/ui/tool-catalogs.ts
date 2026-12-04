@@ -4,6 +4,7 @@ import type { Detail } from '../state/detail.ts'
 import { pluginKey } from '../state/thread-catalogs.ts'
 import { mcpKey } from '../state/thread-mcp.ts'
 import { element, setText } from './text-block.ts'
+import { mountSkillSettings } from './skills.ts'
 
 export function disclosure(name: string) {
   const node = element('details')
@@ -171,7 +172,7 @@ export function mountToolCatalogs(app: AppState, host: HTMLElement, parentVisibl
 
 type Catalogs = NonNullable<AppState['threadCatalogs']>
 type Plugin = NonNullable<Catalogs['plugins']['value']>['plugins'][number]
-type CatalogSection = 'skills' | 'plugins' | 'apps'
+type CatalogSection = 'plugins' | 'apps'
 
 function textLine(text: string) {
   const node = element('p')
@@ -181,8 +182,8 @@ function textLine(text: string) {
 
 function mountThreadCatalogs(app: AppState, tools: HTMLDetailsElement, parentVisible: () => boolean) {
   let owner: Catalogs | undefined
+  const skills = mountSkillSettings(app, tools, parentVisible, () => app.threadSkills)
   const sections = {
-    skills: section('Skills', 'skills', () => { void owner?.readSkills(true) }, () => { void owner?.readSkills() }),
     plugins: section('Plugins', 'plugins', () => { void owner?.readPlugins() }),
     apps: section('Apps', 'apps', () => { void owner?.readApps() }),
   }
@@ -190,14 +191,14 @@ function mountThreadCatalogs(app: AppState, tools: HTMLDetailsElement, parentVis
   sections.apps.node.append(more)
   const visible = (section: CatalogSection) => parentVisible() && sections[section].node.open
 
-  function section(name: string, key: CatalogSection, refresh: () => void, first = refresh) {
+  function section(name: string, key: CatalogSection, refresh: () => void) {
     const { node } = disclosure(name)
     const status = statusLine()
     const rows = element('div')
     const button = action(`Refresh ${name.toLowerCase()}`, () => { if (visible(key)) refresh() })
     node.append(status, rows, button)
     node.ontoggle = () => {
-      if (visible(key) && owner?.[key].state === 'unread') first()
+      if (visible(key) && owner?.[key].state === 'unread') refresh()
     }
     tools.append(node)
     return { node, rows, render(empty: string) {
@@ -239,9 +240,9 @@ function mountThreadCatalogs(app: AppState, tools: HTMLDetailsElement, parentVis
   }
 
   const plugins = new Map<string, ReturnType<typeof pluginEntry>>()
-  let skillsShown: Catalogs['skills']['value']
   let appsShown: Catalogs['apps']['value']
   function collapse() {
+    skills.node.open = false
     for (const { node } of Object.values(sections)) node.open = false
   }
   return {
@@ -253,22 +254,7 @@ function mountThreadCatalogs(app: AppState, tools: HTMLDetailsElement, parentVis
         if (owner) owner.visible = visible
         collapse()
       }
-      const skills = owner?.skills.value
-      sections.skills.render([
-        skills?.skills.length ? '' : 'No skills reported.',
-        skills?.errors ? 'Some skill locations could not be read.' : '',
-      ].filter(Boolean).join(' '))
-      if (skills !== skillsShown) {
-        skillsShown = skills
-        sections.skills.rows.replaceChildren(...(skills?.skills ?? []).map(row => {
-          const { node } = disclosure(row.name)
-          node.append(textLine(row.description ?? ''), textLine([
-            row.enabled ? 'Enabled' : 'Disabled', `Scope · ${row.scope}`, `Path · ${row.path}`,
-            row.pluginId ? `Plugin · ${row.pluginId}` : '',
-          ].filter(Boolean).join(' · ')))
-          return node
-        }))
-      }
+      skills.render()
 
       const installed = owner?.plugins.value
       sections.plugins.render([

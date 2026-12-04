@@ -1,11 +1,33 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { historicalImageUrl, imageDataUrl, imageFileLimit, imageType } from '../../src/codex/image-input.ts'
 import { Attachments } from '../../src/state/attachments.ts'
+import { MessageDrafts } from '../../src/state/message-drafts.ts'
+import { Preferences } from '../../src/storage/preferences.ts'
 
 const encoded = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQMgkDAAD4AJ3MaiF4AAAAAElFTkSuQmCC'
 const makePng = () => Uint8Array.from(atob(encoded), byte => byte.charCodeAt(0))
 const goodData = 'data:image/png;base64,' + encoded
 afterEach(() => vi.unstubAllGlobals())
+
+test('reads legacy editable and stashed drafts without skills and keeps the history review marker on migration', () => {
+  const storage = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  })
+  const preferences = new Preferences()
+  preferences.set('old', JSON.stringify({ body: 'Editable', files: [], reviewRequired: true,
+    sent: { operation: 'old-operation', body: 'Saved', files: [], imageCount: 0, failed: false } }))
+  const drafts = new MessageDrafts(preferences)
+  expect(drafts.get('old')).toMatchObject({ skills: [], sent: { skills: [] }, reviewRequired: true })
+  preferences.set('legacy-text', 'Keep this draft')
+  const selected = [{ name: 'example', path: '/workspace/SKILL.md' }]
+  expect(drafts.writeSkills('migrated', 'legacy-text', selected, true)).toBe(true)
+  expect(new MessageDrafts(preferences).get('migrated')).toEqual({
+    body: 'Keep this draft', files: [], skills: selected, reviewRequired: true,
+  })
+})
 
 test('checks raster bytes, dimensions and encoded payloads before displaying historical images', () => {
   const png = makePng()

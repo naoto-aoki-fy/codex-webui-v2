@@ -1131,7 +1131,7 @@ test('reconnects after a tab return and restores history and approvals without r
   expect(fixture.responses.size).toBe(0)
 })
 
-for (const choice of ['Insert at top', 'Replace current draft and attachments', 'Discard stashed message'] as const) {
+for (const choice of ['Insert at top', 'Replace current draft', 'Discard stashed message'] as const) {
   test(`recovers uploaded files and a separate next draft after reload with ${choice}`, async ({ page }) => {
     const fixture = await installFixture(page, '**/codex/ws', false, true)
     fixture.enableWorkspaceCommands()
@@ -4127,7 +4127,7 @@ test('operates Plan mode and compact execution settings by keyboard at a narrow 
   await tools.press('Enter')
   await expect(plan).toBeEnabled()
   expect((await plan.boundingBox())?.height).toBeGreaterThanOrEqual(44)
-  for (const name of ['Workspace files', 'Attach images', 'Attach files', 'Plan mode']) {
+  for (const name of ['Workspace files', 'Attach images', 'Attach files', 'Add skills', 'Plan mode']) {
     await page.keyboard.press('Tab')
     await expect(page.getByRole('button', { name, exact: true })).toBeFocused()
   }

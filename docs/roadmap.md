@@ -76,6 +76,7 @@ Implementation and verification are tracked separately. Implemented indicates a 
 | 9B | TERMINALS-01 | P2 | Selected-thread background process snapshots and confirmed termination | Implemented | Unit and mocked Chrome cover lazy pagination, stale pages, natural exit and disconnect without replay. Native 0.171.0 verified two pages, a successful stop, a natural exit, an absent ID and the follow-up lists. Native OS metrics were unavailable in the fixture. |
 | 9B | TOOLS-01 | P2 | Selected-thread MCP browsing and connection-wide configuration reload | Implemented | Mocked Chrome and unit tests cover same-name registrations, startup events, inventory invalidation and unconfirmed reload. Native 0.171.0 verified local stdio inventory and updated lists for two loaded threads after reload. Remote registration success remains pending. |
 | 9B | TOOLS-02 | P2 | Cwd-scoped Skills and installed Plugins, and selected-thread Apps | Implemented | Unit and mocked Chrome cover partial Skill results, invalidation, marketplace targeting, independent App flags and cursor retirement. Native 0.171.0 verified local Skills and Plugin detail, and the signed-out Apps response. Remote Plugin lookup and authenticated Apps remain pending. |
+| 9B | TOOLS-03 | P2 | Server skill settings and native skill inputs in drafts | Implemented | Unit and mocked Chrome cover stale reads, keyboard use on narrow screens, mixed-input Steer and draft recovery. Production Chrome with App Server 0.171.0 verified path-specific settings and skill-only Send. The server fixture verified persistence across restart. See [skill settings and prompt inputs](protocol.md#skill-settings-and-prompt-inputs). |
 | 9B | PROVIDERS-02 | P2 | Connection-level image generation and web search capability display | Implemented | Mocked Chrome verifies explicit expansion, one result set and unsupported display. Native 0.171.0 returned the expected flags for OpenAI and Amazon Bedrock configurations without calling either provider. |
 
 **Phase 7A** covers Native Workspace Browsing and Inline Images. **Phase 7B** covers Command-Assisted Workspace and File Transfer.
@@ -239,9 +240,8 @@ Mocked Chrome at 1440 and 320 px measures a 0.4 rem gap between the last respons
 
 | Candidate | Required follow-up |
 | --- | --- |
-| Skills in the composer | Carry the native Skill input through drafts, Send, Steer and recovery after an unconfirmed submission. |
 | MCP tool execution and Resource bodies | Define input and approval handling, execution feedback and output-size limits before enabling calls or fetching resource content. |
-| Authentication, settings editing and installation management | Define credential and policy handling, configuration write confirmation and recovery, and installation consent. Phase 9B reads the catalogs and offers an explicit MCP reload. |
+| Authentication, further settings editing and installation management | Define credential and policy handling, configuration write confirmation and recovery, and installation consent. Phase 9B reads the catalogs, saves skill enablement and offers an explicit MCP reload. |
 | OS-wide process management | Requires process enumeration and permission controls beyond the native background terminal API for one thread. |
 | Git and worktrees | General status, diff and worktree browsing require bounded output and cross-environment path handling. Phase 9 supports native review target selection. |
 | Per-provider capability comparison | Wait for a native capability request that accepts a provider ID. The pinned request reports one effective connection-wide set. |

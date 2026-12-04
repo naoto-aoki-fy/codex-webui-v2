@@ -38,6 +38,7 @@ import type { ThreadItemsListParams } from "./v2/ThreadItemsListParams"
 import type { ThreadItemsReadParams } from "./v2/ThreadItemsReadParams"
 import type { ListMcpServerStatusParams } from "./v2/ListMcpServerStatusParams"
 import type { SkillsListParams } from "./v2/SkillsListParams"
+import type { SkillsConfigWriteParams } from "./v2/SkillsConfigWriteParams"
 import type { PluginInstalledParams } from "./v2/PluginInstalledParams"
 import type { PluginReadParams } from "./v2/PluginReadParams"
 import type { AppsListParams } from "./v2/AppsListParams"
@@ -134,6 +135,7 @@ import type { ThreadItemsReadResponse } from "./v2/ThreadItemsReadResponse"
 import type { ListMcpServerStatusResponse } from "./v2/ListMcpServerStatusResponse"
 import type { McpServerRefreshResponse } from "./v2/McpServerRefreshResponse"
 import type { SkillsListResponse } from "./v2/SkillsListResponse"
+import type { SkillsConfigWriteResponse } from "./v2/SkillsConfigWriteResponse"
 import type { PluginInstalledResponse } from "./v2/PluginInstalledResponse"
 import type { PluginReadResponse } from "./v2/PluginReadResponse"
 import type { AppsListResponse } from "./v2/AppsListResponse"
@@ -199,6 +201,7 @@ export type ClientRequest =
   | { "method": "mcpServerStatus/list", id: RequestId, params: ListMcpServerStatusParams, }
   | { "method": "config/mcpServer/reload", id: RequestId, params: undefined, }
   | { "method": "skills/list", id: RequestId, params: SkillsListParams, }
+  | { "method": "skills/config/write", id: RequestId, params: SkillsConfigWriteParams, }
   | { "method": "plugin/installed", id: RequestId, params: PluginInstalledParams, }
   | { "method": "plugin/read", id: RequestId, params: PluginReadParams, }
   | { "method": "app/list", id: RequestId, params: AppsListParams, }
@@ -299,6 +302,7 @@ export type Results = {
   "mcpServerStatus/list": ListMcpServerStatusResponse
   "config/mcpServer/reload": McpServerRefreshResponse
   "skills/list": SkillsListResponse
+  "skills/config/write": SkillsConfigWriteResponse
   "plugin/installed": PluginInstalledResponse
   "plugin/read": PluginReadResponse
   "app/list": AppsListResponse

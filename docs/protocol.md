@@ -34,7 +34,7 @@ After the module loads, codec initialization fetches the pinned `zstd-codec@0.1.
 | Run configuration and usage | `thread/settings/updated`, `thread/tokenUsage/updated`, `thread/compact/start`, canonical `contextCompaction` item lifecycle |
 | Connection details | `account/read`, `account/updated`, `account/rateLimits/read`, `account/rateLimits/updated`, `memory/status`, `remoteControl/status/read`, `remoteControl/status/changed`, `remoteControl/client/list` |
 | Background processes | `thread/backgroundTerminals/list`, `thread/backgroundTerminals/terminate` |
-| Tool catalogs | `mcpServerStatus/list`, `config/mcpServer/reload`, `mcpServer/startupStatus/updated`, `skills/list`, `skills/changed`, `plugin/installed`, `plugin/read`, `app/list`, `app/list/updated` |
+| Tool catalogs | `mcpServerStatus/list`, `config/mcpServer/reload`, `mcpServer/startupStatus/updated`, `skills/list`, `skills/config/write`, `skills/changed`, `plugin/installed`, `plugin/read`, `app/list`, `app/list/updated` |
 | Provider capabilities | `modelProvider/capabilities/read` |
 | Thread goals | `thread/goal/get`, `thread/goal/set`, `thread/goal/clear`, `thread/goal/updated`, `thread/goal/cleared` |
 | Inline review | `review/start`, native turn and item lifecycle, `turn/interrupt` |
@@ -399,13 +399,13 @@ Type checking, 305 unit tests, 222 mocked Chrome tests and the production build 
 
 ## Phase 9B tool browsing and background processes
 
-Opening Thread actions or Tools adds no RPCs. Background Processes, MCP, Skills, Plugins and Apps each load on their first expansion for the selected thread. Connection Settings loads Provider capabilities only on explicit expansion. Startup, conversation resume and older-history loads add zero Phase 9B requests.
+Opening Thread actions or Tools adds no RPCs. Background Processes, MCP, Skills, Plugins and Apps each load on their first expansion for the selected thread. Connection Settings loads Provider capabilities only on explicit expansion. Startup and resume check Skills when the active draft already has saved selections. Opening older history adds no catalog requests.
 
 | Surface | Pinned contract |
 | --- | --- |
 | Background Processes | The native list uses the selected `threadId` and opaque cursor. Rows show the reported command, working directory and process ID. OS PID, CPU percentage and resident memory are optional. The pinned Linux fixture reported null for those system metrics. After confirmation, Stop sends the exact `threadId` and `processId` once. The open list is refreshed after the reply, including when `terminated` is false. A closed list is invalidated and refreshes on its next expansion. A false reply displays “Could not confirm termination.” A process can disappear from the list after natural exit while its session ID still accepts termination. The list reflects manual refreshes and the post-stop read. |
 | MCP | The paged overview sends `threadId` and `detail: "toolsAndAuthOnly"`. Runtime connection and authentication have separate fields. Expanding a registration sends `detail: "full"`, `threadId`, `serverName` and its reported `environmentId`, with null for a thread-wide registration. The browser uses the matching registration and projects the names and descriptions of tools, resources and templates. Tool discovery failure, a successful empty tool inventory and unknown connection state have separate displays. |
-| Skills | `skills/list` receives the selected thread's cwd in `cwds`. Returned Skills remain visible when other locations report exploration errors. Details reuse the fetched Skill metadata. A refresh after `skills/changed` bypasses the native cache. |
+| Skills | `skills/list` receives `cwds: [cwd]` for thread tools and the composer, or `cwds: []` for Connection Settings. The server resolves the empty array to the session working directory and reports directories in the response. Details reuse its skill metadata. Directory exploration can return errors alongside usable rows. |
 | Plugins | `plugin/installed` receives the cwd in `cwds`. A detail read sends the native Plugin name with exactly one of `marketplacePath` or `remoteMarketplaceName`, according to the returned marketplace. Results are checked against the requested identity. |
 | Apps | `app/list` receives the selected `threadId` and opaque cursor. Enabled configuration and accessibility are independent booleans. App descriptions and owning Plugin names are already in the page. An unscoped `app/list/updated` invalidates cached pages. App Server can broadcast an unscoped preview just before a scoped reply. A matching scoped page satisfies that invalidation. A conflicting preview can trigger one scoped re-read of the open section without applying the broadcast data. A second conflict discards the reply and leaves manual refresh available. |
 | Provider capabilities | `modelProvider/capabilities/read` takes an empty params object and reports `imageGeneration` and `webSearch` for the effective provider. Connection Settings displays one set. The [Provider guide](model-providers.md#connection-level-capabilities) describes its scope. |
@@ -429,6 +429,20 @@ python3 -B tests/native/phase9b.py /absolute/path/to/codex
 Unit and mocked Chrome verify lazy fetch counts, startup and history silence, cursor loops and failures, stale responses, same-name MCP registrations and Plugins, partial Skill results, Apps notifications and independent enabled/accessibility flags. Chrome checks a naturally exited process, disconnection during stop or reload, and reconnect without replay.
 
 The native fixture uses a disposable Linux App Server, a local Responses endpoint, two fixture background terminals, local stdio MCP registrations, a repo Skill and a local marketplace. It checks terminal pagination, successful termination, natural exit, a false result for an absent process ID, and post-operation lists. It verifies scoped MCP inventory and list changes on two loaded threads after a successful reload. It also verifies cwd-scoped Skills and installed Plugins, the local Plugin detail, the signed-out Apps response and Provider flags for two effective provider configurations. Authenticated Apps rows and pagination, remote MCP registrations, remote Plugin details, native OS metrics and deployment acceptance remain pending.
+
+### Skill settings and prompt inputs
+
+`skills/config/write` takes the selected skill's native `path` and the desired boolean `enabled`. For each user action, WebUI sends one request and verifies the boolean `effectiveEnabled` against the requested value. It fetches the current lists with `forceReload: true` after the reply, including when confirmation is missing or unclear. Changes require a fresh list, and the list remains usable on servers that lack the write method. `skills/changed` invalidates pending list responses and reloads requested scopes. A connection or thread change retires that scope’s requests.
+
+`turn/start` and `turn/steer` receive `{ type: "skill", name, path }` for each selected skill. Skill-only input is valid. Text, inline images and path references use the same input rules as other drafts. A submission detaches the selected paths with its other draft inputs. A failed or unconfirmed submission can restore, insert or replace those selections. Insert deduplicates by native path. The editable and stashed drafts are scoped by connection and thread, and old records have zero skills. After restoration or reconnection, WebUI checks the current thread’s list and holds submission until all selected paths are available and enabled. The client submits once per explicit Send or Steer action.
+
+Unit and mocked Chrome cover both cwd scopes, partial lists, same-name paths, duplicate activation, notification and reply ordering, stale results, keyboard selection at 390 px, Send and Steer inputs, and reload and recovery without replay. Run the isolated Linux verification with a built site and Codex CLI 0.171.0.
+
+```sh
+python3 -B tests/native/skills.py /absolute/path/to/codex --browser
+```
+
+Production Chrome verified both settings changes on one of two same-name rows before opening a thread, then created a thread and sent the other skill by exact path. The loopback model received the selected skill’s instructions. Chrome also restored a new skill draft after reloading the stored thread. A fresh App Server process retained the saved disabled setting. App Server 0.171.0 reports no rollout when a new connection tries to resume a thread before its first message is stored.
 
 ## Phase 9C browser notifications and connection diagnostics
 

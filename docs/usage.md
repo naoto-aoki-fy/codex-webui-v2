@@ -37,3 +37,11 @@ Forking copies conversation history only. Both conversations share the same work
 From **+**, open **Workspace files** to browse or search the conversation’s server-side working directory, inspect metadata, copy paths or insert a path reference. The composer treats `@` as ordinary text. Use **Attach images**, drag-and-drop or paste to send PNG and JPEG images. Draft images stay in the current tab.
 
 On supported Linux App Servers, **Workspace files** also offers bounded text and image previews, text copying and binary downloads. **Attach files** prepares general files for upload and adds server path references to new turns. With **Attachment directory** blank in **Connection Settings**, uploads go directly into the current thread’s working directory. Set an existing private directory there to use it for every thread on that connection. These operations use sandboxed App Server commands and bundled scripts with Python 3.8 or newer on the host. [Workspace files, attachment limits and retention](workspace-and-attachments.md)
+
+## Configure and use skills
+
+Open **Conversation actions → Tools → Skills** for the thread’s working directory. To use the connected server’s default working directory, open **Connection Settings → Skills**, including before you open a thread. Expand a skill to see its description, scope, exact path and providing plugin. Use **Enable skill** or **Disable skill** to save the setting on the connected server for that path. Skills with the same name can have different settings. Available rows remain visible if some locations cannot be read.
+
+In a created thread, open **+ → Add skills** and check one or more enabled skills. Close the picker to continue editing. Each selected path appears in the draft with its own **Remove** button. You can **Send** or **Steer** with skills alone or combine them with the usual text and attachments.
+
+Skill selections stay with the draft for the current connection and thread, including after a reload or when you restore a failed or unconfirmed message. If a skill is disabled, re-enable it or remove it from the draft. If it is no longer listed, remove it before sending. For an unconfirmed submission, review the conversation before sending again. [Native skill settings and prompt inputs](protocol.md#skill-settings-and-prompt-inputs)

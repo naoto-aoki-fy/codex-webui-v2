@@ -998,7 +998,7 @@ dialog :is(select, summary):focus-visible {
   gap: .35rem;
 }
 #composer[data-file-drag] { outline: 2px dashed var(--focus); outline-offset: -3px; }
-#composer-attachments { min-width: 0; padding-inline-end: 4.65rem; }
+#composer-attachments, #composer-skills { min-width: 0; padding-inline-end: 4.65rem; }
 #composer-attachments p { margin: .2rem 0; color: var(--muted); }
 .workspace-browser p:empty, #composer-attachments p:empty,
 .workspace-directories:empty { display: none; }
@@ -1064,9 +1064,15 @@ dialog :is(select, summary):focus-visible {
 @media (max-width: 767px) {
   .composer-tools summary { min-width: 44px; min-height: 44px; }
   .composer-actions:has(#composer-plan-label:not([hidden])):has(#steer:not([hidden])) { flex-wrap: wrap; }
-  #composer-attachments { padding-inline-end: 5.6rem; }
-  #composer-attachments .attachment-list { max-height: min(5rem, 14dvh); }
+  #composer-attachments, #composer-skills { padding-inline-end: 5.6rem; }
+  #composer-editor .attachment-list { max-height: min(5rem, 14dvh); }
 }
+#draft-skills p { flex-basis: 100%; margin: 0; }
+.skill-settings p, #add-skills-dialog { overflow-wrap: anywhere; }
+.skill-settings [aria-disabled="true"] { opacity: .6; cursor: default; }
+.skill-choice { padding-block: .35rem; }
+.skill-choice label { display: block; }
+.skill-choice details { margin-inline-start: 1.5rem; }
 #workspace-pages:empty { display: none; }
 .workspace-entry { display: flex; min-width: 0; gap: .3rem; }
 .workspace-entry button:first-child { flex: 1; min-width: 0; }

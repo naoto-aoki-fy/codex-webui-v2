@@ -271,6 +271,7 @@ export function validResult(method: string, value: unknown) {
     case 'config/mcpServer/reload': return Object.keys(value).length === 0
     case 'skills/list': return Array.isArray(value.data) && value.data.every(entry => isRecord(entry)
       && id(entry.cwd) && Array.isArray(entry.skills) && entry.skills.every(skillMetadata) && Array.isArray(entry.errors))
+    case 'skills/config/write': return typeof value.effectiveEnabled === 'boolean'
     case 'plugin/installed': return Array.isArray(value.marketplaceLoadErrors)
       && Array.isArray(value.marketplaces) && value.marketplaces.every(market => isRecord(market)
         && id(market.name) && optionalText(market.path) && Array.isArray(market.plugins) && market.plugins.every(pluginSummary))

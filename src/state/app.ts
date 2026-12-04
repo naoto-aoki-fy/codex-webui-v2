@@ -1,4 +1,5 @@
 import { ThreadCatalogs } from './thread-catalogs.ts'
+import { SkillCatalogs, type SkillList } from './skills.ts'
 import { ThreadMcp } from './thread-mcp.ts'
 import { BackgroundTerminals } from './background-terminals.ts'
 import type { ReviewTarget } from '../protocol/generated/v2/ReviewTarget.ts'
@@ -7,7 +8,7 @@ import { structuredTurnErrorMessage } from '../codex/turn-errors.ts'
 import { runConfiguration } from '../codex/run-configuration.ts'
 import { defaultWriteError, providerError, providerErrorMessage, providerLabel, type ProviderError, type ProviderList } from '../codex/providers.ts'
 import {
-  CodexClient, userInputAnswers, type Approval, type ApprovalDecision, type UserInputAnswers, type UserInputRequest,
+  CodexClient, userInputAnswers, type Approval, type ApprovalDecision, type SkillSelection, type UserInputAnswers, type UserInputRequest,
 } from '../codex/client.ts'
 import { HistoryCommand, historyOS, historyPath, type HistoryOS } from '../history/command.ts'
 import { HistoryLoading } from '../history/loading.ts'
@@ -37,7 +38,7 @@ import type { ThreadItemEntry } from '../protocol/generated/v2/ThreadItemEntry.t
 import { absoluteCommandPath, WorkspaceFilesystem } from '../workspace/filesystem.ts'
 import { uploadedPathReference } from '../codex/workspace-path.ts'
 import { Attachments, savedAttachments } from './attachments.ts'
-import { MessageDrafts } from './message-drafts.ts'
+import { MessageDrafts, uniqueSkills } from './message-drafts.ts'
 import { Projects, type ProjectAction } from './projects.ts'
 import { isAbsoluteWorkspace, workspaceFromUri } from '../codex/workspace-path.ts'
 import { ResponseLog } from '../diagnostics/response-log.ts'
@@ -117,6 +118,8 @@ export class AppState {
   private terminals?: BackgroundTerminals
   private mcp?: ThreadMcp
   private toolCatalogs?: ThreadCatalogs
+  private skillsSession?: SkillCatalogs
+  private readonly uncertainSkillEndpoints = new Set<string>()
   mcpReload: 'pending' | 'unconfirmed' | 'done' | 'unsupported' | undefined
   private terminalStops = new Set<string>()
   private readonly unconfirmedTerminalStops = new Set<string>()
@@ -330,6 +333,9 @@ export class AppState {
     if (change.type === 'selection' || ((change.type === 'turn' || change.type === 'history' || change.type === 'historySync')
       && change.threadId === this.activeId)) this.syncInProgressMetadata()
     for (const listener of this.listeners) listener(change)
+    if (change.type === 'controls' || change.type === 'selection' || change.type === 'composer' || change.type === 'history') {
+      this.checkDraftSkills()
+    }
     if (change.type === 'selection' || (change.type === 'history' && change.threadId === this.activeId)) {
       this.refreshHistoricalMetadata(false, change.type === 'history' ? change.pageTurnIds : undefined)
     }
@@ -787,6 +793,31 @@ export class AppState {
     return this.toolCatalogs
   }
 
+  get skillCatalogs() {
+    const { client } = this
+    if (!client || this.connection !== 'connected') return
+    if (!this.skillsSession) {
+      const current = () => this.client === client && this.connection === 'connected' && this.skillsSession === session
+      const session: SkillCatalogs = new SkillCatalogs(client, current, () => {
+        if (current()) this.emit({ type: 'controls' })
+      }, this.uncertainSkillEndpoints.has(this.connectionEndpoint))
+      this.skillsSession = session
+    }
+    return this.skillsSession
+  }
+
+  private retireSkillCatalogs() {
+    if (this.skillsSession?.changing && this.historyEndpoint) this.uncertainSkillEndpoints.add(this.historyEndpoint)
+    this.skillsSession = undefined
+  }
+
+  get threadSkills() {
+    const { activeId, workspaceCwd } = this
+    if (!activeId || !workspaceCwd) return
+    return this.skillCatalogs?.forThread(activeId, workspaceCwd,
+      () => this.activeId === activeId && this.workspaceCwd === workspaceCwd)
+  }
+
   get canReloadMcp() {
     return this.connection === 'connected' && this.mcpReload !== 'pending'
       && this.mcpReload !== 'unconfirmed' && this.mcpReload !== 'unsupported'
@@ -941,6 +972,63 @@ export class AppState {
       && this.threadLists.archiveState(this.activeId) !== true
   }
 
+  get draftSkills() {
+    return this.activeId ? this.messageDrafts.get(this.attachmentKey(this.activeId))?.skills ?? [] : []
+  }
+
+  private checkDraftSkills() {
+    if (!this.draftSkills.length) return
+    const list = this.threadSkills
+    if (list?.detail.state === 'unread') {
+      queueMicrotask(() => {
+        if (list.current() && this.draftSkills.length && !this.skillsSession?.changing) void list.open(true)
+      })
+    }
+  }
+
+  get draftSkillStatus() {
+    const skills = this.draftSkills
+    if (!skills.length) return []
+    const list = this.threadSkills
+    const checking = !!list && (this.skillsSession?.changing || ['unread', 'loading'].includes(list.detail.state))
+    const ready = list?.detail.state === 'ready' && !!list.groups.length
+    const listed = new Map(ready ? list.rows.map(row => [row.path, row]) : [])
+    const complete = ready && list.groups.every(group => group.errors === 0)
+    return skills.map(skill => {
+      const row = listed.get(skill.path)
+      const status = checking ? 'checking' : row ? (row.enabled ? 'enabled' : 'disabled')
+        : complete ? 'deleted' : 'unavailable'
+      return { name: row?.name ?? skill.name, path: skill.path, status } as const
+    })
+  }
+
+  private get skillInput() {
+    const checked = this.draftSkillStatus
+    return checked.every(skill => skill.status === 'enabled') ? checked.map(({ name, path }) => ({ name, path })) : undefined
+  }
+
+  setDraftSkill(path: string, selected: boolean, list?: SkillList) {
+    const id = this.activeId
+    if (!id) return
+    const skills = this.draftSkills
+    let next: SkillSelection[]
+    if (selected) {
+      if (list !== this.threadSkills || list?.detail.state !== 'ready' || this.skillsSession?.changing || !this.canAttach
+        || skills.some(skill => skill.path === path)) return
+      const row = list.rows.find(skill => skill.path === path && skill.enabled)
+      if (!row) return
+      next = [...skills, { name: row.name, path }]
+    } else {
+      next = skills.filter(skill => skill.path !== path)
+      if (next.length === skills.length) return
+    }
+    if (!this.messageDrafts.writeSkills(this.attachmentKey(id), this.preferenceKey(`draft.${id}`), next, this.uncertainSubmission)) {
+      this.report('Could not save the skill selection in browser storage.')
+      return
+    }
+    this.emit({ type: 'controls' })
+  }
+
   get attachmentUploadDestination() {
     const configured = this.attachmentDirectory
     const cwd = this.workspaceCwd.replace(/\/+$/, '')
@@ -1015,8 +1103,9 @@ export class AppState {
 
   private get preparedInput() {
     const attachments = this.attachments
+    const skills = this.skillInput
     return !this.attachmentError && !this.attachmentLimitError && attachments.every(entry => this.attachmentReady(entry))
-      && (!!this.draft.trim() || attachments.length > 0)
+      && !!skills && (!!this.draft.trim() || attachments.length > 0 || skills.length > 0)
   }
 
   get uncertainSubmission() {
@@ -1034,12 +1123,13 @@ export class AppState {
     const held = this.attachmentDrafts.held(sent.operation)
     return {
       operation: sent.operation, body: sent.body, failed: sent.failed,
-      names: held?.map(entry => entry.name || 'Clipboard image') ?? sent.files.map(file => file.name),
+      names: [...(held?.map(entry => entry.name || 'Clipboard image') ?? sent.files.map(file => file.name)),
+        ...sent.skills.map(skill => `${skill.name} · ${skill.path}`)],
       missingImages: !held && sent.imageCount > 0,
     }
   }
 
-  get hasDraftContent() { return !!this.draft || !!this.attachments.length }
+  get hasDraftContent() { return !!this.draft || !!this.attachments.length || !!this.draftSkills.length }
 
   recoverMessage(operation: string, choice: 'restore' | 'insert' | 'replace' | 'discard') {
     const id = this.activeId
@@ -1057,11 +1147,13 @@ export class AppState {
       ...(insert ? this.attachments : []),
     ]
     const next = discard ? { ...draft, sent: undefined }
-      : { body, files: savedAttachments(entries), reviewRequired: draft.reviewRequired }
+      : { body, files: savedAttachments(entries), skills: insert ? uniqueSkills([...sent.skills, ...draft.skills]) : sent.skills,
+        reviewRequired: draft.reviewRequired }
     if (!this.messageDrafts.save(key, next, !discard)) return false
     if (!discard) {
       const error = insert ? this.attachmentError : undefined
       const warning = message.missingImages ? 'Reattach the images lost when the page was reloaded.' : ''
+      if (next.skills.length) this.threadSkills?.invalidate()
       this.attachmentDrafts.replace(key, entries, [error, warning].filter(Boolean).join(' ') || undefined)
     }
     this.attachmentDrafts.release(operation)
@@ -1162,6 +1254,7 @@ export class AppState {
     this.mcp = undefined
     this.toolCatalogs?.reset()
     this.toolCatalogs = undefined
+    this.retireSkillCatalogs()
     this.mcpReload = sameEndpoint && (this.mcpReload === 'pending' || this.mcpReload === 'unconfirmed')
       ? 'unconfirmed' : undefined
     const previousHistory = sameEndpoint ? this.active : undefined
@@ -1275,6 +1368,7 @@ export class AppState {
         this.mcp = undefined
         this.toolCatalogs?.reset()
         this.toolCatalogs = undefined
+        this.retireSkillCatalogs()
         const reloadingMcp = this.mcpReload === 'pending'
         if (reloadingMcp) this.mcpReload = 'unconfirmed'
         this.rememberPendingTerminalStops()
@@ -1394,6 +1488,7 @@ export class AppState {
     if (this.client === client) {
       this.connection = 'connected'
       this.emit({ type: 'threads' })
+      this.checkDraftSkills()
       void this.markOpenedThreadRead()
       if (!this.pinnedKnown || (this.pinnedAvailable && !this.threadLists.pages.pinned.loaded)) void this.discoverPinned(client)
       if (this.archivedView && !this.threadLists.pages.archived.loaded) void this.listThreads('archived')
@@ -1996,6 +2091,7 @@ export class AppState {
     this.mcp = undefined
     this.toolCatalogs?.reset()
     this.toolCatalogs = undefined
+    this.skillsSession?.leaveThread()
     this.terminals?.list.reset()
     this.terminals = undefined
     this.historyMetadata?.clear()
@@ -3098,7 +3194,7 @@ export class AppState {
         if (first?.send && !discrepancies.length) {
           if (this.client === client && this.activeId === thread.id && this.idleThread && first.text.trim()) {
             // The start response confirmed the settings for this new thread. Inherit them on the first turn.
-            void this.submitDraft(client, thread.id, first.text, {}, [], true)
+            void this.submitDraft(client, thread.id, first.text, {}, [], [], true)
           } else {
             this.preferences.set(this.preferenceKey(`new-thread-feedback.${thread.id}`),
               'Conversation created. Review the thread before sending the saved first message.')
@@ -3137,18 +3233,19 @@ export class AppState {
     }
     const draft = this.draft
     const settings = this.sendSettings
-    if (!settings) return
-    return this.submitDraft(client, id, draft, settings, this.attachments)
+    const skills = this.skillInput
+    if (!settings || !skills) return
+    return this.submitDraft(client, id, draft, settings, this.attachments, skills)
   }
 
   private async submitDraft(client: CodexClient, id: string, draft: string,
-    settings: NonNullable<AppState['sendSettings']>, attachments: AppState['attachments'], first = false,
+    settings: NonNullable<AppState['sendSettings']>, attachments: AppState['attachments'], skills: SkillSelection[], first = false,
   ) {
     const mode = settings.collaborationMode?.mode ?? this.conversation(id).execution.mode
     const paths = attachments.flatMap(entry => entry.reference ? [uploadedPathReference(entry.reference.path)] : [])
     const text = [draft, ...paths].filter(Boolean).join('\n')
-    await this.sendDraft(client, id, draft, attachments, this.submitting, async images => {
-      const { turn } = await client.startTurn(id, text, settings, images)
+    await this.sendDraft(client, id, draft, attachments, skills, this.submitting, async images => {
+      const { turn } = await client.startTurn(id, text, settings, images, skills)
       if (this.client === client) {
         this.conversation(id).updateTurn(turn).mode = mode
         this.emit({ type: 'turn', threadId: id, turnId: turn.id })
@@ -3160,14 +3257,15 @@ export class AppState {
     const id = this.activeId
     const client = this.client
     const turn = this.active?.running
-    if (!id || !client || !turn || !this.canSteer) return
+    const skills = this.skillInput
+    if (!id || !client || !turn || !skills || !this.canSteer) return
     const draft = this.draft
-    await this.sendDraft(client, id, draft, this.attachments, this.steering,
-      images => client.steer(id, turn.id, draft, images))
+    await this.sendDraft(client, id, draft, this.attachments, skills, this.steering,
+      images => client.steer(id, turn.id, draft, images, skills))
   }
 
   private async sendDraft(client: CodexClient, id: string, body: string, attachments: AppState['attachments'],
-    pending: Set<string>, send: (images: string[]) => Promise<unknown>, first = false,
+    skills: SkillSelection[], pending: Set<string>, send: (images: string[]) => Promise<unknown>, first = false,
   ) {
     const key = this.attachmentKey(id)
     const previous = this.messageDrafts.get(key)
@@ -3176,7 +3274,7 @@ export class AppState {
     }
     const feedback = this.preferenceKey(`new-thread-feedback.${id}`)
     const images = attachments.flatMap(entry => entry.url ? [entry.url] : [])
-    const operation = this.messageDrafts.start(key, body, savedAttachments(attachments), images.length)
+    const operation = this.messageDrafts.start(key, body, savedAttachments(attachments), images.length, skills)
     if (!operation) return this.report(sendStorageError)
 
     pending.add(id)
@@ -3384,7 +3482,7 @@ export class AppState {
         this.emit({ type: 'threads' })
         break
       case 'skills/changed':
-        this.toolCatalogs?.invalidateSkills()
+        this.skillsSession?.invalidate()
         break
       case 'app/list/updated':
         this.toolCatalogs?.updateApps(event.params)

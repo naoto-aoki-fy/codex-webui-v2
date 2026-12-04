@@ -202,6 +202,9 @@
                 <p id="attachment-status" role="status"></p>
                 <button id="dismiss-attachment-error" type="button" hidden>Dismiss attachment warning</button>
               </section>
+              <section id="composer-skills" aria-label="Draft skills" hidden>
+                <ul id="draft-skills" class="attachment-list"></ul>
+              </section>
               <label class="visually-hidden" for="draft">Message</label>
               <textarea id="draft" rows="1" placeholder="Type a message…"></textarea>
             </div>
@@ -221,6 +224,7 @@
                 <input id="attachment-input" type="file" accept="image/png,image/jpeg" multiple hidden>
                 <button id="attach-files" type="button" title="Local files and draft images stay in this tab. If Attachment directory is blank, uploads go directly into the current thread’s working directory. Uploaded files are referenced by server path." disabled>Attach files</button>
                 <input id="general-attachment-input" type="file" multiple hidden>
+                <button id="add-skills" type="button" aria-haspopup="dialog" hidden disabled>Add skills</button>
                 <button id="composer-plan-mode" type="button" aria-pressed="false" disabled>Plan mode <span class="ui-icon icon-check" aria-hidden="true" hidden></span></button>
                 <button id="composer-thread-goal" type="button" aria-haspopup="dialog" disabled>Thread goal…</button>
                 <button id="composer-settings" type="button" aria-haspopup="dialog" disabled>Execution settings</button>
@@ -272,18 +276,28 @@
         <form method="dialog" class="dialog-actions"><button>Close</button></form>
       </div>
     </dialog>
+    <dialog id="add-skills-dialog" aria-labelledby="add-skills-heading">
+      <h2 id="add-skills-heading">Add skills</h2>
+      <p id="add-skills-location"></p>
+      <p id="add-skills-status" role="status"></p>
+      <div id="add-skills-results" aria-label="Enabled skills"></div>
+      <form method="dialog" class="dialog-actions">
+        <button id="refresh-composer-skills" type="button">Refresh skills</button>
+        <button autofocus>Close</button>
+      </form>
+    </dialog>
     <dialog id="restore-message-dialog" aria-labelledby="restore-message-heading">
       <form id="restore-message-form">
         <h2 id="restore-message-heading"></h2>
         <p id="restore-message-body"></p>
         <ul id="restore-message-attachments"></ul>
         <p id="restore-message-images" hidden>Reattach images lost when the page was reloaded.</p>
-        <p id="restore-message-conflict" hidden>Your current draft already contains text or attachments.</p>
+        <p id="restore-message-conflict" hidden>Your current draft already contains text, attachments or skills.</p>
         <p id="restore-message-error" class="error" role="alert" hidden></p>
         <div class="dialog-actions">
           <button type="button" id="cancel-restore-message" autofocus>Cancel</button>
           <button type="submit" value="discard">Discard stashed message</button>
-          <button type="submit" value="replace">Replace current draft and attachments</button>
+          <button type="submit" value="replace">Replace current draft</button>
           <button type="submit" value="insert">Insert at top</button>
           <button type="submit" value="restore">Restore to draft</button>
         </div>
@@ -511,6 +525,7 @@
           <button type="button" data-settings-tab="history" aria-controls="settings-history" aria-pressed="false">History &amp; Attachments</button>
           <button type="button" data-settings-tab="notifications" aria-controls="settings-notifications" aria-pressed="false">Notifications</button>
           <button type="button" data-settings-tab="account" aria-controls="settings-account" aria-pressed="false">Account</button>
+          <button type="button" data-settings-tab="skills" aria-controls="settings-skills" aria-pressed="false">Skills</button>
         </div>
         <div id="settings-content">
           <section id="settings-connection" class="settings-section" data-settings-category="connection" aria-labelledby="settings-connection-heading">
@@ -592,6 +607,7 @@
           <section id="settings-account" class="settings-section" data-settings-category="account" aria-label="Account">
             <div id="connection-account" class="connection-details"></div>
           </section>
+          <section id="settings-skills" class="settings-section connection-details" data-settings-category="skills" aria-label="Skills"></section>
         </div>
         <p id="endpoint-error" class="error" role="alert"></p>
         <div class="dialog-actions">

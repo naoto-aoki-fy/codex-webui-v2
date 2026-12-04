@@ -4,7 +4,7 @@ type Frame = { method: string; id: number; params?: Record<string, unknown> }
 type Reply = (result: unknown) => void
 const list = 'thread/backgroundTerminals/list'
 const stop = 'thread/backgroundTerminals/terminate'
-const phase9b = /^(thread\/backgroundTerminals\/|mcpServerStatus\/list$|config\/mcpServer\/reload$|skills\/list$|plugin\/(installed|read)$|app\/list$|modelProvider\/capabilities\/read$)/
+const phase9b = /^(thread\/backgroundTerminals\/|mcpServerStatus\/list$|config\/mcpServer\/reload$|skills\/(list|config\/write)$|plugin\/(installed|read)$|app\/list$|modelProvider\/capabilities\/read$)/
 
 async function fixture(page: Page, phase: (frame: Frame, reply: Reply, fail: (code: number) => void) => void) {
   const frames: Frame[] = []
@@ -43,7 +43,7 @@ async function fixture(page: Page, phase: (frame: Frame, reply: Reply, fail: (co
       }
     })
   })
-  return { frames: () => frames.filter(frame => phase9b.test(frame.method)), disconnect: () => disconnect(),
+  return { frames: () => frames.filter(frame => phase9b.test(frame.method)), allFrames: frames, disconnect: () => disconnect(),
     emit: (method: string, params: object) => emit(method, params) }
 }
 
@@ -254,7 +254,8 @@ test('Skills, Plugins and Apps load independently and scope notifications and st
   await expect(dialog.getByText('Some skill locations could not be read.')).toBeVisible()
   await dialog.getByText('sample skill', { exact: true }).click()
   await expect(dialog.getByText('<i>skill description</i>', { exact: true })).toBeVisible()
-  await expect(dialog).toContainText('Disabled · Scope · repo · Path · /fixture/alpha/SKILL.md · Plugin · sample@market')
+  await expect(dialog).toContainText('Scope · repo · Path · /fixture/alpha/SKILL.md · Plugin · sample@market')
+  await expect(dialog.getByRole('button', { name: 'Enable sample skill at /fixture/alpha/SKILL.md' })).toBeEnabled()
   expect(server.frames().map(frame => frame.method)).toEqual([skillList])
   expect(server.frames()[0].params).toEqual({ cwds: ['/fixture/alpha'] })
   server.emit('skills/changed', {})
@@ -350,4 +351,346 @@ test('Connection Settings fetches one connection-wide provider capability set on
   await capabilities.click()
   await expect(settings.getByText('This App Server does not support this read.')).toBeVisible()
   expect(server.frames().map(frame => frame.params)).toEqual([{}, {}])
+})
+
+const skillWrite = 'skills/config/write'
+const firstSkill = '/fixture/alpha/.agents/skills/one/SKILL.md'
+const secondSkill = '/fixture/home/.agents/skills/two space/SKILL.md'
+const thirdSkill = '/fixture/alpha/.agents/skills/three/SKILL.md'
+const skillRow = (path: string, enabled = true, name = 'shared') =>
+  ({ name, path, enabled, description: `Description for ${path}`, scope: 'repo', pluginId: 'source@market' })
+
+async function openSkillPicker(page: Page) {
+  await page.getByLabel('Attachments', { exact: true }).click()
+  await page.getByRole('button', { name: 'Add skills', exact: true }).click()
+  return page.getByRole('dialog', { name: 'Add skills', exact: true })
+}
+
+test('configures same-name skills by path from Connection Settings before opening a thread', async ({ page }) => {
+  let firstEnabled = true
+  let secondEnabled = false
+  let pending: Reply | undefined
+  let pendingRefresh: Reply | undefined
+  const server = await fixture(page, (frame, reply, fail) => {
+    if (frame.method === skillList) {
+      if (pending) pendingRefresh = reply
+      else sendList(reply)
+    } else if (frame.method === skillWrite) {
+      if (frame.params?.path === firstSkill) {
+        if (frame.params.enabled === false) pending = reply
+        else fail(-32601)
+      } else {
+        secondEnabled = true
+        reply({ effectiveEnabled: true })
+      }
+    } else fail(-32601)
+  })
+  function sendList(reply: Reply) {
+    reply({ data: [
+      { cwd: '/fixture/default', skills: [skillRow(firstSkill, firstEnabled), skillRow(secondSkill, secondEnabled)], errors: [] },
+      { cwd: '/fixture/unreadable', skills: [], errors: [{ path: '/fixture/unreadable', message: 'private skill load error' }] },
+    ] })
+  }
+
+  await page.goto('/#/new')
+  await expect(page.locator('#status')).toHaveText('Connected')
+  expect(server.frames()).toEqual([])
+  await expect(page.getByRole('button', { name: 'Add skills', exact: true })).toBeHidden()
+  await page.getByRole('button', { name: 'Connection Settings' }).click()
+  expect(server.frames()).toEqual([])
+  const settings = page.locator('#settings-skills')
+  await settings.getByText('Skills', { exact: true }).click()
+  await expect(settings).toContainText('Working directory · /fixture/default')
+  await expect(settings).toContainText('Working directory · /fixture/unreadable')
+  await expect(settings).toContainText('Some skill locations could not be read.')
+  await expect(settings).not.toContainText('private skill load error')
+  expect(server.frames().map(frame => frame.params)).toEqual([{ cwds: [] }])
+  const rows = settings.locator('details[data-skill]')
+  await rows.nth(0).locator('summary').click()
+  await rows.nth(1).locator('summary').click()
+  await expect(rows.nth(0)).toContainText('Plugin · source@market')
+  const disableFirst = settings.getByRole('button', { name: `Disable shared at ${firstSkill}` })
+  const enableSecond = settings.getByRole('button', { name: `Enable shared at ${secondSkill}` })
+
+  await disableFirst.dblclick()
+  await expect.poll(() => !!pending).toBe(true)
+  await expect(settings).toContainText('Saving to the connected server…')
+  await expect(enableSecond).toBeDisabled()
+  server.emit('skills/changed', {})
+  await expect(settings).toContainText('Saving to the connected server…')
+  firstEnabled = false
+  pending?.({ effectiveEnabled: 'invalid' })
+  await expect.poll(() => !!pendingRefresh).toBe(true)
+  await expect(enableSecond).toBeDisabled()
+  expect(server.frames().map(frame => [frame.method, frame.params])).toEqual([
+    [skillList, { cwds: [] }], [skillWrite, { path: firstSkill, enabled: false }], [skillList, { cwds: [], forceReload: true }],
+  ])
+  pending = undefined
+  sendList(pendingRefresh!)
+  await expect(settings).toContainText('Could not confirm the save.')
+  await expect(enableSecond).toBeEnabled()
+  await enableSecond.dblclick({ delay: 180 })
+  await expect(settings.getByRole('button', { name: `Disable shared at ${secondSkill}` })).toBeEnabled()
+  await expect(settings).toContainText('Saved to the connected server.')
+  const enableFirst = settings.getByRole('button', { name: `Enable shared at ${firstSkill}` })
+  await expect(enableFirst).toBeEnabled()
+  await enableFirst.click()
+  await expect(settings).toContainText('This App Server does not support changing skill settings.')
+  await expect(enableFirst).toBeDisabled()
+  await expect(settings.getByRole('button', { name: 'Refresh skills' })).toBeEnabled()
+  expect(server.frames().filter(frame => frame.method === skillWrite).map(frame => frame.params)).toEqual([
+    { path: firstSkill, enabled: false }, { path: secondSkill, enabled: true }, { path: firstSkill, enabled: true },
+  ])
+  const reads = server.frames().length
+  await page.getByRole('button', { name: 'Close settings' }).click()
+  await page.getByRole('button', { name: 'Connection Settings' }).click()
+  await expect(settings.getByRole('button', { name: 'Refresh skills' })).toBeEnabled()
+  await expect(settings).toContainText('Working directory · /fixture/default')
+  await expect(settings).toContainText('This App Server does not support changing skill settings.')
+  expect(server.frames()).toHaveLength(reads)
+})
+
+test('thread skill settings retire old reads and refresh the composer candidates after a save or notification', async ({ page }) => {
+  let lateAlpha: Reply | undefined
+  let loads = 0
+  let betaEnabled = true
+  const betaPath = '/fixture/beta/SKILL.md'
+  const server = await fixture(page, (frame, reply, fail) => {
+    if (frame.method === skillList) {
+      const [cwd] = frame.params?.cwds as string[]
+      if (cwd === '/fixture/alpha' && ++loads === 1) lateAlpha = reply
+      else reply({ data: [{ cwd, errors: [],
+        skills: cwd === '/fixture/alpha' ? [skillRow(firstSkill)] : [skillRow(betaPath, betaEnabled, 'beta skill')] }] })
+    } else if (frame.method === skillWrite) {
+      betaEnabled = false
+      reply({ effectiveEnabled: false })
+    } else fail(-32601)
+  })
+  await page.goto('/#/thread/alpha')
+  let picker = await openSkillPicker(page)
+  await expect(picker).toContainText('Loading skills…')
+  await expect.poll(() => !!lateAlpha).toBe(true)
+  await picker.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.locator('#threads [data-thread-id=beta]').click()
+  const actions = await openActions(page)
+  await actions.getByText('Tools', { exact: true }).click()
+  await actions.getByText('Skills', { exact: true }).click()
+  await expect(actions).toContainText('Working directory · /fixture/beta')
+  await actions.getByText('beta skill', { exact: true }).click()
+  await expect(actions).toContainText(betaPath)
+  lateAlpha!({ data: [{ cwd: '/fixture/alpha', skills: [skillRow(firstSkill, true, 'stale alpha')], errors: [] }] })
+  await expect(actions).not.toContainText('stale alpha')
+  await actions.getByRole('button', { name: `Disable beta skill at ${betaPath}` }).click()
+  await expect(actions.getByRole('button', { name: `Enable beta skill at ${betaPath}` })).toBeEnabled()
+  await actions.getByRole('button', { name: 'Close', exact: true }).click()
+  picker = await openSkillPicker(page)
+  await expect(picker).toContainText('No enabled skills reported.')
+  betaEnabled = true
+  server.emit('skills/changed', {})
+  await expect(picker.getByRole('checkbox', { name: `beta skill at ${betaPath}` })).toBeVisible()
+  expect(server.frames().map(frame => [frame.method, frame.params])).toEqual([
+    [skillList, { cwds: ['/fixture/alpha'] }], [skillList, { cwds: ['/fixture/beta'] }],
+    [skillWrite, { path: betaPath, enabled: false }], [skillList, { cwds: ['/fixture/beta'], forceReload: true }],
+    [skillList, { cwds: ['/fixture/beta'], forceReload: true }],
+  ])
+  await picker.getByRole('checkbox', { name: `beta skill at ${betaPath}` }).check()
+  betaEnabled = false
+  await server.disconnect()
+  await expect(picker).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
+  await page.locator('#reconnect').click()
+  await expect(page.getByRole('region', { name: 'Draft skills' })).toContainText('Disabled. Remove this skill or re-enable it before sending.')
+  expect(server.frames().at(-1)?.params).toEqual({ cwds: ['/fixture/beta'], forceReload: true })
+})
+
+test('selects, deselects, sends and steers with native skills on a narrow screen using the keyboard', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 760 })
+  const nativeTurn = { id: 'live', status: 'inProgress', items: [] }
+  const server = await fixture(page, (frame, reply, fail) => {
+    if (frame.method === skillList) reply({ data: [{ cwd: '/fixture/alpha', errors: [],
+      skills: [skillRow(firstSkill), skillRow(secondSkill), skillRow(thirdSkill, false)] }] })
+    else if (frame.method === 'turn/start') {
+      server.emit('turn/started', { threadId: 'alpha', turn: nativeTurn })
+      reply({ turn: nativeTurn })
+    } else if (frame.method === 'turn/steer') reply({ turnId: 'live' })
+    else fail(-32601)
+  })
+  await page.goto('/#/thread/alpha')
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  const plus = page.getByLabel('Attachments', { exact: true })
+  const launch = page.getByRole('button', { name: 'Add skills', exact: true })
+  const picker = page.getByRole('dialog', { name: 'Add skills', exact: true })
+  const first = picker.getByRole('checkbox', { name: `shared at ${firstSkill}`, exact: true })
+  const second = picker.getByRole('checkbox', { name: `shared at ${secondSkill}`, exact: true })
+  const close = picker.getByRole('button', { name: 'Close', exact: true })
+  const chips = page.getByRole('region', { name: 'Draft skills' })
+  async function tabTo(target: ReturnType<Page['locator']>) {
+    for (let step = 0; step < 18 && !await target.evaluate(node => node === document.activeElement); step++) {
+      await page.keyboard.press('Tab')
+    }
+    await expect(target).toBeFocused()
+  }
+  async function openByKeyboard() {
+    await tabTo(plus)
+    await page.keyboard.press('Enter')
+    await tabTo(launch)
+    await page.keyboard.press('Enter')
+    await expect(first).toBeVisible()
+  }
+  await expect(page.locator('#status')).toHaveText('Connected')
+  await draft.focus()
+  await openByKeyboard()
+  await expect(picker.getByRole('checkbox')).toHaveCount(2)
+  await tabTo(first)
+  await page.keyboard.press('Space')
+  await tabTo(second)
+  await page.keyboard.press('Space')
+  await tabTo(first)
+  await page.keyboard.press('Space')
+  await expect(first).not.toBeChecked()
+  await expect(second).toBeChecked()
+  await tabTo(first)
+  await page.keyboard.press('Space')
+  await tabTo(close)
+  await page.keyboard.press('Enter')
+  await expect(chips.locator('li')).toHaveCount(2)
+  expect(server.allFrames.filter(frame => frame.method.startsWith('turn/'))).toHaveLength(0)
+  const send = page.getByRole('button', { name: 'Send', exact: true })
+  await tabTo(send)
+  await page.keyboard.press('Enter')
+  const sent = () => server.allFrames.filter(frame => frame.method === 'turn/start')
+  await expect.poll(() => sent().map(frame => frame.params?.input)).toEqual([[
+    { type: 'skill', name: 'shared', path: secondSkill }, { type: 'skill', name: 'shared', path: firstSkill },
+  ]])
+  await expect(chips).toBeHidden()
+  await tabTo(draft)
+  await page.keyboard.type('Review "/fixture/path with spaces.txt"')
+  await openByKeyboard()
+  await tabTo(second)
+  await page.keyboard.press('Space')
+  await tabTo(close)
+  await page.keyboard.press('Enter')
+  await page.locator('#attachment-input').setInputFiles({ name: 'pixel.png', mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQMgkDAAD4AJ3MaiF4AAAAAElFTkSuQmCC', 'base64'),
+  })
+  await expect(page.getByRole('region', { name: 'Draft attachments' }).getByRole('img')).toBeVisible()
+  const steer = page.getByRole('button', { name: 'Steer', exact: true })
+  await tabTo(steer)
+  await page.keyboard.press('Enter')
+  const steered = () => server.allFrames.filter(frame => frame.method === 'turn/steer')
+  await expect.poll(() => steered().map(frame => frame.params)).toEqual([{
+    threadId: 'alpha', expectedTurnId: 'live',
+    input: [
+      { type: 'text', text: 'Review "/fixture/path with spaces.txt"', text_elements: [] },
+      { type: 'image', url: expect.stringMatching(/^data:image\/png;base64,/) },
+      { type: 'skill', name: 'shared', path: secondSkill },
+    ],
+  }])
+  await expect(chips).toBeHidden()
+})
+
+for (const choice of ['Insert at top', 'Replace current draft'] as const) {
+  test(`recovers an unconfirmed skill draft on reload with ${choice}`, async ({ page }) => {
+    let current = [skillRow(firstSkill), skillRow(secondSkill), skillRow(thirdSkill)]
+    const server = await fixture(page, (frame, reply, fail) => {
+      if (frame.method === skillList) reply({ data: [{ cwd: '/fixture/alpha', skills: current, errors: [] }] })
+      else if (frame.method !== 'turn/start') fail(-32601)
+    })
+    await page.goto('/#/thread/alpha')
+    const chips = page.getByRole('region', { name: 'Draft skills' })
+    const send = page.getByRole('button', { name: 'Send', exact: true })
+    async function pick(...paths: string[]) {
+      const picker = await openSkillPicker(page)
+      for (const path of paths) await picker.getByRole('checkbox', { name: `shared at ${path}`, exact: true }).check()
+      await picker.getByRole('button', { name: 'Close', exact: true }).click()
+    }
+    await pick(firstSkill, secondSkill)
+    await send.click()
+    const submissions = () => server.allFrames.filter(frame => frame.method === 'turn/start')
+    await expect.poll(() => submissions().length).toBe(1)
+    await expect(chips).toBeHidden()
+    await pick(secondSkill, thirdSkill)
+    await page.reload()
+    await expect(chips.locator('li')).toHaveCount(2)
+    await expect(chips).toContainText(thirdSkill)
+    await expect(chips).not.toContainText(firstSkill)
+    const restore = page.getByRole('button', { name: 'Restore to draft', exact: true })
+    await restore.click()
+    const recovery = page.getByRole('dialog', { name: 'Send unconfirmed' })
+    await expect(recovery).toContainText(firstSkill)
+    await recovery.getByRole('button', { name: choice, exact: true }).click()
+    await expect(chips.locator('li')).toHaveCount(choice === 'Insert at top' ? 3 : 2)
+    await expect(chips).toContainText(firstSkill)
+    await expect(chips.getByRole('button', { name: `Remove shared at ${secondSkill}`, exact: true })).toHaveCount(1)
+    current = [skillRow(firstSkill, false), skillRow(thirdSkill)]
+    server.emit('skills/changed', {})
+    await expect(chips).toContainText('Disabled. Remove this skill or re-enable it before sending.')
+    await expect(chips).toContainText('Deleted or no longer listed.')
+    await expect(send).toBeDisabled()
+    await page.getByRole('button', { name: 'I reviewed the history' }).click()
+    await expect(send).toBeDisabled()
+    const remove = (path: string) => chips.getByRole('button', { name: `Remove shared at ${path}`, exact: true }).click()
+    await remove(secondSkill)
+    current = [skillRow(firstSkill), skillRow(thirdSkill)]
+    server.emit('skills/changed', {})
+    await expect(send).toBeEnabled()
+    expect(submissions()).toHaveLength(1)
+    expect(server.frames().some(frame => frame.method === skillList && frame.params?.forceReload === true)).toBe(true)
+  })
+}
+
+test('revalidates skills restored after rejection on the same connection', async ({ page }) => {
+  let refreshed: Reply | undefined
+  const server = await fixture(page, (frame, reply, fail) => {
+    if (frame.method === skillList) {
+      if (frame.params?.forceReload) refreshed = reply
+      else reply({ data: [{ cwd: '/fixture/alpha', skills: [skillRow(firstSkill)], errors: [] }] })
+    } else if (frame.method === 'turn/start') fail(-32600)
+    else fail(-32601)
+  })
+  await page.goto('/#/thread/alpha')
+  const picker = await openSkillPicker(page)
+  await picker.getByRole('checkbox', { name: `shared at ${firstSkill}` }).check()
+  await picker.getByRole('button', { name: 'Close', exact: true }).click()
+  const send = page.getByRole('button', { name: 'Send', exact: true })
+  await send.click()
+  await expect(page.locator('#thread-status')).toContainText('Send failed')
+  await page.getByRole('button', { name: 'Restore to draft', exact: true }).click()
+  const chips = page.getByRole('region', { name: 'Draft skills' })
+  await expect(chips).toContainText('Checking availability…')
+  await expect(send).toBeDisabled()
+  await expect.poll(() => !!refreshed).toBe(true)
+  refreshed!({ data: [{ cwd: '/fixture/alpha', skills: [skillRow(firstSkill, false)], errors: [] }] })
+  await expect(chips).toContainText('Disabled. Remove this skill or re-enable it before sending.')
+  await expect(send).toBeDisabled()
+  expect(server.allFrames.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
+})
+
+test('refreshes skill settings before accepting another write after a disconnect', async ({ page }) => {
+  let enabled = true
+  const server = await fixture(page, (frame, reply, fail) => {
+    if (frame.method === skillList) reply({ data: [{ cwd: '/fixture/default', errors: [], skills: [skillRow(firstSkill, enabled)] }] })
+    else if (frame.method === skillWrite) {
+      enabled = false
+      void server.disconnect()
+    } else fail(-32601)
+  })
+  await page.goto('/#/new')
+  await expect(page.locator('#status')).toHaveText('Connected')
+  const settings = page.locator('#settings-skills')
+  const connection = page.getByRole('dialog', { name: 'Connection Settings' })
+  await page.getByRole('button', { name: 'Connection Settings' }).click()
+  await settings.getByText('Skills', { exact: true }).click()
+  await settings.getByText('shared', { exact: true }).click()
+  await settings.getByRole('button', { name: `Disable shared at ${firstSkill}` }).click()
+  await expect(settings).toContainText('Connect to App Server to view skills.')
+  await connection.getByRole('button', { name: 'Save and Connect' }).click()
+  await expect(page.locator('#status')).toHaveText('Connected')
+  await page.getByRole('button', { name: 'Connection Settings' }).click()
+  await settings.getByText('shared', { exact: true }).click()
+  await expect(settings.getByRole('button', { name: `Enable shared at ${firstSkill}` })).toBeEnabled()
+  expect(server.frames().map(frame => [frame.method, frame.params])).toEqual([
+    [skillList, { cwds: [] }], [skillWrite, { path: firstSkill, enabled: false }],
+    [skillList, { cwds: [], forceReload: true }],
+  ])
 })
