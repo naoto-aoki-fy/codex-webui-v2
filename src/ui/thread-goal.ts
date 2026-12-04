@@ -1,4 +1,5 @@
 import { standby } from './standby.ts'
+import type { ThreadGoalStatus } from '../protocol/generated/v2/ThreadGoalStatus.ts'
 import type { AppState } from '../state/app.ts'
 import { byId } from './elements.ts'
 import { setText } from './text-block.ts'
@@ -8,7 +9,7 @@ import { mountGoalTexts, normalizeObjective } from './goal-texts.ts'
 const statuses = {
   active: 'Active', paused: 'Paused', blocked: 'Blocked', usageLimited: 'Usage limited',
   budgetLimited: 'Budget limited', complete: 'Complete',
-}
+} satisfies Record<ThreadGoalStatus, string>
 
 export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBottom: (update: () => void) => void) {
   const summary = byId<HTMLButtonElement>('thread-goal-summary')
@@ -16,10 +17,10 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
   const form = byId<HTMLFormElement>('thread-goal-form')
   const objective = byId<HTMLTextAreaElement>('goal-objective')
   const budget = byId<HTMLInputElement>('goal-budget')
+  const statusField = byId<HTMLSelectElement>('goal-status')
   const refresh = byId<HTMLButtonElement>('refresh-thread-goal')
   const save = byId<HTMLButtonElement>('save-thread-goal')
   const saveClose = byId<HTMLButtonElement>('save-close-thread-goal')
-  const toggle = byId<HTMLButtonElement>('toggle-thread-goal')
   const clear = byId<HTMLButtonElement>('clear-thread-goal')
   const confirmation = byId('confirm-goal-clear')
   const cancel = byId<HTMLButtonElement>('cancel-goal-clear')
@@ -28,14 +29,35 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
   const close = byId<HTMLButtonElement>('close-thread-goal')
   let opening: { id: string; endpoint: string; directory: string; fromSummary: boolean } | undefined
   let signature = ''
-  let baselineObjective = ''
-  let baselineBudget = ''
-  const hasUnsavedObjective = () => objective.value !== baselineObjective
+  const fields = { objective, budget, status: statusField }
+  type Field = keyof typeof fields
+  let baseline = { objective: '', budget: '', status: 'active' }
+  const edited = new Set<Field>()
+  const selectedStatus = () => statusField.value as ThreadGoalStatus
+  const hasUnsavedObjective = () => objective.value !== baseline.objective
   const library = mountGoalTexts(app, dialog, objective, hasUnsavedObjective, text => {
     objective.value = text
     objective.setCustomValidity('')
-    render()
+    edit('objective')
   }, render)
+
+  function edit(field: Field) {
+    if (fields[field].value !== baseline[field] || (field === 'budget' && budget.validity.badInput)) edited.add(field)
+    else edited.delete(field)
+    render()
+  }
+
+  function draftChange() {
+    const text = hasUnsavedObjective() ? objective.value.trim() : baseline.objective
+    const amount = budget.value === '' ? null : budget.valueAsNumber
+    const previousAmount = baseline.budget === '' ? null : Number(baseline.budget)
+    const status = selectedStatus()
+    return {
+      objective: text === baseline.objective ? undefined : text,
+      tokenBudget: amount === previousAmount ? undefined : amount,
+      status: status === baseline.status ? undefined : status,
+    }
+  }
 
   function open(threadId: string, fromSummary = false) {
     if (threadId !== app.activeId || app.connection !== 'connected') return
@@ -69,7 +91,6 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
     const { id } = opening
     const connected = app.connection === 'connected'
     const state = app.active?.goal
-    const preserveInput = !!(state?.mutation || state?.feedback)
     const sameDestination = opening.endpoint === app.connectionEndpoint && opening.directory === app.goalTextDirectory
     if (id !== app.activeId || !sameDestination) {
       dialog.close()
@@ -79,18 +100,21 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
     const ready = state?.read === 'ready'
     const editable = app.canEditGoal(id)
     const current = JSON.stringify([goal?.createdAt, goal?.objective, goal?.tokenBudget, goal?.status])
-    if (current !== signature && (!signature || (ready && !preserveInput))) {
-      const nextObjective = normalizeObjective(goal?.objective ?? '')
-      const nextBudget = goal?.tokenBudget == null ? '' : String(goal.tokenBudget)
-      if (!signature || !hasUnsavedObjective()) {
-        if (objective.value !== nextObjective) library.resetChoice()
-        objective.value = nextObjective
+    if (current !== signature && (!signature || ready)) {
+      if (!signature) edited.clear()
+      baseline = {
+        objective: normalizeObjective(goal?.objective ?? ''),
+        budget: goal?.tokenBudget == null ? '' : String(goal.tokenBudget),
+        status: goal?.status ?? 'active',
+      }
+      if (!edited.has('objective')) {
+        if (objective.value !== baseline.objective) library.resetChoice()
         objective.setCustomValidity('')
       }
-      if (!signature || budget.value === baselineBudget) budget.value = nextBudget
+      for (const field of ['objective', 'budget', 'status'] as const) {
+        if (!edited.has(field)) fields[field].value = baseline[field]
+      }
       signature = current
-      baselineObjective = nextObjective
-      baselineBudget = nextBudget
       confirmation.hidden = true
     }
     const status = state?.read === 'loading' ? 'Loading goal…'
@@ -101,27 +125,22 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
               : `${statuses[goal.status]} · ${goal.tokensUsed.toLocaleString()} tokens used · ${goal.timeUsedSeconds.toLocaleString()} s elapsed`
     setText(byId('thread-goal-status'), status)
     const feedback = byId('thread-goal-feedback')
-    const activationIssue = app.uncertainSubmission ? 'Review the previous submission before activating a goal.'
-      : app.activeProviderIssue
+    const activationIssue = selectedStatus() === 'active' ? app.goalActivationIssue : ''
     const message = state?.mutation && !connected
       ? 'Goal change unconfirmed. Reconnect in Manage saved texts and refresh the goal before trying again.'
       : state?.mutation === 'pending' ? 'Saving goal change…'
-        : state?.feedback || (editable && goal?.status !== 'complete' ? activationIssue : '')
+        : state?.feedback || (editable ? activationIssue : '')
     feedback.hidden = !message
     setText(feedback, message ?? '')
     refresh.disabled = !connected || state?.read === 'loading' || state?.mutation === 'pending'
-    objective.disabled = budget.disabled = !editable || !confirmation.hidden
+    objective.disabled = budget.disabled = statusField.disabled = !editable || !confirmation.hidden
     close.disabled = library.writing
-    const text = objective.value.trim()
-    const nextBudget = budget.value === '' ? null : budget.valueAsNumber
-    const dirty = !!text && (text !== normalizeObjective(goal?.objective ?? '') || nextBudget !== (goal?.tokenBudget ?? null))
-    save.disabled = objective.disabled || !dirty || !budget.validity.valid
-      || (nextBudget !== null && !Number.isSafeInteger(nextBudget))
-      || (!!activationIssue && (!goal || goal.status === 'active'))
+    const change = draftChange()
+    const dirty = Object.values(change).some(value => value !== undefined)
+    save.disabled = objective.disabled || !dirty || change.objective === '' || (!goal && !change.objective)
+      || !budget.validity.valid || (typeof change.tokenBudget === 'number' && !Number.isSafeInteger(change.tokenBudget))
+      || !!activationIssue
     saveClose.disabled = save.disabled || library.writing
-    toggle.hidden = !goal || goal.status === 'complete'
-    toggle.textContent = goal?.status === 'active' ? 'Pause goal' : 'Resume goal'
-    toggle.disabled = !editable || !confirmation.hidden || (!!activationIssue && goal?.status !== 'active')
     clear.hidden = !goal
     clear.disabled = !editable || !confirmation.hidden
     apply.disabled = !editable || !goal || confirmation.hidden
@@ -131,9 +150,10 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
   objective.oninput = () => {
     objective.setCustomValidity('')
     library.resetChoice()
-    render()
+    edit('objective')
   }
-  budget.oninput = render
+  budget.oninput = () => edit('budget')
+  statusField.onchange = () => edit('status')
   refresh.onclick = () => {
     if (!opening) return
     confirmation.hidden = true
@@ -146,9 +166,8 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
     const closeAfterSave = event.submitter === saveClose
     if (!submitted || save.disabled || (closeAfterSave && saveClose.disabled)) return
     const { id } = submitted
-    const goal = app.threadGoal(id)?.value
-    const text = objective.value.trim()
-    if (!validGoalText(text)) {
+    const change = draftChange()
+    if (change.objective !== undefined && !validGoalText(change.objective)) {
       objective.setCustomValidity('Use at most 4,000 characters.')
       objective.reportValidity()
       return
@@ -156,11 +175,7 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
     if (closeAfterSave && !library.checkClose()) return
     management.inert = closeAfterSave
     library.cancelCopy()
-    const amount = budget.value === '' ? null : budget.valueAsNumber
-    const saved = await app.changeGoal(id, {
-      objective: text === normalizeObjective(goal?.objective ?? '') ? undefined : text,
-      tokenBudget: amount === (goal?.tokenBudget ?? null) ? undefined : amount,
-    })
+    const saved = await app.changeGoal(id, change)
     if (opening !== submitted || !dialog.open) return
     management.inert = false
     if (saved && closeAfterSave) dialog.close()
@@ -168,12 +183,6 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
       signature = ''
       render()
     }
-  }
-  toggle.onclick = () => {
-    const id = opening?.id
-    if (!id || toggle.disabled) return
-    library.cancelCopy()
-    void app.changeGoal(id, { status: app.threadGoal(id)?.value?.status === 'active' ? 'paused' : 'active' })
   }
   clear.onclick = () => {
     library.cancelCopy()

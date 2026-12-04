@@ -1357,12 +1357,25 @@ dialog :is(select, summary):focus-visible {
 .connection-details details details { margin-top: .65rem; }
 .connection-details ul { padding-inline-start: 1.25rem; }
 
+.thread-goal-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem;
+  align-items: end;
+}
+.thread-goal-fields > div {
+  display: grid;
+  gap: .3rem;
+  min-width: 0;
+}
+
 .thread-goal-save-actions, .thread-goal-management {
   display: flex;
   gap: .4rem;
 }
 
 @media (max-width: 380px) {
+  #thread-goal-form { gap: .45rem; }
   .thread-goal-save-actions { gap: .25rem; }
   .thread-goal-save-actions button { padding-inline: .3rem; }
 }

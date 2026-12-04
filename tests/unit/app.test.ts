@@ -2096,6 +2096,65 @@ test('opens history while the goal is pending, orders notifications ahead of rea
   expect(app.threadGoal('a')?.read).toBe('unread')
   expect(app.threadGoal('b')?.read).toBe('ready')
   expect(app.canEditGoal('b')).toBe(false)
+  expect(await app.changeGoal('b', { status: 'paused' })).toBe(false)
+  expect(socket.sent.filter(frame => frame.method === 'thread/goal/set')).toHaveLength(1)
+})
+
+test('sends all six native goal statuses and accepts a joint objective, budget and status update', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  const opening = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  const initial = { threadId: 'a', objective: 'Stored objective', status: 'complete',
+    tokenBudget: 500, tokensUsed: 23, timeUsedSeconds: 10, createdAt: 0, updatedAt: 0 }
+  socket.reply('thread/goal/get', { goal: initial })
+  await opening
+
+  let confirmed = initial
+  for (const status of ['active', 'paused', 'blocked', 'complete', 'usageLimited', 'budgetLimited'] as const) {
+    const saving = app.changeGoal('a', { status })
+    expect(socket.sent.at(-1)).toMatchObject({ method: 'thread/goal/set' })
+    expect(socket.sent.at(-1)?.params).toEqual({ threadId: 'a', origin: 'user', status })
+    expect(app.threadGoal('a')?.value).toEqual(confirmed)
+    confirmed = { ...confirmed, status }
+    socket.reply('thread/goal/set', { goal: confirmed })
+    expect(await saving).toBe(true)
+    expect(app.threadGoal('a')?.value).toEqual(confirmed)
+  }
+
+  const change = { objective: 'Updated objective', tokenBudget: null, status: 'paused' } as const
+  const saving = app.changeGoal('a', change)
+  expect(socket.sent.at(-1)?.params).toEqual({ threadId: 'a', origin: 'user', ...change })
+  const newer = { ...confirmed, ...change, status: 'blocked', updatedAt: 2 }
+  socket.receive({ method: 'thread/goal/updated', params: { threadId: 'a', turnId: null, goal: newer } })
+  socket.reply('thread/goal/set', { goal: { ...confirmed, ...change, updatedAt: 1 } })
+  expect(await saving).toBe(true)
+  expect(app.threadGoal('a')?.value).toEqual(newer)
+})
+
+test('guards the resulting active status while allowing a writable goal to be paused', async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize({ demandCatalog: false })
+  const opening = app.select('a')
+  socket.reply('thread/resume', resume('a'))
+  const goal = { threadId: 'a', objective: 'Stored objective', status: 'active',
+    tokenBudget: 500, tokensUsed: 23, timeUsedSeconds: 10, createdAt: 0, updatedAt: 0 }
+  socket.reply('thread/goal/get', { goal })
+  await opening
+  const request = socket.sent.findLast(frame => frame.method === 'model/list')
+  expect(request).toBeDefined()
+  socket.receive({ id: request?.id, error: { code: -32600, message: 'fixture',
+    data: { type: 'modelProviderNotConfigured', modelProvider: 'fixture-provider' } } })
+  await vi.waitFor(() => expect(app.goalActivationIssue).toContain('Execution is unavailable'))
+
+  expect(app.canEditGoal('a')).toBe(true)
+  expect(await app.changeGoal('a', { tokenBudget: 1000 })).toBe(false)
+  const saving = app.changeGoal('a', { status: 'paused' })
+  socket.reply('thread/goal/set', { goal: { ...goal, status: 'paused' } })
+  expect(await saving).toBe(true)
+  expect(await app.changeGoal('a', { status: 'active' })).toBe(false)
+  expect(socket.sent.filter(frame => frame.method === 'thread/goal/set').map(frame => frame.params))
+    .toEqual([{ threadId: 'a', origin: 'user', status: 'paused' }])
 })
 
 test('requires an explicit reread after a goal write receives a malformed acknowledgment', async () => {

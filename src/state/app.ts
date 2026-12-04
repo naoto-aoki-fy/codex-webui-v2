@@ -21,6 +21,7 @@ import type { CollaborationModeMask } from '../protocol/generated/v2/Collaborati
 import type { Model } from '../protocol/generated/v2/Model.ts'
 import type { ProjectSortKey } from '../protocol/generated/v2/ProjectSortKey.ts'
 import type { Thread } from '../protocol/generated/v2/Thread.ts'
+import type { ThreadGoalStatus } from '../protocol/generated/v2/ThreadGoalStatus.ts'
 import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
 import { RpcRemoteError } from '../rpc/client.ts'
 import { Preferences } from '../storage/preferences.ts'
@@ -65,7 +66,7 @@ type Change =
   | { type: 'plan'; threadId: string; turnId: string }
   | { type: 'item'; threadId: string; turnId: string; itemId: string; streaming?: boolean }
 
-type GoalChange = { objective?: string; tokenBudget?: number | null; status?: 'active' | 'paused' }
+type GoalChange = { objective?: string; tokenBudget?: number | null; status?: ThreadGoalStatus }
 const unconfirmedGoalMessage = 'Goal change unconfirmed. Refresh the goal before trying again.'
 const sendStorageError = 'Could not save the message in browser storage. Free up space or allow local storage before sending.'
 
@@ -893,6 +894,10 @@ export class AppState {
       && active.goal.read === 'ready'
   }
 
+  get goalActivationIssue() {
+    return this.uncertainSubmission ? 'Review the previous submission before activating a goal.' : this.activeProviderIssue
+  }
+
   async changeGoal(id: string, change: GoalChange | 'clear'): Promise<boolean> {
     const client = this.client
     const state = this.active?.goal
@@ -904,7 +909,7 @@ export class AppState {
       if (typeof change.tokenBudget === 'number'
         && (!Number.isSafeInteger(change.tokenBudget) || change.tokenBudget <= 0)) return false
       const resultingStatus = change.status ?? state.value?.status ?? 'active'
-      if (resultingStatus === 'active' && (this.uncertainSubmission || this.activeProviderIssue)) return false
+      if (resultingStatus === 'active' && this.goalActivationIssue) return false
     }
     const revision = ++state.revision
     state.mutation = 'pending'

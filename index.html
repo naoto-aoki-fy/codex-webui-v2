@@ -370,15 +370,29 @@
         </div>
         <label for="goal-objective">Objective</label>
         <textarea id="goal-objective" rows="4"></textarea>
-        <label for="goal-budget">Token budget (optional)</label>
-        <input id="goal-budget" type="number" min="1" step="1" inputmode="numeric">
+        <div class="thread-goal-fields">
+          <div>
+            <label for="goal-budget">Token budget (optional)</label>
+            <input id="goal-budget" type="number" min="1" step="1" inputmode="numeric">
+          </div>
+          <div>
+            <label for="goal-status">Status</label>
+            <select id="goal-status">
+              <option value="active">Active</option>
+              <option value="paused">Paused</option>
+              <option value="blocked">Blocked</option>
+              <option value="complete">Complete</option>
+              <option value="usageLimited">Usage limited</option>
+              <option value="budgetLimited">Budget limited</option>
+            </select>
+          </div>
+        </div>
         <div class="thread-goal-save-actions">
           <button id="save-thread-goal" class="primary" type="submit">Set goal</button>
           <button id="save-close-thread-goal" class="primary" type="submit">Set goal &amp; Close</button>
           <button id="close-thread-goal" type="button">Close</button>
         </div>
         <div class="thread-goal-management">
-          <button id="toggle-thread-goal" type="button" hidden>Pause goal</button>
           <button id="clear-thread-goal" type="button" hidden>Clear goal…</button>
         </div>
         <div id="confirm-goal-clear" hidden>
