@@ -368,8 +368,8 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     const forkRetry = app.forkFeedback?.retry
     forkAgain.hidden = !forkRetry
     forkAgain.disabled = !!forkRetry && !app.forkAvailable(forkRetry.cutoff)
-    forkAgain.onclick = forkRetry ? () => {
-      if (!forkAgain.disabled && conversationVisible()) runFork(forkAgain, () => app.retryFork(forkRetry))
+    forkAgain.onclick = forkRetry ? event => {
+      if (event.detail <= 1 && !forkAgain.disabled && conversationVisible()) runFork(forkAgain, () => app.retryFork(forkRetry))
     } : null
     for (const { region, status, link } of forkFeedback) {
       const message = app.forking ? 'Creating conversation fork…' : app.forkFeedback?.message ?? ''
@@ -688,7 +688,9 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     runFork(trigger, () => app.fork(id, cutoff))
     if (app.forkFeedback?.retry && document.activeElement === trigger) forkStatus.focus({ preventScroll: true })
   }
-  forkButton.onclick = () => startFork(forkButton)
+  forkButton.onclick = event => {
+    if (event.detail <= 1) startFork(forkButton)
+  }
   function runFork(trigger: HTMLButtonElement, operation: () => Promise<void>) {
     const id = app.activeId
     const owner = app.threadLists

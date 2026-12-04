@@ -6156,6 +6156,24 @@ test('creates forks directly from the header and turn icons by keyboard', async 
     .toEqual([undefined, 'middle'])
 })
 
+test('does not fork the destination on the second click of a fast fork', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.enableForks()
+  const fork = page.locator('#fork-thread')
+  const sources = () => fixture.frames.filter(frame => frame.method === 'thread/fork').map(frame => frame.params?.threadId)
+  await page.goto('/#/thread/alpha')
+  await fork.dblclick({ delay: 110 })
+  await expect(fork).toBeVisible()
+  expect(sources()).toEqual(['alpha'])
+  await expect(page).toHaveURL(/#\/thread\/fork-1$/)
+
+  // Start a separate click sequence after moving focus away from Fork.
+  await page.locator('#title').click()
+  await fork.click()
+  await expect(page).toHaveURL(/#\/thread\/fork-2$/)
+  expect(sources()).toEqual(['alpha', 'fork-1'])
+})
+
 test('forks full native history into its project and preserves back, forward, reload, and source composer preferences', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks()

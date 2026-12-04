@@ -307,8 +307,8 @@ export function mountThreadSidebar(
   refreshList.onclick = () => { void app.refreshSidebar() }
   activeActions.onclick = () => { if (app.activeId) open(app.activeId, activeActions) }
 
-  forkMenu.onclick = () => {
-    if (!dialog.open || forkMenu.hidden || trigger !== activeActions || dialogId !== app.activeId || !app.canFork) return
+  forkMenu.onclick = event => {
+    if (event.detail > 1 || !dialog.open || forkMenu.hidden || trigger !== activeActions || dialogId !== app.activeId || !app.canFork) return
     dialog.close()
     fork(activeActions)
   }

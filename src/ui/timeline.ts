@@ -129,7 +129,9 @@ class TurnElement {
     const forkIcon = element('span', 'ui-icon icon-git-fork')
     forkIcon.setAttribute('aria-hidden', 'true')
     this.fork.append(forkIcon)
-    this.fork.onclick = () => onFork(this.fork)
+    this.fork.onclick = event => {
+      if (event.detail <= 1) onFork(this.fork)
+    }
   }
 
   dispose() {
