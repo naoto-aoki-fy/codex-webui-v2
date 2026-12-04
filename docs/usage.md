@@ -40,9 +40,9 @@ The child view loads its own history. When direct input is unavailable, prompts,
 
 ## Fork a conversation
 
-Use **Fork** in an idle, stored conversation to open a separate native conversation with its history. Use **Fork** in the footer of a completed, interrupted or failed turn to include history through that turn. Any live work, approvals and questions stay in the source conversation. The fork starts with its own empty draft. Its title uses the parent’s displayed title with a generation prefix such as `Fork: ` or `Fork[2]: `.
+Select **Fork** in the header of an idle, stored conversation to open a separate native conversation with its full history. On mobile, use **Conversation actions → Fork**. Select **Fork** in the footer of a completed, interrupted or failed turn to include history through that turn. Each action starts the fork immediately. Any live work, approvals and questions stay in the source conversation. The fork starts with its own empty draft. Its title uses the parent’s displayed title with a generation prefix such as `Fork: ` or `Fork[2]: `.
 
-Forking copies conversation history only. Both conversations share the same working directory and current files. If a fork is unconfirmed, check the thread list before repeating it. [Native conversation forking](protocol.md#native-conversation-forking)
+Forking copies conversation history only. Both conversations share the same working directory and current files. If the previous fork is unconfirmed, selecting **Fork** shows a warning in the conversation, even after a reload. Check the thread list for the earlier fork. To create another with the history you selected, choose **Fork again**. After switching conversations or reconnecting, select **Fork** again to review the warning and get a fresh retry option. [Native conversation forking](protocol.md#native-conversation-forking)
 
 ## Browse and attach files
 

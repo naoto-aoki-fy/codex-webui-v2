@@ -84,16 +84,11 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const projectLabel = byId('conversation-project')
   const forkButton = byId<HTMLButtonElement>('fork-thread')
   const forkSource = byId<HTMLAnchorElement>('fork-source')
-  const forkDialog = byId<HTMLDialogElement>('fork-dialog')
-  const forkWarning = byId('fork-warning')
-  const confirmFork = byId<HTMLButtonElement>('confirm-fork')
+  const forkAgain = byId<HTMLButtonElement>('fork-again')
+  const forkStatus = byId('fork-status')
   const forkFeedback = [...document.querySelectorAll<HTMLElement>('.fork-feedback')].map(region => ({
     region, status: region.querySelector('p')!, link: region.querySelector('a')!,
   }))
-  let forkIntent: {
-    id: string; trigger: HTMLButtonElement; owner: AppState['threadLists']
-    cutoff?: string; repeat: boolean
-  } | undefined
   const older = byId<HTMLButtonElement>('older')
   const empty = byId('empty')
   const composer = byId<HTMLFormElement>('composer')
@@ -145,7 +140,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   }
   window.addEventListener('pagehide', resetFileSession)
   const timeline = new Timeline(byId('timeline'), scroll,
-    openFork,
+    startFork,
     (path, trigger) => workspaceFiles.open(path, trigger),
     (owner, turnId) => app.historicalModelConflict(owner ?? app.activeId ?? '', turnId),
     turnId => app.inProgressMetadata(turnId),
@@ -202,7 +197,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const renderConnectionDetails = mountConnectionDetails(app, connectionDialog)
   const userInput = mountUserInput(app, displayedThread, autoDisplay.displayed)
   const scheduleRequestDisplay = autoDisplay.watch(userInput.open, approvals.open)
-  const { renderThreads, renderActions } = mountThreadSidebar(app, selectThread, navigateNewThread, mobile, openFork, goal.open)
+  const { renderThreads, renderActions } = mountThreadSidebar(app, selectThread, navigateNewThread, mobile, startFork, goal.open)
 
   function selectThread(id: string) {
     if (newThreadRoute && id === app.activeId) leaveNewThread()
@@ -370,10 +365,12 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     forkSource.hidden = !sourceId || sourceId === id
     if (sourceId) forkSource.href = threadHash(sourceId)
     renderSubagents()
-    if (forkDialog.open && (!forkIntent || forkIntent.id !== id || forkIntent.owner !== app.threadLists
-      || !app.forkAvailable(forkIntent.cutoff))) {
-      forkDialog.close('cancel')
-    }
+    const forkRetry = app.forkFeedback?.retry
+    forkAgain.hidden = !forkRetry
+    forkAgain.disabled = !!forkRetry && !app.forkAvailable(forkRetry.cutoff)
+    forkAgain.onclick = forkRetry ? () => {
+      if (!forkAgain.disabled && conversationVisible()) runFork(forkAgain, () => app.retryFork(forkRetry))
+    } : null
     for (const { region, status, link } of forkFeedback) {
       const message = app.forking ? 'Creating conversation fork…' : app.forkFeedback?.message ?? ''
       region.hidden = !message
@@ -685,44 +682,22 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       scheduleRequestDisplay()
     }
   })
-  function openFork(trigger: HTMLButtonElement, cutoff?: string) {
+  function startFork(trigger: HTMLButtonElement, cutoff?: string) {
     const id = app.activeId
-    if (!id || !app.forkAvailable(cutoff) || forkDialog.open) return
-    const repeat = app.forkUnconfirmed(id)
-    forkIntent = { id, trigger, owner: app.threadLists, cutoff, repeat }
-    byId('fork-heading').textContent = cutoff ? 'Fork' : 'Fork conversation'
-    byId('fork-description').textContent = cutoff
-      ? 'Create a separate conversation with this history, including up to the selected Turn. Any pending work stays in the original conversation.'
-      : 'Create a separate conversation with the current conversation history. The original conversation will remain unchanged.'
-    forkWarning.hidden = !repeat
-    forkWarning.textContent = repeat ? 'App Server may have created an earlier fork. Check the thread list before creating another.' : ''
-    confirmFork.textContent = repeat ? 'Fork again' : 'Create fork'
-    forkDialog.returnValue = ''
-    forkDialog.showModal()
+    if (!id || !conversationVisible() || !app.forkAvailable(cutoff)) return
+    runFork(trigger, () => app.fork(id, cutoff))
+    if (app.forkFeedback?.retry && document.activeElement === trigger) forkStatus.focus({ preventScroll: true })
   }
-  forkButton.onclick = () => openFork(forkButton)
-  forkDialog.addEventListener('close', () => {
-    // A queued close event may arrive after keyboard focus has reopened the dialog.
-    if (forkDialog.open) return
-    const intent = forkIntent
-    forkIntent = undefined
-    if (standby.active || !intent || intent.owner !== app.threadLists || intent.id !== app.activeId) return
-    if (!intent.trigger.hidden && intent.trigger.isConnected) intent.trigger.focus({ preventScroll: true })
-    else heading.focus({ preventScroll: true })
-  })
-  forkDialog.addEventListener('submit', event => {
-    if (event.submitter !== confirmFork) return
-    event.preventDefault()
-    const intent = forkIntent
-    forkDialog.close()
-    if (!intent || intent.owner !== app.threadLists || intent.id !== app.activeId) return
-    void app.fork(intent.id, intent.cutoff, intent.repeat).then(() => {
-      if (standby.active || intent.owner !== app.threadLists || document.activeElement !== document.body || !conversationVisible()) return
-      const target = app.activeId === intent.id && !intent.trigger.hidden && intent.trigger.isConnected
-        ? intent.trigger : heading
+  forkButton.onclick = () => startFork(forkButton)
+  function runFork(trigger: HTMLButtonElement, operation: () => Promise<void>) {
+    const id = app.activeId
+    const owner = app.threadLists
+    void operation().then(() => {
+      if (standby.active || owner !== app.threadLists || document.activeElement !== document.body || !conversationVisible()) return
+      const target = app.activeId === id && !trigger.hidden && trigger.isConnected ? trigger : heading
       target.focus({ preventScroll: true })
     })
-  })
+  }
   for (const button of reconnect) button.onclick = () => { void app.connect('reconnect') }
   function clearEndpointError() {
     endpointError.textContent = ''

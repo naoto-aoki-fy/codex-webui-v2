@@ -87,6 +87,7 @@ type FirstMessage = {
   failed: (message: string) => void
 }
 type ForkHistoryCheck = { subscribed: boolean; cutoff?: string; newestId?: string }
+type ForkRetry = { readonly cutoff?: string }
 const uncertainForkMessage = 'App Server may have created the fork. Review the thread list before explicitly forking again.'
 
 function isNewHistoryMessage(turn: TurnView, item: ThreadItem) {
@@ -111,7 +112,7 @@ export class AppState {
   creating = false
   threadStartUnconfirmed = false
   forking?: string
-  forkFeedback?: { message: string; destinationId?: string }
+  forkFeedback?: { message: string; destinationId?: string; retry?: ForkRetry }
   platformFamily = ''
   historyHostOS?: HistoryOS
   projects: Projects
@@ -1484,6 +1485,7 @@ export class AppState {
         this.emit({ type: 'composer' })
         this.creating = false
         this.forking = undefined
+        if (this.forkFeedback?.retry) this.forkFeedback = undefined
         this.pendingThreadActions.clear()
         for (const page of Object.values(this.threadLists.pages)) page.loading = false
         for (const page of this.projects.pages.values()) page.loading = false
@@ -3178,10 +3180,26 @@ export class AppState {
     }
   }
 
-  async fork(id: string, cutoff?: string, repeatUnconfirmed = false) {
+  async fork(id: string, cutoff?: string) {
     const client = this.client
-    if (!client || id !== this.activeId || !this.forkAvailable(cutoff)
-      || (this.forkUnconfirmed(id) && !repeatUnconfirmed)) return
+    if (!client || id !== this.activeId || !this.forkAvailable(cutoff)) return
+    if (this.forkUnconfirmed(id)) {
+      this.forkFeedback = { message: uncertainForkMessage, retry: { cutoff } }
+      this.emit({ type: 'controls' })
+      return
+    }
+    return this.createFork(client, id, cutoff)
+  }
+
+  async retryFork(retry: ForkRetry) {
+    const client = this.client
+    const id = this.activeId
+    if (!client || !id || this.forkFeedback?.retry !== retry
+      || !this.forkUnconfirmed(id) || !this.forkAvailable(retry.cutoff)) return
+    return this.createFork(client, id, retry.cutoff)
+  }
+
+  private async createFork(client: CodexClient, id: string, cutoff?: string) {
     const selection = this.selectionRevision
     const marker = this.preferenceKey(`fork-unconfirmed.${id}`)
     this.forking = id

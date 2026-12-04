@@ -126,7 +126,6 @@ class TurnElement {
     this.fork.type = 'button'
     this.fork.title = 'Fork'
     this.fork.setAttribute('aria-label', 'Fork')
-    this.fork.setAttribute('aria-haspopup', 'dialog')
     const forkIcon = element('span', 'ui-icon icon-git-fork')
     forkIcon.setAttribute('aria-hidden', 'true')
     this.fork.append(forkIcon)

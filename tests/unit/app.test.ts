@@ -1778,10 +1778,16 @@ test('requires a deliberate repeat after a malformed acknowledgment and preserve
   expect(app.forkFeedback?.message).toContain('may have created')
   socket.reply('thread/list', historyPage(forkSource))
   await app.fork('a')
+  const replacedRetry = app.forkFeedback!.retry!
+  await app.fork('a', 'first')
+  const retry = app.forkFeedback!.retry!
+  await app.retryFork(replacedRetry)
   expect(sentForks()).toHaveLength(1)
-  const repeat = app.fork('a', undefined, true)
+  const repeat = app.retryFork(retry)
+  await app.retryFork(retry)
   await checkSource()
   await vi.waitFor(() => expect(sentForks()).toHaveLength(2))
+  expect(sentForks()[1]?.params).toMatchObject({ threadId: 'a', lastTurnId: 'first' })
   socket.reply('thread/fork', { thread: { id: 'forked' } })
   await repeat
   expect(app.activeId).toBe('a')

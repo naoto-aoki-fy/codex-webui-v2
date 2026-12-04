@@ -122,7 +122,7 @@
           </div>
           <div class="toolbar-actions">
             <button id="show-subagents" class="icon-button subagents-toggle" type="button" aria-label="Subagents" title="Subagents" aria-expanded="false" aria-controls="subagents" hidden><span class="ui-icon icon-ai-agents" aria-hidden="true"></span><span id="subagents-count" hidden></span></button>
-            <button id="fork-thread" class="icon-button" type="button" aria-label="Fork" title="Fork" aria-haspopup="dialog" hidden><span class="ui-icon icon-git-fork" aria-hidden="true"></span></button>
+            <button id="fork-thread" class="icon-button" type="button" aria-label="Fork" title="Fork" hidden><span class="ui-icon icon-git-fork" aria-hidden="true"></span></button>
             <button id="active-thread-actions" type="button" class="thread-actions" aria-label="Conversation actions" aria-haspopup="dialog" hidden><span class="ui-icon icon-dots" aria-hidden="true"></span></button>
           </div>
         </header>
@@ -132,7 +132,11 @@
           <ul id="subagent-rows" hidden></ul>
         </section>
         <p id="error" class="error" role="alert" hidden></p>
-        <div class="fork-feedback" hidden><p role="status"></p><a hidden>Open fork</a></div>
+        <div class="fork-feedback" hidden>
+          <p id="fork-status" role="status" tabindex="-1"></p>
+          <a hidden>Open fork</a>
+          <button id="fork-again" type="button" aria-describedby="fork-status" hidden>Fork again</button>
+        </div>
         <div id="conversation-pane">
           <div id="scroll" class="scroll" aria-label="Conversation history" tabindex="0">
             <div id="history-controls">
@@ -325,18 +329,6 @@
         </div>
       </form>
     </dialog>
-    <dialog id="fork-dialog" aria-labelledby="fork-heading" aria-describedby="fork-description fork-workspace">
-      <form method="dialog">
-        <h2 id="fork-heading"></h2>
-        <p id="fork-description"></p>
-        <p id="fork-workspace">Both conversations use the same working directory. Forking leaves workspace files as they are.</p>
-        <p id="fork-warning" hidden></p>
-        <div class="dialog-actions">
-          <button value="cancel" autofocus>Cancel</button>
-          <button id="confirm-fork" class="primary" value="fork">Create fork</button>
-        </div>
-      </form>
-    </dialog>
     <dialog id="thread-actions-dialog" aria-labelledby="thread-actions-heading" aria-describedby="thread-action-notice">
       <form id="thread-action-form">
         <h2 id="thread-actions-heading" tabindex="-1">Thread actions</h2>
@@ -357,7 +349,7 @@
         <button id="open-thread-goal" type="button">Thread goal</button>
         <button id="compact-thread" type="button">Compact context</button>
         <div id="thread-action-buttons"></div>
-        <button id="fork-thread-menu" type="button" aria-haspopup="dialog" hidden>Fork</button>
+        <button id="fork-thread-menu" type="button" hidden>Fork</button>
         <label id="thread-name-label" for="thread-name" hidden>Thread name</label>
         <input id="thread-name" type="text" hidden>
         <label id="move-project-label" for="move-project" hidden>Destination project</label>

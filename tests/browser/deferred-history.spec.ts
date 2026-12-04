@@ -205,7 +205,6 @@ test('restores ordered history around the visible mobile paragraph and reads onl
   await expect(items.nth(5).locator('details')).toHaveAttribute('open')
 
   await forkHere.click()
-  await page.getByRole('button', { name: 'Create fork' }).click()
   const draft = page.getByRole('textbox', { name: 'Message' })
   await expect(page.locator('#title')).toHaveText('Fork: Saved conversation')
   await expect(draft).toBeDisabled()
