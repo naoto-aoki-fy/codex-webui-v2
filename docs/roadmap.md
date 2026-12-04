@@ -345,6 +345,8 @@ Type checking, all 619 unit tests, all 250 mocked Chrome tests and the productio
 
 The conversation header lists non-archived spawned descendants, including nested agents. The list and delegation events open the same child history route. The direct parent link, per-thread drafts and history position work on desktop and mobile.
 
+The **Subagents** button uses the Tabler AI Agents icon, with a count beside it after the list loads. Mocked Chrome covers the icon and count layout on desktop and mobile, the loading and empty counts, the tooltip and accessible name, and opening and closing the list.
+
 Unit coverage exercises descendant pagination, request retirement, multiple wait targets, child outcomes, read-only input and original request IDs. It also verifies that delayed summaries and repeated wait results preserve confirmed outcomes. Mocked Chrome at 1280 and 390 px checks one completed and one running child, list retry, reconnect, launch, wait and activity links, archived child history, and parent draft and scroll restoration.
 
 Type checking, all 647 TypeScript unit tests, all 314 mocked Chrome tests and the production build passed.

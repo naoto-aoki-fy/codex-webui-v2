@@ -6,6 +6,7 @@ import { setText } from './text-block.ts'
 
 export function mountSubagents(app: AppState) {
   const toggle = byId<HTMLButtonElement>('show-subagents')
+  const count = byId('subagents-count')
   const parent = byId<HTMLAnchorElement>('back-to-parent')
   const panel = byId('subagents')
   const status = byId('subagents-status')
@@ -39,7 +40,10 @@ export function mountSubagents(app: AppState) {
     toggle.hidden = !app.activeId
     toggle.disabled = !open && app.connection !== 'connected'
     toggle.setAttribute('aria-expanded', String(open))
-    setText(toggle, rows === undefined ? 'Subagents' : `Subagents (${rows.length})`)
+    const countText = rows === undefined ? '' : `(${rows.length})`
+    setText(count, countText)
+    count.hidden = !countText
+    toggle.setAttribute('aria-label', countText ? `Subagents ${countText}` : 'Subagents')
     panel.hidden = !open
     if (!open) {
       list.replaceChildren()

@@ -206,6 +206,7 @@ button:hover:not(:disabled) { background: var(--highlight); }
 .icon-copy { --icon: url('/icons/copy.svg'); }
 .icon-quote { --icon: url('/icons/quote.svg'); }
 .icon-git-fork { --icon: url('/icons/git-fork.svg'); }
+.icon-ai-agents { --icon: url('/icons/ai-agents.svg'); }
 .icon-brain-ai { --icon: url('/icons/brain-ai.svg'); }
 .icon-gauge { --icon: url('/icons/gauge.svg'); }
 .icon-check { --icon: url('/icons/check.svg'); }
@@ -261,6 +262,14 @@ main { display: flex; flex-direction: column; min-height: 0; min-width: 0; backg
 .conversation-context { display: flex; gap: .35rem .75rem; min-width: 0; font-size: .75rem; }
 .conversation-context p { font-size: inherit; }
 .toolbar-actions { flex: none; margin-inline-start: auto; }
+.subagents-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .25rem;
+  width: auto;
+  padding-inline: .5rem;
+}
 #back-to-parent { flex: none; }
 #subagents {
   max-height: 42dvh;

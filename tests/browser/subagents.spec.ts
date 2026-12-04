@@ -11,7 +11,7 @@ const thread = (id: string, name: string) => ({ id, name, cwd: '/work', status: 
 const spawn = (id: string, name: string, extras: object) => ({
   ...thread(id, name), parentThreadId: parentId, ...extras,
 })
-const parent = { ...thread(parentId, 'Delegating conversation'), canAcceptDirectInput: true }
+const parent = { ...thread(parentId, 'Delegating conversation'), path: '/work/parent.jsonl', canAcceptDirectInput: true }
 const alpha = spawn(alphaId, 'Alpha history', { canAcceptDirectInput: false, agentNickname: 'Alpha', agentRole: 'worker' })
 const beta = spawn(betaId, 'Beta history', {
   status: status(true),
@@ -75,6 +75,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 760 
                 ? reply(history([{ ...alpha, status: status(true) }], 'next-child'))
                 : reply(history([beta]))
             }
+            if (params.ancestorThreadId === betaId) return reply(history([]))
             return reply(history(params.includedThreadIds?.includes(oldId) && params.archived ? [archived] : [parent]))
           case 'thread/resume':
             resumes.push(threadId)
@@ -101,12 +102,42 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 760 
     const event = (item: object, method = 'item/completed') => emit(method, { threadId: parentId, turnId: 'delegation', item })
     await page.goto(`/${path(parentId)}`)
     const toggle = page.locator('#show-subagents')
+    const icon = toggle.locator('.ui-icon[aria-hidden=true]')
+    const count = toggle.locator('#subagents-count')
+    const fork = page.locator('#fork-thread')
     const panel = page.getByRole('region', { name: 'Subagents' })
     const input = page.locator('#draft')
     const scroll = page.locator('#scroll')
     const back = page.getByRole('link', { name: 'Back to parent' })
+    const expectToggle = async (open: boolean, result?: number) => {
+      const countText = result === undefined ? '' : `(${result})`
+      await expect(toggle).toHaveAttribute('title', 'Subagents')
+      await expect(toggle).toHaveAccessibleName(countText ? `Subagents ${countText}` : 'Subagents')
+      await expect(toggle).toHaveAttribute('aria-expanded', String(open))
+      await expect(icon).toBeVisible()
+      await expect(toggle).toHaveText(countText)
+      if (result === undefined) {
+        await expect(count).toBeHidden()
+        return
+      }
+      await expect(count).toHaveText(countText)
+      await expect(count).toBeVisible()
+      const [buttonBox, iconBox, countBox] = await Promise.all([toggle.boundingBox(), icon.boundingBox(), count.boundingBox()])
+      expect(iconBox!.x).toBeGreaterThanOrEqual(buttonBox!.x)
+      expect(countBox!.x).toBeGreaterThan(iconBox!.x + iconBox!.width)
+      expect(countBox!.x + countBox!.width).toBeLessThanOrEqual(buttonBox!.x + buttonBox!.width)
+      expect(buttonBox!.x + buttonBox!.width).toBeLessThanOrEqual(viewport.width)
+      expect(Math.abs(iconBox!.y + iconBox!.height / 2 - countBox!.y - countBox!.height / 2)).toBeLessThanOrEqual(1)
+    }
     await expect(toggle).toBeEnabled()
-    await expect(toggle).toHaveText('Subagents')
+    await expectToggle(false)
+    await expect(panel).toBeHidden()
+    await expect(icon).toHaveCSS('mask-image', /\/icons\/ai-agents\.svg"\)$/)
+    if (viewport.width >= 768) await expect(fork).toBeVisible()
+    const forkIcon = fork.locator('.ui-icon')
+    for (const property of ['width', 'height', 'background-color']) {
+      await expect(icon).toHaveCSS(property, await forkIcon.evaluate((node, key) => getComputedStyle(node).getPropertyValue(key), property))
+    }
     await input.fill('Preserve the parent draft')
     for (const item of launches) event(item)
     event(delegation('wait', 'wait', [alphaId, betaId], {}, 'inProgress'), 'item/started')
@@ -118,11 +149,11 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 760 
 
     await toggle.click()
     await expect(panel.getByRole('status')).toHaveText('Loading subagents…')
-    await expect(toggle).toHaveText('Subagents')
+    await expectToggle(true)
     firstList!()
     await expect(panel.getByRole('status')).toHaveText('Could not load subagents.')
     await panel.getByRole('button', { name: 'Retry loading subagents' }).click()
-    await expect(toggle).toHaveText('Subagents (2)')
+    await expectToggle(true, 2)
     const alphaLink = panel.getByRole('link', { name: 'Alpha · worker' })
     const betaLink = panel.getByRole('link', { name: '/root/beta' })
     const assertStates = async (excerpt: string) => {
@@ -164,6 +195,11 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 760 
     await expect.poll(() => connections).toBe(2)
     await expect.poll(() => listRequests).toBeGreaterThan(before)
     await assertStates('Alpha conversation result')
+    await toggle.click()
+    await expectToggle(false, 2)
+    await expect(panel).toBeHidden()
+    await toggle.click()
+    await expectToggle(true, 2)
     await setPosition()
     await alphaLink.click()
     await assertChild(alphaId, 'Alpha conversation result')
@@ -209,5 +245,12 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 760 
     await page.goto(`/${path(betaId)}`)
     await page.reload()
     await assertChild(betaId, 'Beta conversation result')
+    await expectToggle(false)
+    await toggle.click()
+    await expect(panel.getByRole('status')).toHaveText('No subagents.')
+    await expectToggle(true, 0)
+    await toggle.click()
+    await expectToggle(false, 0)
+    await expect(panel).toBeHidden()
   })
 }

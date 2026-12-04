@@ -32,7 +32,7 @@ Open **Thread goal** from the Goal summary, **Conversation actions** or the comp
 
 ## Open a subagent conversation
 
-Select **Subagents** in the conversation header to see non-archived descendants, their status and a short excerpt when a result is available. Agent paths identify nested agents. If the list fails to load, use **Retry loading subagents**. An open list refreshes when you reconnect.
+Select the **Subagents** icon in the conversation header to see non-archived descendants, their status and a short excerpt when a result is available. The count appears beside the icon when the list loads. Agent paths identify nested agents. If the list fails to load, use **Retry loading subagents**. An open list refreshes when you reconnect.
 
 Select an agent in the list or open a launch, wait or activity event in the timeline and follow its agent link. A saved event can still open an archived child. **Back to parent** opens the immediate parent, including from a direct child link or a nested agent. Browser Back retraces the conversations you visited. Drafts and reading position are restored when you return.
 
