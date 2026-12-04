@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '../fixtures/browser.ts'
+import { expect, test, type Locator, type Page } from '../fixtures/browser.ts'
 
 type Frame = { method: string; id: number; params?: Record<string, unknown> }
 type Goal = { threadId: string; objective: string; tokenBudget: number | null; status: string;
@@ -628,6 +628,17 @@ test('retrieves the restored thread goal without holding up reconnect', async ({
   await expect(summary).toHaveText('Goal · Complete · Restored goal')
 })
 
+async function expectGoalActionOrder(buttons: Locator[], wraps: boolean) {
+  const boxes = await Promise.all(buttons.map(async button => (await button.boundingBox())!))
+  for (let i = 1; i < boxes.length; i++) {
+    const previous = boxes[i - 1]!
+    const current = boxes[i]!
+    if (current.y === previous.y) expect(current.x).toBeGreaterThanOrEqual(previous.x + previous.width)
+    else expect(current.y).toBeGreaterThanOrEqual(previous.y + previous.height)
+  }
+  expect(boxes.at(-1)!.y > boxes[0]!.y).toBe(wraps)
+}
+
 for (const width of [1280, 320]) {
   test(`saves and closes the goal once and restores focus at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 320 ? 568 : 720 })
@@ -647,6 +658,7 @@ for (const width of [1280, 320]) {
     const goal = page.getByRole('dialog', { name: 'Thread goal' })
     const objective = goal.getByLabel('Objective')
     const budget = goal.getByLabel('Token budget (optional)')
+    const status = goal.getByLabel('Status', { exact: true })
     const save = goal.getByRole('button', { name: 'Set goal', exact: true })
     const saveClose = goal.getByRole('button', { name: 'Set goal & Close', exact: true })
     const close = goal.getByRole('button', { name: 'Close', exact: true })
@@ -655,15 +667,11 @@ for (const width of [1280, 320]) {
     await expect(save).toBeDisabled()
     await expect(saveClose).toBeDisabled()
 
-    for (const button of [save, saveClose, close]) await expect(button).toBeInViewport({ ratio: 1 })
-    const saveBox = (await save.boundingBox())!
-    const saveCloseBox = (await saveClose.boundingBox())!
-    const closeBox = (await close.boundingBox())!
-    expect(saveCloseBox.y).toBe(saveBox.y)
-    expect(closeBox.y).toBe(saveBox.y)
-    expect(saveCloseBox.x).toBeGreaterThanOrEqual(saveBox.x + saveBox.width)
-    expect(closeBox.x).toBeGreaterThanOrEqual(saveCloseBox.x + saveCloseBox.width)
-    expect((await clear.boundingBox())!.y).toBeGreaterThanOrEqual(saveBox.y + saveBox.height)
+    const buttons = [saveClose, save, clear, close]
+    for (const button of width === 320 ? buttons.slice(0, 2) : buttons) {
+      await expect(button).toBeInViewport({ ratio: 1 })
+    }
+    await expectGoalActionOrder(buttons, width === 320)
     expect(await goal.evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(width)
 
     await objective.fill('Updated objective')
@@ -671,9 +679,15 @@ for (const width of [1280, 320]) {
     await expect(save).toBeDisabled()
     await expect(saveClose).toBeDisabled()
     await budget.fill('2000')
-    await goal.getByLabel('Status', { exact: true }).selectOption('blocked')
+    await status.selectOption('blocked')
     await expect(save).toBeEnabled()
-    await saveClose.click()
+    await status.focus()
+    for (const button of buttons) {
+      await page.keyboard.press('Tab')
+      await expect(button).toBeFocused()
+      await expect(button).toBeInViewport({ ratio: 1 })
+    }
+    await saveClose.press('Enter')
     await expect(goal).toContainText('Saving goal change…')
     await expect(objective).toHaveValue('Updated objective')
     await expect(budget).toHaveValue('2000')
@@ -691,7 +705,68 @@ for (const width of [1280, 320]) {
     await expect(caller).toBeFocused()
     expect(writes()).toHaveLength(1)
   })
+
+  test(`skips the hidden Clear action and saves with Enter in Token budget at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 320 ? 568 : 720 })
+    const server = await fixture(page)
+    await page.goto('/#/thread/alpha')
+    await page.getByLabel('Attachments', { exact: true }).click()
+    await page.getByRole('button', { name: 'Thread goal…', exact: true }).click()
+    const goal = page.getByRole('dialog', { name: 'Thread goal' })
+    const budget = goal.getByLabel('Token budget (optional)')
+    const status = goal.getByLabel('Status', { exact: true })
+    const buttons = [
+      goal.getByRole('button', { name: 'Set goal & Close', exact: true }),
+      goal.getByRole('button', { name: 'Set goal', exact: true }),
+      goal.getByRole('button', { name: 'Close', exact: true }),
+    ]
+    await expect(goal).toContainText('No goal saved.')
+    await expect(goal.getByRole('button', { name: 'Clear goal…', exact: true })).toBeHidden()
+    await expectGoalActionOrder(buttons, width === 320)
+    await goal.getByLabel('Objective').fill('Save with Enter')
+    await budget.fill('2000')
+    await status.focus()
+    for (const button of buttons) {
+      await page.keyboard.press('Tab')
+      await expect(button).toBeFocused()
+    }
+    expect(goalWrites(server.frames)).toHaveLength(0)
+    await budget.press('Enter')
+    await expect(goal).toContainText('Active · 0 tokens used')
+    await expect(goal).toBeVisible()
+    expect(goalWrites(server.frames).map(frame => frame.params)).toEqual([
+      { threadId: 'alpha', origin: 'user', objective: 'Save with Enter', tokenBudget: 2000 },
+    ])
+  })
 }
+
+test('keeps the pause and resume shortcut below the main actions and applies it only on save', async ({ page }) => {
+  const server = await fixture(page)
+  server.seedGoal('alpha', 'Stored objective')
+  await page.goto('/#/thread/alpha')
+  await page.locator('#thread-goal-summary').click()
+  const goal = page.getByRole('dialog', { name: 'Thread goal' })
+  const status = goal.getByLabel('Status', { exact: true })
+  const close = goal.getByRole('button', { name: 'Close', exact: true })
+  const pause = goal.getByRole('button', { name: 'Pause goal', exact: true })
+  const resume = goal.getByRole('button', { name: 'Resume goal', exact: true })
+  const closeBox = (await close.boundingBox())!
+  expect((await pause.boundingBox())!.y).toBeGreaterThanOrEqual(closeBox.y + closeBox.height)
+  await close.focus()
+  await page.keyboard.press('Tab')
+  await expect(pause).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(status).toHaveValue('paused')
+  await resume.click()
+  await expect(status).toHaveValue('active')
+  await pause.click()
+  expect(goalWrites(server.frames)).toHaveLength(0)
+  await goal.getByRole('button', { name: 'Set goal', exact: true }).click()
+  await expect(goal).toContainText('Paused · 0 tokens used')
+  expect(goalWrites(server.frames).map(frame => frame.params)).toEqual([
+    { threadId: 'alpha', origin: 'user', status: 'paused' },
+  ])
+})
 
 for (const { outcome, feedback } of [
   { outcome: 'rejected', feedback: 'App Server rejected the goal change.' },
@@ -1029,8 +1104,6 @@ test('selects, revises and applies a saved goal with the keyboard at 320px from 
   await expect(budget).toHaveValue('1000')
   await page.keyboard.press('Tab')
   await expect(goal.getByLabel('Status', { exact: true })).toBeFocused()
-  await page.keyboard.press('Tab')
-  await expect(goal.getByRole('button', { name: 'Set goal', exact: true })).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(goal.getByRole('button', { name: 'Set goal & Close', exact: true })).toBeFocused()
   expect(goalWrites(server.frames)).toHaveLength(0)

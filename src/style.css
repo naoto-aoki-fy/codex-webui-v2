@@ -1369,19 +1369,18 @@ dialog :is(select, summary):focus-visible {
   min-width: 0;
 }
 
-.thread-goal-save-actions, .thread-goal-management {
+.thread-goal-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: .4rem;
 }
+#toggle-thread-goal { justify-self: start; }
 
 @media (max-width: 380px) {
   #thread-goal-form { gap: .45rem; }
-  .thread-goal-save-actions { gap: .25rem; }
-  .thread-goal-save-actions button { padding-inline: .3rem; }
+  .thread-goal-actions { gap: .25rem; }
+  .thread-goal-actions button { padding-inline: .3rem; }
 }
-
-.thread-goal-management { flex-wrap: wrap; }
-.thread-goal-management:not(:has(button:not([hidden]))) { display: none; }
 
 .goal-text-picker, #manage-goal-texts > :not(summary) { min-width: 0; }
 .goal-text-picker { display: grid; gap: .3rem; }

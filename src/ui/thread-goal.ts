@@ -21,6 +21,7 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
   const refresh = byId<HTMLButtonElement>('refresh-thread-goal')
   const save = byId<HTMLButtonElement>('save-thread-goal')
   const saveClose = byId<HTMLButtonElement>('save-close-thread-goal')
+  const toggle = byId<HTMLButtonElement>('toggle-thread-goal')
   const clear = byId<HTMLButtonElement>('clear-thread-goal')
   const confirmation = byId('confirm-goal-clear')
   const cancel = byId<HTMLButtonElement>('cancel-goal-clear')
@@ -141,6 +142,9 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
       || !budget.validity.valid || (typeof change.tokenBudget === 'number' && !Number.isSafeInteger(change.tokenBudget))
       || !!activationIssue
     saveClose.disabled = save.disabled || library.writing
+    toggle.hidden = !goal || goal.status === 'complete'
+    toggle.textContent = selectedStatus() === 'active' ? 'Pause goal' : 'Resume goal'
+    toggle.disabled = statusField.disabled
     clear.hidden = !goal
     clear.disabled = !editable || !confirmation.hidden
     apply.disabled = !editable || !goal || confirmation.hidden
@@ -154,17 +158,19 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
   }
   budget.oninput = () => edit('budget')
   statusField.onchange = () => edit('status')
+  toggle.onclick = () => {
+    statusField.value = selectedStatus() === 'active' ? 'paused' : 'active'
+    edit('status')
+  }
   refresh.onclick = () => {
     if (!opening) return
     confirmation.hidden = true
     library.cancelCopy()
     void app.readGoal(opening.id)
   }
-  form.onsubmit = async event => {
-    event.preventDefault()
+  async function saveGoal(closeAfterSave: boolean) {
     const submitted = opening
-    const closeAfterSave = event.submitter === saveClose
-    if (!submitted || save.disabled || (closeAfterSave && saveClose.disabled)) return
+    if (!submitted || (closeAfterSave ? saveClose.disabled : save.disabled) || !form.reportValidity()) return
     const { id } = submitted
     const change = draftChange()
     if (change.objective !== undefined && !validGoalText(change.objective)) {
@@ -184,6 +190,11 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
       render()
     }
   }
+  form.onsubmit = event => {
+    event.preventDefault()
+    void saveGoal(false)
+  }
+  saveClose.onclick = () => { void saveGoal(true) }
   clear.onclick = () => {
     library.cancelCopy()
     confirmation.hidden = false
