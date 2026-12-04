@@ -27,7 +27,7 @@ for (const [colorScheme, color, border] of [['light', '#0d0d0d', '#fcfcfc'], ['d
       expect(response.ok()).toBeTruthy()
       expect(response.headers()['content-type']).toContain('image/svg+xml')
       const svg = await response.text()
-      expect(svg).toContain('viewBox="0 0 24 24"')
+      expect(svg).toContain('width="24" height="24" viewBox="0 0 24 24"')
       expect(svg).toContain(`stroke="${color}"`)
       expect(svg).toContain('stroke-linecap="round"')
       expect(svg).toContain(`<path transform="translate(1.5 1.5) scale(.875)" stroke-width="1.1" d="${badgePath}"`)
@@ -35,9 +35,59 @@ for (const [colorScheme, color, border] of [['light', '#0d0d0d', '#fcfcfc'], ['d
       expect(svg).toContain('d="M12 19h8"')
       expect(svg).toContain('d="m4 17 6-6-6-6"')
       if (notification) {
-        expect(svg).toContain(`<circle cx="21.4" cy="2.6" r="2" fill="#2979f1" stroke="${border}" stroke-width="1" />`)
+        expect(svg).toContain(`</g>\n  <circle cx="13.9" cy="10.1" r="8" fill="#2979f1" stroke="${border}" stroke-width="4" />`)
       } else {
         expect(svg).not.toContain('<circle')
+      }
+    }
+  })
+
+  test(`renders the ${colorScheme} notification SVG and PNG at 16 and 32 px`, async ({ page }) => {
+    await page.route('**/favicon-preview', route => route.fulfill({
+      contentType: 'text/html', body: '<!doctype html><title>Favicon preview</title>',
+    }))
+    await page.goto('/favicon-preview')
+    const borderChannel = Number.parseInt(border.slice(1, 3), 16)
+    for (const [format, intrinsicSize] of [['svg', 24], ['png', 192]] as const) {
+      const rendered = await page.evaluate(async ({ format, colorScheme }) => {
+        const results = []
+        for (const size of [16, 32, 192]) {
+          const image = new Image(size, size)
+          image.src = `/favicon-${colorScheme}-notification.${format}`
+          await image.decode()
+          document.body.append(image)
+          const { width, height } = image.getBoundingClientRect()
+          const canvas = document.createElement('canvas')
+          canvas.width = canvas.height = size
+          const context = canvas.getContext('2d')!
+          context.drawImage(image, 0, 0, size, size)
+          const pixel = (x: number, y: number) => Array.from(context.getImageData(
+            Math.floor(x * size / 24), Math.floor(y * size / 24), 1, 1,
+          ).data)
+          results.push({
+            size, displaySize: [width, height], dimensions: [image.naturalWidth, image.naturalHeight],
+            center: pixel(12, 12), chevron: pixel(8.4, 9.3), underscore: pixel(13, 15.15),
+            border: pixel(4.9, 10.1), corners: [pixel(0, 0)[3], pixel(23.9, 0)[3], pixel(23.9, 23.9)[3]],
+            northEdge: pixel(13.9, 0)[3], eastEdge: pixel(23.9, 10.1)[3],
+          })
+        }
+        return results
+      }, { format, colorScheme })
+      for (const sample of rendered) {
+        expect(sample.dimensions).toEqual([intrinsicSize, intrinsicSize])
+        expect(sample.displaySize).toEqual([sample.size, sample.size])
+        expect(sample.center).toEqual([41, 121, 241, 255])
+        for (const [red, green, blue, alpha] of [sample.chevron, sample.underscore]) {
+          expect(alpha).toBe(255)
+          expect(blue).toBeGreaterThan(green)
+          expect(green).toBeGreaterThan(red)
+        }
+        expect(sample.corners).toEqual([0, 0, 0])
+        if (sample.size === 192) expect(sample.border).toEqual([borderChannel, borderChannel, borderChannel, 255])
+        for (const alpha of [sample.northEdge, sample.eastEdge]) {
+          expect(alpha).toBeGreaterThan(0)
+          expect(alpha).toBeLessThan(255)
+        }
       }
     }
   })
