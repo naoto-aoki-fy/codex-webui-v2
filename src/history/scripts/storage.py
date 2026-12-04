@@ -32,6 +32,10 @@ if SUPPORTED and not WINDOWS:
     DIRECTORY = READ | os.O_DIRECTORY
 STATE_DB = "state_5.sqlite"
 HISTORY_DB = "thread_history_1.sqlite"
+LINUX_SQLITE_FILESYSTEMS = {
+    "ext2", "ext3", "ext4", "xfs", "btrfs", "zfs", "f2fs", "bcachefs",
+    "tmpfs", "ramfs", "overlay",
+}
 MAX_BYTES = 64 * 1024**2
 MAX_LINE = 16 * 1024**2
 cancelled = False
@@ -101,24 +105,31 @@ def path_parts(path):
 
 
 def sqlite_home(home, configured):
-    if configured:
-        try:
-            return path_parts(configured)
-        except Unavailable:
-            raise Unavailable("unsupported")
-    inherited = os.environ.get("CODEX_SQLITE_HOME")
-    if inherited:
-        try:
-            return path_parts(inherited)
-        except Unavailable:
-            if WINDOWS and inherited.replace("/", "\\").startswith("\\\\"):
-                # A UNC path takes precedence, but is not local.
-                raise Unavailable("unsupported")
-            pass  # A relative environment setting has no reliable command-relative base.
+    selected = configured
+    if not selected:
+        inherited = os.environ.get("CODEX_SQLITE_HOME")
+        if inherited:
+            try:
+                path_parts(inherited)
+            except Unavailable:
+                if WINDOWS and inherited.replace("/", "\\").startswith("\\\\"):
+                    # A UNC path takes precedence, but is not local.
+                    raise Unavailable("unsupported")
+                # A relative setting has no reliable command-relative base.
+            else:
+                selected = inherited
     try:
-        return path_parts(home)
-    except Unavailable:
+        path = absolute_path(path_parts(selected or home))
+        if WINDOWS:
+            windows_check_drive(path.anchor)
+        return path_parts(str(path.resolve(strict=True)))
+    except (Unavailable, RuntimeError):
+        # Python before 3.13 can report a symlink loop as RuntimeError.
         raise Unavailable("unsupported")
+    except OSError as error:
+        if error.errno in (errno.EACCES, errno.EPERM, errno.ELOOP, errno.ENOTDIR):
+            raise Unavailable("unsupported") from error
+        raise
 
 
 def absolute_path(parts):
@@ -126,7 +137,7 @@ def absolute_path(parts):
 
 
 @contextmanager
-def directory(parts, *, private=False):
+def directory(parts, *, private=False, sqlite_storage=False):
     if WINDOWS:
         path = Path(parts[0])
         windows_check_drive(path.anchor)
@@ -139,24 +150,55 @@ def directory(parts, *, private=False):
             yield path, windows_identity(handle)
         return
 
+    check = macos_check if MACOS else linux_sqlite_check if sqlite_storage else None
     fd = os.open("/", DIRECTORY)
     try:
-        if MACOS:
-            macos_check(fd, ancestor=True)
+        if check is not None:
+            check(fd, ancestor=bool(parts) or not private)
         for index, part in enumerate(parts):
             try:
                 child = os.open(part, DIRECTORY, dir_fd=fd)
             except OSError as error:
-                if MACOS and error.errno in (errno.ELOOP, errno.ENOTDIR):
-                    raise Unavailable("unsupported")
+                if ((MACOS or sqlite_storage) and error.errno in (errno.ELOOP, errno.ENOTDIR)
+                        or sqlite_storage and isinstance(error, PermissionError)):
+                    raise Unavailable("unsupported") from error
                 raise
             os.close(fd)
             fd = child
-            if MACOS:
-                macos_check(fd, ancestor=index < len(parts) - 1 or not private)
+            if check is not None:
+                check(fd, ancestor=index < len(parts) - 1 or not private)
+        if sqlite_storage and not MACOS:
+            linux_sqlite_mount(fd)
         yield fd, fingerprint(os.fstat(fd))[:2]
     finally:
         os.close(fd)
+
+
+def linux_sqlite_check(fd, *, ancestor):
+    value = os.fstat(fd)
+    # A root-owned sticky parent prevents other users from replacing a
+    # trusted child's entry. The next component must also pass this check.
+    sticky_parent = ancestor and value.st_uid == 0 and value.st_mode & stat.S_ISVTX
+    if value.st_uid not in (0, os.geteuid()) or (value.st_mode & 0o022 and not sticky_parent):
+        raise Unavailable("unsupported")
+
+
+def linux_sqlite_mount(fd):
+    try:
+        with open(f"/proc/self/fdinfo/{fd}", encoding="ascii") as info:
+            mount_id = next((line.partition(":")[2].strip() for line in info
+                             if line.startswith("mnt_id:")), "")
+        if mount_id.isdecimal():
+            with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape") as mounts:
+                for line in mounts:
+                    fields, separator, filesystem = line.partition(" - ")
+                    if separator and fields.partition(" ")[0] == mount_id:
+                        if filesystem.partition(" ")[0] in LINUX_SQLITE_FILESYSTEMS:
+                            return
+                        break
+    except OSError as error:
+        raise Unavailable("unsupported") from error
+    raise Unavailable("unsupported")
 
 
 def fingerprint(value):
@@ -364,22 +406,17 @@ def representations(parts):
     return (parts[:-1] + (plain,), parts[:-1] + (plain + ".zst",))
 
 
-# SQLite must open the actual filename to see the corresponding live WAL.
-# Pin the parent directory and reject symlinks for the fixed database/sidecars.
+# SQLite uses the resolved filename to find the live WAL. Verify the
+# directory and database files around the read.
 @contextmanager
 def database(parts, name, schema, *, query_timeout=0.35):
     if sqlite3 is None or sqlite3.sqlite_version_info < (3, 22, 0):
         raise Unavailable("unsupported" if WINDOWS or MACOS else "sqlite")
-    with directory(parts, private=True) as (parent, identity), ExitStack() as checked:
-        if not (WINDOWS or MACOS):
-            value = os.fstat(parent)
-            if value.st_uid != os.geteuid() or value.st_mode & 0o022:
-                raise Unavailable("sqlite")
+    with directory(parts, private=True, sqlite_storage=True) as (parent, identity), ExitStack() as checked:
         before = database_files(parent, name, checked)
         if "-wal" in before and "-shm" not in before:
             raise Unavailable("sqlite")
-        path = absolute_path(parts) if WINDOWS or MACOS else Path(f"/proc/self/fd/{parent}")
-        uri = (path / name).as_uri() + "?mode=ro"
+        uri = (absolute_path(parts) / name).as_uri() + "?mode=ro"
         conn = sqlite3.connect(uri, uri=True, timeout=0.2)
         try:
             # Some Apple Python builds omit this API because extensions
@@ -402,12 +439,12 @@ def database(parts, name, schema, *, query_timeout=0.35):
         finally:
             conn.close()
         try:
-            with directory(parts, private=True) as (current, current_identity):
+            with directory(parts, private=True, sqlite_storage=True) as (current, current_identity):
                 if current_identity != identity:
                     raise Unavailable("changed")
                 after = database_files(current, name, checked)
-        except FileNotFoundError:
-            raise Unavailable("changed")
+        except (FileNotFoundError, Unavailable) as error:
+            raise Unavailable("changed") from error
         # SQLite can initialize its WAL coordination files when opening a
         # clean database in WAL mode, even with mode=ro.
         initialized_wal = before.keys() == {""} and after.keys() == {"", "-wal", "-shm"} and before[""] == after[""]
@@ -439,9 +476,9 @@ def database_files(parent, name, checked):
                 files[suffix] = fingerprint(value)[:2]
             else:
                 value = os.stat(filename, dir_fd=parent, follow_symlinks=False)
-                if value.st_uid != os.geteuid() or value.st_mode & 0o022:
-                    raise Unavailable("sqlite")
-                files[suffix] = regular(value)[:2]
+                if not stat.S_ISREG(value.st_mode) or value.st_uid != os.geteuid() or value.st_mode & 0o022:
+                    raise Unavailable("unsupported")
+                files[suffix] = fingerprint(value)[:2]
         except FileNotFoundError:
             if not suffix:
                 raise

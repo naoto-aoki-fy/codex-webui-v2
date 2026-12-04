@@ -1,6 +1,7 @@
 """Exercise the same concatenated Python source run by the browser."""
 import copy
 import json
+import os
 import signal
 import sys
 import time
@@ -279,17 +280,36 @@ class HistoricalMetadata(unittest.TestCase):
                     rollout_byte_offset, rollout_end_ordinal, rollout_end_byte_offset);
                 CREATE TABLE thread_history_projection_state(thread_id, next_rollout_byte_offset, next_rollout_ordinal);
             """)
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            main_before = path.read_bytes()
             total = sum(lengths)
             conn.execute("INSERT INTO thread_turns VALUES (?, ?, 'completed', 1, ?, 5, ?)", (OWNER, TURN, lengths[0], total))
             conn.execute("INSERT INTO thread_history_projection_state VALUES (?, ?, 6)", (OWNER, total))
             conn.commit()
+            self.assertEqual(path.read_bytes(), main_before)
+            self.assertGreater(path.with_name(path.name + "-wal").stat().st_size, 0)
             baseline = {p.name: p.read_bytes() for p in self.db.iterdir() if not p.name.endswith("-shm")}
-            self.assertTrue(self.recover()["indexUsed"])
+            direct = self.recover()
+            self.assertTrue(direct["indexUsed"])
+            link = self.home / "SQLite link"
+            if sys.platform == "win32":
+                subprocess.run([os.environ["ComSpec"], "/d", "/c", "mklink", "/j", str(link), str(self.db)],
+                               check=True, capture_output=True)
+                self.addCleanup(link.rmdir)
+            else:
+                link.symlink_to(self.db, target_is_directory=True)
+            self.assertEqual(self.recover(sqliteHome=str(link)), direct)
+            fallback = self.recover(sqliteHome=str(path / "missing"))
+            self.assertFalse(fallback["indexUsed"])
+            self.assertEqual(fallback["turns"], direct["turns"])
             self.assertEqual(self.recover(turns=[{"id": "' OR 1=1", "items": {"a": "agentMessage"}}])["turns"], [])
             self.assertEqual({p.name: p.read_bytes() for p in self.db.iterdir() if not p.name.endswith("-shm")}, baseline)
-            with MODULE["database"](parts, path.name, MODULE["HISTORY_SCHEMA"]) as reader:
-                with self.assertRaises(sqlite3.OperationalError):
-                    reader.execute("DELETE FROM thread_turns")
+            linked_parts = MODULE["sqlite_home"](str(self.home), str(link))
+            with patch.object(sqlite3, "connect", wraps=sqlite3.connect) as connect:
+                with MODULE["database"](linked_parts, path.name, MODULE["HISTORY_SCHEMA"]) as reader:
+                    with self.assertRaises(sqlite3.OperationalError):
+                        reader.execute("DELETE FROM thread_turns")
+                connect.assert_called_once_with(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.2)
             conn.execute("UPDATE thread_history_projection_state SET next_rollout_byte_offset = 1")
             conn.commit()
             result = self.recover()

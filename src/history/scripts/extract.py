@@ -40,11 +40,13 @@ class Reader:
         if (self.mode not in ("legacy", "paginated") or not UUID_RE.fullmatch(self.thread)
                 or (self.fork is not None and not UUID_RE.fullmatch(self.fork))):
             raise Unavailable("source")
-        try:
-            self.sqlite_home = sqlite_home(request["codexHome"], request.get("sqliteHome"))
-        except Unavailable:
-            self.sqlite_home = None
         self.live_turn = request.get("inProgressTurnId")
+        self.sqlite_home = None
+        if self.mode == "paginated" and self.live_turn is None:
+            try:
+                self.sqlite_home = sqlite_home(request["codexHome"], request.get("sqliteHome"))
+            except (OSError, Unavailable):
+                pass
         self.requested = {}
         self.live = None
         turns = request["turns"]
