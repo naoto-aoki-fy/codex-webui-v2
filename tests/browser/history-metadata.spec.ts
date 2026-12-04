@@ -3,6 +3,15 @@ import { expect, test, type Locator } from '../fixtures/browser.ts'
 import { fastModel, modes, otherModel } from '../fixtures/composer.ts'
 import type { Field } from '../../src/history/metadata.ts'
 
+const noModeRecord = 'Default / Plan: No Record'
+const inconsistentModeRecord = 'Default / Plan: Record inconsistency'
+
+async function expectModeNotice(turn: Locator, message?: string) {
+  const notice = turn.locator('.turn-mode-notice:visible')
+  await expect(notice).toHaveCount(message ? 1 : 0)
+  if (message) await expect(turn.locator(':scope > .turn-footer + .turn-mode-notice:visible')).toHaveText(message)
+}
+
 async function expectFooterPosition(message: Locator, bodySelector: string, controlCount = 2, rowCount = 1) {
   await expect(message.locator('.message-footer')).toBeVisible()
   const layout = await message.evaluate((node, bodySelector) => {
@@ -109,6 +118,7 @@ test('shows a response breakdown only when it differs from the turn footer', asy
     const turn = page.locator(`[data-turn-id="${entry.id}"]`)
     // Wait for recovered metadata even when the footer already displays unavailable.
     await expect(turn.locator('[data-type=agentMessage] time').first()).toHaveAttribute('datetime', new Date(time).toISOString())
+    await expectModeNotice(turn)
     const footer = turn.locator('.turn-footer')
     await expect(footer.locator('.turn-attribution-field > span:last-child')).toHaveText(entry.footer)
     const disclosure = footer.getByText('Model and effort by response', { exact: true })
@@ -576,16 +586,14 @@ test('retains metadata on a matching reconnect and recovers stable saved turns a
   })
 
   await page.goto(`/#/thread/${id}`)
-  const post = page.locator('[data-type=userMessage]')
+  const retained = page.locator(`[data-turn-id=${turnId}]`)
+  const post = retained.locator('[data-type=userMessage]')
   const postNode = await post.elementHandle()
   const badge = post.locator('.message-plan-mode')
-  const details = page.getByText('Turn details', { exact: true })
-  const mode = page.locator('.turn-mode-field > span')
   const connected = page.locator('#status')
   const reconnect = () => page.getByRole('button', { name: 'Reconnect', exact: true }).filter({ visible: true }).click()
   await expect(badge).toBeVisible()
-  await details.click()
-  await expect(mode).toHaveText('Plan')
+  await expectModeNotice(retained)
   const oldRead = { home: '/history-a', path: '/history-a/rollout.jsonl', turns: [turnId] }
   expect(reads).toEqual([oldRead])
 
@@ -595,18 +603,20 @@ test('retains metadata on a matching reconnect and recovers stable saved turns a
   await page.clock.runFor(250)
   expect(reads).toEqual([oldRead])
   await expect(badge).toBeVisible()
+  await expectModeNotice(retained)
 
   holdOld = true
   await page.locator('#history-metadata-summary').click()
   await page.getByRole('button', { name: 'Refresh historical metadata' }).click()
   await expect.poll(() => !!releaseOld).toBe(true)
   await expect(badge).toBeVisible()
+  await expectModeNotice(retained)
   await drop!()
   codexHome = '/history-b'
   await reconnect()
   await expect.poll(() => !!releaseResume).toBe(true)
   await expect(badge).toBeHidden()
-  await expect(mode).toHaveText('No record')
+  await expectModeNotice(retained, noModeRecord)
   await page.clock.runFor(250)
   expect(reads).toEqual([oldRead, oldRead])
   expect(await postNode!.evaluate(node => node.isConnected)).toBe(true)
@@ -617,16 +627,16 @@ test('retains metadata on a matching reconnect and recovers stable saved turns a
   releaseOld!()
   await page.clock.runFor(250)
   await expect(badge).toBeHidden()
-  await expect(mode).toHaveText('No record')
+  await expectModeNotice(retained, noModeRecord)
   releaseNew!()
-  await expect(mode).toHaveText('Default')
+  await expectModeNotice(retained)
   await expect(badge).toBeHidden()
 
   await drop!()
   platformOs = 'unsupported'
   await reconnect()
   await expect(connected).toHaveText('Connected')
-  await expect(mode).toHaveText('No record')
+  await expectModeNotice(retained, noModeRecord)
   await expect(badge).toBeHidden()
   await page.clock.runFor(250)
   expect(reads).toHaveLength(3)
@@ -680,39 +690,41 @@ test('refresh replaces mode evidence only for verified saved history targets', a
 
   await page.goto(`/#/thread/${id}`)
   const recent = page.locator('[data-turn-id=recent]')
+  const older = page.locator('[data-turn-id=older]')
   const badge = recent.locator('.message-plan-mode')
-  const recentDetails = recent.getByText('Turn details', { exact: true })
-  const recentModeLabel = recent.locator('.turn-mode-field > span')
   const refresh = page.getByRole('button', { name: 'Refresh historical metadata' })
   await expect(badge).toBeVisible()
-  await recentDetails.click()
-  await expect(recentModeLabel).toHaveText('Plan')
+  await expectModeNotice(recent)
 
   recentMode = false
   await page.getByRole('button', { name: 'Load older turns' }).click()
-  await expect(page.locator('[data-turn-id=older] .turn-attribution')).toContainText('updated-model')
+  await expect(older.locator('.turn-attribution')).toContainText('updated-model')
+  await expect(older.locator('.message-plan-mode')).toBeHidden()
+  await expectModeNotice(older)
   expect(requests.at(-1)).toEqual(['older'])
   await expect(badge).toBeVisible()
-  await expect(recentModeLabel).toHaveText('Plan')
+  await expectModeNotice(recent)
 
   policyFailure = true
   await page.locator('#history-metadata-summary').click()
   await refresh.click()
   await expect(page.getByText(/App Server rejected the outside-sandbox/)).toBeVisible()
   await expect(badge).toBeVisible()
+  await expectModeNotice(recent)
 
   policyFailure = false
   await refresh.click()
   await expect(recent.locator('.turn-attribution')).toContainText('updated-model')
-  await expect(recentModeLabel).toHaveText('No record')
+  await expectModeNotice(recent, noModeRecord)
   await expect(badge).toBeHidden()
 
   recentMode = true
   await refresh.click()
   await expect(badge).toBeVisible()
+  await expectModeNotice(recent)
   omitRecent = true
   await refresh.click()
-  await expect(recentModeLabel).toHaveText('No record')
+  await expectModeNotice(recent, noModeRecord)
   await expect(badge).toBeHidden()
 })
 
@@ -728,7 +740,9 @@ for (const recordedMode of ['default', 'conflict', 'missing', 'before-ack'] as c
     const original = post('original', 'Original Plan submission')
     const supplement = { ...post('supplement', 'Supplementary input'),
       startedAtMs: recordedMode === 'conflict' ? undefined : datetime }
+    const followup = post('followup', 'Another supplementary input')
     const turn = { id: turnId, status: 'inProgress', itemsView: 'full', error: null, items: [original] }
+    const posts = [original]
     let saved: object[] = []
     let reject = true
     let holdLive = true
@@ -761,7 +775,7 @@ for (const recordedMode of ['default', 'conflict', 'missing', 'before-ack'] as c
             notify('turn/started', { threadId: id, turn })
             acknowledge = () => reply({ turn })
             complete = () => {
-              const finished = { ...turn, status: 'completed', items: [original, supplement] }
+              const finished = { ...turn, status: 'completed', items: posts }
               saved = [finished]
               notify('turn/completed', { threadId: id, turn: finished })
             }
@@ -769,9 +783,11 @@ for (const recordedMode of ['default', 'conflict', 'missing', 'before-ack'] as c
           }
           case 'turn/steer': {
             expect(frame.params.expectedTurnId).toBe(turnId)
-            expect(frame.params.input[0].text).toBe('Supplementary input')
-            notify('item/completed', { threadId: id, turnId, item: supplement,
-              startedAtMs: supplement.startedAtMs, completedAtMs: datetime })
+            const item = posts.length === 1 ? supplement : followup
+            expect(frame.params.input[0].text).toBe(item.content[0]!.text)
+            posts.push(item)
+            notify('item/completed', { threadId: id, turnId, item,
+              startedAtMs: item.startedAtMs, completedAtMs: datetime })
             return reply({ turnId })
           }
           case 'command/exec/terminate': return reply({})
@@ -806,84 +822,90 @@ for (const recordedMode of ['default', 'conflict', 'missing', 'before-ack'] as c
     await page.getByRole('button', { name: 'Review stashed message' }).click()
     await page.getByRole('dialog', { name: 'Send failed' }).getByRole('button', { name: 'Restore to draft' }).click()
     await expect(draft).toHaveValue('Original Plan submission')
-    const badges = page.locator('.message-footer .message-time + .message-plan-mode')
+    const renderedTurn = page.locator(`[data-turn-id=${turnId}]`)
+    const renderedPosts = renderedTurn.locator('[data-type=userMessage]')
+    const badges = renderedPosts.locator(':scope > .message-footer > .message-time + .message-plan-mode')
+    const visibleBadges = badges.filter({ visible: true })
+    const steer = page.getByRole('button', { name: 'Steer', exact: true })
     await expect(badges).toHaveCount(0)
     reject = false
     await send.click()
-    await expect(page.locator('[data-type=userMessage]').getByText('Original Plan submission', { exact: true })).toBeVisible()
-    await expect(badges.first()).toBeHidden()
+    await expect(renderedPosts.getByText('Original Plan submission', { exact: true })).toBeVisible()
+    await expect(visibleBadges).toHaveCount(0)
     await expect.poll(() => !!acknowledge && !!evidence).toBe(true)
-    const details = page.getByText('Turn details', { exact: true })
-    const modeDetail = page.locator('.turn-mode-field > span')
+    await expect(page.getByText('Turn details', { exact: true })).toHaveCount(0)
+    await expectModeNotice(renderedTurn, noModeRecord)
     if (recordedMode === 'before-ack') {
-      await details.click()
       holdLive = false
       evidence!()
-      await expect(modeDetail).toHaveText('Record inconsistency')
+      await expectModeNotice(renderedTurn, inconsistentModeRecord)
+      await expect(visibleBadges).toHaveCount(0)
       liveMode = undefined
       await page.locator('#history-metadata-summary').click()
       await page.getByRole('button', { name: 'Refresh historical metadata' }).click()
-      await expect(modeDetail).toHaveText('No record')
+      await expectModeNotice(renderedTurn, noModeRecord)
       acknowledge!()
       await draft.fill('Input possible after acknowledgment')
-      await expect(page.getByRole('button', { name: 'Steer', exact: true })).toBeEnabled()
-      await expect(badges.first()).toBeHidden()
+      await expect(steer).toBeEnabled()
+      await expect(visibleBadges).toHaveCount(0)
+      await expectModeNotice(renderedTurn, noModeRecord)
       return
     }
     acknowledge!()
-    await expect(badges.first()).toBeVisible()
+    await expect(visibleBadges).toHaveText(['Plan'])
+    await expectModeNotice(renderedTurn)
+    await expectFooterPosition(renderedPosts.first(), '.user-content', 3)
 
     await tools.click()
     await page.getByRole('button', { name: 'Plan mode', exact: true }).click()
     await expect(page.locator('#composer-plan-label')).toBeHidden()
-    await expect(badges.first()).toBeVisible()
+    await expect(visibleBadges).toHaveText(['Plan'])
     await draft.fill('Supplementary input')
-    await page.getByRole('button', { name: 'Steer', exact: true }).click()
-    await expect(badges.filter({ visible: true })).toHaveCount(2)
-    const explanation = badges.last().locator('span')
-    await expect(badges.first().locator('span')).toBeHidden()
-    await expect(badges.last().locator('strong')).toHaveText('Plan')
-    await expect(explanation).toHaveText('is the execution mode for this turn.')
-    await expect(explanation).toBeVisible()
-    await expect(explanation).toHaveCSS('font-weight', '400')
-    if (recordedMode === 'conflict') await expect(badges.last().locator('..').locator('time')).toBeHidden()
-    await details.click()
-    await expect(modeDetail).toHaveText('No record')
+    await steer.click()
+    const supplementPost = renderedPosts.filter({ hasText: 'Supplementary input' })
+    await expect(supplementPost.locator('.message-plan-mode:visible')).toHaveText('Plan')
+    await expect(visibleBadges).toHaveText(['Plan', 'Plan'])
+    if (recordedMode === 'conflict') await expect(supplementPost.locator('time')).toBeHidden()
+    await expectModeNotice(renderedTurn)
     holdLive = false
     evidence!()
-    const expected = recordedMode === 'conflict' ? 'Record inconsistency' : 'Default'
     if (recordedMode === 'missing') {
       await expect.poll(() => liveRequests).toBe(3)
-      await expect(modeDetail).toHaveText('No record')
-      await expect(badges.filter({ visible: true })).toHaveCount(2)
+      await expect(visibleBadges).toHaveText(['Plan', 'Plan'])
+      await expectModeNotice(renderedTurn)
     } else {
-      await expect(modeDetail).toHaveText(expected)
-      await expect(badges.filter({ visible: true })).toHaveCount(0)
-      await expect(explanation).toBeHidden()
+      await expect(visibleBadges).toHaveCount(0)
+      if (recordedMode === 'conflict') {
+        await expectModeNotice(renderedTurn, inconsistentModeRecord)
+        await draft.fill('Another supplementary input')
+        await steer.click()
+        await expect(renderedPosts).toHaveCount(3)
+        await expect(visibleBadges).toHaveCount(0)
+        await expectModeNotice(renderedTurn, inconsistentModeRecord)
+      } else await expectModeNotice(renderedTurn)
       savedMode = undefined
     }
     complete!()
-    await expect(page.locator(`[data-turn-id=${turnId}]`)).toHaveAttribute('data-status', 'completed')
-    const savedLabel = recordedMode === 'missing' ? expected : 'No record'
-    await expect(modeDetail).toHaveText(savedLabel)
-    await expect(badges.filter({ visible: true })).toHaveCount(0)
+    await expect(renderedTurn).toHaveAttribute('data-status', 'completed')
+    await expect(visibleBadges).toHaveCount(0)
+    const savedNotice = recordedMode === 'missing' ? undefined : noModeRecord
+    await expectModeNotice(renderedTurn, savedNotice)
     if (recordedMode === 'default') {
       await page.locator('#history-metadata-summary').click()
       const refresh = page.getByRole('button', { name: 'Refresh historical metadata' })
       savedMode = field('plan')
       await refresh.click()
-      await expect(modeDetail).toHaveText('Plan')
-      await expect(badges.filter({ visible: true })).toHaveCount(2)
+      await expect(visibleBadges).toHaveText(['Plan', 'Plan'])
+      await expectModeNotice(renderedTurn)
       savedMode = undefined
       await refresh.click()
-      await expect(modeDetail).toHaveText('No record')
-      await expect(badges.filter({ visible: true })).toHaveCount(0)
+      await expectModeNotice(renderedTurn, noModeRecord)
+      await expect(visibleBadges).toHaveCount(0)
     }
     await page.reload()
-    await details.click()
-    await expect(modeDetail).toHaveText(savedLabel)
-    await expect(badges).toHaveCount(2)
-    await expect(badges.filter({ visible: true })).toHaveCount(0)
+    await expect(badges).toHaveCount(recordedMode === 'conflict' ? 3 : 2)
+    await expectModeNotice(renderedTurn, savedNotice)
+    await expect(visibleBadges).toHaveCount(0)
   })
 }
 

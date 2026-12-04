@@ -14,11 +14,18 @@ When App Server acknowledges a `turn/start` that explicitly sends `collaboration
 
 The rollout reader compares `task_started.collaboration_mode_kind` with `turn_context.collaboration_mode.mode` for the same turn. It uses either explicit value alone, accepts agreement, and reports **Record inconsistency** when explicit values disagree or cannot be interpreted as a supported mode. A verified start event can establish **Plan** before the execution context or response exists. A recorded **Default** or inconsistency removes the provisional **Plan** marker for that turn, even if later reads lack mode evidence. A subsequent verified Plan can supply the marker directly. On reload, the rollout supplies the evidence again.
 
-A successful read replaces mode evidence for the turns it covered. If such a read returns no mode, **Turn details** shows **No record** and the marker falls back to an acknowledged Plan only while its provisional evidence is still valid. Pending reads, failed reads, and reads for other turns preserve the last verified value.
+A successful read replaces mode evidence for the turns it covered. If that read returns no mode, the display uses an acknowledged Plan while its provisional evidence is still valid. Pending reads, failed reads, and reads for other turns preserve the last verified value.
 
 On reconnect to the same WebSocket address, a different Codex home or server OS invalidates the retained mode evidence as soon as App Server identifies the new source. After history reconciliation, WebUI refreshes metadata for the retained turns, prioritizing the visible page. Reconnects with the same source read metadata for changed turns.
 
-Each user post in a Plan turn gets the marker. On supplementary posts, visible text beside **Plan** explains that it is the execution mode for the turn, even when the post has no timestamp. **Turn details** displays the rollout status as **Plan**, **Default**, **No record**, or **Record inconsistency**.
+| Execution mode | Under each user post | End of turn |
+| --- | --- | --- |
+| Plan, including an acknowledged Plan awaiting history | **Plan** | No display |
+| Recorded Default | No display | No display |
+| No record | No display | `Default / Plan: No Record` |
+| Record inconsistency | No display | `Default / Plan: Record inconsistency` |
+
+The Plan badge also appears under supplementary posts and posts without timestamps. An end-of-turn notice appears below the items and footer details, above the turn status heading. It appears once per turn containing one or more user posts.
 
 ### Model and effort
 
@@ -131,8 +138,10 @@ npm run build
 python3 -B tests/native/plan-posts.py /path/to/codex
 ```
 
-Production Chrome with native App Server 0.171.0 and a loopback Responses provider showed **Plan** after the native acknowledgment. Chrome reloaded while the provider held the response and restored the marker at the original post with the same turn ID and timestamp. The turn was still running when the fixture released the response. Chrome then sent an explicit Default turn and completed another reload with the marker visible only on the earlier Plan post.
+Production Chrome with native App Server 0.171.0 and a loopback Responses provider showed **Plan** after the native acknowledgment. Chrome reloaded while the provider held the response and restored the badge at the original post with the same turn ID and timestamp. The turn was still running when the fixture released the response. Chrome then sent an explicit Default turn and reloaded. After history recovery, the earlier Plan post retained its badge and the Default turn showed neither a badge nor an end-of-turn notice.
 
 Python regressions cover start-only evidence, mode disagreement, source ownership, archived ancestors and compression. All six focused rollout tests pass. The full Python suite reports the same 20 SQLite storage failures on this runner as the pristine baseline because the sandbox exposes `/` as UID 65534. The native Chrome fixture recovers mode from the verified rollout through the ordinary App Server connection.
 
-Type checking, 345 unit tests, 328 mocked Chrome tests and the production build pass. Unit tests cover validated modes, independent partial evidence and both retry delays. Mocked Chrome covers send rejection, pre-acknowledgment and acknowledged posts, composer changes, supplementary inputs, conflicting or missing rollout evidence, completion, thread switches, pagination of inherited history, and replacement of stale mode evidence after refresh. Reconnect coverage verifies that an unchanged source avoids rereading unchanged turns and that a different home rereads those turns after reconciliation. Changing to an unsupported OS clears the retained mode even when no reader is available.
+Unit tests cover validated modes, independent partial evidence and both retry delays. Mocked Chrome verifies the exact text, position and count of the mode indicators, including turns with multiple posts. It covers send rejection, pre-acknowledgment and acknowledged posts, composer changes, supplementary inputs, conflicting or missing rollout evidence, completion, thread switches, pagination of inherited history, and replacement of stale mode evidence after refresh. Reconnect coverage verifies that an unchanged source avoids rereading unchanged turns and that a different home rereads those turns after reconciliation. Changing to an unsupported OS clears the retained mode even when no reader is available.
+
+Type checking, all 345 unit tests and the production build passed. The full mocked Chrome run passed 332 of 333 tests. The [documented 390 px composer focus case](roadmap.md#icon-button-spacing) passed on a focused rerun.

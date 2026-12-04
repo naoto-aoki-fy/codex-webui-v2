@@ -532,7 +532,7 @@ export class ItemElement {
   private renderer?: Renderer
   private events?: AbortController
   private timestamp?: ItemTimestamp
-  private planMode?: { badge: HTMLElement; explanation: HTMLElement }
+  private planMode?: HTMLElement
 
   constructor(
     private readonly markdown: MarkdownView,
@@ -548,10 +548,8 @@ export class ItemElement {
     this.timestamp?.update(view, turn?.items.get(view.id))
   }
 
-  updatePlanMode(visible: boolean, supplementary: boolean) {
-    if (!this.planMode) return
-    this.planMode.badge.hidden = !visible
-    this.planMode.explanation.hidden = !supplementary
+  updatePlanMode(visible: boolean) {
+    if (this.planMode) this.planMode.hidden = !visible
   }
 
   refreshAgentLinks() {
@@ -648,12 +646,10 @@ export class ItemElement {
       if (type === 'userMessage') {
         const badge = element('span', 'message-plan-mode')
         const label = element('strong')
-        const explanation = element('span')
-        badge.hidden = explanation.hidden = true
+        badge.hidden = true
         label.textContent = 'Plan'
-        explanation.textContent = ' is the execution mode for this turn.'
-        badge.append(label, explanation)
-        this.planMode = { badge, explanation }
+        badge.append(label)
+        this.planMode = badge
         footer.append(badge)
       }
     }

@@ -95,8 +95,7 @@ class TurnElement {
   private readonly inherited = element('span')
   private readonly breakdown = element('details', 'response-attribution')
   private readonly responses = element('ol')
-  private readonly details = element('details', 'turn-mode-details')
-  private readonly mode = element('span')
+  private readonly modeNotice = element('p', 'turn-mode-notice')
   private terminal = false
   private metadata?: TurnMetadata
 
@@ -111,23 +110,19 @@ class TurnElement {
     private readonly restoredGroups?: Set<string>,
   ) {
     this.plan.hidden = true
-    this.fork.hidden = this.attribution.hidden = this.breakdown.hidden = this.details.hidden = this.footer.hidden = true
+    this.fork.hidden = this.attribution.hidden = this.breakdown.hidden = this.footer.hidden = true
+    this.modeNotice.hidden = true
     this.inherited.textContent = 'Inherited'
     const summary = element('summary')
     summary.textContent = 'Model and effort by response'
     this.breakdown.append(summary, this.responses)
     this.attribution.append(this.model.node, this.effort.node, this.inherited)
-    const detailsSummary = element('summary')
-    detailsSummary.textContent = 'Turn details'
-    const modeDescription = element('div', 'turn-mode-field')
-    modeDescription.append('Execution mode ', this.mode)
-    this.details.append(detailsSummary, modeDescription)
-    this.footer.append(this.fork, this.attribution, this.breakdown, this.details)
+    this.footer.append(this.fork, this.attribution, this.breakdown)
     this.loading.setAttribute('role', 'status')
     this.retry.type = 'button'
     this.retry.textContent = 'Retry saved items'
     this.retry.onclick = onRetry
-    this.node.append(this.error, this.plan, this.content, this.loading, this.retry, this.footer, this.heading)
+    this.node.append(this.error, this.plan, this.content, this.loading, this.retry, this.footer, this.modeNotice, this.heading)
     this.fork.type = 'button'
     this.fork.title = 'Fork'
     this.fork.setAttribute('aria-label', 'Fork')
@@ -202,13 +197,13 @@ class TurnElement {
     let hasPost = false
     for (const [id, item] of turn.items) {
       if (item.item?.type !== 'userMessage') continue
-      this.items.get(id)?.updatePlanMode(plan, hasPost)
+      this.items.get(id)?.updatePlanMode(plan)
       hasPost = true
     }
-    this.details.hidden = !hasPost
-    setText(this.mode, mode?.status === 'conflict' ? 'Record inconsistency'
-      : mode?.value === 'plan' ? 'Plan' : mode?.value === 'default' ? 'Default' : 'No record')
-    this.updateFooterVisibility()
+    const notice = !hasPost || plan || mode?.status === 'recorded' ? ''
+      : mode?.status === 'conflict' ? 'Default / Plan: Record inconsistency' : 'Default / Plan: No Record'
+    setText(this.modeNotice, notice)
+    this.modeNotice.hidden = !notice
   }
 
   responseElement(itemId: string) {
@@ -305,6 +300,7 @@ class TurnElement {
       }))
     }
     this.updatePostModes(turn)
+    this.updateFooterVisibility()
   }
 
   updateFork(available: boolean) {
@@ -313,7 +309,7 @@ class TurnElement {
   }
 
   private updateFooterVisibility() {
-    this.footer.hidden = this.fork.hidden && this.attribution.hidden && this.details.hidden
+    this.footer.hidden = this.fork.hidden && this.attribution.hidden
   }
 }
 
