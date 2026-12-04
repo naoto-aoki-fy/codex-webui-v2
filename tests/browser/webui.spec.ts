@@ -6516,6 +6516,69 @@ test('warns again after reload and retries only the selected turn after Fork aga
   ])
 })
 
+test('blocks a fork when its browser storage marker cannot be saved and recovers after reload', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.enableForks()
+  const fork = page.locator('#fork-thread')
+  const forks = () => fixture.frames.filter(frame => frame.method === 'thread/fork')
+  await page.goto('/#/thread/alpha')
+  await page.evaluate(() => {
+    const setItem = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'codex-webui.v2.fork-unconfirmed.alpha') {
+        throw new DOMException('Fixture storage failure', 'QuotaExceededError')
+      }
+      setItem.call(this, key, value)
+    }
+  })
+  await fork.click()
+  await expect(page.locator('main .fork-feedback')).toContainText('Could not record fork status in browser storage.')
+  await expect(page).toHaveURL(/#\/thread\/alpha$/)
+  expect(forks()).toHaveLength(0)
+
+  await page.reload()
+  await fork.click()
+  await expect(page).toHaveURL(/#\/thread\/fork-1$/)
+  expect(forks().map(frame => frame.params)).toEqual([
+    { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true },
+  ])
+})
+
+test('checks another tab’s unconfirmed fork before submitting from an already used tab', async ({ page, context }) => {
+  const first = await installFixture(page, '**/codex/ws', false, true, true)
+  first.enableForks()
+  await page.goto('/#/thread/alpha')
+  await page.locator('#fork-thread').click()
+  await expect(page).toHaveURL(/#\/thread\/fork-1$/)
+  await page.getByRole('link', { name: 'Source conversation', exact: true }).click()
+  await expect(page).toHaveURL(/#\/thread\/alpha$/)
+
+  const other = await context.newPage()
+  const second = await installFixture(other, '**/codex/ws', false, true, true)
+  second.enableForks('uncertain')
+  await other.goto('/#/thread/alpha')
+  await other.locator('#fork-thread').click()
+  const warning = 'App Server may have created the fork.'
+  await expect(other.locator('main .fork-feedback')).toContainText(warning)
+
+  const turnFork = page.locator('[data-turn-id=middle]').getByRole('button', { name: 'Fork', exact: true })
+  await turnFork.click()
+  await expect(page.locator('main .fork-feedback')).toContainText(warning)
+  const retry = page.getByRole('button', { name: 'Fork again', exact: true })
+  await expect(retry).toBeVisible()
+  const forks = (fixture: typeof first) => fixture.frames.filter(frame => frame.method === 'thread/fork')
+  expect(forks(first)).toHaveLength(1)
+  expect(forks(second)).toHaveLength(1)
+
+  await retry.click()
+  await expect(page).toHaveURL(/#\/thread\/fork-2$/)
+  expect(forks(first).map(frame => frame.params)).toEqual([
+    { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true },
+    { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true, lastTurnId: 'middle' },
+  ])
+  expect(forks(second)).toHaveLength(1)
+})
+
 test('invalidates the offered fork retry when switching conversations or reconnecting', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks('uncertain')

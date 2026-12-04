@@ -1796,6 +1796,58 @@ test('requires a deliberate repeat after a malformed acknowledgment and preserve
   expect(socket.sent.some(frame => frame.method === 'thread/name/set')).toBe(false)
 })
 
+const forkMarker = 'codex-webui.v2.fork-unconfirmed.a'
+
+test('rechecks the shared fork marker after asynchronous source checks', async () => {
+  const { app, sentForks, checkSource } = await setupFork()
+  const first = app.fork('a', 'first')
+  localStorage.setItem(forkMarker, 'true')
+  await checkSource()
+  await first
+  expect(sentForks()).toHaveLength(0)
+  expect(app.forkFeedback?.retry).toEqual({ cutoff: 'first' })
+
+  const retry = app.retryFork(app.forkFeedback!.retry!)
+  localStorage.removeItem(forkMarker)
+  await checkSource()
+  await retry
+  expect(sentForks()).toHaveLength(0)
+  expect(app.forkFeedback?.retry).toBeUndefined()
+  expect(app.forkFeedback?.message).toContain('The previous fork status changed.')
+})
+
+test('blocks a fork if it cannot read the shared browser storage marker', async () => {
+  const { app, sentForks } = await setupFork()
+  const getItem = localStorage.getItem
+  vi.spyOn(localStorage, 'getItem').mockImplementation(key => {
+    if (key === forkMarker) throw new Error('Browser storage disabled')
+    return getItem(key)
+  })
+  await app.fork('a')
+  expect(app.forkFeedback?.message).toContain('Could not record fork status in browser storage.')
+  expect(app.forkFeedback?.retry).toBeUndefined()
+  expect(sentForks()).toHaveLength(0)
+})
+
+test('preserves a shared fork warning when the confirmed creation marker cannot be cleared', async () => {
+  const { app, socket, sentForks, checkSource } = await setupFork()
+  const first = app.fork('a')
+  await checkSource()
+  await vi.waitFor(() => expect(sentForks()).toHaveLength(1))
+  const removeItem = localStorage.removeItem
+  vi.spyOn(localStorage, 'removeItem').mockImplementation(key => {
+    if (key === forkMarker) throw new Error('Browser storage disabled')
+    return removeItem(key)
+  })
+  socket.reply('thread/fork', { thread: { id: 'forked' } })
+  await first
+  expect(app.forkFeedback?.destinationId).toBe('forked')
+  expect(app.forkUnconfirmed('a')).toBe(true)
+  await app.fork('a', 'first')
+  expect(app.forkFeedback?.retry).toEqual({ cutoff: 'first' })
+  expect(sentForks()).toHaveLength(1)
+})
+
 test('retires fork responses on endpoint replacement and remembers an uncertain source at the former endpoint', async () => {
   const { app, initialize, socket, sentForks, checkSource } = await setupFork()
   const operation = app.fork('a')

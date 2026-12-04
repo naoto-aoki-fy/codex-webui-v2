@@ -89,6 +89,7 @@ type FirstMessage = {
 type ForkHistoryCheck = { subscribed: boolean; cutoff?: string; newestId?: string }
 type ForkRetry = { readonly cutoff?: string }
 const uncertainForkMessage = 'App Server may have created the fork. Review the thread list before explicitly forking again.'
+const forkStorageError = 'Could not record fork status in browser storage. Allow local storage or free up space before forking.'
 
 function isNewHistoryMessage(turn: TurnView, item: ThreadItem) {
   return (item.type === 'agentMessage' || item.type === 'userMessage') && turn.items.get(item.id)?.item?.type !== item.type
@@ -3152,8 +3153,22 @@ export class AppState {
     return cutoff === undefined ? this.canFork : this.canForkFromTurn && this.forkTurnEligible(this.activeId!, cutoff)
   }
 
+  private forkMarker(id: string) {
+    return this.preferenceKey(`fork-unconfirmed.${id}`)
+  }
+
   forkUnconfirmed(id: string) {
-    return this.preferences.get(this.preferenceKey(`fork-unconfirmed.${id}`)) === 'true'
+    return this.preferences.readShared(this.forkMarker(id)) === 'true'
+  }
+
+  private checkForkMarker(marker: string, cutoff: string | undefined, repeat: boolean) {
+    const saved = this.preferences.readShared(marker)
+    if (saved === undefined) this.forkFeedback = { message: forkStorageError }
+    else if (saved === 'true' && !repeat) this.forkFeedback = { message: uncertainForkMessage, retry: { cutoff } }
+    else if (saved !== 'true' && repeat) {
+      this.forkFeedback = { message: 'The previous fork status changed. Review the thread list before forking.' }
+    } else return true
+    return false
   }
 
   private async saveForkTitle(client: CodexClient, destinationId: string, title: string, message: string) {
@@ -3181,27 +3196,24 @@ export class AppState {
   }
 
   async fork(id: string, cutoff?: string) {
-    const client = this.client
-    if (!client || id !== this.activeId || !this.forkAvailable(cutoff)) return
-    if (this.forkUnconfirmed(id)) {
-      this.forkFeedback = { message: uncertainForkMessage, retry: { cutoff } }
-      this.emit({ type: 'controls' })
-      return
-    }
-    return this.createFork(client, id, cutoff)
+    return this.createFork(id, cutoff, false)
   }
 
   async retryFork(retry: ForkRetry) {
-    const client = this.client
     const id = this.activeId
-    if (!client || !id || this.forkFeedback?.retry !== retry
-      || !this.forkUnconfirmed(id) || !this.forkAvailable(retry.cutoff)) return
-    return this.createFork(client, id, retry.cutoff)
+    if (!id || this.forkFeedback?.retry !== retry) return
+    return this.createFork(id, retry.cutoff, true)
   }
 
-  private async createFork(client: CodexClient, id: string, cutoff?: string) {
+  private async createFork(id: string, cutoff: string | undefined, repeat: boolean) {
+    const client = this.client
+    if (!client || id !== this.activeId || !this.forkAvailable(cutoff)) return
+    const marker = this.forkMarker(id)
+    if (!this.checkForkMarker(marker, cutoff, repeat)) {
+      this.emit({ type: 'controls' })
+      return
+    }
     const selection = this.selectionRevision
-    const marker = this.preferenceKey(`fork-unconfirmed.${id}`)
     this.forking = id
     this.forkFeedback = undefined
     this.emit({ type: 'controls' })
@@ -3222,11 +3234,15 @@ export class AppState {
       }
       const title = forkTitle(source)
       const revision = this.threadLists.begin()
-      this.preferences.set(marker, 'true')
+      if (!this.checkForkMarker(marker, cutoff, repeat)) return
+      if (!this.preferences.setPersistent(marker, 'true')) {
+        this.forkFeedback = { message: forkStorageError }
+        return
+      }
       sent = true
       const { id: destinationId, result } = await client.forkThread(id, source.modelProvider, cutoff)
       if (this.client !== client) return
-      this.preferences.set(marker, '')
+      this.preferences.setPersistent(marker, '')
       if (this.threadLists.isDeleted(destinationId)) {
         this.forkFeedback = { message: 'App Server reported that the fork destination was deleted.' }
         return
@@ -3284,7 +3300,7 @@ export class AppState {
         void this.refreshThreadList('ordinary', true)
         this.refreshSearch()
       } else {
-        if (sent) this.preferences.set(marker, '')
+        if (sent) this.preferences.setPersistent(marker, '')
         this.forkFeedback = { message: `Could not fork the conversation. ${this.message(error)}` }
       }
     } finally {
