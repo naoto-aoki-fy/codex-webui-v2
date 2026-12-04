@@ -2,9 +2,9 @@ import { expect, expectFavicon, test } from '../fixtures/browser.ts'
 
 const badgePath = 'M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76'
 
-for (const [colorScheme, color, circleStroke] of [
-  ['light', '#0d0d0d', 'stroke="none"'],
-  ['dark', '#ededed', 'stroke="#0e0e0e" stroke-width="4"'],
+for (const [colorScheme, color, ink] of [
+  ['light', '#0d0d0d', 13],
+  ['dark', '#ededed', 237],
 ] as const) {
   test(`uses the ${colorScheme} favicons at startup and serves both states`, async ({ page }) => {
     await page.emulateMedia({ colorScheme })
@@ -38,7 +38,7 @@ for (const [colorScheme, color, circleStroke] of [
       expect(svg).toContain('d="M12 19h8"')
       expect(svg).toContain('d="m4 17 6-6-6-6"')
       if (notification) {
-        expect(svg).toContain(`</g>\n  <circle cx="13.9" cy="10.1" r="8" fill="#2979f1" ${circleStroke} />`)
+        expect(svg).toContain('</g>\n  <circle cx="18.343145751" cy="5.656854249" r="5.656854249" fill="#2979f1" stroke="none" />')
       } else {
         expect(svg).not.toContain('<circle')
       }
@@ -68,10 +68,9 @@ for (const [colorScheme, color, circleStroke] of [
           ).data)
           results.push({
             size, displaySize: [width, height], dimensions: [image.naturalWidth, image.naturalHeight],
-            center: pixel(13.9, 10.1), chevron: pixel(8.4, 9.3), underscore: pixel(13, 15.15),
-            border: pixel(4.9, 10.1), corners: [pixel(0, 0)[3], pixel(23.9, 0)[3], pixel(23.9, 23.9)[3]],
-            formerBorder: [pixel(13.9, 1.2)[3], pixel(22.9, 10.1)[3]],
-            northEdge: pixel(13.9, 0)[3], eastEdge: pixel(23.9, 10.1)[3],
+            center: pixel(18.34, 5.66), chevron: pixel(11, 11.55), underscore: pixel(13, 15.15),
+            topRight: pixel(23.9, 0)[3], corners: [pixel(0, 0)[3], pixel(0, 23.9)[3], pixel(23.9, 23.9)[3]],
+            northEdge: pixel(18.34, 0), eastEdge: pixel(23.9, 5.66),
           })
         }
         return results
@@ -81,20 +80,17 @@ for (const [colorScheme, color, circleStroke] of [
         expect(sample.displaySize).toEqual([sample.size, sample.size])
         expect(sample.center).toEqual([41, 121, 241, 255])
         for (const [red, green, blue, alpha] of [sample.chevron, sample.underscore]) {
-          expect(alpha).toBe(255)
-          expect(blue).toBeGreaterThan(green)
-          expect(green).toBeGreaterThan(red)
+          expect(alpha).toBeGreaterThan(64)
+          for (const channel of [red, green, blue]) expect(Math.abs(channel - ink)).toBeLessThanOrEqual(3)
         }
         expect(sample.corners).toEqual([0, 0, 0])
-        if (colorScheme === 'light') {
-          expect(sample.formerBorder).toEqual([0, 0])
-          expect([sample.northEdge, sample.eastEdge]).toEqual([0, 0])
-        } else {
-          if (sample.size === 192) expect(sample.border).toEqual([14, 14, 14, 255])
-          for (const alpha of [sample.northEdge, sample.eastEdge]) {
-            expect(alpha).toBeGreaterThan(0)
-            expect(alpha).toBeLessThan(255)
-          }
+        // Resampling the PNG can bleed a few alpha levels into the nearest corner at 16 px.
+        expect(sample.topRight).toBeLessThanOrEqual(format === 'png' && sample.size === 16 ? 8 : 0)
+        for (const [red, green, blue, alpha] of [sample.northEdge, sample.eastEdge]) {
+          expect(alpha).toBeGreaterThan(128)
+          expect(Math.abs(red - 41)).toBeLessThanOrEqual(2)
+          expect(Math.abs(green - 121)).toBeLessThanOrEqual(2)
+          expect(Math.abs(blue - 241)).toBeLessThanOrEqual(2)
         }
       }
     }

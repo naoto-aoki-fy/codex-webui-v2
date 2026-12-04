@@ -49,5 +49,5 @@ SOFTWARE.
     <path d="M12 19h8" />
     <path d="m4 17 6-6-6-6" />
   </g>
-  <circle cx="13.9" cy="10.1" r="8" fill="#2979f1" stroke="#0e0e0e" stroke-width="4" />
+  <circle cx="18.343145751" cy="5.656854249" r="5.656854249" fill="#2979f1" stroke="none" />
 </svg>
