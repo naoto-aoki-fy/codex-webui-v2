@@ -171,6 +171,7 @@ export function mountComposerSkills(app: AppState, menu: HTMLDetailsElement) {
   const trigger = byId<HTMLButtonElement>('add-skills')
   const dialog = byId<HTMLDialogElement>('add-skills-dialog')
   const location = byId('add-skills-location')
+  const search = byId<HTMLInputElement>('add-skills-search')
   const status = byId('add-skills-status')
   const results = byId('add-skills-results')
   const refresh = byId<HTMLButtonElement>('refresh-composer-skills')
@@ -178,7 +179,7 @@ export function mountComposerSkills(app: AppState, menu: HTMLDetailsElement) {
   const chips = byId('draft-skills')
   let owner: SkillList | undefined
   let shown: SkillList['detail']['value']
-  let choices: HTMLInputElement[] = []
+  let choices: { entry: HTMLElement; input: HTMLInputElement; searchFields: string[] }[] = []
   let draftSignature = ''
 
   trigger.onclick = () => {
@@ -188,23 +189,36 @@ export function mountComposerSkills(app: AppState, menu: HTMLDetailsElement) {
     menu.open = false
     menu.querySelector('summary')?.focus()
     owner = list
+    search.value = ''
     dialog.showModal()
     renderDialog(list)
   }
   refresh.onclick = () => { if (dialog.open) void owner?.read() }
+  search.oninput = () => { if (dialog.open && owner) filterChoices(owner) }
+
+  function filterChoices(list: SkillList) {
+    const query = search.value.trim().toLowerCase()
+    let hasMatches = false
+    for (const { entry, searchFields } of choices) {
+      entry.hidden = !!query && !searchFields.some(value => value.includes(query))
+      if (!entry.hidden) hasMatches = true
+    }
+    const message = listStatus(list, true)
+    const noMatches = list.detail.state === 'ready' && choices.length > 0 && !hasMatches
+    setText(status, noMatches ? `${message} No matching skills.`.trim() : message)
+    status.hidden = !status.textContent
+  }
 
   function renderDialog(list: SkillList) {
     setText(location, `Working directory · ${list.cwd}`)
-    setText(status, listStatus(list, true))
-    status.hidden = !status.textContent
     const changing = !!app.skillCatalogs?.changing
     refresh.disabled = list.detail.state === 'loading' || changing
+    let focus: string | undefined
     if (shown !== list.detail.value) {
       shown = list.detail.value
-      const focus = choices.find(input => input === document.activeElement)?.value
-      choices = []
+      focus = choices.find(({ input }) => input === document.activeElement)?.input.value
       const enabled = new Map(list.rows.filter(row => row.enabled).map(row => [row.path, row]))
-      results.replaceChildren(...Array.from(enabled.values(), row => {
+      choices = Array.from(enabled.values(), row => {
         const entry = element('div', 'skill-choice')
         const label = element('label')
         const input = element('input')
@@ -215,22 +229,24 @@ export function mountComposerSkills(app: AppState, menu: HTMLDetailsElement) {
           if (dialog.open && owner === list && list.current()) app.setDraftSkill(row.path, input.checked, list)
           input.checked = app.draftSkills.some(skill => skill.path === row.path)
         }
-        choices.push(input)
         label.append(input, ` ${row.name} · Enabled · ${row.path}`)
         const details = element('details')
         const title = element('summary')
         title.textContent = 'Skill details'
         details.append(title, line(skillDescription(row)), line(skillMetadata(row)))
         entry.append(label, details)
-        return entry
-      }))
-      if (focus) (choices.find(input => input.value === focus) ?? refresh).focus()
+        const searchFields = [row.name, row.description ?? '', row.path].map(value => value.toLowerCase())
+        return { entry, input, searchFields }
+      })
+      results.replaceChildren(...choices.map(({ entry }) => entry))
     }
+    filterChoices(list)
     const selected = new Set(app.draftSkills.map(skill => skill.path))
-    for (const input of choices) {
+    for (const { input } of choices) {
       input.checked = selected.has(input.value)
       input.disabled = changing || list.detail.state !== 'ready'
     }
+    if (focus) (choices.find(({ entry, input }) => !entry.hidden && input.value === focus)?.input ?? refresh).focus()
     if (!changing) void list.open()
   }
 

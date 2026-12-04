@@ -484,7 +484,9 @@ test('thread skill settings retire old reads and refresh the composer candidates
   await expect(actions.getByRole('button', { name: `Enable beta skill at ${betaPath}` })).toBeEnabled()
   await actions.getByRole('button', { name: 'Close', exact: true }).click()
   picker = await openSkillPicker(page)
+  await picker.getByRole('searchbox', { name: 'Search skills', exact: true }).fill('beta')
   await expect(picker).toContainText('No enabled skills reported.')
+  await expect(picker).not.toContainText('No matching skills.')
   betaEnabled = true
   server.emit('skills/changed', {})
   await expect(picker.getByRole('checkbox', { name: `beta skill at ${betaPath}` })).toBeVisible()
@@ -501,6 +503,96 @@ test('thread skill settings retire old reads and refresh the composer candidates
   await page.locator('#reconnect').click()
   await expect(page.getByRole('region', { name: 'Draft skills' })).toContainText('Disabled. Remove this skill or re-enable it before sending.')
   expect(server.frames().at(-1)?.params).toEqual({ cwds: ['/fixture/beta'], forceReload: true })
+})
+
+test('filters the Add skills picker locally and keeps selections and the active query through refresh', async ({ page }) => {
+  const fourthSkill = '/fixture/alpha/.agents/skills/four/SKILL.md'
+  const initialSkills = [
+    { ...skillRow(secondSkill), description: 'Helps prepare releases' },
+    { ...skillRow(thirdSkill, true, 'Coast planning'), description: 'Arrange coastal [QA] reviews' },
+    { ...skillRow(firstSkill), description: null },
+    skillRow('/fixture/alpha/disabled/SKILL.md', false, 'hidden candidate'),
+  ]
+  let pending: { reply: Reply; fail: (code: number) => void } | undefined
+  const server = await fixture(page, (frame, reply, fail) => {
+    if (frame.method === skillList) pending = { reply, fail }
+    else fail(-32601)
+  })
+  function respond(skills = initialSkills) {
+    pending!.reply({ data: [
+      { cwd: '/fixture/alpha', skills, errors: [] },
+      { cwd: '/fixture/beta', skills: [skillRow('/fixture/beta/SKILL.md', true, 'hidden candidate')], errors: [] },
+    ] })
+    pending = undefined
+  }
+
+  await page.goto('/#/thread/alpha')
+  const picker = await openSkillPicker(page)
+  const search = picker.getByRole('searchbox', { name: 'Search skills', exact: true })
+  const status = picker.getByRole('status')
+  const choices = picker.getByRole('checkbox')
+  const firstChoice = picker.getByRole('checkbox', { name: `shared at ${firstSkill}`, exact: true })
+  const close = picker.getByRole('button', { name: 'Close', exact: true })
+  async function expectPaths(paths: string[]) {
+    await expect.poll(() => choices.evaluateAll(inputs => inputs.map(input => (input as HTMLInputElement).value))).toEqual(paths)
+  }
+
+  await expect(search).toBeFocused()
+  await expect(search).toHaveValue('')
+  await expect(status).toHaveText('Loading skills…')
+  await expect.poll(() => !!pending).toBe(true)
+  const initialFrames = server.allFrames.length
+  await page.keyboard.type('  ShAr  ')
+  await expect(search).toHaveValue('  ShAr  ')
+  await expect(status).toHaveText('Loading skills…')
+  expect(server.allFrames).toHaveLength(initialFrames)
+  respond()
+  await expectPaths([secondSkill, firstSkill])
+  await expect(search).toBeFocused()
+  await firstChoice.check()
+
+  await search.fill('TaL [qA')
+  await expectPaths([thirdSkill])
+  await search.fill('  TwO SpAc  ')
+  await expectPaths([secondSkill])
+  await search.fill('hidden candidate')
+  await expectPaths([])
+  await expect(status).toHaveText('No matching skills.')
+  await search.fill('   ')
+  await expectPaths([secondSkill, thirdSkill, firstSkill])
+  await expect(firstChoice).toBeChecked()
+  expect(server.allFrames).toHaveLength(initialFrames)
+
+  await search.fill('TwO SpAc')
+  server.emit('skills/changed', {})
+  await expect(status).toHaveText('Loading skills…')
+  await expect(search).toHaveValue('TwO SpAc')
+  await expect.poll(() => !!pending).toBe(true)
+  pending!.fail(-32603)
+  pending = undefined
+  await expect(status).toHaveText('Could not retrieve skills. Refresh skills to try again.')
+
+  await picker.getByRole('button', { name: 'Refresh skills', exact: true }).click()
+  await expect.poll(() => !!pending).toBe(true)
+  respond([{ ...skillRow(fourthSkill, true, 'Coast layout'), description: 'Handles two spaces' }, ...initialSkills])
+  await expectPaths([fourthSkill, secondSkill])
+  await expect(search).toHaveValue('TwO SpAc')
+  await search.clear()
+  await expectPaths([fourthSkill, secondSkill, thirdSkill, firstSkill])
+  await expect(firstChoice).toBeChecked()
+
+  await search.fill('TwO SpAc')
+  await close.click()
+  await openSkillPicker(page)
+  await expect(search).toBeFocused()
+  await expect(search).toHaveValue('')
+  await expectPaths([fourthSkill, secondSkill, thirdSkill, firstSkill])
+  await expect(firstChoice).toBeChecked()
+  expect(server.frames().map(frame => [frame.method, frame.params])).toEqual([
+    [skillList, { cwds: ['/fixture/alpha'] }],
+    [skillList, { cwds: ['/fixture/alpha'], forceReload: true }],
+    [skillList, { cwds: ['/fixture/alpha'], forceReload: true }],
+  ])
 })
 
 test('selects, deselects, sends and steers with native skills on a narrow screen using the keyboard', async ({ page }) => {
@@ -535,6 +627,7 @@ test('selects, deselects, sends and steers with native skills on a narrow screen
     await page.keyboard.press('Enter')
     await tabTo(launch)
     await page.keyboard.press('Enter')
+    await expect(picker.getByRole('searchbox', { name: 'Search skills', exact: true })).toBeFocused()
     await expect(first).toBeVisible()
   }
   await expect(page.locator('#status')).toHaveText('Connected')

@@ -1090,6 +1090,8 @@ dialog :is(select, summary):focus-visible {
 #draft-skills p { flex-basis: 100%; margin: 0; }
 .skill-settings p, #add-skills-dialog { overflow-wrap: anywhere; }
 .skill-settings [aria-disabled="true"] { opacity: .6; cursor: default; }
+#add-skills-dialog label[for="add-skills-search"] { display: block; margin-block-start: .5rem; }
+#add-skills-search { width: 100%; margin-block: .25rem .5rem; }
 .skill-choice { padding-block: .35rem; }
 .skill-choice label { display: block; }
 .skill-choice details { margin-inline-start: 1.5rem; }

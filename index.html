@@ -286,11 +286,13 @@
     <dialog id="add-skills-dialog" aria-labelledby="add-skills-heading">
       <h2 id="add-skills-heading">Add skills</h2>
       <p id="add-skills-location"></p>
+      <label for="add-skills-search">Search skills</label>
+      <input id="add-skills-search" type="search" autocomplete="off" autofocus>
       <p id="add-skills-status" role="status"></p>
       <div id="add-skills-results" aria-label="Enabled skills"></div>
       <form method="dialog" class="dialog-actions">
         <button id="refresh-composer-skills" type="button">Refresh skills</button>
-        <button autofocus>Close</button>
+        <button>Close</button>
       </form>
     </dialog>
     <dialog id="restore-message-dialog" aria-labelledby="restore-message-heading">
