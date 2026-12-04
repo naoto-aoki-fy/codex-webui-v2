@@ -29,6 +29,7 @@ import type { ThreadGoalStatus } from '../protocol/generated/v2/ThreadGoalStatus
 import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
 import { RpcRemoteError } from '../rpc/client.ts'
 import { Preferences } from '../storage/preferences.ts'
+import { ForkAttempts } from '../storage/fork-attempts.ts'
 import { parseWebSocketEndpoint, WebSocketOpenError, type Transport } from '../transport/websocket.ts'
 import { readComposerPreferences, resolveComposer, type ComposerPreferences, type EffectiveSettings } from './composer.ts'
 import {
@@ -87,7 +88,7 @@ type FirstMessage = {
   failed: (message: string) => void
 }
 type ForkHistoryCheck = { subscribed: boolean; cutoff?: string; newestId?: string }
-type ForkRetry = { readonly cutoff?: string }
+type ForkRetry = { readonly cutoff?: string; readonly pending: readonly string[] }
 const uncertainForkMessage = 'App Server may have created the fork. Review the thread list before explicitly forking again.'
 const forkStorageError = 'Could not record fork status in browser storage. Allow local storage or free up space before forking.'
 
@@ -3153,20 +3154,24 @@ export class AppState {
     return cutoff === undefined ? this.canFork : this.canForkFromTurn && this.forkTurnEligible(this.activeId!, cutoff)
   }
 
-  private forkMarker(id: string) {
-    return this.preferenceKey(`fork-unconfirmed.${id}`)
+  private forkAttempts(id: string) {
+    return new ForkAttempts(this.preferences, this.preferenceKey(`fork-unconfirmed.${id}`))
   }
 
   forkUnconfirmed(id: string) {
-    return this.preferences.readShared(this.forkMarker(id)) === 'true'
+    const saved = this.forkAttempts(id).read()
+    return !!saved && (saved.marked || saved.pending.length > 0)
   }
 
-  private checkForkMarker(marker: string, cutoff: string | undefined, repeat: boolean) {
-    const saved = this.preferences.readShared(marker)
-    if (saved === undefined) this.forkFeedback = { message: forkStorageError }
-    else if (saved === 'true' && !repeat) this.forkFeedback = { message: uncertainForkMessage, retry: { cutoff } }
-    else if (saved !== 'true' && repeat) {
+  private checkForkAttempts(attempts: ForkAttempts, cutoff: string | undefined, retry?: ForkRetry) {
+    const saved = attempts.read()
+    if (!saved) this.forkFeedback = { message: forkStorageError }
+    else if (retry) {
+      const pending = retry.pending.length ? retry.pending.some(key => saved.pending.includes(key)) : saved.marked
+      if (pending) return true
       this.forkFeedback = { message: 'The previous fork status changed. Review the thread list before forking.' }
+    } else if (saved.marked || saved.pending.length) {
+      this.forkFeedback = { message: uncertainForkMessage, retry: { cutoff, pending: saved.pending } }
     } else return true
     return false
   }
@@ -3196,20 +3201,20 @@ export class AppState {
   }
 
   async fork(id: string, cutoff?: string) {
-    return this.createFork(id, cutoff, false)
+    return this.createFork(id, cutoff)
   }
 
   async retryFork(retry: ForkRetry) {
     const id = this.activeId
     if (!id || this.forkFeedback?.retry !== retry) return
-    return this.createFork(id, retry.cutoff, true)
+    return this.createFork(id, retry.cutoff, retry)
   }
 
-  private async createFork(id: string, cutoff: string | undefined, repeat: boolean) {
+  private async createFork(id: string, cutoff?: string, retry?: ForkRetry) {
     const client = this.client
     if (!client || id !== this.activeId || !this.forkAvailable(cutoff)) return
-    const marker = this.forkMarker(id)
-    if (!this.checkForkMarker(marker, cutoff, repeat)) {
+    const attempts = this.forkAttempts(id)
+    if (!this.checkForkAttempts(attempts, cutoff, retry)) {
       this.emit({ type: 'controls' })
       return
     }
@@ -3217,7 +3222,7 @@ export class AppState {
     this.forking = id
     this.forkFeedback = undefined
     this.emit({ type: 'controls' })
-    let sent = false
+    let attempt: string | undefined
     try {
       const stored = await this.lookupArchive(client, id, false)
       if (this.client !== client) return
@@ -3234,15 +3239,15 @@ export class AppState {
       }
       const title = forkTitle(source)
       const revision = this.threadLists.begin()
-      if (!this.checkForkMarker(marker, cutoff, repeat)) return
-      if (!this.preferences.setPersistent(marker, 'true')) {
+      if (!this.checkForkAttempts(attempts, cutoff, retry)) return
+      attempt = attempts.start(retry?.pending)
+      if (!attempt) {
         this.forkFeedback = { message: forkStorageError }
         return
       }
-      sent = true
       const { id: destinationId, result } = await client.forkThread(id, source.modelProvider, cutoff)
       if (this.client !== client) return
-      this.preferences.setPersistent(marker, '')
+      attempts.settle(attempt)
       if (this.threadLists.isDeleted(destinationId)) {
         this.forkFeedback = { message: 'App Server reported that the fork destination was deleted.' }
         return
@@ -3295,12 +3300,12 @@ export class AppState {
       void this.refreshFastMode(client, destinationId, live)
     } catch (error) {
       if (this.client !== client) return
-      if (sent && (!(error instanceof RpcRemoteError) || ![-32601, -32602].includes(error.code))) {
+      if (attempt && (!(error instanceof RpcRemoteError) || ![-32601, -32602].includes(error.code))) {
         this.forkFeedback = { message: uncertainForkMessage }
         void this.refreshThreadList('ordinary', true)
         this.refreshSearch()
       } else {
-        if (sent) this.preferences.setPersistent(marker, '')
+        if (attempt) attempts.settle(attempt)
         this.forkFeedback = { message: `Could not fork the conversation. ${this.message(error)}` }
       }
     } finally {

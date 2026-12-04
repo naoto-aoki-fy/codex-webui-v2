@@ -12,6 +12,7 @@ import {
 import { fastModel, model, modes, otherModel } from '../fixtures/composer.ts'
 
 type Frame = { id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown }
+type ForkOutcome = 'saved' | 'rejected' | 'uncertain'
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQMgkDAAD4AJ3MaiF4AAAAAElFTkSuQmCC', 'base64')
 const imageUrl = `data:image/png;base64,${png.toString('base64')}`
@@ -150,7 +151,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
   let forkMode: 'normal' | 'defer' | 'uncertain' = 'normal'
   let failForkItems = false
   let summarizeForkHistory = false
-  let pendingFork: (() => void) | undefined
+  let pendingFork: ((outcome?: ForkOutcome) => void) | undefined
   let deferForkTitle = false
   let finishForkTitle: ((result: 'saved' | 'rejected' | 'malformed') => void) | undefined
   let firstThread = remote
@@ -455,14 +456,16 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
             path: `/rollouts/${id}`, ephemeral: false, forkedFromId: threadId, section: null,
             canAcceptDirectInput: true, modelProvider: 'fixture-provider', status: { type: 'idle' as const },
           }
-          forkHistories.set(id, sourceHistory.slice(cutoff))
-          managed.set(id, thread)
-          notify('thread/started', { thread })
-          const acknowledge = () => reply({ thread, model: fastModel.model, modelProvider: thread.modelProvider,
-            reasoningEffort: 'medium' })
-          if (forkMode === 'defer') pendingFork = acknowledge
-          else if (forkMode === 'uncertain') rejected(-32603)
-          else acknowledge()
+          const finish = (outcome: ForkOutcome = 'saved') => {
+            if (outcome === 'rejected') return rejected(-32602)
+            forkHistories.set(id, sourceHistory.slice(cutoff))
+            managed.set(id, thread)
+            notify('thread/started', { thread })
+            if (outcome === 'uncertain') rejected(-32603)
+            else reply({ thread, model: fastModel.model, modelProvider: thread.modelProvider, reasoningEffort: 'medium' })
+          }
+          if (forkMode === 'defer') pendingFork = finish
+          else finish(forkMode === 'uncertain' ? 'uncertain' : 'saved')
           break
         }
         case 'thread/resume': {
@@ -632,7 +635,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
       Object.assign(managed.get('alpha')!, { status })
       notify('thread/status/changed', { threadId: 'alpha', status })
     },
-    releaseFork() { pendingFork?.() },
+    releaseFork(outcome?: ForkOutcome) { pendingFork?.(outcome) },
     failFirstForkItems() { summarizeForkHistory = true; failForkItems = true },
     populateSidebarViews() {
       const first = managed.get('alpha')!
@@ -6578,6 +6581,65 @@ test('checks another tab’s unconfirmed fork before submitting from an already 
   ])
   expect(forks(second)).toHaveLength(1)
 })
+
+for (const outcome of ['saved', 'rejected'] as const) {
+  test(`retains an overlapping fork warning after the earlier attempt is ${outcome}`, async ({ page, context }) => {
+    const first = await installFixture(page, '**/codex/ws', false, true, true)
+    first.enableForks('defer')
+    await page.goto('/#/thread/alpha')
+    await page.locator('#fork-thread').click()
+    const forks = (fixture: typeof first) => fixture.frames.filter(frame => frame.method === 'thread/fork')
+    await expect.poll(() => forks(first).length).toBe(1)
+
+    const other = await context.newPage()
+    const second = await installFixture(other, '**/codex/ws', false, true, true)
+    second.enableForks('defer')
+    await other.goto('/#/thread/alpha')
+    const retry = other.getByRole('button', { name: 'Fork again', exact: true })
+    const warning = other.locator('main .fork-feedback')
+    const fullFork = other.locator('#fork-thread')
+    await fullFork.click()
+    await expect(retry).toBeVisible()
+    expect(forks(second)).toHaveLength(0)
+    await retry.click()
+    await expect.poll(() => forks(second).length).toBe(1)
+
+    const leaveSecondUnconfirmed = async () => {
+      second.releaseFork('uncertain')
+      await expect(warning).toContainText('App Server may have created the fork.')
+    }
+    if (outcome === 'saved') await leaveSecondUnconfirmed()
+    first.releaseFork(outcome)
+    if (outcome === 'saved') await expect(page).toHaveURL(/#\/thread\/fork-1$/)
+    else {
+      await expect(page.locator('main .fork-feedback')).toContainText('Could not fork the conversation.')
+      await leaveSecondUnconfirmed()
+    }
+
+    await other.reload()
+    const turnFork = other.locator('[data-turn-id=middle]').getByRole('button', { name: 'Fork', exact: true })
+    await turnFork.click()
+    await expect(warning).toContainText('App Server may have created the fork.')
+    await expect(retry).toBeVisible()
+    expect(forks(second)).toHaveLength(1)
+
+    second.enableForks()
+    await retry.click()
+    await expect(other).toHaveURL(/#\/thread\/fork-2$/)
+    await expect(other.getByText('Middle answer', { exact: true })).toBeVisible()
+    await expect(other.getByText('Later answer', { exact: true })).toHaveCount(0)
+    await other.getByRole('link', { name: 'Source conversation', exact: true }).click()
+    await expect(other).toHaveURL(/#\/thread\/alpha$/)
+    await fullFork.click()
+    await expect(other).toHaveURL(/#\/thread\/fork-3$/)
+    expect(forks(second).map(frame => frame.params)).toEqual([
+      { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true },
+      { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true, lastTurnId: 'middle' },
+      { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true },
+    ])
+    expect(forks(first)).toHaveLength(1)
+  })
+}
 
 test('invalidates the offered fork retry when switching conversations or reconnecting', async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)

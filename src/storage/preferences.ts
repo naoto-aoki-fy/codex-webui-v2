@@ -12,6 +12,18 @@ export class Preferences {
     try { return localStorage.getItem(this.prefix + key) ?? '' } catch { return undefined }
   }
 
+  sharedKeys(prefix: string): string[] | undefined {
+    try {
+      const matches: string[] = []
+      const fullPrefix = this.prefix + prefix
+      for (let index = 0; index < localStorage.length; index++) {
+        const key = localStorage.key(index)
+        if (key?.startsWith(fullPrefix)) matches.push(key.slice(this.prefix.length))
+      }
+      return matches
+    } catch { return undefined }
+  }
+
   affects(event: StorageEvent, key: string): boolean {
     try {
       return event.storageArea === localStorage && (event.key === null || event.key === this.prefix + key)

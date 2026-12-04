@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { AppState } from '../../src/state/app.ts'
 import { fastModel, modes, otherModel } from '../fixtures/composer.ts'
 import type { UserInputRequest } from '../../src/codex/client.ts'
+import { ForkAttempts } from '../../src/storage/fork-attempts.ts'
 import { Preferences } from '../../src/storage/preferences.ts'
 import { MockTransport } from './mock-transport.ts'
 
@@ -14,6 +15,8 @@ const resume = (id: string) => ({
 beforeEach(() => {
   const saved = new Map<string, string>()
   vi.stubGlobal('localStorage', {
+    get length() { return saved.size },
+    key: (index: number) => [...saved.keys()][index] ?? null,
     getItem: (key: string) => saved.get(key) ?? null,
     setItem: (key: string, value: string) => saved.set(key, value),
     removeItem: (key: string) => saved.delete(key),
@@ -1805,7 +1808,7 @@ test('rechecks the shared fork marker after asynchronous source checks', async (
   await checkSource()
   await first
   expect(sentForks()).toHaveLength(0)
-  expect(app.forkFeedback?.retry).toEqual({ cutoff: 'first' })
+  expect(app.forkFeedback?.retry?.cutoff).toBe('first')
 
   const retry = app.retryFork(app.forkFeedback!.retry!)
   localStorage.removeItem(forkMarker)
@@ -1844,8 +1847,79 @@ test('preserves a shared fork warning when the confirmed creation marker cannot 
   expect(app.forkFeedback?.destinationId).toBe('forked')
   expect(app.forkUnconfirmed('a')).toBe(true)
   await app.fork('a', 'first')
-  expect(app.forkFeedback?.retry).toEqual({ cutoff: 'first' })
+  expect(app.forkFeedback?.retry?.cutoff).toBe('first')
   expect(sentForks()).toHaveLength(1)
+})
+
+test('a fork retry replaces only the entries observed when it was offered', async () => {
+  const { app, socket, sentForks, checkSource } = await setupFork()
+  const attempts = new ForkAttempts(new Preferences(), 'fork-unconfirmed.a')
+  const otherSource = new ForkAttempts(new Preferences(), 'fork-unconfirmed.a-other')
+  const other = otherSource.start()!
+  const covered = attempts.start()!
+  await app.fork('a', 'first')
+  const retry = app.forkFeedback!.retry!
+  const concurrent = attempts.start()!
+
+  const operation = app.retryFork(retry)
+  await checkSource()
+  await vi.waitFor(() => expect(sentForks()).toHaveLength(1))
+  expect(attempts.read()?.pending).not.toContain(covered)
+  socket.reply('thread/fork', { thread: { id: 'forked' } })
+  await operation
+  expect(attempts.read()).toEqual({ marked: true, pending: [concurrent] })
+  expect(otherSource.read()?.pending).toEqual([other])
+
+  // A different tab can clear the legacy flag while a separate entry survives.
+  localStorage.removeItem(forkMarker)
+  await app.fork('a', 'first')
+  const stale = app.forkFeedback!.retry!
+  const later = attempts.start()!
+  attempts.settle(concurrent)
+  await app.retryFork(stale)
+  expect(app.forkFeedback?.message).toContain('The previous fork status changed.')
+  expect(attempts.read()?.pending).toEqual([later])
+  expect(sentForks()).toHaveLength(1)
+})
+
+test('a retry leaves earlier fork entries when browser storage rejects the replacement', async () => {
+  const { app, sentForks, checkSource } = await setupFork()
+  const attempts = new ForkAttempts(new Preferences(), 'fork-unconfirmed.a')
+  const pending = attempts.start()!
+  await app.fork('a')
+  const setItem = localStorage.setItem
+  vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+    if (key.startsWith('codex-webui.v2.fork-attempt.')) throw new Error('Browser storage full')
+    return setItem(key, value)
+  })
+  const operation = app.retryFork(app.forkFeedback!.retry!)
+  await checkSource()
+  await operation
+  expect(app.forkFeedback?.message).toContain('Could not record fork status in browser storage.')
+  expect(attempts.read()).toEqual({ marked: true, pending: [pending] })
+  expect(sentForks()).toHaveLength(0)
+})
+
+test('a retry keeps evidence of earlier forks when browser storage fails partway through cleanup', async () => {
+  const { app, sentForks, checkSource } = await setupFork()
+  const attempts = new ForkAttempts(new Preferences(), 'fork-unconfirmed.a')
+  const first = attempts.start()!
+  const second = attempts.start()!
+  await app.fork('a')
+  const removeItem = localStorage.removeItem
+  vi.spyOn(localStorage, 'removeItem').mockImplementation(key => {
+    if (key === 'codex-webui.v2.' + second) throw new Error('Browser storage unavailable')
+    return removeItem(key)
+  })
+  const operation = app.retryFork(app.forkFeedback!.retry!)
+  await checkSource()
+  await operation
+  expect(app.forkFeedback?.message).toContain('Could not record fork status in browser storage.')
+  const pending = attempts.read()?.pending
+  expect(pending).toHaveLength(2)
+  expect(pending).toContain(second)
+  expect(pending).not.toContain(first)
+  expect(sentForks()).toHaveLength(0)
 })
 
 test('retires fork responses on endpoint replacement and remembers an uncertain source at the former endpoint', async () => {
