@@ -4957,8 +4957,10 @@ for (const width of [1280, 390]) {
     const draft = page.getByRole('textbox', { name: 'Message' })
     const actions = page.locator('.composer-actions')
 
-    for (const route of ['/thread/alpha', '/new']) {
+    for (const [route, heading] of [['/thread/alpha', 'Alpha'], ['/new', 'New thread']]) {
       await page.goto('/#' + route)
+      // Hash navigation reuses the textarea. Wait for the route to render and settle its initial focus.
+      await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
       await expect(draft).toBeEditable()
       await expect(draft).toHaveValue('')
       const empty = (await draft.boundingBox())!
