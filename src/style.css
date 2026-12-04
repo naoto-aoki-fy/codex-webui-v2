@@ -25,6 +25,7 @@
   --diff-add-bg: #e4f5e9;
   --diff-remove-bg: #fce9e6;
   --file-line-highlight: #fff0b3;
+  --icon-button-size: 24px;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -133,7 +134,6 @@ button:hover:not(:disabled) { background: var(--highlight); }
   border-top: 1px solid var(--divider);
 }
 .sidebar-footer button, .sidebar-title button {
-  padding: .35rem .45rem;
   border-color: transparent;
   background: transparent;
 }
@@ -164,13 +164,15 @@ button:hover:not(:disabled) { background: var(--highlight); }
   gap: .5rem;
   min-height: 100dvh;
 }
+.icon-button, #active-thread-actions {
+  width: var(--icon-button-size);
+  height: var(--icon-button-size);
+  padding: 0;
+}
 .icon-button {
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 2rem;
-  height: 2rem;
-  padding: 0;
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -262,7 +264,7 @@ main { display: flex; flex-direction: column; min-height: 0; min-width: 0; backg
 .conversation-context { display: flex; gap: .35rem .75rem; min-width: 0; font-size: .75rem; }
 .conversation-context p { font-size: inherit; }
 .toolbar-actions { flex: none; margin-inline-start: auto; }
-.subagents-toggle {
+.subagents-toggle:has(#subagents-count:not([hidden])) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -562,8 +564,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .diff-hunk, .diff-header { color: var(--accent); font-weight: 600; }
 .clipboard-field { position: fixed; inset: 0 auto auto 0; width: 1px; height: 1px; opacity: 0; }
 @media (pointer: coarse) {
-  :is(.item-details, .operation-group) > summary, .copy-action { min-height: 2.75rem; }
-  .copy-action { min-width: 2.75rem; }
+  :is(.item-details, .operation-group) > summary { min-height: 2.75rem; }
 }
 #composer {
   position: relative;
@@ -792,7 +793,7 @@ dialog h2 { font-size: 1rem; font-weight: 600; }
   }
   .sidebar-scroll { padding: .5rem; }
   #conversation-provider { display: none; }
-  .toolbar-actions button { padding-inline: .35rem; }
+  .subagents-toggle:has(#subagents-count:not([hidden])) { padding-inline: .35rem; }
   :is(#back-to-parent, #subagent-rows a, .subagent-links a) {
     display: inline-flex;
     align-items: center;
@@ -802,7 +803,7 @@ dialog h2 { font-size: 1rem; font-weight: 600; }
   #active-thread-actions:hover { background: var(--highlight); }
   .conversation-title { gap: .35rem; }
   .toolbar { gap: .25rem; min-height: 3rem; padding: .15rem .5rem; }
-  button, .icon-button, .thread { min-width: 44px; min-height: 44px; }
+  button:where(:not(.icon-button, #active-thread-actions)), .thread { min-width: 44px; min-height: 44px; }
   #error, #list-error { max-height: 18dvh; overflow: auto; }
   #error, .scroll { padding: .45rem var(--chat-gutter); }
   #conversation-pane { --minimized-button-height: 44px; }
@@ -948,13 +949,13 @@ select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .sidebar-requests:has(button:not([hidden])) { display: flex; }
 }
 
-.history-heading { position: relative; --list-action-size: 2rem; --list-menu-size: 0px; }
-.history-heading:has(#history-options:not([hidden])) { --list-menu-size: var(--list-action-size); }
+.history-heading { position: relative; --list-menu-size: 0px; }
+.history-heading:has(#history-options:not([hidden])) { --list-menu-size: var(--icon-button-size); }
 .history-heading h2 {
   display: flex;
   align-items: center;
-  min-height: var(--list-action-size);
-  padding-inline-end: calc(var(--list-action-size) + var(--list-menu-size));
+  min-height: var(--icon-button-size);
+  padding-inline-end: calc(var(--icon-button-size) + var(--list-menu-size));
 }
 #refresh-thread-list, #history-options summary {
   display: grid;
@@ -962,8 +963,8 @@ select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   position: absolute;
   inset-block-start: 0;
   inset-inline-end: 0;
-  width: var(--list-action-size);
-  height: var(--list-action-size);
+  width: var(--icon-button-size);
+  height: var(--icon-button-size);
 }
 #refresh-thread-list { inset-inline-end: var(--list-menu-size); }
 #history-options summary {
@@ -1056,7 +1057,6 @@ dialog :is(select, summary):focus-visible {
 #project-edit-fields textarea { display: block; resize: vertical; }
 @media (max-width: 767px) {
   .workspace-browser button, #thread-search-project { min-height: 44px; }
-  .history-heading { --list-action-size: 44px; }
   .sidebar-views label, #regular-thread-controls select { min-height: 44px; }
   .cwd-group .thread-row:not(:has(.thread-details)) > :is(.thread, .thread-actions) { min-height: 0; }
 }

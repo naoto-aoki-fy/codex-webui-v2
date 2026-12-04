@@ -119,6 +119,14 @@ The minimized Composer overlays the bottom-right of the conversation pane. **Sto
 
 Existing threads and New thread share a 5rem minimum message field height, with right padding for each screen's controls. Mocked Chrome at 1280 and 390 px verifies equal empty field heights and focus when clicking above the action row in an empty or one-line field. The empty conversation composer measures about 139 px on desktop and 140 px on mobile. The mobile input still grows with longer drafts.
 
+### Icon button spacing
+
+Copy, group pagination and icon-only toolbar buttons use 24 × 24 px controls with centered artwork. The history heading reserves 24 px for **Refresh list** and another 24 px when **List options** is visible. The Subagents button expands horizontally when it displays a count.
+
+Mocked Chrome measured those controls at 1440 × 900 with mouse and coarse-pointer input and at 390 × 760 with mobile touch. The Copy and check icons remained centered at approximately 13.6 × 13.6 px, and the pagination, toolbar and history icons remained centered at 16 × 16 px. Existing tests verified the Copy checkmark, keyboard focus after pagination and adjacent history controls without overlap.
+
+Type checking, 345 unit tests and the production build passed. The first full mocked Chrome run passed 332 tests and timed out once while focusing the mobile draft. The unchanged test passed four focused reruns. A comparison reproduced click interception during the sidebar backdrop’s 200 ms fade with both the baseline and updated CSS. The full rerun with `npm run test:browser -- --reporter=dot --retries=1` exited successfully with 332 first-attempt passes and the mobile draft-focus test passing on retry.
+
 ### Reference color scheme
 
 The CSS palette follows the light definitions in `ChatGPT.mhtml.bz2` and the dark definitions in `night.mhtml` through the OS color preference. Conversation and sidebar backgrounds share the same canvas color. Cards, composer, settings, menus and approvals share the panel and border colors. Code blocks and their copy buttons use neutral colors. Links and keyboard focus have separate color variables, and errors and diff additions and removals retain their existing colors.
@@ -237,7 +245,7 @@ Thread body Copy buttons use borderless icons with target-specific tooltips and 
 
 Type checking, all 280 unit tests, all 158 mocked Chrome tests and the production build passed for the Fork and Copy icon update.
 
-Mocked Chrome at 1440 and 320 px measures a 0.4 rem gap between the last response’s Copy row and the Fork row when the turn footer is next. At 320 px, both buttons measure at least 44 × 44 px. A visible loading indicator or retry button preserves the response’s bottom padding.
+Mocked Chrome at 1440 and 320 px measures a 0.4 rem gap between the last response’s Copy row and the Fork row when the turn footer is next. Both buttons measure 24 × 24 px at both widths. A visible loading indicator or retry button preserves the response’s bottom padding.
 
 ## Remaining Phase 9 and 9B work
 
@@ -292,7 +300,7 @@ Folder thread rows match the regular list's 0.125rem spacing, including across p
 
 Mocked Chrome compares the same single-line directory row at 768px, 767px and 390px, checking the row and tap target heights and the title and timestamp offsets within 1px. It also checks the 44px minimum for directory rows with details at both narrow widths.
 
-Mocked Chrome verified the three buttons' masks, alignment, borders and labels, the project button's 44 px mobile target, project paging through loading and retry, and the regular button's loading state and next page. It also verified the focus outline and focus moving to the first newly revealed thread after keyboard expansion of a folder. Type checking, all 284 unit tests, all 169 mocked Chrome tests and the production build passed. The final local build served all 30 SVGs and the complete notices file under `/codex-webui/`.
+Mocked Chrome verified the three buttons' masks, alignment, borders and labels, project paging through loading and retry, and the regular button's loading state and next page. It also verified the focus outline and focus moving to the first newly revealed thread after keyboard expansion of a folder. Type checking, all 284 unit tests, all 169 mocked Chrome tests and the production build passed. The final local build served all 30 SVGs and the complete notices file under `/codex-webui/`.
 
 ## Sidebar running indicators
 
