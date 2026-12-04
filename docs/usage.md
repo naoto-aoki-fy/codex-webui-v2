@@ -1,0 +1,39 @@
+# Using Codex WebUI
+
+## Find and manage threads
+
+Use the sidebar thread actions to rename, pin, archive, restore, copy a link, or mark supported threads read or unread. **Archived conversations** opens stored history without restoring it. Use **Search threads** to search titles and previews or persisted user and assistant messages on the connected server.
+
+Conversation URLs use `#/thread/<threadId>` and work under a GitHub Pages repository path. A link opens the thread on the currently configured App Server. Open `#/` to return to the thread list. [Thread management and synchronization](protocol.md#thread-management)
+
+## Choose a project and working directory
+
+Use **New project** to register existing directories on the App Server host. Projects keep their server-defined order and can contain several roots. Start a thread from a project to preselect its first root, or use **New thread** to choose a project and working directory. Use **Browse directory** to list server directories, or enter an absolute path on the App Server host. The UI checks the directory using the server's filesystem API.
+
+**Move to Project** in thread actions changes the native assignment while preserving the thread’s working directory, history and pin. Deleting a project leaves its conversations and workspace files available. [Projects and workspace selection](protocol.md#projects-and-workspace-selection)
+
+## Choose a provider and execution settings
+
+Use **New thread** to choose a configured model provider, model and reasoning effort. One App Server connection can open conversations from several providers. The sidebar shows and filters by provider. **Connection Settings** shows the App Server default and offers a confirmed server-wide change when allowed. [Model providers](model-providers.md)
+
+Open **Execution settings** beside the message field to choose a server-advertised model, reasoning effort and collaboration mode. Plan Mode and Fast appear when App Server advertises the relevant support. Settings and drafts are saved independently for each endpoint and thread. Automatic settings retain the thread’s native configuration. [Composer and execution settings](protocol.md#composer-and-execution-settings)
+
+## Run and review a conversation
+
+Open or resume a thread to send prompts, follow output, interrupt turns and respond to approvals. During a running turn, use **Steer** to send an additional instruction to that turn. The conversation’s question count and **Pending questions** in the sidebar open unanswered structured questions for the displayed thread. The thread list marks threads with unanswered questions as **Waiting for input**.
+
+The conversation timeline renders Codex replies as Markdown with copyable code blocks. It shows reasoning summaries, plans, command details and file diffs when App Server provides them.
+
+Historical messages show recorded item times and, where available, the recorded model and reasoning effort. Select a timestamp to inspect its full local date and time with milliseconds and the time zone. The WebUI can recover additional metadata using fixed read-only Python scripts on the App Server host. [Historical response metadata, host requirements and configuration](historical-response-metadata.md)
+
+## Fork a conversation
+
+Use **Fork** in an idle, stored conversation to open a separate native conversation with its history. Use **Fork** in the footer of a completed, interrupted or failed turn to include history through that turn. Any live work, approvals and questions stay in the source conversation. The fork starts with its own empty draft. Its title uses the parent’s displayed title with a generation prefix such as `Fork: ` or `Fork[2]: `.
+
+Forking copies conversation history only. Both conversations share the same working directory and current files. If a fork is unconfirmed, check the thread list before repeating it. [Native conversation forking](protocol.md#native-conversation-forking)
+
+## Browse and attach files
+
+Open **Workspace files** to browse the conversation’s server-side working directory, inspect metadata, copy paths or insert a path reference. Type `@` in the composer for native filename completion. Use **Attach images**, drag-and-drop or paste to send PNG and JPEG images. Draft images stay in the current tab.
+
+On supported Linux App Servers, **Workspace files** also offers bounded text and image previews, text copying and binary downloads. **Attach files** prepares general files for upload and adds server path references to new turns. With **Attachment directory** blank in **Connection Settings**, uploads go directly into the current thread’s working directory. Set an existing private directory there to use it for every thread on that connection. These operations use sandboxed App Server commands and bundled scripts with Python 3.8 or newer on the host. [Workspace files, attachment limits and retention](workspace-and-attachments.md)

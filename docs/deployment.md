@@ -9,7 +9,11 @@ codex --version
 codex app-server --listen ws://127.0.0.1:4500
 ```
 
-Use an absolute workspace path on the App Server host in the New thread dialog. The UI checks the directory using the server's filesystem API.
+## Proxy for a localhost frontend
+
+When serving an extracted release or `dist/` with Python on `127.0.0.1:8000`, run a separate WebSocket proxy. If the browser and App Server are on the same computer, use the [Pages Nginx template](../deploy/nginx.pages.conf.example) as a loopback proxy. Follow the [Nginx setup in Configure the PC](#configure-the-pc) through step 2 and replace the example Pages Origin with `http://127.0.0.1:8000`. Nginx listens on `127.0.0.1:5902` and checks that exact Origin before forwarding the upgrade.
+
+In **Connection Settings → WebSocket URL**, enter `ws://127.0.0.1:5902/codex/ws` and select **Save and Connect**. Keep the template's listener on loopback. For a proxy that the browser must reach over the network, use the [production Nginx configuration](#production-nginx) and include the frontend's exact Origin in the allowlist.
 
 ## Shared browser connection
 
@@ -295,7 +299,19 @@ If the connection stays open, curl times out after printing the 101 response. Ch
 
 ## Automated checks
 
-GitHub Actions runs only the Pages deployment workflow. Run `npm run typecheck`, `npm test`, `npm run test:browser`, `python3 -B -m unittest discover -s tests/python`, and `npm run build` locally. The local build includes type checking. To reproduce the Pages build after `npm ci`, run `npm exec -- vite build` and check `dist/index.html`.
+Use Node.js 22.12+ on the 22.x line, Node.js 24.x, or Node.js 26+. From the repository root, install the locked dependencies with `npm ci`. Use `npm run dev` to start Vite. To access Vite and App Server through the same origin, follow [Live development with Vite](#live-development-with-vite).
+
+Run these checks from the repository root.
+
+```sh
+npm run typecheck
+npm test
+npm run test:browser
+python3 -B -m unittest discover -s tests/python
+npm run build
+```
+
+The local build includes type checking and writes the site to `dist/`. The release workflow uses this build to package tagged commits. To reproduce the Pages build after `npm ci`, run `npm exec -- vite build` and check `dist/index.html`.
 
 Playwright uses an existing stable Google Chrome installation via its `chrome` channel and starts Vite automatically. Most tests intercept browser WebSockets. The compression test uses a loopback WebSocket fixture with the independent Zstandard implementation available in Node 22.15 and later. These tests need neither a Codex account nor Nginx.
 
