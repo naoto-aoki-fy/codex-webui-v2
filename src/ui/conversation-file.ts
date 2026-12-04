@@ -1,7 +1,7 @@
 import { standby } from './standby.ts'
 import { allowedDimensions } from '../codex/image-input.ts'
 import { resolveFilePath, type FileReference } from '../workspace/file-reference.ts'
-import { textLimit, transferLimit, type WorkspaceFilesystem } from '../workspace/filesystem.ts'
+import { absoluteCommandPath, textLimit, transferLimit, type WorkspaceFilesystem } from '../workspace/filesystem.ts'
 import { previewImageType } from '../workspace/preview-image.ts'
 import { element, scrollableText } from './text-block.ts'
 
@@ -25,10 +25,10 @@ function save(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1500)
 }
 
-function decodeText(bytes: Uint8Array, eof: boolean) {
+function decodeText(bytes: Uint8Array, eof: boolean, allowControlCharacters = false) {
   try {
     const value = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes, { stream: !eof })
-    if (!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value)) return value
+    if (allowControlCharacters || !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value)) return value
   } catch {
     // Binary files are offered as downloads.
   }
@@ -56,6 +56,84 @@ function textPreview(value: string, line: number, eof: boolean) {
   return pre
 }
 
+function fileOperations(status: HTMLElement, canceled = '') {
+  let latest: AbortSignal | undefined
+  let pending = false
+  const busy = () => pending && !latest?.aborted
+
+  async function run(scope: AbortSignal, message: string, perform: (signal: AbortSignal) => Promise<void>) {
+    if (busy() || scope.aborted) return
+    const signal = latest = AbortSignal.any([scope])
+    pending = true
+    status.textContent = message
+    const show = (text: string) => standby.render(() => {
+      if (latest === signal) status.textContent = text
+    })
+    const cancel = () => show(canceled)
+    signal.addEventListener('abort', cancel, { once: true })
+    try {
+      await perform(signal)
+      if (!signal.aborted) show('')
+    } catch (error) {
+      if (!signal.aborted) show(error instanceof Error ? error.message : 'File operation failed.')
+    } finally {
+      signal.removeEventListener('abort', cancel)
+      if (latest === signal) pending = false
+    }
+  }
+
+  function openCompleteText(filesystem: WorkspaceFilesystem, path: string, scope: AbortSignal,
+    { allowControlCharacters = false } = {},
+  ) {
+    void run(scope, 'Loading complete text…', async signal => {
+      const tab = window.open('about:blank', '_blank')
+      if (!tab) throw new Error('Allow pop-ups to open the complete text.')
+      let navigating = false
+      const closeTab = () => tab.close()
+      signal.addEventListener('abort', closeTab, { once: true })
+      try {
+        tab.opener = null
+        signal.throwIfAborted()
+        const { bytes } = await filesystem.readComplete(path, transferLimit, signal)
+        signal.throwIfAborted()
+        if (tab.closed) return
+        if (decodeText(bytes, true, allowControlCharacters) === undefined) throw new Error('The file no longer contains valid UTF-8 text.')
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'text/plain;charset=utf-8' }))
+        try {
+          tab.location.replace(url)
+          navigating = true
+        } finally {
+          setTimeout(() => URL.revokeObjectURL(url), 1500)
+        }
+      } finally {
+        signal.removeEventListener('abort', closeTab)
+        if (!navigating) tab.close()
+      }
+    })
+  }
+
+  return { busy, run, openCompleteText }
+}
+
+export function skillTextReader(files: ConversationFiles | undefined, lifetime: AbortSignal, status: HTMLElement) {
+  const operations = fileOperations(status, 'Complete text read canceled.')
+  return (recordedPath: string) => {
+    if (operations.busy() || lifetime.aborted) return
+    const access = files?.()
+    if (access?.signal.aborted) return
+    if (!access?.filesystem) {
+      status.textContent = 'Connect to the App Server to read this file.'
+      return
+    }
+    if (!absoluteCommandPath(recordedPath)) {
+      status.textContent = 'The skill requires a normalized absolute server file path.'
+      return
+    }
+    const scope = AbortSignal.any([lifetime, access.signal])
+    operations.openCompleteText(access.filesystem, recordedPath, scope, { allowControlCharacters: true })
+  }
+}
+
 export function conversationFile(
   label: string, reference: () => FileReference | undefined, files: ConversationFiles, lifetime: AbortSignal,
   linkStyle = false,
@@ -66,6 +144,7 @@ export function conversationFile(
   const actions = element('div', 'dialog-actions')
   const status = element('p')
   status.setAttribute('role', 'status')
+  const operations = fileOperations(status)
   const close = button('Close preview', () => {
     collapse()
     trigger.focus()
@@ -73,12 +152,11 @@ export function conversationFile(
   panel.append(content, actions, status)
 
   let opened: AbortController | undefined
-  let operation: AbortController | undefined
   let imageUrl: string | undefined
 
   function collapse() {
     opened?.abort()
-    opened = operation = undefined
+    opened = undefined
     releaseImage()
     standby.render(() => {
       panel.hidden = true
@@ -94,27 +172,8 @@ export function conversationFile(
     imageUrl = undefined
   }
 
-  async function run(
-    scope: AbortSignal, message: string, perform: (signal: AbortSignal) => Promise<void>,
-  ) {
-    if (operation || scope.aborted) return
-    const controller = operation = new AbortController()
-    const signal = AbortSignal.any([scope, controller.signal])
-    status.textContent = message
-    try {
-      await perform(signal)
-      standby.render(() => { if (!signal.aborted) status.textContent = '' })
-    } catch (error) {
-      standby.render(() => {
-        if (!signal.aborted) status.textContent = error instanceof Error ? error.message : 'File operation failed.'
-      })
-    } finally {
-      if (controller === operation) operation = undefined
-    }
-  }
-
   function open() {
-    if (operation || lifetime.aborted) return
+    if (operations.busy() || lifetime.aborted) return
     if (opened) {
       collapse()
       return
@@ -144,45 +203,13 @@ export function conversationFile(
       return
     }
 
-    const saveOriginal = button('Save original file', () => void run(scope, 'Saving original…', async signal => {
+    const saveOriginal = button('Save original file', () => void operations.run(scope, 'Saving original…', async signal => {
       const blob = await filesystem.download(path, signal)
       signal.throwIfAborted()
       save(blob, name)
     }))
 
-    function openText() {
-      if (operation || scope.aborted || !filesystem || !path) return
-      const tab = window.open('about:blank', '_blank')
-      if (!tab) {
-        status.textContent = 'Allow pop-ups to open the complete text.'
-        return
-      }
-      tab.opener = null
-      void run(scope, 'Loading complete text…', async signal => {
-        let navigating = false
-        const closeTab = () => tab.close()
-        signal.addEventListener('abort', closeTab, { once: true })
-        try {
-          const { bytes } = await filesystem.readComplete(path, transferLimit, signal)
-          signal.throwIfAborted()
-          if (tab.closed) return
-          // Validate text before opening a separate tab and preserve the original bytes.
-          if (decodeText(bytes, true) === undefined) throw new Error('The file no longer contains valid UTF-8 text.')
-          const url = URL.createObjectURL(new Blob([bytes], { type: 'text/plain;charset=utf-8' }))
-          try {
-            tab.location.replace(url)
-            navigating = true
-          } finally {
-            setTimeout(() => URL.revokeObjectURL(url), 1500)
-          }
-        } finally {
-          signal.removeEventListener('abort', closeTab)
-          if (!navigating) tab.close()
-        }
-      })
-    }
-
-    void run(scope, 'Loading file…', async signal => {
+    void operations.run(scope, 'Loading file…', async signal => {
       let blob: Blob | undefined
       let bytes: Uint8Array<ArrayBuffer>
       const line = entry.line
@@ -202,7 +229,7 @@ export function conversationFile(
               truncated.textContent = 'Showing the first 256 KiB.'
               content.append(truncated)
             }
-            actions.prepend(button('Open complete text', openText), saveOriginal)
+            actions.prepend(button('Open complete text', () => operations.openCompleteText(filesystem, path, scope)), saveOriginal)
           })
           return
         }

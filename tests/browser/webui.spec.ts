@@ -7452,6 +7452,318 @@ test('requires confirmation for a permitted mobile approval decision and disarms
     .toEqual([{ decision: 'accept' }])
 })
 
+const nativeSkill = (name: string, path: string) => ({ type: 'skill', name, path })
+const skillMessage = (id: string, text: string, ...skills: ReturnType<typeof nativeSkill>[]) =>
+  ({ id, type: 'userMessage', content: [{ type: 'text', text }, ...skills] })
+
+function fileReads(frames: Frame[]) {
+  return frames.filter(frame => frame.method === 'command/exec')
+    .map(frame => (frame.params?.command as string[]).slice(4))
+    .filter(([, mode]) => mode === 'stat' || mode === 'range' || mode === 'complete')
+}
+
+function completeReads(frames: Frame[]) {
+  return fileReads(frames).filter(([, mode]) => mode === 'complete')
+}
+
+test('renders native skill badges in history and opens the exact selected skill text', async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.enableWorkspaceCommands()
+  const singlePath = '/skills/verified\timplement/SKILL.md'
+  const firstPath = `/skills/${'unbroken'.repeat(20)}/SKILL.md`
+  const secondPath = '/another/skill/SKILL.md'
+  const substitutedPath = '/skills/replacement/SKILL.md'
+  const shared = 'same-skill-' + 'long'.repeat(28)
+  fixture.setRecentItems([
+    skillMessage('none', 'Skill · verified-implement · /ordinary/text'),
+    skillMessage('single', 'Single skill message', nativeSkill('verified-implement', singlePath)),
+    skillMessage('multiple', 'Multiple skills message', nativeSkill(shared, firstPath), nativeSkill(shared, secondPath)),
+    skillMessage('unsupported', 'Unsupported skill path', nativeSkill('unsupported', '/skills/missing/../replacement/SKILL.md')),
+  ])
+  fixture.commands.contents.set(singlePath, Buffer.from('Old content'))
+  fixture.commands.contents.set(firstPath, Buffer.from('First skill'))
+  fixture.commands.contents.set(secondPath, Buffer.from('Second skill'))
+  fixture.commands.contents.set(substitutedPath, Buffer.from('A different skill'))
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.goto('/#/thread/alpha')
+  const items = page.locator('.item[data-type=userMessage]')
+  const plain = items.filter({ hasText: 'Skill · verified-implement · /ordinary/text' })
+  const single = items.filter({ hasText: 'Single skill message' })
+  const multi = items.filter({ hasText: 'Multiple skills message' })
+  const singleButton = single.getByRole('button', { name: 'Skill verified-implement, open complete text in a new tab' })
+  const disclosure = multi.locator('summary').filter({ hasText: 'Skills (2)' })
+  await expect(plain.locator('.user-content')).toHaveText('Skill · verified-implement · /ordinary/text')
+  await expect(plain.locator('.user-skill-badge')).toHaveCount(0)
+  expect(await plain.evaluate(item => item.getBoundingClientRect().top
+    - item.querySelector('.user-content')!.getBoundingClientRect().top)).toBe(0)
+  await expect(singleButton).toHaveText('Skill verified-implement')
+  await expect(singleButton).toHaveCSS('background-color', 'rgb(228, 245, 233)')
+  await expect(singleButton.locator('code')).toHaveCSS('font-family', /monospace/)
+  await expect(single.locator('.user-content')).toHaveText('Single skill message')
+  await expect(multi.locator('.user-content')).toHaveText('Multiple skills message')
+  await expect(multi.locator('details')).toHaveJSProperty('open', false)
+  expect(fileReads(fixture.frames)).toEqual([])
+  await disclosure.press('Space')
+  await expect(multi.locator('details')).toHaveJSProperty('open', true)
+  await expect(multi.locator('.user-skill-path')).toHaveText([firstPath, secondPath])
+  expect(fileReads(fixture.frames)).toEqual([])
+
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 760 })
+    for (const [badge, item] of [[singleButton, single], [disclosure, multi]] as const) {
+      const box = (await badge.boundingBox())!
+      const bubble = (await item.locator('.user-content').boundingBox())!
+      expect(Math.abs(box.x + box.width - bubble.x - bubble.width)).toBeLessThanOrEqual(1)
+      expect(box.y + box.height).toBeLessThan(bubble.y)
+    }
+    const wrapping = await multi.locator('details').evaluate(details => {
+      const lines = (selector: string) => {
+        const range = document.createRange()
+        range.selectNodeContents(details.querySelector(selector)!)
+        return range.getClientRects().length
+      }
+      return { overflow: details.scrollWidth > details.clientWidth, name: lines('li code'), path: lines('.user-skill-path') }
+    })
+    expect(wrapping.overflow).toBe(false)
+    if (width === 320) {
+      expect(wrapping.name).toBeGreaterThan(1)
+      expect(wrapping.path).toBeGreaterThan(1)
+    }
+  }
+
+  const markdown = '# Updated skill\r\n\r\n<b>literal é</b>\r\n'
+  const bytes = Buffer.from(`\ufeff${markdown}\0`)
+  fixture.commands.contents.set(singlePath, bytes)
+  const singlePopup = page.waitForEvent('popup')
+  await singleButton.press('Enter')
+  const tab = await singlePopup
+  await tab.waitForURL(/^blob:/)
+  expect(await tab.evaluate(async () => {
+    const response = await fetch(location.href)
+    return { type: response.headers.get('content-type'), bytes: Array.from(new Uint8Array(await response.arrayBuffer())),
+      documentType: document.contentType, isolated: window.opener === null }
+  })).toEqual({ type: 'text/plain;charset=utf-8', bytes: [...bytes], documentType: 'text/plain', isolated: true })
+  await expect(tab.locator('pre')).toContainText('<b>literal é</b>')
+  await expect(tab.locator('b')).toHaveCount(0)
+  await tab.close()
+
+  for (const [path, expected] of [[firstPath, 'First skill'], [secondPath, 'Second skill']]) {
+    const popup = page.waitForEvent('popup')
+    const button = multi.getByRole('button', { name: `Open complete text for ${shared} at ${path} in a new tab` })
+    if (path === firstPath) await button.press('Space')
+    else await button.click()
+    const skill = await popup
+    await skill.waitForURL(/^blob:/)
+    await expect(skill.locator('body')).toHaveText(expected)
+    await skill.close()
+  }
+  const selectedReads = [singlePath, firstPath, secondPath].map(path => [path, 'complete', '0', String(10 * 1024 * 1024)])
+  expect(fileReads(fixture.frames)).toEqual(selectedReads)
+
+  await page.reload()
+  await expect(singleButton).toBeVisible()
+  await expect(multi.locator('details')).toHaveJSProperty('open', false)
+  expect(fileReads(fixture.frames)).toEqual(selectedReads)
+  await disclosure.click()
+  await expect(multi.locator('.user-skill-path')).toHaveText([firstPath, secondPath])
+  expect(fileReads(fixture.frames)).toEqual(selectedReads)
+  const popupAttempts = await page.evaluateHandle(() => {
+    const open = window.open
+    let attempts = 0
+    window.open = (...args) => {
+      attempts++
+      return open(...args)
+    }
+    return () => attempts
+  })
+  const unsupported = items.filter({ hasText: 'Unsupported skill path' })
+  await unsupported.getByRole('button', { name: 'Skill unsupported, open complete text in a new tab' }).click()
+  await expect(unsupported.locator('.user-skill-status')).toHaveText('The skill requires a normalized absolute server file path.')
+  expect(await popupAttempts.evaluate(count => count())).toBe(0)
+  expect(fileReads(fixture.frames)).toEqual(selectedReads)
+})
+
+test('distinguishes same-name skill paths with visually similar characters', async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.enableWorkspaceCommands()
+  const internationalPath = '/skills/日本語/cafe\u0301/SKILL.md'
+  const cases = [
+    { path: '/skills/Team A/SKILL.md', label: '/skills/Team A/SKILL.md', text: 'Single space' },
+    { path: '/skills/Team  A/SKILL.md', label: '/skills/Team%20%20A/SKILL.md', text: 'Two spaces' },
+    { path: '/skills/Team\tA/SKILL.md', label: '/skills/Team%09A/SKILL.md', text: 'Tab' },
+    { path: '/skills/Team%09A/SKILL.md', label: '/skills/Team%2509A/SKILL.md', text: 'Literal percent sequence' },
+    { path: '/skills/team/SKILL.md', label: '/skills/team/SKILL.md', text: 'Plain path' },
+    { path: '/skills/te\u200bam/SKILL.md', label: '/skills/te%E2%80%8Bam/SKILL.md', text: 'Zero-width space' },
+    { path: '/skills/te%E2%80%8Bam/SKILL.md', label: '/skills/te%25E2%2580%258Bam/SKILL.md', text: 'Literal UTF-8 escape' },
+    { path: '/skills/te\u034fam/SKILL.md', label: '/skills/te%CD%8Fam/SKILL.md', text: 'Combining grapheme joiner' },
+    { path: '/skills/café/SKILL.md', label: '/skills/caf%C3%A9/SKILL.md', text: 'Precomposed accent' },
+    { path: '/skills/cafe\u0301/SKILL.md', label: '/skills/cafe%CC%81/SKILL.md', text: 'Combining accent' },
+    { path: internationalPath, label: internationalPath, text: 'International path' },
+  ]
+  fixture.setRecentItems([
+    skillMessage('similar-paths', 'Skills with similar paths', ...cases.map(({ path }) => nativeSkill('shared', path))),
+    skillMessage('repeated-path', 'Skills with the exact same path', nativeSkill('shared', internationalPath), nativeSkill('shared', internationalPath)),
+  ])
+  for (const { path, text } of cases) fixture.commands.contents.set(path, Buffer.from(text))
+  await page.goto('/#/thread/alpha')
+  const message = page.locator('.item[data-type=userMessage]').filter({ hasText: 'Skills with similar paths' })
+  await message.getByText(`Skills (${cases.length})`, { exact: true }).click()
+  const rows = message.locator('.user-skills li')
+  await expect(rows.locator('.user-skill-path')).toHaveText(cases.map(({ label }) => label), { useInnerText: true })
+  for (const { label, text } of cases) {
+    const button = message.getByRole('button', { name: `Open complete text for shared at ${label} in a new tab`, exact: true })
+    const popup = page.waitForEvent('popup')
+    await button.click()
+    const tab = await popup
+    await tab.waitForURL(/^blob:/)
+    await expect(tab.locator('body')).toHaveText(text)
+    await tab.close()
+  }
+  const repeated = page.locator('.item[data-type=userMessage]').filter({ hasText: 'Skills with the exact same path' })
+  await repeated.getByText('Skills (2)', { exact: true }).click()
+  await expect(repeated.locator('.user-skill-path')).toHaveText([internationalPath, internationalPath], { useInnerText: true })
+  expect(fileReads(fixture.frames)).toEqual(cases.map(({ path }) => [path, 'complete', '0', String(10 * 1024 * 1024)]))
+})
+
+test('opens skills independently, reports their errors and cancels on thread or connection changes', async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.enableWorkspaceCommands()
+  const missing = '/skills/missing.md'
+  const oversized = '/skills/oversized.md'
+  const invalid = '/skills/invalid.md'
+  const held = '/skills/held.md'
+  const ready = '/skills/ready.md'
+  fixture.commands.contents.set(oversized, Buffer.alloc(10 * 1024 * 1024 + 1))
+  fixture.commands.contents.set(invalid, Buffer.from([0xC0, 0x80]))
+  fixture.commands.contents.set(held, Buffer.from('A pending skill'))
+  fixture.commands.contents.set(ready, Buffer.from('# An independent skill'))
+  fixture.setRecentItems([skillMessage('failures', 'Message with skill files',
+    nativeSkill('missing', missing), nativeSkill('oversized', oversized), nativeSkill('invalid', invalid),
+    nativeSkill('held', held), nativeSkill('ready', ready))])
+  await page.goto('/#/thread/alpha')
+  const message = page.locator('.item[data-type=userMessage]').filter({ hasText: 'Message with skill files' })
+  const disclosure = message.locator('summary')
+  const row = (name: string) => message.locator('li').filter({ has: page.getByRole('button', {
+    name: `Open complete text for ${name} at /skills/${name}.md in a new tab`, exact: true,
+  }) })
+  const skill = (name: string) => row(name).getByRole('button')
+  const status = (name: string) => row(name).getByRole('status')
+  const readPaths = () => completeReads(fixture.frames).map(([path]) => path)
+  await disclosure.click()
+  const originalOpen = await page.evaluateHandle(() => window.open)
+  await page.evaluate(() => { window.open = () => null })
+  await skill('held').click()
+  await expect(status('held')).toHaveText('Allow pop-ups to open the complete text.')
+  expect(readPaths()).toEqual([])
+  await page.evaluate(open => { window.open = open }, originalOpen)
+
+  for (const [name, error] of [
+    ['missing', 'The file is missing.'],
+    ['oversized', 'The file exceeds the size limit for this operation.'],
+    ['invalid', 'The file no longer contains valid UTF-8 text.'],
+  ]) {
+    await skill(name).click()
+    await expect(status(name)).toHaveText(error)
+    await expect.poll(() => page.context().pages().length).toBe(1)
+  }
+
+  async function pendingTab() {
+    fixture.commands.holdDownload('held.md')
+    const popup = page.waitForEvent('popup')
+    await skill('held').click()
+    const tab = await popup
+    await expect(status('held')).toHaveText('Loading complete text…')
+    expect(tab.url()).toBe('about:blank')
+    return tab
+  }
+
+  const oldThreadTab = await pendingTab()
+  await expect.poll(readPaths).toEqual([missing, oversized, invalid, held])
+  await skill('held').click()
+  const readyPopup = page.waitForEvent('popup')
+  await skill('ready').click()
+  const readyTab = await readyPopup
+  await readyTab.waitForURL(/^blob:/)
+  await expect(readyTab.locator('body')).toHaveText('# An independent skill')
+  await expect(status('held')).toHaveText('Loading complete text…')
+  await expect(status('missing')).toHaveText('The file is missing.')
+  await expect(status('ready')).toBeEmpty()
+  expect(oldThreadTab.url()).toBe('about:blank')
+  expect(readPaths()).toEqual([missing, oversized, invalid, held, ready])
+  await readyTab.close()
+  await enterStandbyFromSidebar(page)
+  await page.evaluate(() => { location.hash = '#/thread/beta' })
+  await expect.poll(() => fixture.frames.filter(frame => frame.method === 'command/exec/terminate')).toHaveLength(1)
+  await expect.poll(() => oldThreadTab.isClosed()).toBe(true)
+  fixture.commands.release()
+  await page.locator('#resume').click()
+  await expect(message).toHaveCount(0)
+  await page.getByRole('link', { name: /Alpha/ }).click()
+  await disclosure.click()
+  await expect(status('held')).toBeEmpty()
+
+  const oldConnectionTab = await pendingTab()
+  await expect.poll(readPaths).toEqual([missing, oversized, invalid, held, ready, held])
+  await fixture.sockets.at(-1)!.close({ code: 1011, reason: 'fixture disconnect' })
+  await expect.poll(() => oldConnectionTab.isClosed()).toBe(true)
+  await expect(status('held')).toHaveText('Complete text read canceled.')
+  fixture.commands.release()
+  await page.locator('#reconnect').click()
+  await expect(page.locator('#status')).toHaveText('Connected')
+  expect(readPaths()).toEqual([missing, oversized, invalid, held, ready, held])
+})
+
+for (const pageChange of ['reload', 'cached restore'] as const) {
+  test(`closes a pending skill tab and preserves an opened tab on source page ${pageChange}`, async ({ page }) => {
+    const fixture = await installFixture(page)
+    fixture.enableWorkspaceCommands()
+    const path = '/skills/lifecycle.md'
+    fixture.commands.contents.set(path, Buffer.from('Lifecycle skill text'))
+    fixture.setRecentItems([skillMessage('lifecycle', 'Skill lifecycle', nativeSkill('lifecycle', path))])
+    await page.goto('/#/thread/alpha')
+    const button = page.getByRole('button', { name: 'Skill lifecycle, open complete text in a new tab' })
+    const status = page.locator('.user-skill-status')
+    const readPaths = () => completeReads(fixture.frames).map(([file]) => file)
+    async function openSkill() {
+      const popup = page.waitForEvent('popup')
+      await button.click()
+      return popup
+    }
+
+    const completed = await openSkill()
+    await completed.waitForURL(/^blob:/)
+    await expect(completed.locator('body')).toHaveText('Lifecycle skill text')
+    fixture.commands.holdDownload('lifecycle.md')
+    const pending = await openSkill()
+    await expect.poll(readPaths).toEqual([path, path])
+    expect(pending.url()).toBe('about:blank')
+
+    if (pageChange === 'reload') {
+      await page.reload()
+    } else {
+      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true })))
+      await expect.poll(() => pending.isClosed()).toBe(true)
+      await expect(status).toHaveText('Complete text read canceled.')
+      await expect.poll(() => fixture.frames.filter(frame => frame.method === 'command/exec/terminate')).toHaveLength(1)
+      fixture.commands.release()
+      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })))
+    }
+    await expect.poll(() => pending.isClosed()).toBe(true)
+    await expect(completed.locator('body')).toHaveText('Lifecycle skill text')
+    await expect.poll(() => fixture.sockets.length).toBe(2)
+    await expect(page.locator('#status')).toHaveText('Connected')
+    await expect(button).toBeVisible()
+    expect(readPaths()).toEqual([path, path])
+
+    const reopened = await openSkill()
+    await reopened.waitForURL(/^blob:/)
+    await expect(reopened.locator('body')).toHaveText('Lifecycle skill text')
+    expect(readPaths()).toEqual([path, path, path])
+    await reopened.close()
+    await completed.close()
+  })
+}
+
 test('opens explicit conversation file references and saves original bytes on demand', async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.enableWorkspaceCommands()
@@ -7518,9 +7830,27 @@ test('opens explicit conversation file references and saves original bytes on de
   const tab = await popup
   await tab.waitForURL(/^blob:/)
   expect(await tab.evaluate(() => window.opener === null)).toBe(true)
+  expect(await tab.evaluate(() => document.contentType)).toBe('text/plain')
   await expect(tab.locator('body')).toContainText('<img src="x">')
   await expect(tab.locator('img')).toHaveCount(0)
   await tab.close()
+
+  const file = fixture.commands.contents.get('example.txt')!
+  fixture.commands.contents.set('example.txt', Buffer.from('Binary control\0'))
+  await reply.getByRole('button', { name: 'Open complete text' }).click()
+  await expect(reply.getByRole('status')).toHaveText('The file no longer contains valid UTF-8 text.')
+  await expect.poll(() => page.context().pages().length).toBe(1)
+  fixture.commands.contents.set('example.txt', file)
+
+  fixture.commands.holdDownload('example.txt')
+  const pendingPopup = page.waitForEvent('popup')
+  await reply.getByRole('button', { name: 'Open complete text' }).click()
+  const pending = await pendingPopup
+  await expect(reply.getByRole('status')).toHaveText('Loading complete text…')
+  await reply.getByRole('button', { name: 'Close preview' }).click()
+  await expect.poll(() => pending.isClosed()).toBe(true)
+  await expect(reply.getByRole('button', { name: 'source line' })).toHaveAttribute('aria-expanded', 'false')
+  fixture.commands.release()
 
   const saveBinary = page.waitForEvent('download')
   await reply.getByRole('button', { name: 'archive' }).click()

@@ -136,7 +136,13 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const createError = byId('new-thread-error')
   const scroll = byId('scroll')
   let conversationFilesystem = app.workspaceFilesystem
+  let fileThread = app.activeId
   let fileSession = new AbortController()
+  function resetFileSession() {
+    fileSession.abort()
+    fileSession = new AbortController()
+  }
+  window.addEventListener('pagehide', resetFileSession)
   const timeline = new Timeline(byId('timeline'), scroll,
     openFork,
     (path, trigger) => workspaceFiles.open(path, trigger),
@@ -477,10 +483,10 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       followAfterDisconnect = standbyPosition?.follow ?? (conversationVisible() && timeline.nearBottom())
     }
     lastConnection = app.connection
-    if (conversationFilesystem !== app.workspaceFilesystem) {
-      fileSession.abort()
-      fileSession = new AbortController()
+    if (conversationFilesystem !== app.workspaceFilesystem || fileThread !== app.activeId) {
+      resetFileSession()
       conversationFilesystem = app.workspaceFilesystem
+      fileThread = app.activeId
     }
     if (standby.active) return
     switch (change.type) {
