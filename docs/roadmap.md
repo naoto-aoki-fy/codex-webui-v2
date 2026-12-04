@@ -363,3 +363,5 @@ Unit coverage exercises descendant pagination, request retirement, multiple wait
 Type checking, all 647 TypeScript unit tests, all 314 mocked Chrome tests and the production build passed.
 
 App Server 0.171.0 with a credential-free local Responses fixture generated two V1 children and a view-only V2 child. The native fixture matched generated IDs across the descendant pages, launch, wait and path activity events, and opened history. Production Chrome opened the native conversations from the list and stored events. Authenticated provider and hosted deployment checks remain pending. [Protocol and native fixture](protocol.md#subagent-conversations)
+
+At widths of 767 px or less, **Back to parent** has a 24 px minimum height. Mocked Chrome at 390 px measures the single-line supplemental row at 24 px, checks that the link grows with larger text, and verifies that tapping the link returns to the parent.

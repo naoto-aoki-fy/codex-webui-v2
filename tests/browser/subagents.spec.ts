@@ -43,8 +43,9 @@ const childHistory = new Map([
 ])
 
 for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 760 }]) {
-  test(`opens the correct delegation targets and restores parent state at ${viewport.width}px`, async ({ page }) => {
-    await page.setViewportSize(viewport)
+  const mobile = viewport.width === 390
+  const viewportTest = test.extend({ viewport, hasTouch: mobile, isMobile: mobile })
+  viewportTest(`opens the correct delegation targets and restores parent state at ${viewport.width}px`, async ({ page }) => {
     let socket: WebSocketRoute | undefined
     let connections = 0
     let firstList: (() => void) | undefined
@@ -203,7 +204,15 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 760 
     await setPosition()
     await alphaLink.click()
     await assertChild(alphaId, 'Alpha conversation result')
-    await back.click()
+    if (mobile) {
+      const context = page.locator('.conversation-context')
+      expect((await context.boundingBox())?.height).toBe(24)
+      expect((await back.boundingBox())?.height).toBe(24)
+      await expect(back).toHaveCSS('align-items', 'center')
+      await back.tap()
+    } else {
+      await back.click()
+    }
     await assertParent()
 
     // Back retraces the most recent explicit navigation to the parent.
@@ -252,5 +261,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 760 
     await toggle.click()
     await expectToggle(false, 0)
     await expect(panel).toBeHidden()
+    if (mobile) {
+      await page.addStyleTag({ content: '#back-to-parent { font-size: 32px; }' })
+      expect((await back.boundingBox())?.height).toBeGreaterThan(24)
+    }
   })
 }

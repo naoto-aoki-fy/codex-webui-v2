@@ -797,8 +797,9 @@ dialog h2 { font-size: 1rem; font-weight: 600; }
   :is(#back-to-parent, #subagent-rows a, .subagent-links a) {
     display: inline-flex;
     align-items: center;
-    min-height: 44px;
   }
+  #back-to-parent { min-height: 24px; }
+  :is(#subagent-rows a, .subagent-links a) { min-height: 44px; }
   #active-thread-actions { background: transparent; }
   #active-thread-actions:hover { background: var(--highlight); }
   .conversation-title { gap: .35rem; }
