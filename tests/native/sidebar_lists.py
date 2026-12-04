@@ -11,7 +11,7 @@ from phase7 import Server
 from phase7b import Commands
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "src/history/scripts"
-SOURCE = "\n".join((SCRIPTS / name).read_text() for name in ("storage.py", "thread-list.py"))
+SOURCE = "\n".join((SCRIPTS / name).read_text(encoding="utf-8") for name in ("macos.py", "windows.py", "storage.py", "thread-list.py"))
 PIN = "01984de2-8f74-7c91-a3b2-5c5e937cf318"
 
 

@@ -1,3 +1,4 @@
+import { historyPath } from '../history/command.ts'
 import { mountConnectionDetails } from './connection-details.ts'
 import { mountProviderControls } from './providers.ts'
 import type { AppState } from '../state/app.ts'
@@ -698,6 +699,13 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       historyDirectory.value = app.historyDirectory
       goalTextDirectory.value = app.goalTextDirectory
       clearEndpointError()
+      const os = app.historyHostOS
+      if (os && historyDirectory.value && !historyPath(historyDirectory.value, os)) {
+        endpointError.textContent = os === 'windows'
+          ? 'Use an absolute Windows drive path for the SQLite history directory.'
+          : 'Use an absolute Unix path for the SQLite history directory.'
+        historyDirectory.setAttribute('aria-invalid', 'true')
+      }
       showSettingsCategory('connection')
       connectionDialog.showModal()
       settingsContent.scrollTop = 0

@@ -1,6 +1,9 @@
 """Exercise the same concatenated Python source run by the browser."""
 import copy
 import json
+import signal
+import sys
+import time
 from pathlib import Path
 import shutil
 import sqlite3
@@ -10,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "src/history/scripts"
-SOURCE = "\n".join((SCRIPTS / name).read_text() for name in ("storage.py", "extract.py"))
+SOURCE = "\n".join((SCRIPTS / name).read_text(encoding="utf-8") for name in ("macos.py", "windows.py", "storage.py", "extract.py"))
 MODULE = {"__name__": "history_metadata"}
 exec(compile(SOURCE, "history_metadata.py", "exec"), MODULE)
 OWNER = "00000000-0000-4000-a000-000000000001"
@@ -61,9 +64,9 @@ class HistoricalMetadata(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.home = Path(self.temp.name)
+        self.home = Path(self.temp.name).resolve() / "History 日本語"
         self.db = self.home / "alternate"
-        self.db.mkdir()
+        self.db.mkdir(parents=True)
         self.path = rollout(self.home)
         self.request = {
             "threadId": OWNER, "rolloutPath": str(self.path), "codexHome": str(self.home),
@@ -71,9 +74,10 @@ class HistoricalMetadata(unittest.TestCase):
             "turns": [{"id": TURN, "items": {"a": "agentMessage", "u": "userMessage", "other": "agentMessage"}}],
         }
 
-    def recover(self, **overrides):
-        result = subprocess.run(["python3", "-I", "-c", SOURCE, json.dumps(dict(self.request, **overrides))],
-                                capture_output=True, check=True, timeout=12)
+    def recover(self, *, source=SOURCE, **overrides):
+        bootstrap = "import sys; exec(compile(sys.stdin.buffer.read(), '<fixture>', 'exec'))"
+        result = subprocess.run([sys.executable, "-I", "-c", bootstrap, json.dumps(dict(self.request, **overrides))],
+                                input=source.encode(), capture_output=True, check=True, timeout=12)
         self.assertEqual(result.stderr, b"")
         return json.loads(result.stdout)
 
@@ -250,10 +254,11 @@ class HistoricalMetadata(unittest.TestCase):
     def test_unsafe_files_and_wrong_owners(self):
         archive = rollout(self.home, archive=True)
         write(archive, lifecycle_records())
-        self.path.symlink_to(archive)
-        self.assertNotEqual(self.recover()["status"], "ok")
+        if sys.platform != "win32":
+            self.path.symlink_to(archive)
+            self.assertNotEqual(self.recover()["status"], "ok")
+            self.path.unlink()
         self.assertNotEqual(self.recover(rolloutPath=str(self.db / self.path.name))["status"], "ok")
-        self.path.unlink()
         write(self.path, lifecycle_records(), owner=CHILD)
         self.assertEqual(self.recover()["status"], "source")
         records = lifecycle_records()
@@ -342,7 +347,7 @@ class HistoricalMetadata(unittest.TestCase):
         good = compressed.read_bytes()
         self.assertEqual(next(item for item in self.recover()["turns"][0]["items"] if item["id"] == "a")["effort"]["value"], "none")
         request = copy.deepcopy(self.request)
-        with patch.dict(MODULE, {"ZSTD": None}):
+        with patch.dict(MODULE, {"find_zstd": lambda: None}):
             with self.assertRaisesRegex(MODULE["Unavailable"], "zstd"):
                 MODULE["Reader"](request).read()
         compressed.write_bytes(good[:-1])
@@ -365,7 +370,7 @@ class HistoricalMetadata(unittest.TestCase):
         result = self.recover(threadId=leaf_id, forkedFromId=CHILD, rolloutPath=str(leaf))
         self.assertEqual(result["turns"][0]["ownerId"], OWNER)
         request = dict(self.request, threadId=leaf_id, forkedFromId=CHILD, rolloutPath=str(leaf))
-        with patch.dict(MODULE, {"ZSTD": None}):
+        with patch.dict(MODULE, {"find_zstd": lambda: None}):
             partial = MODULE["Reader"](request).read()
         self.assertTrue(partial["incompleteLineage"])
         self.assertEqual(partial["turns"], [])
@@ -375,3 +380,86 @@ class HistoricalMetadata(unittest.TestCase):
         with patch.dict(MODULE, {"MAX_BYTES": 128}):
             with self.assertRaisesRegex(MODULE["Unavailable"], "limit"):
                 MODULE["Reader"](self.request).read()
+
+    @unittest.skipUnless(shutil.which("zstd"), "zstd is unavailable")
+    def test_compressed_rollout_respects_the_logical_read_budget(self):
+        records = [*lifecycle_records(), event("note", text="x" * 8192)]
+        write(self.path, records)
+        compressed = self.path.with_suffix(".jsonl.zst")
+        compressed.write_bytes(subprocess.check_output(["zstd", "-qc", str(self.path)]))
+        self.path.unlink()
+        small_budget = SOURCE.replace('if __name__ == "__main__":', 'MAX_BYTES = 2048\nif __name__ == "__main__":')
+        self.assertEqual(self.recover(source=small_budget)["status"], "limit")
+
+
+    def test_rollout_uses_plain_history_without_sqlite_or_zstd(self):
+        write(self.path, lifecycle_records("plain", "high"))
+        with patch.dict(MODULE, {"sqlite3": None, "find_zstd": lambda: None}):
+            result = MODULE["Reader"](self.request).read()
+        self.assertFalse(result["indexUsed"])
+        self.assertEqual(result["turns"][0]["attribution"]["model"]["value"], "plain")
+
+    def test_rollout_deadline_discards_metadata(self):
+        write(self.path, lifecycle_records())
+        with self.assertRaisesRegex(MODULE["Unavailable"], "limit"):
+            MODULE["Reader"](self.request, time.monotonic() - 1).read()
+
+    def test_rollout_replacement_discards_already_read_metadata(self):
+        write(self.path, lifecycle_records())
+        reader = MODULE["Reader"](self.request)
+        read_segment = reader.segment
+
+        def replace_after_read(*args):
+            read_segment(*args)
+            self.path.rename(self.path.with_suffix(".retired"))
+            write(self.path, lifecycle_records("replacement"))
+
+        with patch.object(reader, "segment", replace_after_read):
+            with self.assertRaisesRegex(MODULE["Unavailable"], "changed"):
+                reader.read()
+
+    def test_decoder_is_reaped_on_timeout_and_cancellation(self):
+        compressed = self.path.with_suffix(".jsonl.zst")
+        compressed.write_bytes(bytes.fromhex("28b52ffd"))
+        request = json.dumps(dict(self.request, rolloutPath=str(compressed)))
+        fixture = """
+real_popen = subprocess.Popen
+def slow_decoder(command, **options):
+    process = real_popen([sys.executable, "-c", "import time; time.sleep(30)"], **options)
+    print(process.pid, flush=True)
+    return process
+subprocess.Popen = slow_decoder
+find_zstd = lambda: "mock"
+"""
+        for cancel in (True, False):
+            with self.subTest(cancel=cancel):
+                deadline = "" if cancel else "Reader = lambda req, real=Reader: real(req, time.monotonic() + 0.5)"
+                bootstrap = "import sys; exec(compile(sys.stdin.buffer.read(), '<fixture>', 'exec'))"
+                script = SOURCE.replace('if __name__ == "__main__":\n    main()', fixture + deadline + "\nmain()")
+                with subprocess.Popen([sys.executable, "-I", "-c", bootstrap, request], stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8") as helper:
+                    helper.stdin.write(script)
+                    helper.stdin.close()
+                    helper.stdin = None
+                    pid = int(helper.stdout.readline())
+                    if sys.platform == "win32":
+                        api = MODULE["windows_api"]
+                        kernel, handle, dword, win = (MODULE[key] for key in ("kernel", "handle", "dword", "win"))
+                        open_process = api(kernel, "OpenProcess", handle, dword, win.BOOL, dword)
+                        wait = api(kernel, "WaitForSingleObject", dword, handle, dword)
+                        child = open_process(0x00100000, False, pid)  # SYNCHRONIZE
+                        self.assertTrue(child)
+                        self.addCleanup(MODULE["close_handle"], child)
+                        if cancel:
+                            helper.kill()
+                    elif cancel:
+                        helper.send_signal(signal.SIGTERM)
+                    output, stderr = helper.communicate(timeout=5)
+                    self.assertEqual(stderr, "")
+                    if not (cancel and sys.platform == "win32"):
+                        self.assertEqual(json.loads(output)["status"], "limit")
+                    if sys.platform == "win32":
+                        self.assertEqual(wait(child, 1000), 0)  # WAIT_OBJECT_0
+                    else:
+                        with self.assertRaises(ProcessLookupError):
+                            MODULE["os"].kill(pid, 0)

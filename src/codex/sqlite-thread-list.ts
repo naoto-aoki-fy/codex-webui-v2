@@ -6,10 +6,10 @@ import type { SortDirection } from '../protocol/generated/v2/SortDirection.ts'
 import type { ThreadListParams } from '../protocol/generated/v2/ThreadListParams.ts'
 import type { ThreadReadState } from '../protocol/generated/v2/ThreadReadState.ts'
 import { isRecord, RpcRemoteError } from '../rpc/client.ts'
-import storage from '../history/scripts/storage.py?raw'
+import { HistoryCommand, historyStorage } from '../history/command.ts'
 import list from '../history/scripts/thread-list.py?raw'
 
-const script = storage + '\n' + list
+const script = historyStorage + '\n' + list
 const pageSize = 40
 const directoryPageSize = 5
 const invalid = 'App Server returned an invalid SQLite list response.'
@@ -47,38 +47,38 @@ function readPage(value: Record<string, unknown>, limit = pageSize) {
 export class SqliteSidebar {
   private readonly unsupported = new Set<string>()
 
-  constructor(private client: CodexClient, private codexHome: string, private sqliteHome: string) {}
+  constructor(
+    client: CodexClient, private codexHome: string, private sqliteHome: string,
+    private command = new HistoryCommand(client, 'linux'),
+  ) {}
 
   private async read(feature: string, args: object, compatibilityKey = feature) {
     if (this.unsupported.has(compatibilityKey)) return
-    const decoder = new TextDecoder('utf-8', { fatal: true })
-    let stdout = ''
-    let exitCode: number
+    let result
     try {
-      exitCode = await this.client.commands.run(['python3', '-I', '-c', script,
-        JSON.stringify({ codexHome: this.codexHome, sqliteHome: this.sqliteHome, feature, ...args })], {
-        sandboxPolicy: { type: 'dangerFullAccess' },
-        disableTimeout: true,
-        stdoutLimit: 512 * 1024, stderrLimit: 2048,
-        output: (stream, bytes) => { if (stream === 'stdout') stdout += decoder.decode(bytes, { stream: true }) },
-      })
+      result = await this.command.run(script, {
+        codexHome: this.codexHome, sqliteHome: this.sqliteHome, feature, ...args,
+      }, 512 * 1024)
     } catch (error) {
       if (error instanceof RpcRemoteError && error.commandStartFailed) {
+        if (this.command.os !== 'linux') return
         throw new Error('Python 3 could not start on App Server.')
       }
       throw new Error(error instanceof RpcRemoteError ? 'App Server rejected the SQLite list command.'
-        : 'The SQLite list command could not finish.')
+        : 'The SQLite list command could not finish. Retry the list.')
     }
-    if (exitCode !== 0) throw new Error('Python 3 could not read the sidebar database on App Server.')
+    if (!result) return
+    if (result.exitCode !== 0) throw new Error('Python 3 could not read the sidebar database on App Server. Retry the list.')
     let value: unknown
-    try { value = JSON.parse(stdout + decoder.decode()) } catch { throw new Error(invalid) }
+    try { value = JSON.parse(result.stdout) } catch { throw new Error(invalid) }
     if (!isRecord(value)) throw new Error(invalid)
     if (value.status === 'unsupported') {
       this.unsupported.add(compatibilityKey)
       return
     }
+    if (value.status === 'changed') throw new Error('The SQLite sidebar database changed during the read. Retry the list.')
     if (value.status === 'unavailable') {
-      throw new Error('The read-only SQLite sidebar database is unavailable on App Server.')
+      throw new Error('The read-only SQLite sidebar database is unavailable on App Server. Retry the list.')
     }
     return value
   }

@@ -1,11 +1,10 @@
 import type { CodexClient } from '../codex/client.ts'
 import type { Thread } from '../protocol/generated/v2/Thread.ts'
 import { isRecord, RpcRemoteError } from '../rpc/client.ts'
-import { absoluteCommandPath } from '../workspace/filesystem.ts'
-import storage from './scripts/storage.py?raw'
+import { HistoryCommand, historyPath, historyStorage, type HistoryOS } from './command.ts'
 import extract from './scripts/extract.py?raw'
 
-const script = storage + '\n' + extract
+const script = historyStorage + '\n' + extract
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 const efforts = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
 const outputLimit = 128 * 1024
@@ -31,6 +30,7 @@ export function unavailableInProgressMetadata(id: string): InProgressMetadata {
 
 const unavailable = {
   source: 'Codex history source could not be verified.',
+  unsupported: 'Local history is unavailable at this App Server location.',
   lineage: 'Codex rollout lineage could not be verified.',
   sqlite: 'The SQLite history index is unavailable.',
   zstd: 'zstd is required on App Server for this compressed history.',
@@ -122,9 +122,9 @@ export function parseMetadata(raw: unknown, threadId: string, targets: Target[],
   return { source: value.source, incompleteLineage: value.incompleteLineage, turns }
 }
 
-function historySource(thread: Thread, threadId: string) {
+function historySource(thread: Thread, threadId: string, os: HistoryOS) {
   const { id, path, historyMode, forkedFromId } = thread
-  if (id !== threadId || !uuid.test(id) || !path || !absoluteCommandPath(path)
+  if (id !== threadId || !uuid.test(id) || !path || !historyPath(path, os)
     || (historyMode !== 'legacy' && historyMode !== 'paginated')
     || (forkedFromId != null && !uuid.test(forkedFromId))) {
     throw new Error(unavailable.source)
@@ -132,19 +132,12 @@ function historySource(thread: Thread, threadId: string) {
   return { threadId: id, rolloutPath: path, mode: historyMode, forkedFromId: forkedFromId ?? null }
 }
 
-async function readMetadata(client: CodexClient, request: object, signal: AbortSignal): Promise<unknown> {
+async function readMetadata(command: HistoryCommand, request: object, signal: AbortSignal): Promise<unknown> {
   const runtime = 'The metadata helper could not run. Check Python 3.8 or newer on App Server.'
-  const args = JSON.stringify(request)
-  if (new TextEncoder().encode(args).length > 60 * 1024) throw new Error(unavailable.limit)
-  const decoder = new TextDecoder('utf-8', { fatal: true })
-  let stdout = ''
-  let exitCode: number
+  if (new TextEncoder().encode(JSON.stringify(request)).length > 60 * 1024) throw new Error(unavailable.limit)
+  let result
   try {
-    exitCode = await client.commands.run(['python3', '-I', '-c', script, args], {
-      sandboxPolicy: { type: 'dangerFullAccess' },
-      timeoutMs: 10_000, stdoutLimit: outputLimit, stderrLimit: 2048, signal,
-      output: (stream, bytes) => { if (stream === 'stdout') stdout += decoder.decode(bytes, { stream: true }) },
-    })
+    result = await command.run(script, request, outputLimit, 10_000, signal)
   } catch (error) {
     signal.throwIfAborted()
     if (error instanceof RpcRemoteError && error.commandStartFailed) throw new Error(runtime)
@@ -152,48 +145,50 @@ async function readMetadata(client: CodexClient, request: object, signal: AbortS
       ? 'App Server rejected the outside-sandbox metadata command. Server policy must allow it.'
       : 'The historical metadata command could not finish.')
   }
-  if (exitCode !== 0 || !stdout) throw new Error(runtime)
-  return JSON.parse(stdout + decoder.decode())
+  if (!result || result.exitCode !== 0 || !result.stdout) throw new Error(runtime)
+  return JSON.parse(result.stdout)
 }
 
-async function readSource(client: CodexClient, threadId: string, signal: AbortSignal, live = false) {
+async function readSource(client: CodexClient, threadId: string, signal: AbortSignal, os: HistoryOS, live = false) {
   const { thread } = await client.readThread(threadId, signal)
   // A newly started thread can advertise its rollout after the turn begins.
   if (live && thread.id === threadId && thread.path == null) throw new HistoryChanged()
-  return historySource(thread, threadId)
+  return historySource(thread, threadId, os)
 }
 
-async function verifySource(client: CodexClient, source: ReturnType<typeof historySource>, signal: AbortSignal, live = false) {
-  if (JSON.stringify(await readSource(client, source.threadId, signal, live)) !== JSON.stringify(source)) {
+async function verifySource(client: CodexClient, source: ReturnType<typeof historySource>, signal: AbortSignal, os: HistoryOS, live = false) {
+  if (JSON.stringify(await readSource(client, source.threadId, signal, os, live)) !== JSON.stringify(source)) {
     throw new HistoryChanged()
   }
 }
 
 export async function recoverInProgressMetadata(
   client: CodexClient, codexHome: string, sqliteHome: string, threadId: string, turnId: string, signal: AbortSignal,
+  command = new HistoryCommand(client, 'linux'),
 ) {
-  const source = await readSource(client, threadId, signal, true)
-  const raw = await readMetadata(client, { ...source, codexHome, sqliteHome, turns: [], inProgressTurnId: turnId }, signal)
+  const source = await readSource(client, threadId, signal, command.os, true)
+  const raw = await readMetadata(command, { ...source, codexHome, sqliteHome, turns: [], inProgressTurnId: turnId }, signal)
   const result = parseInProgressMetadata(raw, threadId, turnId)
-  await verifySource(client, source, signal, true)
+  await verifySource(client, source, signal, command.os, true)
   return result
 }
 
 export async function recoverMetadata(
   client: CodexClient, codexHome: string, sqliteHome: string, threadId: string, batches: Target[][], signal: AbortSignal,
+  command = new HistoryCommand(client, 'linux'),
 ) {
-  const source = await readSource(client, threadId, signal)
+  const source = await readSource(client, threadId, signal, command.os)
   const turns = new Map<string, TurnMetadata>()
   let revision: string | undefined
   let incompleteLineage = false
   for (const targets of batches) {
-    const raw = await readMetadata(client, { ...source, codexHome, sqliteHome, turns: targets }, signal)
+    const raw = await readMetadata(command, { ...source, codexHome, sqliteHome, turns: targets }, signal)
     const snapshot = parseMetadata(raw, threadId, targets, source.mode === 'legacy')
     if (revision !== undefined && revision !== snapshot.source) throw new HistoryChanged()
     revision = snapshot.source
     incompleteLineage ||= !!snapshot.incompleteLineage
     for (const [turnId, entry] of snapshot.turns) turns.set(turnId, entry)
   }
-  await verifySource(client, source, signal)
+  await verifySource(client, source, signal, command.os)
   return { source: revision ?? '', incompleteLineage, turns }
 }

@@ -1,3 +1,4 @@
+import { HistoryCommand } from './command.ts'
 import {
   HistoryChanged, recoverInProgressMetadata, recoverMetadata, unavailableInProgressMetadata,
   type InProgressMetadata, type Snapshot, type Target,
@@ -59,10 +60,13 @@ export class HistoryLoading {
 
   get loading() { return !!this.running && !this.running.signal.aborted }
 
-  constructor(private readonly client: CodexClient, private readonly codexHome: string, private readonly changed: () => void) {}
+  constructor(
+    private readonly client: CodexClient, private readonly codexHome: string, private readonly changed: () => void,
+    private readonly command = new HistoryCommand(client, 'linux'),
+  ) {}
 
   retain(previous: HistoryLoading | undefined) {
-    if (!previous || previous.codexHome !== this.codexHome) return
+    if (!previous || (previous.codexHome !== this.codexHome || previous.command.os !== this.command.os)) return
     this.snapshot = previous.snapshot
     this.cachedTargets = new Map(previous.cachedTargets)
     this.status = previous.status
@@ -121,7 +125,7 @@ export class HistoryLoading {
     let result: InProgressMetadata | undefined
     let retry = true
     try {
-      result = await recoverInProgressMetadata(this.client, this.codexHome, sqliteHome, read.threadId, id, signal)
+      result = await recoverInProgressMetadata(this.client, this.codexHome, sqliteHome, read.threadId, id, signal, this.command)
     } catch (error) {
       retry = error instanceof HistoryChanged
     }
@@ -170,7 +174,7 @@ export class HistoryLoading {
         return
       }
       let result = await recoverMetadata(this.client, this.codexHome, sqliteHome, threadId,
-        missing.length ? missing : batches, controller.signal)
+        missing.length ? missing : batches, controller.signal, this.command)
       controller.signal.throwIfAborted()
       if (previous && onlyTargets) {
         // The saved Turn IDs verified by reconciliation remain valid across an append.
@@ -188,7 +192,7 @@ export class HistoryLoading {
           this.snapshot = undefined
           this.cachedTargets.clear()
           this.changed()
-          result = await recoverMetadata(this.client, this.codexHome, sqliteHome, threadId, batches, controller.signal)
+          result = await recoverMetadata(this.client, this.codexHome, sqliteHome, threadId, batches, controller.signal, this.command)
         }
       }
       if (!controller.signal.aborted) {

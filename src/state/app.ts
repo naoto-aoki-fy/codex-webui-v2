@@ -9,6 +9,7 @@ import { defaultWriteError, providerError, providerErrorMessage, providerLabel, 
 import {
   CodexClient, userInputAnswers, type Approval, type ApprovalDecision, type UserInputAnswers, type UserInputRequest,
 } from '../codex/client.ts'
+import { HistoryCommand, historyOS, historyPath, type HistoryOS } from '../history/command.ts'
 import { HistoryLoading } from '../history/loading.ts'
 import { timestampMs, unavailableInProgressMetadata } from '../history/metadata.ts'
 import { isThreadId } from '../codex/wire.ts'
@@ -96,6 +97,7 @@ export class AppState {
   forking?: string
   forkFeedback?: { message: string; destinationId?: string }
   platformFamily = ''
+  historyHostOS?: HistoryOS
   projects: Projects
   threadLists = new ThreadLists()
   private regularThreadSort: NonNullable<ReturnType<typeof threadListSort>> = threadOrders['updated-desc']
@@ -222,7 +224,9 @@ export class AppState {
   saveEndpoint(input: string, directory?: string, historyDirectory?: string, useCompression?: boolean, goalTextDirectory?: string) {
     const endpoint = parseWebSocketEndpoint(input)
     if (directory && !absoluteCommandPath(directory)) throw new Error('Use a normalized absolute Linux path for the attachment directory.')
-    if (historyDirectory && !absoluteCommandPath(historyDirectory)) throw new Error('Use a normalized absolute Linux path for the SQLite history directory.')
+    if (historyDirectory && !historyPath(historyDirectory, 'linux') && !historyPath(historyDirectory, 'windows')) {
+      throw new Error('Use a normalized absolute path for the SQLite history directory.')
+    }
     if (goalTextDirectory !== undefined && !validGoalDirectory(goalTextDirectory)) {
       throw new Error('Use an absolute Linux path for the Goal text directory.')
     }
@@ -1189,6 +1193,7 @@ export class AppState {
       this.projects.retain()
     } else this.resetSidebar()
     this.platformFamily = ''
+    this.historyHostOS = undefined
     this.threadStartUnconfirmed = false
     this.pinnedError = ''
     this.threadActionError = ''
@@ -1335,14 +1340,15 @@ export class AppState {
       initializing = false
       this.initialized = true
       this.platformFamily = info.platformFamily ?? ''
-      const codexHome = info.platformOs === 'linux' && typeof info.codexHome === 'string' && absoluteCommandPath(info.codexHome)
-        ? info.codexHome : undefined
-      const sidebarSource = codexHome ?? ''
+      const os = this.historyHostOS = historyOS(info.platformOs)
+      const codexHome = typeof info.codexHome === 'string' ? info.codexHome : ''
+      const command = os && new HistoryCommand(client, os)
+      const sidebarSource = os ? JSON.stringify([os, codexHome]) : ''
       const retainDirectories = this.sidebarSource === sidebarSource ? previousDirectories : undefined
       if (retainSidebar && this.sidebarSource !== undefined && this.sidebarSource !== sidebarSource) this.resetSidebar()
       this.sidebarSource = sidebarSource
-      if (codexHome) {
-        this.sqliteSidebar = new SqliteSidebar(client, codexHome, historyDirectory)
+      if (command && (!historyDirectory || historyPath(historyDirectory, command.os))) {
+        this.sqliteSidebar = new SqliteSidebar(client, codexHome, historyDirectory, command)
         this.directories = new DirectoryThreads(this.sqliteSidebar, this.threadLists,
           (cwd, cursor, current) => this.readSidebarThreads(client, 'directoryThreads', {
             archived: false, cwd, ...threadOrders[this.threadOrder],
@@ -1354,13 +1360,16 @@ export class AppState {
             this.openOrdinarySidebar()
             this.emit({ type: 'threads' })
           }, () => this.cwdOrder, this.providerFilter, retainDirectories)
+      } else {
+        this.directories = undefined
+      }
+      if (command && historyPath(codexHome, command.os)) {
         this.historyMetadata = new HistoryLoading(client, codexHome, () => {
           if (this.client === client) this.emit({ type: 'metadata' })
-        })
-        if (this.active?.reconnectingHistory) this.historyMetadata.retain(previousMetadata)
+        }, command)
+        if (this.active?.reconnectingHistory && retainSidebar) this.historyMetadata.retain(previousMetadata)
       } else {
         this.historyMetadata = undefined
-        this.directories = undefined
       }
     } catch (error) {
       if (this.client === client) {

@@ -658,3 +658,144 @@ test('timestamps live plans and operations and restores their turn footers after
   await expect(stamp(operations, 'commandExecution')).toBeHidden()
   await expect(stamp(oldTurn, 'commandExecution')).toBeHidden()
 })
+
+test('shares the verified Windows Python launcher while SQLite fallback leaves metadata available', async ({ page }) => {
+  const id = '00000000-0000-4000-a000-000000000019'
+  const destination = 'wss://windows.example.test/codex/ws'
+  const home = String.raw`C:\Users\日本語\Codex Home`
+  const sqlite = String.raw`D:\SQLite 日本語`
+  const interpreter = String.raw`C:\Users\日本語\Python\python.exe`
+  const thread = {
+    id, name: 'Windows fixture', cwd: home, status: { type: 'idle' }, historyMode: 'paginated',
+    path: home + String.raw`\sessions\2026\12\04\rollout.jsonl.zst`,
+  }
+  const turn = { id: 'windows-turn', status: 'completed', itemsView: 'full',
+    items: [{ id: 'windows-reply', type: 'agentMessage', text: 'Windows history' }] }
+  const launchers: string[][] = []
+  const calls: string[] = []
+  const sqliteHomes: string[] = []
+  await page.routeWebSocket('**/codex/ws', socket => {
+    const windows = socket.url() === destination
+    const input = new Map<string, { id: number; chunks: Buffer[] }>()
+    const send = (id: number, result: unknown) => socket.send(JSON.stringify({ id, result }))
+    const output = (processId: string, value: string) => socket.send(JSON.stringify({
+      method: 'command/exec/outputDelta', params: { processId, stream: 'stdout', capReached: false,
+        deltaBase64: Buffer.from(value).toString('base64') },
+    }))
+    const exit = { exitCode: 0, stdout: '', stderr: '' }
+    socket.onMessage(raw => {
+      const { id: requestId, method, params } = JSON.parse(String(raw))
+      if (requestId === undefined) return
+      if (windows) calls.push(method)
+      switch (method) {
+        case 'initialize': return send(requestId, { userAgent: 'fixture',
+          ...(windows && { codexHome: home, platformOs: 'windows', platformFamily: 'windows' }) })
+        case 'thread/list': return send(requestId, { data: windows ? [thread] : [], nextCursor: null })
+        case 'thread/read': return send(requestId, { thread })
+        case 'thread/resume': return send(requestId, { thread, initialTurnsPage: { data: [turn], nextCursor: null } })
+        case 'command/exec': {
+          expect(windows).toBe(true)
+          const { command, processId } = params
+          if (!params.streamStdin) {
+            launchers.push(command.slice(0, command.indexOf('-I')))
+            if (command[0] === 'python.exe') {
+              return socket.send(JSON.stringify({ id: requestId,
+                error: { code: -32603, message: 'failed to spawn command: fixture' } }))
+            }
+            output(processId, JSON.stringify(interpreter) + '\r\n')
+            return send(requestId, exit)
+          }
+          expect(command.slice(0, 3)).toEqual([interpreter, '-I', '-c'])
+          expect(command).toHaveLength(4)
+          input.set(processId, { id: requestId, chunks: [] })
+          output(processId, 'ready\r\n')
+          return
+        }
+        case 'command/exec/write': {
+          const { processId, deltaBase64, closeStdin } = params
+          const job = input.get(processId)!
+          if (deltaBase64) job.chunks.push(Buffer.from(deltaBase64, 'base64'))
+          send(requestId, {})
+          if (closeStdin) {
+            const [script, args] = JSON.parse(Buffer.concat(job.chunks).toString('utf8'))
+            const request = JSON.parse(args)
+            expect(request.codexHome).toBe(home)
+            sqliteHomes.push(request.sqliteHome)
+            if (request.feature) {
+              expect(script).toContain('def sidebar_list(')
+              output(processId, JSON.stringify({ status: 'unsupported' }))
+            } else {
+              expect(script).toContain('class Reader:')
+              expect(request.rolloutPath).toBe(thread.path)
+              const field = (value: string) => ({ status: 'recorded', value })
+              output(processId, JSON.stringify({
+                version: 1, status: 'ok', threadId: id, indexUsed: false, source: 'a'.repeat(64),
+                turns: [{ id: turn.id, ownerId: id, inherited: false, items: [],
+                  attribution: { model: field('windows-model'), effort: field('high') } }],
+              }))
+            }
+            input.delete(processId)
+            return send(job.id, exit)
+          }
+          return
+        }
+        default: return socket.send(JSON.stringify({ id: requestId, error: { code: -32601, message: 'fixture' } }))
+      }
+    })
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Connection Settings' }).click()
+  await page.getByLabel('WebSocket URL').fill(destination)
+  await page.getByLabel('SQLite history directory on App Server').fill(sqlite)
+  await page.getByRole('button', { name: 'Save and Connect' }).click()
+  await page.locator(`[data-thread-id="${id}"]`).click()
+  await expect(page.locator('[data-turn-id="windows-turn"] .turn-footer')).toContainText('windows-model')
+  await expect(page.locator('[data-turn-id="windows-turn"] .turn-footer')).toContainText('high')
+  expect(launchers).toEqual([['python.exe'], ['py.exe', '-3']])
+  expect(sqliteHomes.length).toBeGreaterThan(1)
+  expect(new Set(sqliteHomes)).toEqual(new Set([sqlite]))
+  expect(calls).toContain('thread/list')
+  expect(calls).not.toContain('config/read')
+  await page.getByRole('button', { name: 'Connection Settings' }).click()
+  await expect(page.getByLabel('SQLite history directory on App Server')).toHaveValue(sqlite)
+  await expect(page.getByLabel('SQLite history directory on App Server')).not.toHaveAttribute('aria-invalid')
+})
+
+test('falls back to native lists and timestamps when Mac Python cannot start', async ({ page }) => {
+  const id = '00000000-0000-4000-a000-000000000029'
+  const thread = { id, name: 'Mac fixture', cwd: '/Users/fixture', status: { type: 'idle' },
+    historyMode: 'legacy', path: '/Users/fixture/.codex/sessions/rollout.jsonl' }
+  const stamp = 1795916535492
+  let commands = 0
+  await page.routeWebSocket('**/codex/ws', socket => {
+    socket.onMessage(raw => {
+      const { id: requestId, method, params } = JSON.parse(String(raw))
+      if (requestId === undefined) return
+      const send = (result: unknown) => socket.send(JSON.stringify({ id: requestId, result }))
+      switch (method) {
+        case 'initialize': return send({ userAgent: 'fixture', codexHome: '/Users/fixture/.codex', platformOs: 'macos' })
+        case 'thread/list': return send({ data: [thread], nextCursor: null })
+        case 'thread/read': return send({ thread })
+        case 'thread/resume': return send({ thread, initialTurnsPage: { nextCursor: null, data: [
+          { id: 'mac-turn', status: 'completed', itemsView: 'full', items: [
+            { id: 'mac-reply', type: 'agentMessage', text: 'Native Mac history', startedAtMs: stamp, completedAtMs: stamp + 1 },
+          ] },
+        ] } })
+        case 'command/exec':
+          commands++
+          expect(params.command.slice(0, 3)).toEqual(['python3', '-I', '-c'])
+          return socket.send(JSON.stringify({ id: requestId,
+            error: { code: -32603, message: 'failed to spawn command: fixture' } }))
+        default: return socket.send(JSON.stringify({ id: requestId, error: { code: -32601, message: 'fixture' } }))
+      }
+    })
+  })
+  await page.goto('/')
+  await page.locator(`[data-thread-id="${id}"]`).click()
+  await expect(page.getByText('Native Mac history')).toBeVisible()
+  await expect(page.locator('[data-turn-id="mac-turn"] [data-type=agentMessage] time'))
+    .toHaveAttribute('datetime', new Date(stamp + 1).toISOString())
+  await page.locator('#history-metadata-summary').click()
+  await expect(page.getByText('The metadata helper could not run. Check Python 3.8 or newer on App Server.')).toBeVisible()
+  expect(commands).toBe(1)
+})

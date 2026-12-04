@@ -201,9 +201,9 @@ def page_cursor(rows, page_size=PAGE_SIZE):
 
 
 def sidebar_list(request):
-    parts = sqlite_home(path_parts(request["codexHome"]), request.get("sqliteHome"))
+    parts = sqlite_home(request["codexHome"], request.get("sqliteHome"))
     feature = request["feature"]
-    with database(parts, "state_5.sqlite", {}, query_timeout=None) as conn:
+    with database(parts, STATE_DB, {}, query_timeout=None) as conn:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").fetchone():
             if feature == "pinned":
                 return {"available": False}
@@ -230,5 +230,8 @@ if __name__ == "__main__":
         print(json.dumps(sidebar_list(json.loads(sys.argv[1]))))
     except UnsupportedListSchema:
         print('{"status":"unsupported"}')
-    except (OSError, Unavailable, ValueError) + ((sqlite3.Error,) if sqlite3 else ()):
+    except Unavailable as error:
+        status = error.args[0] if error.args[0] in ("unsupported", "changed") else "unavailable"
+        print(json.dumps({"status": status}))
+    except (OSError, ValueError) + ((sqlite3.Error,) if sqlite3 else ()):
         print('{"status":"unavailable"}')

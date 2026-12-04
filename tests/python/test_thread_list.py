@@ -7,10 +7,11 @@ import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
+from unittest.mock import patch
 import unittest
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "src/history/scripts"
-SOURCE = "\n".join((SCRIPTS / name).read_text() for name in ("storage.py", "thread-list.py"))
+SOURCE = "\n".join((SCRIPTS / name).read_text(encoding="utf-8") for name in ("macos.py", "windows.py", "storage.py", "thread-list.py"))
 PIN = "01984de2-8f74-7c91-a3b2-5c5e937cf318"
 
 
@@ -18,8 +19,8 @@ class ThreadListTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.home = Path(temp.name)
-        self.index = self.home / "index"
+        self.home = Path(temp.name).resolve()
+        self.index = self.home / "SQLite 日本語"
         self.index.mkdir()
         self.path = self.index / "state_5.sqlite"
         self.writer = sqlite3.connect(self.path)
@@ -49,13 +50,14 @@ class ThreadListTest(unittest.TestCase):
         self.writer.execute(f"INSERT INTO threads ({','.join(row)}) VALUES ({','.join('?' for _ in row)})",
                             tuple(row.values()))
 
-    def fetch_json(self, **options):
+    def fetch_json(self, *, inherited=None, **options):
         request = dict(codexHome=str(self.home), sqliteHome=str(self.index), feature="ordinary",
                        archived=False, cursor=None, sortKey="updated_at", sortDirection="desc")
         request.update(options)
-        env = dict(os.environ, CODEX_SQLITE_HOME=str(self.index))
-        result = subprocess.run([sys.executable, "-I", "-c", SOURCE, json.dumps(request)],
-                                env=env, check=True, capture_output=True, text=True)
+        env = dict(os.environ, CODEX_SQLITE_HOME=str(self.index) if inherited is None else inherited)
+        bootstrap = "import sys; exec(compile(sys.stdin.buffer.read(), '<fixture>', 'exec'))"
+        result = subprocess.run([sys.executable, "-I", "-c", bootstrap, json.dumps(request)],
+                                input=SOURCE, env=env, check=True, capture_output=True, encoding="utf-8")
         return result.stdout
 
     def fetch(self, **options):
@@ -326,6 +328,112 @@ class ThreadListTest(unittest.TestCase):
             self.assertEqual(self.fetch_json(**request), first_json)
             self.assertEqual(self.fetch_json(**request, cursor=first["cursor"]), second_json)
 
+    def test_directory_priority_reads_committed_wal_without_changing_db_or_wal(self):
+        # Keep the writer open and flush a transaction solely to the WAL.
+        self.writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        self.writer.execute("PRAGMA wal_autocheckpoint = 0")
+        main_before = self.path.read_bytes()
+        self.insert("日本語", name="WAL only", cwd=str(self.index))
+        self.writer.execute("INSERT INTO thread_read_receipts VALUES (?, ?, ?)", ("日本語", "", "wal-revision"))
+        self.writer.commit()
+        wal = self.path.with_name(self.path.name + "-wal")
+        self.assertGreater(wal.stat().st_size, 0)
+        self.assertEqual(self.path.read_bytes(), main_before)
+        before = [self.path.read_bytes(), wal.read_bytes()]
+        with sqlite3.connect(self.home / self.path.name):
+            pass
+        for override, inherited in [(str(self.index), str(self.home)), ("", str(self.index))]:
+            page = self.fetch(sqliteHome=override, inherited=inherited)
+            self.assertEqual(page["rows"][0][:3], ["日本語", "WAL only", str(self.index)])
+            self.assertEqual(page["receipts"], {"日本語": ["", "wal-revision"]})
+        for inherited in ("", "relative"):
+            self.assertEqual(self.ids(sqliteHome="", inherited=inherited), [])
+        self.assertEqual([self.path.read_bytes(), wal.read_bytes()], before)
+
+    def test_windows_drive_syntax_accepts_safe_absolute_paths(self):
+        helper = {"__name__": "sidebar_fixture"}
+        exec(SOURCE, helper)
+        with patch.dict(helper, {"WINDOWS": True}):
+            expected = ("D:\\", "SQLite 日本語")
+            for path in ("D:/SQLite 日本語/", r"d:\SQLite 日本語", r"\\?\D:\SQLite 日本語"):
+                self.assertEqual(helper["path_parts"](path), expected)
+            for path in (r"D:relative", r"D:\..\other", r"D:\foo:stream", r"D:\CON.jsonl",
+                         r"\\?\GLOBALROOT\Device", r"\\server\share"):
+                with self.assertRaises(helper["Unavailable"]):
+                    helper["path_parts"](path)
+
+    @unittest.skipIf(sys.platform == "win32", "Windows prevents renaming an open verified directory")
+    def test_sqlite_discards_results_if_parent_directory_is_replaced(self):
+        helper = {"__name__": "sidebar_fixture"}
+        exec(SOURCE, helper)
+        parts = helper["path_parts"](str(self.index))
+        with self.assertRaisesRegex(helper["Unavailable"], "changed"):
+            with helper["database"](parts, "state_5.sqlite", {}) as connection:
+                connection.execute("SELECT id FROM threads").fetchall()
+                self.index.rename(self.home / "retired")
+                self.index.mkdir()
+
+    @unittest.skipIf(sys.platform == "win32", "Windows symlink creation may require elevated privileges")
+    def test_sqlite_rejects_symlinked_db_and_wal(self):
+        self.writer.close()
+        stored = self.home / self.path.name
+        self.path.rename(stored)
+        self.path.symlink_to(stored)
+        expected = "unsupported" if sys.platform == "darwin" else "unavailable"
+        self.assertEqual(self.fetch(), {"status": expected})
+        self.path.unlink()
+        stored.rename(self.path)
+        wal = self.path.with_name(self.path.name + "-wal")
+        wal.symlink_to(self.path)
+        self.assertEqual(self.fetch(), {"status": expected})
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS directory rules")
+    def test_macos_rejects_symbolic_directory_and_group_writable_directory(self):
+        linked = self.home / "alias"
+        linked.symlink_to(self.index, target_is_directory=True)
+        self.assertEqual(self.fetch(sqliteHome=str(linked)), {"status": "unsupported"})
+        self.index.chmod(0o770)
+        try:
+            self.assertEqual(self.fetch(), {"status": "unsupported"})
+        finally:
+            self.index.chmod(0o700)
+        acl = ["everyone allow add_file", str(self.index)]
+        subprocess.run(["/bin/chmod", "+a", *acl], check=True, capture_output=True)
+        try:
+            self.assertEqual(self.fetch(), {"status": "unsupported"})
+        finally:
+            subprocess.run(["/bin/chmod", "-a", *acl], check=True, capture_output=True)
+        self.assertEqual(self.ids(), [])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows directory rules")
+    def test_windows_rejects_junction_and_untrusted_acl(self):
+        linked = self.home / "junction"
+        subprocess.run([os.environ["ComSpec"], "/d", "/c", "mklink", "/j", str(linked), str(self.index)],
+                       check=True, capture_output=True)
+        try:
+            self.assertEqual(self.fetch(sqliteHome=str(linked)), {"status": "unsupported"})
+        finally:
+            linked.rmdir()
+        # Everyone may read and traverse ordinary ancestor directories. Giving
+        # it Modify access to the state directory would allow target replacement.
+        subprocess.run(["icacls", str(self.index), "/grant", "*S-1-1-0:(M)"], check=True, capture_output=True)
+        try:
+            self.assertEqual(self.fetch(), {"status": "unsupported"})
+        finally:
+            subprocess.run(["icacls", str(self.index), "/remove:g", "*S-1-1-0"], check=True, capture_output=True)
+        self.assertEqual(self.ids(), [])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows directory rules")
+    def test_windows_rejects_unc_and_mapped_network_drive_before_opening(self):
+        helper = {"__name__": "sidebar_fixture"}
+        exec(SOURCE, helper)
+        self.assertEqual(self.fetch(sqliteHome=r"\\server\share\SQLite"), {"status": "unsupported"})
+        self.assertEqual(self.fetch(sqliteHome="", inherited=r"\\server\share"), {"status": "unsupported"})
+        with patch.dict(helper, {"drive_type": lambda root: 4, "windows_open": None}):
+            with self.assertRaisesRegex(helper["Unavailable"], "unsupported"):
+                with helper["directory"](("Z:\\", "SQLite")):
+                    self.fail("A network drive reached the directory reader")
+
     def test_partial_schema_and_read_errors(self):
         self.insert("ordinary")
         self.writer.executescript("""
@@ -347,9 +455,12 @@ class ThreadListTest(unittest.TestCase):
             self.assertEqual(self.fetch(**request), {"status": "unsupported"})
         self.assertEqual(self.fetch(sqliteHome=str(self.home)), {"status": "unavailable"})
         self.assertFalse((self.home / "state_5.sqlite").exists())
-        self.path.chmod(0o666)
-        self.assertEqual(self.fetch(), {"status": "unavailable"})
-        self.path.chmod(0o600)
+        if sys.platform != "win32":
+            original = self.path.stat().st_mode
+            self.path.chmod(0o666)
+            expected = "unsupported" if sys.platform == "darwin" else "unavailable"
+            self.assertEqual(self.fetch(), {"status": expected})
+            self.path.chmod(original)
         self.assertEqual(self.ids(), ["ordinary"])
 
     def test_empty_database_and_first_read_after_wal_writer_closes(self):

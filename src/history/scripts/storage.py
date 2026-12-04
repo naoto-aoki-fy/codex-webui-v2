@@ -1,6 +1,8 @@
-"""Linux read-only access to the pinned Codex storage layout."""
-from contextlib import contextmanager
+"""Read-only access to the pinned Codex storage layout."""
+from contextlib import ExitStack, contextmanager
 import ctypes
+import errno
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -22,12 +24,44 @@ except ImportError:
 UUID = r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"
 FILENAME = re.compile(r"rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-(" + UUID +
                       r")(?:_(" + UUID + r"))?\.jsonl(?:\.zst)?")
-READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-DIRECTORY = READ | os.O_DIRECTORY
+WINDOWS = sys.platform == "win32"
+MACOS = sys.platform == "darwin"
+SUPPORTED = sys.platform in ("linux", "darwin", "win32")
+if SUPPORTED and not WINDOWS:
+    READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    DIRECTORY = READ | os.O_DIRECTORY
+STATE_DB = "state_5.sqlite"
+HISTORY_DB = "thread_history_1.sqlite"
 MAX_BYTES = 64 * 1024**2
 MAX_LINE = 16 * 1024**2
-# Keep the search locations in sync with workspace/scripts/probe.py.
-ZSTD = shutil.which("zstd", path="/usr/bin:/bin:/usr/local/bin")
+cancelled = False
+
+
+def check_deadline(deadline):
+    if cancelled or time.monotonic() > deadline:
+        raise Unavailable("limit")
+
+
+# Keep the Linux search locations in sync with workspace/scripts/probe.py.
+@lru_cache(maxsize=1)
+def find_zstd():
+    if not (WINDOWS or MACOS):
+        return shutil.which("zstd", path="/usr/bin:/bin:/usr/local/bin")
+    # Search only explicit absolute PATH entries. Windows' shutil.which on
+    # older Python can also search the current working directory by default.
+    paths = os.environ.get("PATH", "").split(os.pathsep)
+    if MACOS:
+        paths += ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+    for directory in paths:
+        candidate = Path(directory.strip('"') if WINDOWS else directory) / ("zstd.exe" if WINDOWS else "zstd")
+        if not candidate.is_absolute():
+            continue
+        if WINDOWS and (not re.fullmatch(r"[A-Za-z]:\\", candidate.anchor) or drive_type(candidate.anchor) != 3):
+            continue
+        executable = shutil.which(str(candidate))
+        if executable:
+            return executable
+    return None
 
 
 class Unavailable(Exception):
@@ -35,30 +69,92 @@ class Unavailable(Exception):
 
 
 def path_parts(path):
-    if (not isinstance(path, str) or len(path.encode()) > 4096 or not path.startswith("/")
-            or any(part in ("", ".", "..") for part in path.split("/")[1:])):
+    if not isinstance(path, str) or "\0" in path:
         raise Unavailable("source")
-    return tuple(path.split("/")[1:])
+    try:
+        if len(path.encode()) > 4096:
+            raise Unavailable("source")
+    except UnicodeEncodeError:
+        raise Unavailable("source")
+    if WINDOWS:
+        # Normalize the local drive form returned by Windows canonicalization.
+        # Every component must still be safe with ordinary Win32 path rules.
+        if path.startswith("\\\\?\\"):
+            path = path[4:]
+        match = re.fullmatch(r"([A-Za-z]):[\\/](.*)", path)
+        if not match:
+            raise Unavailable("source")
+        root = match[1].upper() + ":\\"
+        if not match[2]:
+            return (root,)
+        parts = re.split(r"[\\/]", re.sub(r"[\\/]$", "", match[2]))
+        for part in parts:
+            if (not part or part.endswith((" ", ".")) or re.search(r'[\x00-\x1f<>:"|?*]', part)
+                    or re.fullmatch(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])",
+                                    part.split(".")[0].rstrip(" "), re.IGNORECASE)):
+                raise Unavailable("source")
+        return (root, *parts)
+    parts = path.split("/")[1:]
+    if not path.startswith("/") or any(part in ("", ".", "..") for part in parts):
+        raise Unavailable("source")
+    return tuple(parts)
 
 
 def sqlite_home(home, configured):
-    configured = configured or os.environ.get("CODEX_SQLITE_HOME")
+    if configured:
+        try:
+            return path_parts(configured)
+        except Unavailable:
+            raise Unavailable("unsupported")
+    inherited = os.environ.get("CODEX_SQLITE_HOME")
+    if inherited:
+        try:
+            return path_parts(inherited)
+        except Unavailable:
+            if WINDOWS and inherited.replace("/", "\\").startswith("\\\\"):
+                # A UNC path takes precedence, but is not local.
+                raise Unavailable("unsupported")
+            pass  # A relative environment setting has no reliable command-relative base.
     try:
-        return path_parts(configured) if configured else home
+        return path_parts(home)
     except Unavailable:
-        # Relative settings cannot be resolved safely by a standalone command.
-        return home
+        raise Unavailable("unsupported")
+
+
+def absolute_path(parts):
+    return Path(*parts) if WINDOWS else Path("/", *parts)
 
 
 @contextmanager
-def directory(parts):
+def directory(parts, *, private=False):
+    if WINDOWS:
+        path = Path(parts[0])
+        windows_check_drive(path.anchor)
+        with ExitStack() as stack:
+            for index, part in enumerate(parts):
+                if index:
+                    path /= part
+                handle = windows_open(path, directory=True, ancestor=index < len(parts) - 1 or not private)
+                stack.callback(close_handle, handle)
+            yield path, windows_identity(handle)
+        return
+
     fd = os.open("/", DIRECTORY)
     try:
-        for part in parts:
-            child = os.open(part, DIRECTORY, dir_fd=fd)
+        if MACOS:
+            macos_check(fd, ancestor=True)
+        for index, part in enumerate(parts):
+            try:
+                child = os.open(part, DIRECTORY, dir_fd=fd)
+            except OSError as error:
+                if MACOS and error.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise Unavailable("unsupported")
+                raise
             os.close(fd)
             fd = child
-        yield fd
+            if MACOS:
+                macos_check(fd, ancestor=index < len(parts) - 1 or not private)
+        yield fd, fingerprint(os.fstat(fd))[:2]
     finally:
         os.close(fd)
 
@@ -97,67 +193,117 @@ def parent_death_signal(parent, prctl):
 
 
 @contextmanager
-def rollout_stream(parts, snapshot):
-    with directory(parts[:-1]) as fd:
-        with os.fdopen(os.open(parts[-1], READ, dir_fd=fd), "rb") as file:
-            before = regular(os.fstat(file.fileno()))
-            if before != snapshot:
-                raise Unavailable("changed")
-            if not parts[-1].endswith(".zst"):
-                yield file
-            else:
-                if not ZSTD:
-                    raise Unavailable("zstd")
-                if before[2] > MAX_BYTES:
-                    raise Unavailable("limit")
-                if os.pread(file.fileno(), 4, 0) != b"\x28\xb5\x2f\xfd":
-                    raise Unavailable("invalid")
-                parent = os.getpid()
-                prctl = ctypes.CDLL(None).prctl
-                with subprocess.Popen(
-                    [ZSTD, "-dqc", "-M64MB", "--no-pass-through"], stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                    preexec_fn=lambda: parent_death_signal(parent, prctl),
-                ) as process:
-                    # Feed only the bytes in the original descriptor snapshot,
-                    # even if another process appends to the file while decoding.
-                    fed = threading.Event()
+def open_rollout(parts):
+    with directory(parts[:-1], private=True) as (parent, _):
+        if WINDOWS:
+            with windows_rollout(parent / parts[-1]) as stream:
+                yield stream
+        else:
+            with os.fdopen(os.open(parts[-1], READ, dir_fd=parent), "rb") as stream:
+                if MACOS:
+                    macos_check(stream.fileno())
+                yield stream
 
-                    def feed():
-                        try:
-                            with process.stdin as sink:
-                                remaining = before[2]
-                                while remaining:
-                                    data = file.read(min(65536, remaining))
-                                    if not data:
-                                        return
-                                    sink.write(data)
-                                    remaining -= len(data)
-                            fed.set()
-                        except OSError:
-                            pass
 
-                    input_thread = threading.Thread(target=feed, daemon=True)
-                    input_thread.start()
-                    try:
-                        yield process.stdout
-                        if process.wait(timeout=1) != 0 or not fed.wait(0.3):
-                            raise Unavailable("invalid")
-                    finally:
-                        if process.poll() is None:
-                            process.kill()
-                        process.wait()
-                        input_thread.join(timeout=0.3)
-            if regular(os.fstat(file.fileno())) != before:
-                raise Unavailable("changed")
+def rollout_snapshot(stream):
+    fd = stream.fileno()
+    return windows_snapshot(fd) if WINDOWS else regular(os.fstat(fd))
+
+
+@contextmanager
+def decompressed(file, size, deadline):
+    check_deadline(deadline)
+    executable = find_zstd()
+    if not executable:
+        raise Unavailable("zstd")
+    if size > MAX_BYTES:
+        raise Unavailable("limit")
+    if file.read(4) != b"\x28\xb5\x2f\xfd":
+        raise Unavailable("invalid")
+    file.seek(0)
+    options = {}
+    if WINDOWS:
+        windows_decoder_job()
+    elif not MACOS:
+        parent = os.getpid()
+        prctl = ctypes.CDLL(None).prctl
+        options["preexec_fn"] = lambda: parent_death_signal(parent, prctl)
+
+    try:
+        decoder = subprocess.Popen([executable, "-dqc", "-M64MB", "--no-pass-through"], stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **options)
+    except OSError:
+        raise Unavailable("zstd")
+    with decoder as process:
+        fed = threading.Event()
+        expired = threading.Event()
+
+        def feed():
+            try:
+                with process.stdin as sink:
+                    remaining = size
+                    while remaining:
+                        data = file.read(min(65536, remaining))
+                        if not data:
+                            return
+                        sink.write(data)
+                        remaining -= len(data)
+                fed.set()
+            except OSError:
+                pass
+
+        finished = threading.Event()
+
+        def watch():
+            while not finished.wait(max(0, min(0.05, deadline - time.monotonic()))):
+                if cancelled or time.monotonic() >= deadline:
+                    expired.set()
+                    process.kill()
+                    return
+
+        input_thread = threading.Thread(target=feed, daemon=True)
+        watcher = threading.Thread(target=watch, daemon=True)
+        try:
+            input_thread.start()
+            watcher.start()
+            yield process.stdout
+            if not expired.is_set() and (process.wait(timeout=1) != 0 or not fed.wait(0.3)):
+                raise Unavailable("invalid")
+        finally:
+            finished.set()
+            if watcher.ident is not None:
+                watcher.join()
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+            # After the child exits the pipe writer unblocks.
+            if input_thread.ident is not None:
+                input_thread.join(timeout=0.3)
+            if expired.is_set():
+                raise Unavailable("limit")
+
+
+@contextmanager
+def rollout_stream(parts, snapshot, deadline):
+    with open_rollout(parts) as file:
+        before = rollout_snapshot(file)
+        if before != snapshot:
+            raise Unavailable("changed")
+        if parts[-1].endswith(".zst"):
+            with decompressed(file, before[2], deadline) as stream:
+                yield stream
+        else:
+            yield file
+        if rollout_snapshot(file) != before:
+            raise Unavailable("changed")
 
 
 def source_stat(parts):
-    with directory(parts[:-1]) as fd:
-        return regular(os.stat(parts[-1], dir_fd=fd, follow_symlinks=False))
+    with open_rollout(parts) as file:
+        return rollout_snapshot(file)
 
 
-def ancestor_path(home, rollout_id, indexed_path):
+def ancestor_path(home, rollout_id, indexed_path, deadline):
     # State maps logical owners to the current path. Prefer it only when it
     # still names the requested immutable physical rollout.
     if indexed_path:
@@ -178,8 +324,9 @@ def ancestor_path(home, rollout_id, indexed_path):
     def scan(parts, depth=0):
         nonlocal remaining
         try:
-            with directory(parts) as fd, os.scandir(fd) as entries:
+            with directory(parts) as (parent, _), os.scandir(parent) as entries:
                 for entry in entries:
+                    check_deadline(deadline)
                     remaining -= 1
                     if remaining < 0:
                         raise Unavailable("limit")
@@ -221,19 +368,25 @@ def representations(parts):
 # Pin the parent directory and reject symlinks for the fixed database/sidecars.
 @contextmanager
 def database(parts, name, schema, *, query_timeout=0.35):
-    if sqlite3 is None:
-        raise Unavailable("sqlite")
-    with directory(parts) as fd:
-        parent = os.fstat(fd)
-        if parent.st_uid != os.geteuid() or parent.st_mode & 0o022:
-            raise Unavailable("sqlite")
-        before = _database_files(fd, name)
+    if sqlite3 is None or sqlite3.sqlite_version_info < (3, 22, 0):
+        raise Unavailable("unsupported" if WINDOWS or MACOS else "sqlite")
+    with directory(parts, private=True) as (parent, identity), ExitStack() as checked:
+        if not (WINDOWS or MACOS):
+            value = os.fstat(parent)
+            if value.st_uid != os.geteuid() or value.st_mode & 0o022:
+                raise Unavailable("sqlite")
+        before = database_files(parent, name, checked)
         if "-wal" in before and "-shm" not in before:
             raise Unavailable("sqlite")
-        uri = Path(f"/proc/self/fd/{fd}/{name}").as_uri() + "?mode=ro"
+        path = absolute_path(parts) if WINDOWS or MACOS else Path(f"/proc/self/fd/{parent}")
+        uri = (path / name).as_uri() + "?mode=ro"
         conn = sqlite3.connect(uri, uri=True, timeout=0.2)
         try:
-            conn.enable_load_extension(False)
+            # Some Apple Python builds omit this API because extensions
+            # cannot be loaded by their bundled SQLite.
+            disable_extensions = getattr(conn, "enable_load_extension", None)
+            if disable_extensions is not None:
+                disable_extensions(False)
             conn.execute("PRAGMA query_only = ON")
             conn.execute("PRAGMA trusted_schema = OFF")
             if query_timeout is not None:
@@ -248,7 +401,13 @@ def database(parts, name, schema, *, query_timeout=0.35):
             yield conn
         finally:
             conn.close()
-        after = _database_files(fd, name)
+        try:
+            with directory(parts, private=True) as (current, current_identity):
+                if current_identity != identity:
+                    raise Unavailable("changed")
+                after = database_files(current, name, checked)
+        except FileNotFoundError:
+            raise Unavailable("changed")
         # SQLite can initialize its WAL coordination files when opening a
         # clean database in WAL mode, even with mode=ro.
         initialized_wal = before.keys() == {""} and after.keys() == {"", "-wal", "-shm"} and before[""] == after[""]
@@ -256,14 +415,33 @@ def database(parts, name, schema, *, query_timeout=0.35):
             raise Unavailable("changed")
 
 
-def _database_files(fd, name):
+def database_files(parent, name, checked):
     files = {}
     for suffix in ("", "-wal", "-shm", "-journal"):
+        filename = name + suffix
         try:
-            value = os.stat(name + suffix, dir_fd=fd, follow_symlinks=False)
-            if value.st_uid != os.geteuid() or value.st_mode & 0o022:
-                raise Unavailable("sqlite")
-            files[suffix] = regular(value)[:2]
+            if WINDOWS:
+                handle = windows_open(parent / filename)
+                checked.callback(close_handle, handle)
+                files[suffix] = windows_identity(handle)
+            elif MACOS:
+                try:
+                    fd = os.open(filename, READ, dir_fd=parent)
+                except OSError as error:
+                    if error.errno == errno.ELOOP:
+                        raise Unavailable("unsupported")
+                    raise
+                checked.callback(os.close, fd)
+                macos_check(fd)
+                value = os.fstat(fd)
+                if not stat.S_ISREG(value.st_mode):
+                    raise Unavailable("unsupported")
+                files[suffix] = fingerprint(value)[:2]
+            else:
+                value = os.stat(filename, dir_fd=parent, follow_symlinks=False)
+                if value.st_uid != os.geteuid() or value.st_mode & 0o022:
+                    raise Unavailable("sqlite")
+                files[suffix] = regular(value)[:2]
         except FileNotFoundError:
             if not suffix:
                 raise
@@ -279,7 +457,7 @@ HISTORY_SCHEMA = {
 
 
 def state_path(parts, owner):
-    with database(parts, "state_5.sqlite", STATE_SCHEMA) as conn:
+    with database(parts, STATE_DB, STATE_SCHEMA) as conn:
         row = conn.execute("SELECT rollout_path FROM threads WHERE id = ? AND history_mode = 'paginated'",
                            (owner,)).fetchone()
     return row[0] if row else None
@@ -288,7 +466,7 @@ def state_path(parts, owner):
 def history_index(parts, physical_id, turns):
     positions = {}
     previous = {}
-    with database(parts, "thread_history_1.sqlite", HISTORY_SCHEMA) as conn:
+    with database(parts, HISTORY_DB, HISTORY_SCHEMA) as conn:
         projection = conn.execute("""
             SELECT next_rollout_byte_offset, next_rollout_ordinal
             FROM thread_history_projection_state WHERE thread_id = ?

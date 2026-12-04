@@ -53,18 +53,33 @@ class HistoryModel(Model):
         return events
 
 
-def steer_turn(server, thread):
+def steer_turn(server, commands, script, home, db, thread):
     def prompt(text):
         return [{"type": "text", "text": text, "text_elements": []}]
 
     Model.respond.clear()
     turn = server.result("turn/start", threadId=thread, model="gpt-5.4", effort="low",
                          input=prompt("Initial history fixture"))["turn"]["id"]
-    Model.requests.get(timeout=5)
-    queued = server.result("turn/steer", threadId=thread, expectedTurnId=turn,
-                           input=prompt("Steering history fixture"))
-    assert queued["turnId"] == turn
-    Model.respond.set()
+    try:
+        Model.requests.get(timeout=5)
+        native = read(server, thread)
+        args = dict(threadId=thread, forkedFromId=native["forkedFromId"], rolloutPath=native["path"],
+                    mode=native["historyMode"], codexHome=str(home), sqliteHome=str(db), turns=[],
+                    inProgressTurnId=turn)
+        result, stdout, stderr, caps = commands.finish(commands.start(
+            script, json.dumps(args), overrides=POLICY, timeout=10_000, cap=131073))
+        assert result["exitCode"] == 0 and not stderr and not caps, (result, stderr)
+        evidence = json.loads(stdout)
+        assert evidence["status"] == "ok" and evidence["inProgress"] == {
+            "id": turn, "model": {"status": "recorded", "value": "gpt-5.4"},
+            "effort": {"status": "recorded", "value": "low"},
+        }, evidence
+        print("Native in-progress turn model and effort match the held response.")
+        queued = server.result("turn/steer", threadId=thread, expectedTurnId=turn,
+                               input=prompt("Steering history fixture"))
+        assert queued["turnId"] == turn
+    finally:
+        Model.respond.set()
     follow_up = Model.requests.get(timeout=5)
     assert "Steering history fixture" in str(follow_up["input"])
     final = server.until(lambda frame: frame.get("method") == "turn/completed"
@@ -211,7 +226,7 @@ def verify_managed_policy(cli, script):
 
 def main(cli, browser, require_sandbox_control, managed_policy):
     assert subprocess.check_output([cli, "--version"], text=True).strip() == "codex-cli 0.171.0"
-    script = "\n".join((SCRIPTS / name).read_text() for name in ("storage.py", "extract.py"))
+    script = "\n".join((SCRIPTS / name).read_text(encoding="utf-8") for name in ("macos.py", "windows.py", "storage.py", "extract.py"))
     if managed_policy:
         verify_managed_policy(cli, script)
         return
@@ -383,7 +398,7 @@ trust_level = "trusted"
             assert native["status"] == "ok" and [turn["id"] for turn in native["turns"]] == [child_turn]
 
             steered = server.result("thread/start", cwd=str(work), historyMode="paginated")["thread"]["id"]
-            steer_id = steer_turn(server, steered)
+            steer_id = steer_turn(server, commands, checked, home, db, steered)
             native, history = recover(server, commands, checked, home, db, steered)
             assert_turn(native, steer_id, steered, "gpt-5.4", "low")
             items = history[0]["items"]

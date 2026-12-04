@@ -30,7 +30,8 @@ def invalid_constant(_value):
 
 
 class Reader:
-    def __init__(self, request):
+    def __init__(self, request, deadline=None):
+        self.deadline = time.monotonic() + 8 if deadline is None else deadline
         self.home = path_parts(request["codexHome"])
         self.path = path_parts(request["rolloutPath"])
         self.thread = request["threadId"]
@@ -39,7 +40,10 @@ class Reader:
         if (self.mode not in ("legacy", "paginated") or not UUID_RE.fullmatch(self.thread)
                 or (self.fork is not None and not UUID_RE.fullmatch(self.fork))):
             raise Unavailable("source")
-        self.sqlite_home = sqlite_home(self.home, request.get("sqliteHome"))
+        try:
+            self.sqlite_home = sqlite_home(request["codexHome"], request.get("sqliteHome"))
+        except Unavailable:
+            self.sqlite_home = None
         self.live_turn = request.get("inProgressTurnId")
         self.requested = {}
         self.live = None
@@ -72,6 +76,7 @@ class Reader:
         self.incomplete_lineage = False
 
     def line(self, stream, decode=True):
+        check_deadline(self.deadline)
         limit = min(self.remaining, MAX_LINE)
         raw = stream.readline(limit + 1)
         if not raw:
@@ -114,8 +119,12 @@ class Reader:
         else:
             self.segment(self.path, None)
         for parts, snapshot in self.snapshots:
-            if source_stat(parts) != snapshot:
+            try:
+                if source_stat(parts) != snapshot:
+                    raise Unavailable("changed")
+            except FileNotFoundError:
                 raise Unavailable("changed")
+        check_deadline(self.deadline)
         digest = hashlib.sha256(repr((self.snapshots, self.projections, self.incomplete_lineage)).encode()).hexdigest()
         result = {"source": digest, "indexUsed": self.used_index, "incompleteLineage": self.incomplete_lineage,
                   "turns": list(self.results.values())}
@@ -130,7 +139,7 @@ class Reader:
             raise Unavailable("lineage")
         self.seen.add(physical)
         snapshot = source_stat(parts)
-        with rollout_stream(parts, snapshot) as stream:
+        with rollout_stream(parts, snapshot, self.deadline) as stream:
             offset, head = self.line(stream)
             if not head or head["type"] != "session_meta":
                 raise Unavailable("source")
@@ -185,7 +194,7 @@ class Reader:
 
             rows = {}
             index = None
-            if self.mode == "paginated":
+            if self.mode == "paginated" and self.sqlite_home is not None:
                 index = optional_db(history_index, self.sqlite_home, physical, self.requested)
                 self.projections.append((physical, index[0] if index else None))
             # Native turns are bounded by lifecycle records. For a fresh pinned
@@ -212,9 +221,10 @@ class Reader:
             else:
                 self.blocked.add(turn)
         if base and base[1] > hide_before:
-            indexed_path = optional_db(state_path, self.sqlite_home, base[0])
+            indexed_path = (optional_db(state_path, self.sqlite_home, base[0])
+                            if self.sqlite_home is not None else None)
             try:
-                self.segment(ancestor_path(self.home, base[0], indexed_path), base, hide_before)
+                self.segment(ancestor_path(self.home, base[0], indexed_path, self.deadline), base, hide_before)
             except (FileNotFoundError, PermissionError):
                 # Native paginated history gives completed newer segments
                 # precedence over older ones. Preserve their exact evidence.
@@ -503,15 +513,15 @@ class Evidence:
 
 
 def stop(_signum, _frame):
-    raise Unavailable("limit")
+    global cancelled
+    cancelled = True
 
 
 def main():
-    if sys.version_info < (3, 8) or sys.platform != "linux":
+    if sys.version_info < (3, 8) or not SUPPORTED:
         return
-    signal.signal(signal.SIGALRM, stop)
-    signal.signal(signal.SIGTERM, stop)
-    signal.alarm(8)
+    if not WINDOWS:
+        signal.signal(signal.SIGTERM, stop)
     status = "invalid"
     request = {}
     reply = {}
@@ -525,8 +535,6 @@ def main():
         status = error.args[0]
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError, subprocess.SubprocessError):
         pass
-    finally:
-        signal.alarm(0)
     thread = request.get("threadId") if isinstance(request, dict) else None
     if isinstance(thread, str) and UUID_RE.fullmatch(thread):
         print(json.dumps({"version": 1, "threadId": thread, "status": status, **reply}, separators=(",", ":")))
