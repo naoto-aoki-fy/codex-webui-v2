@@ -43,14 +43,14 @@ import { Projects, type ProjectAction } from './projects.ts'
 import { isAbsoluteWorkspace, workspaceFromUri } from '../codex/workspace-path.ts'
 import { ResponseLog } from '../diagnostics/response-log.ts'
 import { validGoalDirectory, validGoalText } from '../goals/goal-texts.ts'
-import { SubagentProgress, subagentTargets, subagentTurnResult } from './subagents.ts'
+import { SubagentProgress, subagentTargets } from './subagents.ts'
 
 type Status = 'disconnected' | 'connecting' | 'connected'
 type SubagentList = {
   open: boolean
   status?: 'loading' | 'ready' | 'error'
   ids?: string[]
-  turns?: Map<string, ReturnType<typeof subagentTurnResult>>
+  turns?: Map<string, ReturnType<SubagentProgress['recordTurnSummary']>>
   refreshPending?: boolean
 }
 type Change =
@@ -2163,7 +2163,7 @@ export class AppState {
         try {
           const { data: [latest] } = await client.listTurns(id, null, 'desc', true, 1)
           if (current() && latest && this.subagentProgress.observation(id) === observed) {
-            (list.turns ??= new Map()).set(id, subagentTurnResult(latest))
+            (list.turns ??= new Map()).set(id, this.subagentProgress.recordTurnSummary(id, latest))
             this.emit({ type: 'subagents' })
           }
         } catch {
@@ -3679,9 +3679,12 @@ export class AppState {
       case 'turn/completed': {
         const { threadId, turn } = event.params
         const conversation = this.conversation(threadId)
-        const verifyingItems = conversation.turns.get(turn.id)?.verifyCompletedItems
+        const previousTurn = conversation.turns.get(turn.id)
+        const verifyingItems = previousTurn?.verifyCompletedItems
+        // The enclosing turn can include wait results already applied by item/completed.
+        const newItems = turn.items.filter(item => !previousTurn?.items.get(item.id)?.completed)
         const recordApplied = event.method === 'turn/completed'
-          ? this.responseLog.beforeCompletion(threadId, turn.id, conversation.turns.get(turn.id), turn.items)
+          ? this.responseLog.beforeCompletion(threadId, turn.id, previousTurn, turn.items)
           : undefined
         const updated = conversation.updateTurn(turn, 'event')
         if (this.parentOf(threadId) || this.subagentProgress.knows(threadId)) {
@@ -3689,7 +3692,7 @@ export class AppState {
           if (latest === updated) this.subagentProgress.observeTurn(threadId, updated)
         }
         let delegation = false
-        for (const item of turn.items) delegation = this.subagentProgress.observe(item) || delegation
+        for (const item of newItems) delegation = this.subagentProgress.observe(item) || delegation
         if (delegation) this.emit({ type: 'subagents' })
         recordApplied?.(updated)
         const compact = conversation.compaction

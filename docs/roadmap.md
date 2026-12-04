@@ -345,8 +345,8 @@ Type checking, all 619 unit tests, all 250 mocked Chrome tests and the productio
 
 The conversation header lists non-archived spawned descendants, including nested agents. The list and delegation events open the same child history route. The direct parent link, per-thread drafts and history position work on desktop and mobile.
 
-Unit coverage exercises descendant pagination, request retirement, multiple wait targets, child outcomes, read-only input and original request IDs. Mocked Chrome at 1280 and 390 px checks one completed and one running child, list retry, reconnect, launch, wait and activity links, archived child history, and parent draft and scroll restoration.
+Unit coverage exercises descendant pagination, request retirement, multiple wait targets, child outcomes, read-only input and original request IDs. It also verifies that delayed summaries and repeated wait results preserve confirmed outcomes. Mocked Chrome at 1280 and 390 px checks one completed and one running child, list retry, reconnect, launch, wait and activity links, archived child history, and parent draft and scroll restoration.
 
-Type checking, all 645 TypeScript unit tests, all 314 mocked Chrome tests and the production build passed.
+Type checking, all 647 TypeScript unit tests, all 314 mocked Chrome tests and the production build passed.
 
 App Server 0.171.0 with a credential-free local Responses fixture generated two V1 children and a view-only V2 child. The native fixture matched generated IDs across the descendant pages, launch, wait and path activity events, and opened history. Production Chrome opened the native conversations from the list and stored events. Authenticated provider and hosted deployment checks remain pending. [Protocol and native fixture](protocol.md#subagent-conversations)

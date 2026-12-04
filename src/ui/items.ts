@@ -7,6 +7,8 @@ import type { ThreadItem } from '../protocol/generated/v2/ThreadItem.ts'
 import type { TurnPlanUpdatedNotification } from '../protocol/generated/v2/TurnPlanUpdatedNotification.ts'
 import type { FileUpdateChange } from '../protocol/generated/v2/FileUpdateChange.ts'
 import { commandOutputLimit, type ItemView } from '../state/conversation.ts'
+import { subagentTargets } from '../state/subagents.ts'
+import { threadHash } from '../state/thread-route.ts'
 import { diffText } from './diff.ts'
 import { historicalImageUrl } from '../codex/image-input.ts'
 import { parseMarkdown, type MarkdownView } from './markdown.ts'
@@ -576,5 +578,3 @@ export class ItemElement {
     this.updateMetadata(view, turn)
   }
 }
-import { subagentTargets } from '../state/subagents.ts'
-import { threadHash } from '../state/thread-route.ts'

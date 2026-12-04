@@ -16,7 +16,7 @@ const statuses = {
 } as const
 
 type Status = keyof typeof statuses
-type Progress = { status?: Status; message?: string }
+type Progress = { status?: Status; message?: string; turnId?: string }
 type EventProgress = Progress & { id: string; path?: string; initial?: boolean; activityCompletion?: boolean }
 
 function text(value: unknown) {
@@ -80,7 +80,7 @@ function itemProgress(item?: ThreadItem): EventProgress[] {
   })
 }
 
-function apply(progress: Map<string, Progress>, { id, status, message, initial, activityCompletion }: EventProgress) {
+function apply(progress: Map<string, Progress>, { id, status, message, turnId, initial, activityCompletion }: EventProgress) {
   const current = progress.get(id)
   // Spawn reports an initial target snapshot. Child events can arrive first.
   if (initial && !terminal(status) && current?.status && current.status !== 'pendingInit') {
@@ -89,28 +89,41 @@ function apply(progress: Map<string, Progress>, { id, status, message, initial, 
   }
   // Activity can announce the end before or after the specific turn result.
   if (activityCompletion && (current?.status === 'failed' || current?.status === 'interrupted')) status = undefined
-  const next = { status: status ?? current?.status, message: message ?? current?.message }
-  if (!current || next.status !== current.status || next.message !== current.message) progress.set(id, next)
+  const next = {
+    status: status ?? current?.status,
+    message: message ?? current?.message,
+    turnId: turnId ?? (!status || status === current?.status ? current?.turnId : undefined),
+  }
+  if (!current || next.status !== current.status || next.message !== current.message
+    || next.turnId !== current.turnId) progress.set(id, next)
 }
 
 function terminal(status?: Status) {
   return status && status !== 'pendingInit' && status !== 'running'
 }
 
+function keepTerminalTurn(latest?: Progress, known?: Progress) {
+  if (!known?.turnId || latest?.turnId !== known.turnId || !terminal(known.status)) return latest
+  return { ...known, message: known.message ?? latest.message }
+}
+
 function turnProgress(turn?: TurnView): Progress | undefined {
   if (!turn) return
-  if (turn.status === 'inProgress') return { status: 'running' }
+  if (turn.status === 'inProgress') return { status: 'running', turnId: turn.id }
   const messages = [...turn.items.values()].reverse().flatMap(({ item, completed }) => {
     if (!completed || item?.type !== 'agentMessage' || item.phase === 'commentary') return []
     return [item.text]
   })
-  return { status: turn.status, message: excerpt(turn.error ?? messages.find(value => text(value))) }
+  return { status: turn.status, turnId: turn.id, message: excerpt(turn.error ?? messages.find(value => text(value))) }
 }
 
-export function subagentTurnResult(turn: Turn): Progress {
-  if (turn.status === 'inProgress') return { status: 'running' }
+function subagentTurnResult(turn: Turn): Progress {
+  if (turn.status === 'inProgress') return { status: 'running', turnId: turn.id }
   const message = [...turn.items].reverse().find(item => item.type === 'agentMessage' && item.phase !== 'commentary' && text(item.text))
-  return { status: turn.status, message: excerpt(turn.error?.message ?? (message?.type === 'agentMessage' ? message.text : undefined)) }
+  return {
+    status: turn.status, turnId: turn.id,
+    message: excerpt(turn.error?.message ?? (message?.type === 'agentMessage' ? message.text : undefined)),
+  }
 }
 
 export class SubagentProgress {
@@ -124,10 +137,11 @@ export class SubagentProgress {
     if (!sameEndpoint) {
       this.retained.clear()
       this.paths.clear()
-    } else for (const [id, { status, message }] of this.live) {
+    } else for (const [id, progress] of this.live) {
       const previous = this.retained.get(id)
-      this.retained.set(id, { status: terminal(status) ? status : undefined,
-        message: message ?? previous?.message })
+      const current = progress.status === 'running' ? keepTerminalTurn(progress, previous) : progress
+      const outcome = !current?.status ? previous : terminal(current.status) ? current : undefined
+      this.retained.set(id, { ...outcome, message: current?.message ?? previous?.message })
     }
     this.live.clear()
   }
@@ -147,6 +161,14 @@ export class SubagentProgress {
   observeTurn(id: string, turn: TurnView) {
     const progress = turnProgress(turn)
     if (progress) apply(this.live, { id, ...progress })
+  }
+
+  recordTurnSummary(id: string, turn: Turn) {
+    const result = subagentTurnResult(turn)
+    const known = this.retained.get(id)
+    const confirmed = keepTerminalTurn(result, known) ?? result
+    if (terminal(confirmed.status)) this.retained.set(id, confirmed)
+    return confirmed
   }
 
   useHistory(conversation?: Conversation) {
@@ -183,14 +205,16 @@ export class SubagentProgress {
     const live = this.live.get(id)
     const saved = this.saved.get(id)
     const retained = this.retained.get(id)
-    const turn = turnProgress([...conversation?.turns.values() ?? []].at(-1))
-    const result = (live?.status === 'pendingInit' && (turn || snapshot || status.type === 'active') ? undefined : live?.status)
-      ?? turn?.status ?? snapshot?.status ?? (terminal(saved?.status) ? saved?.status : undefined) ?? retained?.status
+    const displayed = turnProgress([...conversation?.turns.values() ?? []].at(-1))
+    const turn = keepTerminalTurn(keepTerminalTurn(snapshot ?? displayed, displayed), retained)
+    const liveObsolete = (live?.status === 'pendingInit' && (turn || status.type === 'active'))
+      || (live?.status === 'running' && live.turnId && live.turnId === turn?.turnId && terminal(turn.status))
+    const progress = live?.status && !liveObsolete ? live : turn ?? (terminal(saved?.status) ? saved : retained)
     return {
       id, name: this.label(id, thread),
-      status: result ? statuses[result] : status.type === 'active' ? 'Running' : status.type === 'systemError' ? 'Failed'
+      status: progress?.status ? statuses[progress.status] : status.type === 'active' ? 'Running' : status.type === 'systemError' ? 'Failed'
         : status.type === 'idle' ? 'Idle' : 'Unknown',
-      excerpt: live?.message ?? turn?.message ?? snapshot?.message ?? saved?.message ?? retained?.message,
+      excerpt: progress?.message ?? live?.message ?? turn?.message ?? displayed?.message ?? saved?.message ?? retained?.message,
     }
   }
 }
