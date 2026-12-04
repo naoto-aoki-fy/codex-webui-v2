@@ -6713,6 +6713,103 @@ test('invalidates the offered fork retry when switching conversations or reconne
   expect(fixture.frames.filter(frame => frame.method === 'thread/fork')).toHaveLength(1)
 })
 
+test('retires an offered fork retry when a New thread link is visited and Back returns to the source', async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.enableForks('uncertain')
+  const fork = page.locator('#fork-thread')
+  const retry = page.getByRole('button', { name: 'Fork again', exact: true })
+  const feedback = page.locator('main .fork-feedback')
+  await page.goto('/#/thread/alpha')
+  await fork.click()
+  await expect(feedback).toContainText('App Server may have created the fork.')
+  await fork.click()
+  await expect(retry).toBeVisible()
+
+  await page.evaluate(() => { location.hash = '#/new' })
+  await expect(page.getByRole('heading', { name: 'New thread', exact: true })).toBeVisible()
+  await page.goBack()
+  await expect(page).toHaveURL(/#\/thread\/alpha$/)
+  await expect(fork).toBeVisible()
+  await expect(retry).toBeHidden()
+  await fork.click()
+  await expect(retry).toBeVisible()
+  expect(fixture.frames.filter(frame => frame.method === 'thread/fork')).toHaveLength(1)
+})
+
+for (const goBack of [false, true]) {
+  test(`retires the fork preflight when entering New thread${goBack ? ' and returning to the source' : ''}`, async ({ page }) => {
+    const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+    fixture.enableForks('defer')
+    await page.goto('/#/thread/alpha')
+    await page.evaluate(() => localStorage.setItem('codex-webui.v2.fork-unconfirmed.alpha', 'true'))
+    const fork = page.locator('[data-turn-id=middle]').getByRole('button', { name: 'Fork', exact: true })
+    await fork.click()
+    const match = (params: Record<string, unknown>) => (params.includedThreadIds as string[] | undefined)?.[0] === 'alpha'
+    const checks = () => fixture.frames.filter(frame => frame.method === 'thread/list' && match(frame.params ?? {})).length
+    const previous = checks()
+    const release = fixture.holdThreadPage(match)
+    await page.getByRole('button', { name: 'Fork again', exact: true }).click()
+    await expect.poll(checks).toBe(previous + 1)
+    const feedback = page.locator('#sidebar .fork-feedback')
+    await expect(feedback).toContainText('Creating conversation fork…')
+    await page.getByRole('link', { name: 'New thread', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'New thread', exact: true })).toBeVisible()
+    const draft = page.getByRole('textbox', { name: 'Message' })
+    await draft.fill('Keep my new draft')
+    const newUrl = page.url()
+    if (goBack) {
+      await page.goBack()
+      await expect(page).toHaveURL(/#\/thread\/alpha$/)
+    }
+
+    release()
+    await expect.poll(async () => ({
+      creating: await feedback.isVisible(),
+      requests: fixture.frames.filter(frame => frame.method === 'thread/fork').length,
+    })).toEqual({ creating: false, requests: 0 })
+    if (goBack) await expect(page).toHaveURL(/#\/thread\/alpha$/)
+    else {
+      await expect(page).toHaveURL(newUrl)
+      await expect(draft).toHaveValue('Keep my new draft')
+    }
+  })
+}
+
+test('keeps the mobile New thread draft and offers Open fork after a late fork acknowledgment', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 760 })
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.enableForks('defer')
+  await page.goto('/#/thread/alpha')
+  await page.evaluate(() => localStorage.setItem('codex-webui.v2.fork-unconfirmed.alpha', 'true'))
+  await page.locator('[data-turn-id=middle]').getByRole('button', { name: 'Fork', exact: true }).click()
+  await page.getByRole('button', { name: 'Fork again', exact: true }).click()
+  const forks = () => fixture.frames.filter(frame => frame.method === 'thread/fork').map(frame => frame.params)
+  await expect.poll(forks).toEqual([
+    { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true, lastTurnId: 'middle' },
+  ])
+  await page.getByRole('button', { name: 'Threads', exact: true }).click()
+  await page.getByRole('link', { name: 'New thread', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'New thread', exact: true })).toBeVisible()
+  const newUrl = page.url()
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  await draft.fill('Keep this new draft')
+
+  fixture.releaseFork()
+  const open = page.getByRole('main').getByRole('link', { name: 'Open fork', exact: true })
+  await expect(open).toBeVisible()
+  await expect(open).toHaveAttribute('href', '#/thread/fork-1')
+  await expect(page).toHaveURL(newUrl)
+  await expect(draft).toHaveValue('Keep this new draft')
+  expect(forks()).toHaveLength(1)
+  await open.click()
+  await expect(page).toHaveURL(/#\/thread\/fork-1$/)
+  await expect(page.getByText('Middle answer', { exact: true })).toBeVisible()
+  await expect(page.getByText('Later answer', { exact: true })).toHaveCount(0)
+  await page.goBack()
+  await expect(page).toHaveURL(newUrl)
+  await expect(draft).toHaveValue('Keep this new draft')
+})
+
 test('browses server files, copies paths, and recovers from directory errors', async ({ page }) => {
   const fixture = await installFixture(page)
   await page.addInitScript(() => {

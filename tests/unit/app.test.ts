@@ -1751,11 +1751,14 @@ test('keeps a valid destination discoverable after newer navigation, including l
 })
 
 test.each([undefined, 'first'])('rechecks navigation ownership before submitting a fork at %s', async cutoff => {
-  const { app, sentForks, checkSource } = await setupFork()
+  const { app, socket, sentForks } = await setupFork()
   const operation = app.fork('a', cutoff)
+  socket.reply('thread/list', historyPage(forkSource))
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/read'))
+  const sourceRead = socket.sent.at(-1)!
   await app.select(null)
   await app.select('a')
-  await checkSource()
+  socket.receive({ id: sourceRead.id, result: { thread: forkSource } })
   await operation
   expect(sentForks()).toHaveLength(0)
 })

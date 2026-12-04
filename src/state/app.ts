@@ -169,6 +169,7 @@ export class AppState {
   private fullHistoryReads = new WeakMap<HistoryPage, Promise<void>>()
   private visibleHistoryTurns: string[] = []
   private selectionRevision = 0
+  private forkSourceRevision = 0
   private readOnOpen?: { id: string; displayed: boolean; checking?: boolean }
   private readonly forkHistoryChecks = new Map<string, ForkHistoryCheck>()
   private historyEndpoint?: string
@@ -2282,6 +2283,7 @@ export class AppState {
     this.responseLog.reset('thread-switch', id)
     if (this.active?.goal.read === 'loading') this.active.goal.read = 'unread'
     this.selectionRevision++
+    this.forkSourceRevision++
     this.subagents = { open: false }
     this.readOnOpen = undefined
     this.mcp?.reset()
@@ -3154,6 +3156,14 @@ export class AppState {
     return cutoff === undefined ? this.canFork : this.canForkFromTurn && this.forkTurnEligible(this.activeId!, cutoff)
   }
 
+  leaveForkSource() {
+    this.forkSourceRevision++
+    if (this.forkFeedback) {
+      this.forkFeedback = undefined
+      this.emit({ type: 'controls' })
+    }
+  }
+
   private forkAttempts(id: string) {
     return new ForkAttempts(this.preferences, this.preferenceKey(`fork-unconfirmed.${id}`))
   }
@@ -3220,21 +3230,22 @@ export class AppState {
       this.emit({ type: 'controls' })
       return
     }
-    const selection = this.selectionRevision
+    const sourceRevision = this.forkSourceRevision
+    const ownsSource = () => sourceRevision === this.forkSourceRevision
     this.forking = id
     this.forkFeedback = undefined
     this.emit({ type: 'controls' })
     let attempt: string | undefined
     try {
       const stored = await this.lookupArchive(client, id, false)
-      if (this.client !== client) return
+      if (this.client !== client || !ownsSource()) return
       if (!stored) {
         this.forkFeedback = { message: 'The source is no longer in the stored, unarchived thread list. Refresh the conversation before forking.' }
         return
       }
       const source = await this.refreshThread(client, id)
-      if (this.client !== client) return
-      if (!source || selection !== this.selectionRevision || !this.forkSourceEligible(id, cutoff !== undefined)
+      if (this.client !== client || !ownsSource()) return
+      if (!source || !this.forkSourceEligible(id, cutoff !== undefined)
         || (cutoff !== undefined && !this.forkTurnEligible(id, cutoff))) {
         this.forkFeedback = { message: 'The source conversation changed. Reopen it and check its history before forking.' }
         return
@@ -3297,11 +3308,11 @@ export class AppState {
       }
       void this.saveForkTitle(client, destinationId, title, message)
       this.emit({ type: 'threads' })
-      if (selection === this.selectionRevision) void this.select(destinationId)
+      if (ownsSource()) void this.select(destinationId)
       else if (this.activeId === destinationId) void this.resume(destinationId)
       void this.refreshFastMode(client, destinationId, live)
     } catch (error) {
-      if (this.client !== client) return
+      if (this.client !== client || (!attempt && !ownsSource())) return
       if (attempt && (!(error instanceof RpcRemoteError) || ![-32601, -32602].includes(error.code))) {
         this.forkFeedback = { message: uncertainForkMessage }
         void this.refreshThreadList('ordinary', true)

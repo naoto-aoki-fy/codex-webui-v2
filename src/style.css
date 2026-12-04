@@ -1306,7 +1306,7 @@ dialog :is(select, summary):focus-visible {
 }
 #new-thread-model-status, #new-thread-provider-status, #composer-provider { overflow-wrap: anywhere; }
 [data-new-thread] :is(.conversation-context, .toolbar-actions, #conversation-project, #conversation-pane,
-  main > .fork-feedback, #approvals, #approval-summary,
+  main > .fork-feedback:not(:has(> a:not([hidden]))), #approvals, #approval-summary,
   #hide-composer, #show-threads-from-expanded) { display: none; }
 .layout[data-composer="expanded"] #new-thread-settings { display: none; }
 #new-thread-composer-feedback:not(:has(> :not([hidden]))) { display: none; }
