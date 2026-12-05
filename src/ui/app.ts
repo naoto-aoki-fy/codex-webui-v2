@@ -120,6 +120,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   let newThreadRoute: NewThreadRoute | undefined
   let newDraft: NewThreadDraft | undefined
   const newDrafts = new Map<string, NewThreadDraft>()
+  const failedSendDrafts = new WeakSet<NewThreadDraft>()
   let cancelingNewThread = false
   let createTarget: NewThreadTarget = null
   let optionsSignature = ''
@@ -231,6 +232,12 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     }
   }
 
+  function restoreFailedSendComposer() {
+    if (standby.active || !newDraft || !failedSendDrafts.delete(newDraft) || composerView !== 'expanded') return false
+    setComposerView('normal', false)
+    return true
+  }
+
   hideComposer.onclick = () => setComposerView('collapsed')
   showComposer.onclick = () => setComposerView('normal')
   expandComposer.onclick = () => setComposerView(composerView === 'expanded' ? 'normal' : 'expanded')
@@ -241,18 +248,6 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       resizeComposer()
     })
   }
-  composer.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || event.defaultPrevented) return
-    if (composerTools.open) {
-      event.preventDefault()
-      composerTools.open = false
-      composerToolsTrigger.focus()
-    } else if (composerView === 'expanded') {
-      event.preventDefault()
-      setComposerView('normal')
-    } else if (newDraft) leaveNewThread()
-  })
-
   function resizeComposer() {
     if (composerView === 'expanded' || (composerView === 'collapsed' && !newDraft)) return
     const draftTop = draft.scrollTop
@@ -668,10 +663,12 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       userInput.render()
       sidebar.showDrawer(!id && !newDraft, id || newDraft ? heading : undefined)
     }
-    renderControls()
+    if (!restoreFailedSendComposer()) renderControls()
     if (changed && newDraft && focusRoute) {
       // Avoid opening the virtual keyboard before the user taps the editor.
-      const focus = mobile.matches || draft.disabled ? heading : draft
+      const focus = mobile.matches || draft.disabled
+        ? (composerView === 'expanded' ? expandComposer : heading)
+        : draft
       focus.focus({ preventScroll: true })
     } else if (changed) {
       composerSettings.render()
@@ -883,9 +880,18 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     if (create.getAttribute('aria-disabled') !== 'true') navigateNewThread(createTarget)
   })
   retryProjects.onclick = () => { void app.loadProjects() }
-  layout.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !event.defaultPrevented && !sidebar.drawerOpen && newDraft
-      && !document.querySelector('dialog[open]')) leaveNewThread()
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || standby.active || sidebar.drawerOpen
+      || document.querySelector('dialog[open]')) return
+    const target = event.target
+    if (composerTools.open && (composerView === 'expanded' || (target instanceof Node && composer.contains(target)))) {
+      event.preventDefault()
+      composerTools.open = false
+      composerToolsTrigger.focus()
+    } else if (composerView === 'expanded') {
+      event.preventDefault()
+      setComposerView('normal')
+    } else if (newDraft && target instanceof Node && layout.contains(target)) leaveNewThread()
   })
 
   async function createFromComposer(send: boolean) {
@@ -905,9 +911,9 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       },
       failed: message => {
         body.error = message
+        if (send) failedSendDrafts.add(body)
         if (body !== newDraft || cancelingNewThread || app.connectionEndpoint !== endpoint || location.hash !== route?.hash) return
-        if (send && composerView === 'expanded') setComposerView('normal', false)
-        else renderControls()
+        if (!restoreFailedSendComposer()) renderControls()
       },
     })
   }

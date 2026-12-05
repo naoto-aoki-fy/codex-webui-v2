@@ -147,6 +147,10 @@ The follow-up handles rejected creation after Back and Forward. A rejection rest
 
 **Follow-up partial verification against `00e8843`.** `npm run verify:partial -- --base 00e8843 --workers=4 --retries=1` exited 0 in 408.73 s with the follow-up staged on `bc136e7`. Type checking and all 411 Vitest tests passed. Python ran 71 cases with three platform skips. The unfiltered fallback matched all 362 mocked Chrome cases in 356.84 s, with no skips or retries.
 
+Escape restores the expanded composer even after focus moves to the page body. An open model picker still handles Escape first. Returning to an expanded mobile draft focuses Restore without opening the keyboard. A late Send rejection restores normal view when its draft is next shown, without closing a different draft or blocking deliberate re-expansion afterward. Eight focused mocked Chrome cases passed in 12.0 s and reproduced the dimensions above, including 12 px padding on each side in all eight layout combinations and the 332 px usable width at 390 px.
+
+**Final candidate partial verification against `00e8843`.** `npm run verify:partial -- --base 00e8843 --workers=4 --retries=1` exited 0 in 408.96 s with the keyboard and late-rejection fixes staged on `eb860f3`. Type checking and all 411 Vitest tests passed. Python ran 71 cases with three platform skips. Shared app code triggered unfiltered coverage and all 363 mocked Chrome cases matched the plan in 353.04 s with no skips or retries. The passing run used the isolated test root described above. The direct run had stopped at SQLite ownership checks, and the first isolated attempt stopped when the Playwright port was occupied.
+
 ### Icon button spacing
 
 Copy, group pagination and icon-only toolbar buttons use 24 × 24 px controls with centered artwork. The history heading reserves 24 px for **Refresh list** and another 24 px when **List options** is visible. The Subagents button expands horizontally when it displays a count.
