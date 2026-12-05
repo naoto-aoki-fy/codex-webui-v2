@@ -1,7 +1,9 @@
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, expect, test } from 'vitest'
 import { gitChanges, planSelection, readPlaywrightInventory, runCommand } from '../../scripts/test-impact.mjs'
 
@@ -79,6 +81,53 @@ function plan(project: ReturnType<typeof repo>, samples = cases) {
 }
 
 const names = (result: ReturnType<typeof plan>) => result.selected.map(item => item.titlePath.at(-1))
+
+test('includes the exact cross-feature consumers from installed Playwright discovery', () => {
+  const cwd = fileURLToPath(new URL('../../', import.meta.url))
+  const cli = createRequire(import.meta.url).resolve('@playwright/test/cli')
+  const folder = mkdtempSync(join(tmpdir(), 'codex-impact-real-discovery-'))
+  folders.push(folder)
+  const report = join(folder, 'discovered.json')
+  const discovery = spawnSync(process.execPath, [cli, 'test', '--list', '--forbid-only', '--reporter=json'], {
+    cwd, env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_FILE: report },
+    encoding: 'utf8', timeout: 15_000,
+  })
+  expect(discovery.status, discovery.error?.message || discovery.stderr || discovery.stdout).toBe(0)
+  const json = JSON.parse(readFileSync(report, 'utf8'))
+  expect(json.errors).toEqual([])
+  const inventory = readPlaywrightInventory(json, cwd)
+
+  const endpointApprovals = 'switches servers, restores endpoint-specific drafts and recovers from a failed URL'
+  const cases = [
+    {
+      path: 'src/ui/approvals.ts', area: 'approvals-subagents', spec: 'webui.spec.ts',
+      titles: [endpointApprovals, ...['1440×900', '390×760'].map(viewport => `follows OS palette changes at ${viewport}`)],
+    },
+    {
+      path: 'src/ui/request-auto-display.ts', area: 'approvals-subagents', spec: 'webui.spec.ts',
+      titles: [endpointApprovals, ...[1280, 390].map(width => `freezes both views during standby and restores live state at ${width}px`)],
+    },
+    {
+      path: 'src/ui/message-recovery.ts', area: 'composer', spec: 'history-metadata.spec.ts',
+      titles: ['default', 'conflict', 'missing', 'before-ack'].map(mode =>
+        `corrects acknowledged Plan posts from rollout ${mode} evidence`),
+    },
+    {
+      path: 'src/ui/page-title.ts', area: 'threads', spec: 'webui.spec.ts',
+      titles: ['searches Workspace files and inserts a quoted path over selected draft text'],
+    },
+  ]
+  for (const { path, area, spec, titles } of cases) {
+    const result = planSelection('impact', [{ path, statuses: [{ source: 'unstaged', status: 'M' }] }], inventory)
+    expect(result.mode, path).toBe('affected')
+    for (const title of titles) {
+      expect(result.selected, `${path} must include ${title}`).toContainEqual(expect.objectContaining({
+        project: '', spec: `tests/browser/${spec}`, titlePath: [title],
+        reasons: expect.arrayContaining([`area:${area}`]),
+      }))
+    }
+  }
+}, 20_000)
 
 test('uses smoke for an explicitly reported empty Git change set or documented non-runtime paths', () => {
   const project = repo()

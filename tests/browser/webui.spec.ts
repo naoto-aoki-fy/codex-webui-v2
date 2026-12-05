@@ -691,7 +691,7 @@ async function createEmptyThread(page: Page) {
   await page.getByRole('button', { name: 'Create new thread', exact: true }).click()
 }
 
-test('switches servers, restores endpoint-specific drafts and recovers from a failed URL', { tag: ['@connection', '@composer', '@persistence', '@threads'] }, async ({ page, baseURL }) => {
+test('switches servers, restores endpoint-specific drafts and recovers from a failed URL', { tag: ['@connection', '@composer', '@persistence', '@threads', '@approvals-subagents'] }, async ({ page, baseURL }) => {
   const defaultEndpoint = new URL('/codex/ws', baseURL!.replace(/^http/, 'ws')).href
   const remoteEndpoint = 'wss://pc.example.test/codex/ws'
   const failedEndpoint = 'wss://unreachable.example.test/codex/ws'
@@ -2588,7 +2588,7 @@ test.describe('touch copy feedback with reduced motion', () => {
 })
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 }]) {
-  test(`follows OS palette changes at ${viewport.width}×${viewport.height}`, { tag: ['@threads', '@history', '@composer', ...(viewport.width < 768 ? ['@mobile'] : [])] }, async ({ page }, testInfo) => {
+  test(`follows OS palette changes at ${viewport.width}×${viewport.height}`, { tag: ['@threads', '@history', '@composer', '@approvals-subagents', ...(viewport.width < 768 ? ['@mobile'] : [])] }, async ({ page }, testInfo) => {
     await page.setViewportSize(viewport)
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
     const fixture = await installFixture(page, '**/codex/ws', false, false, true)
@@ -6845,7 +6845,7 @@ test('browses server files, copies paths, and recovers from directory errors', {
   await expect(workspace).toBeFocused()
 })
 
-test('searches Workspace files and inserts a quoted path over selected draft text', { tag: ['@workspace', '@composer'] }, async ({ page }) => {
+test('searches Workspace files and inserts a quoted path over selected draft text', { tag: ['@workspace', '@composer', '@threads'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/#/thread/alpha')
   const draft = page.getByRole('textbox', { name: 'Message' })
@@ -8417,7 +8417,7 @@ for (const width of [1280, 390]) {
     await expect(message).toHaveValue('Draft from expanded input')
   })
 
-  test(`freezes both views during standby and restores live state at ${width}px`, { tag: ['@connection', '@history', '@notifications', '@threads', '@composer', '@mobile'] }, async ({ page }) => {
+  test(`freezes both views during standby and restores live state at ${width}px`, { tag: ['@connection', '@history', '@notifications', '@threads', '@composer', '@mobile', '@approvals-subagents'] }, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 })
     await page.emulateMedia({ colorScheme: 'light' })
     const fixture = await installFixture(page)

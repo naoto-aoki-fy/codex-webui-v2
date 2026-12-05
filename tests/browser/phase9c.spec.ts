@@ -148,7 +148,7 @@ const notifications = (page: Page) => page.locator('#toggle-browser-notification
 const closeQuestion = (page: Page) => page.locator('#user-input-dialog').getByRole('button', { name: 'Close' }).click()
 const closeApproval = (page: Page) => page.locator('#approval-dialog').getByRole('button', { name: 'Close' }).click()
 
-test('requests permission on enable and delivers only new hidden-page events with fixed text', { tag: ['@notifications', '@persistence'] }, async ({ page }) => {
+test('requests permission on enable and delivers only new hidden-page events with fixed text', { tag: ['@notifications', '@persistence', '@approvals-subagents'] }, async ({ page }) => {
   await mockNotifications(page)
   const server = await fixture(page, true)
   await page.goto(`/#/thread/${thread.id}`)
@@ -287,7 +287,7 @@ test('delivers all eligible event types only for the hidden tab’s selected thr
   expect(await messages()).toEqual([...expected, ...expected])
 })
 
-test('uses each hidden tab’s selection independently, including when both select the same thread', { tag: ['@notifications', '@threads'] }, async ({ page, context }) => {
+test('uses each hidden tab’s selection independently, including when both select the same thread', { tag: ['@notifications', '@threads', '@approvals-subagents'] }, async ({ page, context }) => {
   const second = await context.newPage()
   await context.addInitScript(() => localStorage.setItem('codex-webui.v2.browser-notifications', 'enabled'))
   const tabs = [{ page, initial: thread }, { page: second, initial: otherThread }]
@@ -329,7 +329,7 @@ test('uses each hidden tab’s selection independently, including when both sele
   ])
 })
 
-test('ignores late permission results across destination switches and keeps settings per destination', { tag: ['@notifications', '@connection', '@persistence'] }, async ({ page }) => {
+test('ignores late permission results across destination switches and keeps settings per destination', { tag: ['@notifications', '@connection', '@persistence', '@approvals-subagents'] }, async ({ page }) => {
   await mockNotifications(page)
   const server = await fixture(page)
   await page.goto('/')
@@ -463,7 +463,7 @@ for (const replay of ['approvals', 'question'] as const) {
   })
 }
 
-test('preserves the lit favicon through theme changes and reconnect and clears it on destination change and reload', { tag: ['@notifications', '@connection', '@persistence', '@history'] }, async ({ page }) => {
+test('preserves the lit favicon through theme changes and reconnect and clears it on destination change and reload', { tag: ['@notifications', '@connection', '@persistence', '@history', '@approvals-subagents'] }, async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' })
   await mockNotifications(page, { hidden: true })
   const server = await fixture(page)

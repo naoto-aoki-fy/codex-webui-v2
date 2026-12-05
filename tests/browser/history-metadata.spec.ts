@@ -735,7 +735,7 @@ test.describe('', { tag: '@history' }, () => {
   })
 
   for (const recordedMode of ['default', 'conflict', 'missing', 'before-ack'] as const) {
-    test(`corrects acknowledged Plan posts from rollout ${recordedMode} evidence`, { tag: ['@providers', '@protocol'] }, async ({ page }) => {
+    test(`corrects acknowledged Plan posts from rollout ${recordedMode} evidence`, { tag: ['@providers', '@protocol', '@composer'] }, async ({ page }) => {
       const id = '00000000-0000-4000-a000-000000000016'
       const thread = { id, name: 'Plan evidence', cwd: '/workspace', path: '/history/plan-evidence.jsonl',
         historyMode: 'paginated', status: { type: 'idle' } }
