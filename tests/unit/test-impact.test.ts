@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawnSync, type SpawnSyncOptions } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -355,6 +355,9 @@ function command(project: ReturnType<typeof repo>, args: string[], {
       writeFileSync(path, JSON.stringify(playwrightReport(project.cwd, samples, !argv.includes('--list'))))
     }
     if (argv.includes('--test-list')) calls.push(['test-list contents', readFileSync(argv.at(-1)!, 'utf8')])
+    if (options.env.CODEX_IMPACT_SMOKE_SELECTION) {
+      calls.push(['smoke identity contents', readFileSync(options.env.CODEX_IMPACT_SMOKE_SELECTION, 'utf8')])
+    }
     return { status: argv.includes('test:browser') ? browserExit : unitFailure && [executable, ...argv].includes(unitFailure) ? 5 : 0 }
   }
   const code = runCommand([...args, '--json'], {
@@ -495,15 +498,121 @@ test('keeps a prefix selection narrow if all matching descendants are already se
   expect(result.calls[2][1]).toContain('[chrome] › mixed.spec.ts › profile › opens > account')
 })
 
-test('keeps the dedicated smoke command smoke-only without a test list', () => {
+test('dedicated smoke uses exact list entries even when a file and project contain @smoke', () => {
   const project = repo()
-  const special = { ...cases[0], title: 'smoke case › title with a separator' }
-  const result = command(project, ['smoke'], { discovered: [special, ...cases.slice(1)], executed: [special] })
+  const smoke = { ...cases[0], file: 'literal @smoke filename.spec.ts', project: 'literal @smoke project' }
+  const peer = { ...smoke, title: 'not smoke', tags: ['connection', '@smoke'] }
+  const result = command(project, ['smoke'], { discovered: [smoke, peer], executed: [smoke] })
   expect(result.code).toBe(0)
   expect(result.report).toMatchObject({ mode: 'smoke', fallbacks: [], counts: { uniquePlanned: 1 } })
-  expect(result.calls[1]).toContain('--grep')
-  expect(result.calls[1]).not.toContain('--test-list')
+  expect(result.calls[1]).toContain('--test-list')
+  expect(result.calls[1]).toContain('--add-reporter')
+  expect(result.calls[1]).not.toContain('--grep')
+  expect(result.calls[2][1]).toBe('[literal @smoke project] › literal @smoke filename.spec.ts › direct › starts cleanly\n')
 })
+
+test.each([
+  { title: 'smoke › literal separator', file: 'mixed.spec.ts', unselected: null, issue: 'cannot represent' },
+  { title: 'smoke', file: 'name\nwith newline.spec.ts', unselected: null, issue: 'cannot represent' },
+  { title: 'profile', file: 'mixed.spec.ts', unselected: { title: 'opens', suite: 'profile' }, issue: 'title prefix' },
+])('dedicated smoke uses exact runner identities if an entry is ambiguous ($issue, $title)', ({ title, file, unselected, issue }) => {
+  const project = repo()
+  const smoke = { title, file, tags: ['history', 'smoke'] }
+  const peer = { title: 'non-smoke peer', file, tags: ['threads'], ...unselected }
+  const result = command(project, ['smoke'], { discovered: [smoke, peer], executed: [smoke] })
+  expect(result.code).toBe(0)
+  expect(result.report).toMatchObject({
+    mode: 'smoke', fallbacks: [], smokeIdentityFilter: { reason: expect.stringContaining(issue) },
+    counts: { uniquePlanned: 1 }, execution: { matchesPlan: true },
+  })
+  expect(result.calls.filter(args => args.includes('test:browser'))).toHaveLength(1)
+  expect(result.calls[1]).toContain('--add-reporter')
+  expect(result.calls[1]).not.toContain('--test-list')
+  expect(result.calls[1]).not.toContain('--grep')
+  expect(JSON.parse(result.calls[2][1]).map((key: string) => JSON.parse(key))).toEqual([
+    { project: '', spec: `tests/browser/${file}`, titlePath: [title] },
+  ])
+})
+
+test.each([false, true])('pinned Playwright runs only genuine smoke and isolates existing state with exceptional identities=%s', exceptional => {
+  const project = repo()
+  const require = createRequire(import.meta.url)
+  const cli = require.resolve('@playwright/test/cli')
+  const playwright = require.resolve('@playwright/test')
+  const fixture = 'tests/browser/literal @smoke filename.spec.cjs'
+  const dependency = 'tests/browser/setup.spec.cjs'
+  const defaultState = 'test-results/.last-run.json'
+  const externalState = join(project.cwd, 'external-last-run.json')
+  const markers = join(project.cwd, 'case-markers.txt')
+  const caseCode = `
+    const { appendFileSync } = require('node:fs')
+    const { test } = require(${JSON.stringify(playwright)})
+    const mark = label => ({}, testInfo) => appendFileSync(process.env.CODEX_IMPACT_FIXTURE_MARKERS, testInfo.project.name + ':' + label + '\\n')
+  `
+  const edgeCases = exceptional ? `
+    test('smoke › title', { tag: ['@history', '@smoke'] }, mark('separator'))
+    test('profile', { tag: ['@history', '@smoke'] }, mark('profile'))
+    test.describe('profile', () => test('opens', { tag: '@threads' }, mark('unselected descendant')))
+  ` : ''
+  project.put(fixture, `${caseCode}
+    test('genuine smoke', { tag: ['@history', '@smoke'] }, mark('ordinary'))
+    test('misspelled smoke', { tag: ['@history', '@@smoke'] }, mark('fake smoke'))
+    test('recognizable file and project labels are not tags', { tag: '@history' }, mark('unselected peer'))
+    ${edgeCases}
+  `)
+  const newlineFixture = exceptional && process.platform !== 'win32'
+  if (newlineFixture) {
+    project.put('tests/browser/literal\nnewline.spec.cjs', `${caseCode}
+      test('smoke in a line-breaking path', { tag: ['@threads', '@smoke'] }, mark('newline'))
+      test('unselected newline peer', { tag: '@threads' }, mark('newline peer'))
+    `)
+  }
+  project.put(dependency, `${caseCode}
+    test('unselected setup project', { tag: '@history' }, mark('dependency'))
+  `)
+  const titleProject = 'named @smoke project'
+  const otherProject = 'second project'
+  project.put('playwright.config.cjs', `module.exports = {
+    testDir: 'tests/browser', workers: 1,
+    projects: [
+      { name: 'setup', testMatch: /setup\\.spec\\.cjs$/ },
+      { name: ${JSON.stringify(titleProject)}, testMatch: /literal[\\s\\S]*\\.spec\\.cjs$/, dependencies: ['setup'] },
+      { name: ${JSON.stringify(otherProject)}, testMatch: /literal[\\s\\S]*\\.spec\\.cjs$/ }
+    ]
+  }\n`)
+  project.put('package.json', JSON.stringify({ private: true, scripts: { 'test:browser': `node "${cli}" test` } }))
+  project.put(defaultState, 'default state sentinel')
+  project.put('external-last-run.json', 'external state sentinel')
+  project.put('test-results/unrelated.txt', 'artifact sentinel')
+
+  let output = ''
+  const browserCalls: string[][] = []
+  const runner = (executable: string, argv: string[], options: SpawnSyncOptions) => {
+    if (argv.includes('test:browser')) browserCalls.push(argv)
+    return spawnSync(executable, argv, { ...options, stdio: ['ignore', 'pipe', 'pipe'], timeout: 15_000 })
+  }
+  const code = runCommand(['smoke', '--workers=1', '--retries=0', '--json'], {
+    cwd: project.cwd,
+    env: { ...gitEnv, CODEX_IMPACT_FIXTURE_MARKERS: markers, PLAYWRIGHT_LAST_RUN_OUTPUT_FILE: externalState },
+    run: runner, stdout: { write: (line: string) => { output += line } },
+  })
+  expect(code, output).toBe(0)
+  const report = JSON.parse(output)
+  const caseLabels = ['ordinary', ...(exceptional ? ['separator', 'profile'] : []), ...(newlineFixture ? ['newline'] : [])]
+  expect(report).toMatchObject({
+    mode: 'smoke', fallbacks: [], counts: { uniquePlanned: caseLabels.length * 2 },
+    execution: { matchesPlan: true, outcomes: { expected: caseLabels.length * 2 } },
+  })
+  expect(browserCalls).toHaveLength(1)
+  expect(browserCalls[0]).toContain('--add-reporter')
+  expect(browserCalls[0].includes('--test-list')).toBe(!exceptional)
+  expect(browserCalls[0]).not.toContain('--grep')
+  expect(readFileSync(markers, 'utf8').trim().split('\n').sort())
+    .toEqual([titleProject, otherProject].flatMap(name => caseLabels.map(label => `${name}:${label}`)).sort())
+  expect(readFileSync(join(project.cwd, defaultState), 'utf8')).toBe('default state sentinel')
+  expect(readFileSync(externalState, 'utf8')).toBe('external state sentinel')
+  expect(readFileSync(join(project.cwd, 'test-results/unrelated.txt'), 'utf8')).toBe('artifact sentinel')
+}, 35_000)
 
 test('detects a same-count substitution, a missing attempt, and an unsuccessful runner exit', () => {
   const project = repo()

@@ -29,7 +29,9 @@ Save reports outside the worktree, or move them under an ignored output director
 
 An empty diff or non-runtime-only changes run smoke and report why. Changed or added browser specs contribute all their discovered cases, regardless of area. Deleted and renamed browser specs trigger full coverage. Shared app code, transport, RPC, protocol, fixtures, dependencies, global configuration and selector files also trigger full coverage. Unknown paths fall back to full, not smoke. The explicit non-runtime rules cover documentation, licensing, `previews/` design assets and inputs used only by unit, Python or native tests. Treat a path as non-runtime only if the app and mocked browser suite cannot consume it.
 
-An impact selection also falls back to full if Playwright's `--test-list` cannot express it exactly. For example, a literal `›` in a selected title or a newline in a selected filename cannot be written into the list. A selected title path can also match an unselected case in the same file and project if it is a prefix of that case's title path. `test:impact` reports the reason and identities without running tests. The dedicated smoke command uses the smoke tag directly and still checks exact runner identities.
+An impact selection also falls back to full if Playwright's `--test-list` cannot express it exactly. For example, a literal `›` in a selected title or a newline in a selected filename cannot be written into the list. A selected title path can also match an unselected case in the same file and project if it is a prefix of that case's title path. `test:impact` reports the reason and identities without running tests.
+
+The dedicated smoke command runs only the discovered smoke identities. It uses `--test-list` when the list is exact and a Playwright reporter checks the planned identities and excludes other cases before their bodies can run. That check also handles smoke identities the list cannot express. Keep smoke cases independently runnable, as this command skips project dependencies and uses temporary browser output and last-run metadata so it does not disturb another run's artifacts.
 
 ## Maintain tags and the map
 

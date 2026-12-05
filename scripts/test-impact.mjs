@@ -10,7 +10,7 @@ const require = createRequire(import.meta.url)
 const baseCommands = new Set(['impact', 'affected', 'partial'])
 const commands = new Set([...baseCommands, 'smoke', 'full', 'verify-full'])
 const identity = ({ project, spec, titlePath }) => ({ project, spec, titlePath })
-const identityKey = test => JSON.stringify(identity(test))
+export const identityKey = test => JSON.stringify(identity(test))
 const posixPath = path => path.split(sep).join('/')
 const display = test => [test.project && `[${test.project}]`, test.spec, ...test.titlePath].filter(Boolean).join(' › ')
 const took = start => Math.round(performance.now() - start)
@@ -213,13 +213,15 @@ export function planSelection(command, changedPaths, inventory) {
     return { test, reasons }
   })
   const explicitFull = command === 'full' || command === 'verify-full'
-  const listFallback = !explicitFull && !fallbacks.length && command !== 'smoke' && testListFallback(candidates)
-  if (listFallback) fallbacks.push(listFallback)
+  const listIssue = !explicitFull && !fallbacks.length && testListFallback(candidates)
+  const smokeIdentityFilter = command === 'smoke' && listIssue
+  if (listIssue && !smokeIdentityFilter) fallbacks.push(listIssue)
   const mode = explicitFull || fallbacks.length ? 'full' : affected.size || specPaths.size ? 'affected' : 'smoke'
-  const reason = explicitFull ? 'full verification requested'
-    : listFallback ? 'the exact selection cannot be represented by Playwright --test-list'
-      : fallbacks.length ? 'one or more changes require unfiltered browser coverage'
-        : command === 'smoke' ? 'smoke requested'
+  const smokeReason = smokeIdentityFilter ? 'smoke requested, using exact runner identities' : 'smoke requested'
+  const reason = command === 'smoke' ? smokeReason
+    : explicitFull ? 'full verification requested'
+      : listIssue ? 'the exact selection cannot be represented by Playwright --test-list'
+        : fallbacks.length ? 'one or more changes require unfiltered browser coverage'
           : !changes.length ? 'no Git changes; smoke only'
             : mode === 'smoke' ? 'non-runtime changes only; smoke only' : 'affected groups plus smoke'
   const groups = new Map([['smoke', 0], ...[...affected.keys()].map(tag => [`area:${tag}`, 0]),
@@ -235,6 +237,7 @@ export function planSelection(command, changedPaths, inventory) {
   if (!chosen.length) throw new Error('The selected Playwright inventory is empty.')
   return {
     mode, reason, changedPaths: changes, fallbacks,
+    ...(smokeIdentityFilter ? { smokeIdentityFilter } : {}),
     affectedAreas: [...affected.entries()].map(([area, paths]) => ({ area, paths })),
     counts: { discovered: inventory.length, groups: Object.fromEntries(groups), uniquePlanned: chosen.length },
     selected: chosen,
@@ -283,7 +286,8 @@ function showPlan(log, report) {
     log(`  ${JSON.stringify(change.path)} [${statuses}] — ${change.inclusion.areas?.join(', ') ?? change.inclusion.reason}`)
   }
   log(`Browser mode: ${report.mode} (${report.reason}).`)
-  for (const { reason, test, unselectedTest } of report.fallbacks) {
+  const listIssues = report.smokeIdentityFilter ? [...report.fallbacks, report.smokeIdentityFilter] : report.fallbacks
+  for (const { reason, test, unselectedTest } of listIssues) {
     if (test) log(`  ${reason}: ${JSON.stringify(test)}${unselectedTest ? ` also matches ${JSON.stringify(unselectedTest)}` : ''}`)
   }
   log(`Planned ${report.counts.uniquePlanned} / ${report.counts.discovered} unique cases.`)
@@ -346,14 +350,21 @@ export function runCommand(args, {
     if (options.command !== 'impact') {
       const executionFile = join(folder, 'execution.json')
       const argv = ['--', '--reporter=dot,json', '--forbid-only', ...options.browserArgs]
+      const runnerEnv = { ...env, PLAYWRIGHT_JSON_OUTPUT_FILE: executionFile }
       if (options.command === 'smoke') {
-        argv.push('--grep', '(?:^|\\s)@smoke(?=\\s|$)')
-      } else if (report.mode !== 'full') {
+        // Playwright clears its output directory and writes last-run metadata, even for a filtered run.
+        argv.push('--no-deps', '--output', join(folder, 'smoke-output'), '--last-failed-file', join(folder, 'smoke-last-run.json'))
+        const selectionFile = join(folder, 'smoke-selection.json')
+        writeFileSync(selectionFile, JSON.stringify(report.selected.map(identityKey)))
+        runnerEnv.CODEX_IMPACT_SMOKE_SELECTION = selectionFile
+        argv.push('--add-reporter', fileURLToPath(new URL('./test-impact-smoke-reporter.mjs', import.meta.url)))
+      }
+      if (report.mode !== 'full' && !report.smokeIdentityFilter) {
         const list = join(folder, 'selected.txt')
         writeFileSync(list, makeTestList(report.selected, inventory))
         argv.push('--test-list', list)
       }
-      const browser = npm('browser', 'test:browser', argv, { ...env, PLAYWRIGHT_JSON_OUTPUT_FILE: executionFile })
+      const browser = npm('browser', 'test:browser', argv, runnerEnv)
       report.execution = { ...browser, matchesPlan: false }
       let runnerReport
       try {
