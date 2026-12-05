@@ -176,10 +176,11 @@ def directory(parts, *, private=False, sqlite_storage=False):
 
 def linux_sqlite_check(fd, *, ancestor):
     value = os.fstat(fd)
-    # A root-owned sticky parent prevents other users from replacing a
-    # trusted child's entry. The next component must also pass this check.
+    # Trust the owner of a non-group/other-writable ancestor. Only root
+    # can own a writable sticky ancestor, and each child is checked in turn.
     sticky_parent = ancestor and value.st_uid == 0 and value.st_mode & stat.S_ISVTX
-    if value.st_uid not in (0, os.geteuid()) or (value.st_mode & 0o022 and not sticky_parent):
+    if ((not ancestor and value.st_uid not in (0, os.geteuid()))
+            or (value.st_mode & 0o022 and not sticky_parent)):
         raise Unavailable("unsupported")
 
 

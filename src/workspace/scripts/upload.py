@@ -17,12 +17,12 @@ def trusted_directory(path, source):
     fd = os.open("/", flags)
     try:
         for part in parts:
+            if os.fstat(fd).st_mode & 0o022:
+                raise ValueError("unsafe_directory")
             child = os.open(part, flags, dir_fd=fd)
             os.close(fd)
             fd = child
-            info = os.fstat(fd)
-            if info.st_uid not in (0, os.geteuid()) or info.st_mode & 0o022:
-                raise ValueError("unsafe_directory")
+        info = os.fstat(fd)
         allowed_modes = (0o700, 0o755) if source == "cwd" else (0o700,)
         if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) not in allowed_modes:
             raise ValueError("unsafe_directory")

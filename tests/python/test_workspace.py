@@ -172,20 +172,39 @@ sys.stdin = io.TextIOWrapper(io.BytesIO(b"\\0\\xff"))
         self.assertEqual(json.loads(result.stderr)["error"], "unsafe_directory")
         self.assertEqual(list(self.directory.iterdir()), [])
 
-    def test_working_directory_must_be_owned_by_server_user(self):
+    def test_upload_checks_ancestor_permissions_and_final_owner(self):
         original_fstat = os.fstat
-        destination = self.directory.stat()
 
-        def fstat_with_foreign_owner(fd):
-            info = original_fstat(fd)
-            if os.path.samestat(info, destination):
-                return mock.Mock(st_uid=0, st_mode=info.st_mode)
-            return info
+        def directory_owner(path, uid):
+            identity = path.stat()
 
-        with mock.patch("upload.os.geteuid", return_value=os.geteuid() or 1000), \
-                mock.patch("upload.os.fstat", side_effect=fstat_with_foreign_owner):
-            with self.assertRaisesRegex(ValueError, "unsafe_directory"):
-                trusted_directory(str(self.directory), "cwd")
+            def fstat(fd):
+                info = original_fstat(fd)
+                if os.path.samestat(info, identity):
+                    return mock.Mock(st_uid=uid, st_mode=info.st_mode)
+                return info
+
+            return mock.patch("upload.os.fstat", side_effect=fstat)
+
+        for source, mode in (("configured", 0o700), ("cwd", 0o755)):
+            with self.subTest(source=source):
+                self.directory.chmod(mode)
+                self.root.chmod(0o755)
+                with directory_owner(self.root, 65534):
+                    fd = trusted_directory(str(self.directory), source)
+                    try:
+                        self.assertTrue(os.path.samestat(original_fstat(fd), self.directory.stat()))
+                    finally:
+                        os.close(fd)
+                    self.root.chmod(0o777)
+                    with self.assertRaisesRegex(ValueError, "unsafe_directory"):
+                        trusted_directory(str(self.directory), source)
+                    self.root.chmod(0o755)
+
+                for uid in {0, 65534, 1000} - {os.geteuid()}:
+                    with self.subTest(uid=uid), directory_owner(self.directory, uid):
+                        with self.assertRaisesRegex(ValueError, "unsafe_directory"):
+                            trusted_directory(str(self.directory), source)
 
     def test_unsafe_destination_and_partial_or_wrong_payload(self):
         link = self.root / "link"

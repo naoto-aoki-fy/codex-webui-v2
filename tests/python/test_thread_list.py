@@ -432,7 +432,45 @@ class ThreadListTest(unittest.TestCase):
             self.home.chmod(original)
 
     @unittest.skipUnless(sys.platform == "linux", "Linux directory rules")
-    def test_linux_sticky_exception_requires_root_and_trusted_child(self):
+    def test_linux_sqlite_checks_ancestor_permissions_and_final_owner(self):
+        helper = {"__name__": "sidebar_fixture"}
+        exec(SOURCE, helper)
+        self.insert("ordinary")
+        self.writer.commit()
+        self.home.chmod(0o755)
+        self.index.chmod(0o755)
+        parts = helper["path_parts"](str(self.index))
+        original_fstat = os.fstat
+
+        def directory_owner(path, uid):
+            identity = path.stat()
+
+            def fstat(fd):
+                info = original_fstat(fd)
+                if os.path.samestat(info, identity):
+                    return SimpleNamespace(st_uid=uid, st_mode=info.st_mode,
+                                           st_dev=info.st_dev, st_ino=info.st_ino, st_size=info.st_size,
+                                           st_mtime_ns=info.st_mtime_ns, st_ctime_ns=info.st_ctime_ns)
+                return info
+
+            return patch.object(os, "fstat", side_effect=fstat)
+
+        with directory_owner(self.home, 65534):
+            with helper["database"](parts, self.path.name, {}) as connection:
+                self.assertEqual(connection.execute("SELECT id FROM threads").fetchall(), [("ordinary",)])
+            self.home.chmod(0o777)
+            with self.assertRaisesRegex(helper["Unavailable"], "unsupported"):
+                with helper["database"](parts, self.path.name, {}):
+                    self.fail("opened SQLite through a group- and other-writable parent")
+            self.home.chmod(0o755)
+
+        unexpected_uid = 65534 if os.geteuid() != 65534 else 1000
+        with directory_owner(self.index, unexpected_uid), self.assertRaisesRegex(helper["Unavailable"], "unsupported"):
+            with helper["database"](parts, self.path.name, {}):
+                self.fail("opened SQLite in a directory with an unexpected owner")
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux directory rules")
+    def test_linux_sticky_exception_requires_root_owned_ancestor(self):
         helper = {"__name__": "sidebar_fixture"}
         exec(SOURCE, helper)
         check = helper["linux_sqlite_check"]
@@ -443,12 +481,11 @@ class ThreadListTest(unittest.TestCase):
                 check(1, ancestor=False)
             fstat.return_value = SimpleNamespace(st_uid=1000, st_mode=0o700)
             check(2, ancestor=False)
-            fstat.return_value = SimpleNamespace(st_uid=1000, st_mode=0o1777)
-            with self.assertRaisesRegex(helper["Unavailable"], "unsupported"):
-                check(2, ancestor=True)
-            fstat.return_value = SimpleNamespace(st_uid=1001, st_mode=0o755)
-            with self.assertRaisesRegex(helper["Unavailable"], "unsupported"):
-                check(2, ancestor=False)
+            for uid, mode in ((1000, 0o1777), (65534, 0o1777), (0, 0o777)):
+                with self.subTest(uid=uid, mode=oct(mode)):
+                    fstat.return_value = SimpleNamespace(st_uid=uid, st_mode=mode)
+                    with self.assertRaisesRegex(helper["Unavailable"], "unsupported"):
+                        check(2, ancestor=True)
 
     @unittest.skipUnless(sys.platform == "linux", "Linux mount rules")
     def test_linux_checks_mount_type_using_open_directory_mount_id(self):
