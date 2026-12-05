@@ -149,6 +149,9 @@ test('includes the exact cross-feature consumers from installed Playwright disco
   )
   expect(demo.selected.filter(item => item.reasons.includes('area:demo'))).toHaveLength(8)
 
+  expect(planSelection('impact', [{ path: 'src/ui/thread-menu.ts', statuses: [{ source: 'unstaged', status: 'M' }] }], inventory))
+    .toMatchObject({ mode: 'full', fallbacks: [{ path: 'src/ui/thread-menu.ts', reason: sharedThreadsReason }] })
+
   const shared = planSelection('impact', [{ path: sharedThreads, statuses: [{ source: 'unstaged', status: 'M' }] }], inventory)
   expect(shared).toMatchObject({
     mode: 'full', fallbacks: [{ path: sharedThreads, reason: sharedThreadsReason }],

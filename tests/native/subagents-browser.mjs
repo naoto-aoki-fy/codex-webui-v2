@@ -11,14 +11,17 @@ const resumed = new Set()
 
 await verifyInChrome(nativeUrl, async (page, origin) => {
   await page.goto(`${origin}/#/thread/${parent}`)
-  const toggle = page.getByRole('button', { name: 'Subagents', exact: true })
-  await toggle.click()
-  const panel = page.getByRole('region', { name: 'Subagents' })
-  const listLinks = () => panel.getByRole('link').evaluateAll(links => links.map(link => link.hash.split('/').at(-1)).sort())
+  const openRelated = async () => {
+    await page.getByRole('button', { name: 'Conversation actions', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Related threads', exact: true }).click()
+  }
+  await openRelated()
+  const panel = page.getByRole('menu', { name: 'Related threads', exact: true })
+  const listLinks = () => panel.locator('a').evaluateAll(links => links.map(link => link.hash.split('/').at(-1)).sort())
   await expect.poll(listLinks).toEqual(Object.keys(launches).sort())
   assert.deepEqual([...resumed], [parent])
   await expect(panel.getByText('Completed', { exact: true })).toHaveCount(count)
-  if (agentPath) await expect(panel.getByRole('link', { name: agentPath })).toBeVisible()
+  if (agentPath) await expect(panel.locator('a').filter({ hasText: agentPath })).toBeVisible()
   const history = page.getByLabel('Conversation history')
   const result = prompt => prompt.replace('task', 'finished its task.')
   for (const [id, prompt] of Object.entries(launches)) {
@@ -27,10 +30,11 @@ await verifyInChrome(nativeUrl, async (page, origin) => {
     await expect(page).toHaveURL(`${origin}/#/thread/${id}`)
     await expect(history.getByText(result(prompt), { exact: true })).toBeVisible()
     if (agentPath) await expect(page.locator('#draft')).toBeDisabled()
-    await page.getByRole('link', { name: 'Back to parent' }).click()
-    await page.getByRole('button', { name: 'Subagents', exact: true }).click()
+    await openRelated()
+    await panel.getByRole('menuitem', { name: 'Back to parent', exact: true }).click()
+    await openRelated()
   }
-  await page.getByRole('button', { name: `Subagents (${count})`, exact: true }).click()
+  await page.keyboard.press('Escape')
   const events = page.locator(agentPath ? '[data-type=subAgentActivity]' : '[data-type=collabAgentToolCall]')
   await expect(events.first()).toBeAttached()
   const operations = page.locator('.operation-group').filter({ has: events })
@@ -46,7 +50,8 @@ await verifyInChrome(nativeUrl, async (page, origin) => {
   const source = agentPath ? events : wait
   await source.locator(`a[href="#/thread/${target}"]`).first().click()
   await expect(history.getByText(result(launches[target]), { exact: true })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Back to parent' })).toHaveAttribute('href', `#/thread/${parent}`)
+  await openRelated()
+  await expect(panel.getByRole('menuitem', { name: 'Back to parent', exact: true })).toHaveAttribute('href', `#/thread/${parent}`)
 }, { onFrame(direction, frame) {
   if (direction !== 'sent') return
   const { method, params } = JSON.parse(String(frame))
@@ -54,7 +59,7 @@ await verifyInChrome(nativeUrl, async (page, origin) => {
   if (method === 'thread/resume') resumed.add(params.threadId)
 } })
 
-assert(descendants.length > 0 && descendants.every(params => params.ancestorThreadId === parent
+assert(descendants.length > 0 && descendants.every(params => [parent, ...Object.keys(launches)].includes(params.ancestorThreadId)
   && params.archived === false && params.sourceKinds.length === 1 && params.sourceKinds[0] === 'subAgentThreadSpawn'))
 assert.deepEqual([...resumed].sort(), [parent, ...Object.keys(launches)].sort())
 console.log('Production Chrome opened the native child IDs from the descendant list and saved delegation events.')

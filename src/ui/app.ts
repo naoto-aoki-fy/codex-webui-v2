@@ -27,7 +27,6 @@ import { pageTitle } from './page-title.ts'
 import { standby } from './standby.ts'
 import { mountRequestAutoDisplay } from './request-auto-display.ts'
 import { mountComposerSkills, mountSkillSettings } from './skills.ts'
-import { mountSubagents } from './subagents.ts'
 import { mountPolicies } from './policies.ts'
 
 export function mount(app: AppState, clearFavicon?: () => void) {
@@ -89,8 +88,6 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const heading = byId('title')
   const cwd = byId('cwd')
   const projectLabel = byId('conversation-project')
-  const forkButton = byId<HTMLButtonElement>('fork-thread')
-  const forkSource = byId<HTMLAnchorElement>('fork-source')
   const forkAgain = byId<HTMLButtonElement>('fork-again')
   const forkStatus = byId('fork-status')
   const forkFeedback = [...document.querySelectorAll<HTMLElement>('.fork-feedback')].map(region => ({
@@ -157,7 +154,6 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     (turnId, itemId) => { void app.readHistoryOutput(turnId, itemId) },
     () => ({ filesystem: conversationFilesystem, cwd: app.workspaceCwd, signal: fileSession.signal }),
     (id, path) => app.subagentName(id, path))
-  const renderSubagents = mountSubagents(app)
   const sidebar = mountSidebarLayout(layout, mobile, !app.activeId, demo ? new Preferences(undefined, true) : undefined)
   const composerTools = byId<HTMLDetailsElement>('composer-tools')
   const composerToolsTrigger = composerTools.querySelector('summary')!
@@ -219,7 +215,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const renderConnectionDetails = mountConnectionDetails(app, connectionDialog)
   const userInput = mountUserInput(app, displayedThread, autoDisplay.displayed)
   const scheduleRequestDisplay = autoDisplay.watch(userInput.open, approvals.open)
-  const { renderThreads, renderActions } = mountThreadSidebar(app, selectThread, navigateNewThread, mobile, startFork, goal.open)
+  const { renderThreads, renderActions } = mountThreadSidebar(app, selectThread, navigateNewThread, mobile, goal.open)
 
   function selectThread(id: string) {
     if (newThreadRoute && id === app.activeId) leaveNewThread()
@@ -378,13 +374,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     projectLabel.textContent = thread?.projectId ? app.projects.records.get(thread.projectId)?.name ?? 'Project unavailable' : ''
     projectLabel.title = projectLabel.textContent
     projectLabel.hidden = !projectLabel.textContent
-    const forkAvailable = app.canFork
-    forkButton.hidden = !forkAvailable || mobile.matches
     timeline.setForkAvailable(app.canForkFromTurn)
-    const sourceId = thread?.forkedFromId
-    forkSource.hidden = !sourceId || sourceId === id
-    if (sourceId) forkSource.href = threadHash(sourceId)
-    renderSubagents()
     const forkRetry = app.forkFeedback?.retry
     forkAgain.hidden = !forkRetry
     forkAgain.disabled = !!forkRetry && !app.forkAvailable(forkRetry.cutoff)
@@ -561,7 +551,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
         if (!newDraft) composerSettings.render()
         break
       case 'subagents':
-        renderSubagents()
+        renderActions()
         timeline.refreshAgentLinks()
         if (app.activeId && !newDraft && app.subagentViewOnly !== draft.disabled) renderControls()
         break
@@ -614,7 +604,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
             && followReconnect && conversationVisible()
           timeline.updateSavedItems(turn, change.itemId, follow)
           timeline.refreshAgentLinks()
-          if (app.subagents.open) renderSubagents()
+          if (app.subagents.open) renderActions()
           recordResponseDom(change.turnId, change.itemId, true)
         }
         break
@@ -630,7 +620,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       case 'item': {
         if (change.type === 'turn') {
           renderThreads()
-          if (app.subagents.open) renderSubagents()
+          if (app.subagents.open) renderActions()
         }
         if (change.type === 'item' && !change.streaming && Array.from(app.approvals.values()).some(
           ({ params }) => params.threadId === change.threadId && params.turnId === change.turnId
@@ -720,9 +710,6 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     if (!id || !conversationVisible() || !app.forkAvailable(cutoff)) return
     runFork(trigger, () => app.fork(id, cutoff))
     if (app.forkFeedback?.retry && document.activeElement === trigger) forkStatus.focus({ preventScroll: true })
-  }
-  forkButton.onclick = event => {
-    if (event.detail <= 1) startFork(forkButton)
   }
   function runFork(trigger: HTMLButtonElement, operation: () => Promise<void>) {
     const id = app.activeId

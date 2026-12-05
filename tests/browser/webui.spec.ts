@@ -1,3 +1,4 @@
+import { relatedThreadLink } from '../fixtures/browser.ts'
 import { createHash } from 'node:crypto'
 import { workspaceBasename } from '../../src/codex/workspace-path.ts'
 import { animatedWebp } from '../fixtures/preview-images.ts'
@@ -142,6 +143,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
   let extraWorkspaceDirectories = 0
   let longThreads: typeof alpha[] | undefined
   let sidebarPages: Map<string | null, ReturnType<typeof pageOf<typeof alpha>>> | undefined
+  const descendants = new Map<string, object[]>()
   let nativeSidebar = false
   let folderListTail: string | undefined
   let recentItems: object[] | undefined
@@ -326,6 +328,10 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
         case 'experimentalFeature/list': reply(pageOf([{ name: 'fast_mode', enabled: !remote }])); break
         case 'threadSection/list': reply(pageOf(manage ? [pin] : [])); break
         case 'thread/list':
+          if (params.ancestorThreadId) {
+            reply(pageOf(descendants.get(String(params.ancestorThreadId)) ?? []))
+            break
+          }
           if (Array.isArray(params.includedThreadIds)) {
             const ids = params.includedThreadIds
             reply({ ...pageOf(regularRows(!!params.archived).filter(row => ids.includes(row.id))), readStates })
@@ -610,6 +616,11 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
     releaseSearch() { releaseSearch?.() },
     disconnectSubmit() { disconnectSubmit = true },
     setRecentItems(items: object[]) { recentItems = items },
+    setThreadMetadata(id: string, extras: object) { Object.assign(managed.get(id)!, extras) },
+    setDescendants(id: string, rows: Array<{ id: string } & Record<string, unknown>>) {
+      descendants.set(id, rows)
+      for (const row of rows) managed.set(row.id, Object.assign({ ...managed.get('beta')! }, row))
+    },
     setForkSourceTitle(title: string) { managed.get('alpha')!.name = title },
     deferForkTitle() { deferForkTitle = true },
     finishForkTitle(result: 'saved' | 'rejected' | 'malformed') { finishForkTitle!(result) },
@@ -984,6 +995,7 @@ test('keeps both native sidebar pages on refresh failure and retires a pending r
   await expect(page.locator('#thread-list-feedback')).toContainText('may have changed')
   await expect(refresh).toBeEnabled()
   await page.locator('[data-action-thread=beta]').click()
+  await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Rename', exact: true })).toHaveCount(0)
   await page.locator('#thread-actions-dialog').getByRole('button', { name: 'Close', exact: true }).click()
   const newRow = { ...alpha, id: 'new-local', name: 'New local row' }
@@ -3278,6 +3290,7 @@ for (const width of [1440, 360]) {
     await page.goto('/#/thread/alpha')
 
     await page.getByRole('button', { name: 'Conversation actions' }).click()
+    await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
     await expectCopyAfter(page.locator('#thread-action-buttons'), page.getByRole('button', { name: 'Copy thread link' }))
     await page.keyboard.press('Escape')
 
@@ -4197,6 +4210,7 @@ test('manages names, native pins, receipts and archived history without losing t
 
   await open.focus()
   await page.keyboard.press('Enter')
+  await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
   await actions.getByRole('button', { name: 'Rename' }).click()
   await expect(actions.getByRole('textbox', { name: 'Thread name' })).toHaveValue('Alpha')
   await actions.getByRole('textbox', { name: 'Thread name' }).fill('Cancel this name')
@@ -4217,6 +4231,7 @@ test('manages names, native pins, receipts and archived history without losing t
   await expect(page.locator('#threads > h3 + .thread-row [data-thread-id=alpha]')).toBeVisible()
   await expect(alphaRow.getByAltText('Unread', { exact: true })).toHaveCount(0)
   await open.click()
+  await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
   await actions.getByRole('button', { name: 'Unpin' }).click()
   await expect(actions.getByRole('button', { name: 'Pin', exact: true })).toBeVisible()
   await expect(pinned).toHaveCount(0)
@@ -4242,6 +4257,7 @@ test('manages names, native pins, receipts and archived history without losing t
   await expect(page.getByLabel('Conversation history')).toContainText('Older history')
   expect(fixture.frames.filter(frame => frame.method === 'thread/unarchive')).toHaveLength(0)
   await open.click()
+  await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
   await actions.getByRole('button', { name: 'Restore' }).click()
   await actions.getByRole('button', { name: 'Close' }).click()
   await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
@@ -4357,6 +4373,7 @@ test('opens deep links on a Pages path and navigates Back and Forward on mobile'
   expect(fixture.frames.some(frame => frame.params?.cursor === 'page-two')).toBe(false)
   await page.getByRole('textbox', { name: 'Message' }).fill('Beta draft')
   await page.getByRole('button', { name: 'Conversation actions' }).click()
+  await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
   await page.getByRole('button', { name: 'Copy thread link' }).click()
   await expect(page.locator('#thread-action-notice')).toHaveText('Thread link copied.')
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(page.url())
@@ -4389,6 +4406,7 @@ test('pending work survives search and archive actions stay disabled while a thr
   })
   await page.locator('#approval-dialog').getByRole('button', { name: 'Close' }).click()
   await page.getByRole('button', { name: 'Conversation actions' }).click()
+  await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
   await expect(page.locator('#thread-actions-dialog').getByRole('button', { name: 'Archive' })).toBeDisabled()
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: 'Search and filters', exact: true }).click()
@@ -4886,6 +4904,7 @@ test('centers Tabler menu icons in both themes and opens the corresponding actio
       await expect(view).toBeHidden()
       for (const { trigger, name } of actions) {
         await activate(trigger)
+        await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
         await expect(dialog.getByRole('heading', { name, exact: true })).toBeVisible()
         // Wait for the dialog's close handler to restore focus before activating another trigger.
         await Promise.all([
@@ -4922,6 +4941,7 @@ test('preserves project thread history, draft, and cwd through moves, pinning, a
     await expect(actions.getByRole('button', { name: 'Close', exact: true })).toBeVisible()
   }
   await open.click()
+  await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
   await move('project-b')
   await expect(page.locator('#conversation-project')).toHaveText('Project B')
   await expect(projectB.locator('[data-thread-id=alpha]')).toBeVisible()
@@ -6087,6 +6107,7 @@ test('marks explicitly opened list, search, history navigation, and archived thr
     .map(frame => [frame.params?.threadId, frame.params?.operation])
   const markUnread = async (id: string) => {
     await threads.locator(`[data-action-thread=${id}]`).click()
+    await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
     const actions = page.locator('#thread-actions-dialog')
     await actions.getByRole('button', { name: 'Mark as unread' }).click()
     await actions.getByRole('button', { name: 'Close' }).click()
@@ -6138,6 +6159,7 @@ test('reads a direct link to the saved selection but leaves restoration and reco
   await page.goto('/#/thread/alpha')
   await expect.poll(() => updates().length).toBe(1)
   await page.getByRole('button', { name: 'Conversation actions' }).click()
+  await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
   const actions = page.locator('#thread-actions-dialog')
   await actions.getByRole('button', { name: 'Mark as unread' }).click()
   await actions.getByRole('button', { name: 'Close' }).click()
@@ -6293,6 +6315,7 @@ test('shows sidebar status icons in order and updates them as execution and read
   updateStatus([])
   await expect(running).toBeVisible()
   await page.locator('#threads [data-action-thread=alpha]').click()
+  await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
   const actions = page.locator('#thread-actions-dialog')
   await actions.getByRole('button', { name: 'Mark as read', exact: true }).click()
   await expect(unread).toHaveCount(0)
@@ -6363,6 +6386,7 @@ for (const view of ['Directories', 'Threads', 'Projects', 'Pinned'] as const) {
 
     const menu = sidebar.locator(`[data-action-thread=${id}]`)
     await menu.click()
+    await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
     const actions = page.locator('#thread-actions-dialog')
     await actions.getByRole('button', { name: 'Mark as read', exact: true }).click()
     await expect(link.getByAltText('Unread')).toHaveCount(0)
@@ -6591,15 +6615,15 @@ test('limits fetched threads per group in Directories and resets expansion for a
   await expect(expand(folderB)).toHaveCount(0)
 })
 
-test('creates forks directly from the header and turn icons by keyboard', { tag: ['@fork', '@history', '@protocol'] }, async ({ page }) => {
+test('creates forks directly from the latest and earlier turn icons by keyboard', { tag: ['@fork', '@history', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks()
   await page.goto('/#/thread/alpha')
-  const header = page.locator('main > header').getByRole('button', { name: 'Fork', exact: true })
+  const latest = page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true })
   const turn = page.locator('[data-turn-id=middle]').getByRole('button', { name: 'Fork', exact: true })
   expect(await page.request.get('/icons/git-fork.svg')).toBeOK()
 
-  for (const [button, key, destination] of [[header, 'Enter', 'fork-1'], [turn, 'Space', 'fork-2']] as const) {
+  for (const [button, key, destination] of [[latest, 'Enter', 'fork-1'], [turn, 'Space', 'fork-2']] as const) {
     await expect(button).toBeVisible()
     await expect(button).toHaveText('')
     await expect(button).toHaveAttribute('title', 'Fork')
@@ -6611,17 +6635,17 @@ test('creates forks directly from the header and turn icons by keyboard', { tag:
     await button.press(key)
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(page).toHaveURL(new RegExp(`#/thread/${destination}$`))
-    await page.getByRole('link', { name: 'Source conversation', exact: true }).click()
+    await (await relatedThreadLink(page, 'Source conversation')).click()
     await expect(page).toHaveURL(/#\/thread\/alpha$/)
   }
   expect(fixture.frames.filter(frame => frame.method === 'thread/fork').map(frame => frame.params?.lastTurnId))
-    .toEqual([undefined, 'middle'])
+    .toEqual(['later', 'middle'])
 })
 
 test('does not fork the destination on the second click of a fast fork', { tag: ['@fork', '@threads', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks()
-  const fork = page.locator('#fork-thread')
+  const fork = page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true })
   const sources = () => fixture.frames.filter(frame => frame.method === 'thread/fork').map(frame => frame.params?.threadId)
   await page.goto('/#/thread/alpha')
   await fork.dblclick({ delay: 110 })
@@ -6636,7 +6660,7 @@ test('does not fork the destination on the second click of a fast fork', { tag: 
   expect(sources()).toEqual(['alpha', 'fork-1'])
 })
 
-test('forks full native history into its project and preserves back, forward, reload, and source composer preferences', { tag: ['@fork', '@threads', '@history', '@composer', '@persistence', '@protocol'] }, async ({ page }) => {
+test('forks history through the latest turn into its project and preserves back, forward, reload, and source composer preferences', { tag: ['@fork', '@threads', '@history', '@composer', '@persistence', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks()
   await page.goto('/#/thread/alpha')
@@ -6650,7 +6674,7 @@ test('forks full native history into its project and preserves back, forward, re
   await modelSelect.selectOption(otherModel.id)
   await page.keyboard.press('Escape')
 
-  const fork = page.locator('#fork-thread')
+  const fork = page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true })
   await expect(fork).toBeVisible()
   await fork.evaluate((button: HTMLButtonElement) => {
     button.click()
@@ -6667,7 +6691,7 @@ test('forks full native history into its project and preserves back, forward, re
   await expect(page.getByText('First answer', { exact: true })).toBeVisible()
   await expect(page.locator('#conversation-project')).toHaveText('Project A')
   await expect(draft).toHaveValue('')
-  await expect(page.getByRole('link', { name: 'Source conversation', exact: true })).toHaveAttribute('href', '#/thread/alpha')
+  await expect((await relatedThreadLink(page, 'Source conversation'))).toHaveAttribute('href', '#/thread/alpha')
   await page.getByLabel('Attachments', { exact: true }).click()
   await settings.click()
   await expect(modelSelect).not.toHaveValue(otherModel.id)
@@ -6690,7 +6714,7 @@ test('forks full native history into its project and preserves back, forward, re
   await expect(page.locator('[data-thread-id=alpha] .thread-title')).toHaveText('Alpha')
   await expect(draft).toHaveValue('')
   expect(fixture.frames.filter(frame => frame.method === 'thread/fork').map(frame => frame.params)).toEqual([
-    { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true },
+    { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true, lastTurnId: 'later' },
   ])
   expect(fixture.frames.some(frame => frame.method === 'turn/start')).toBe(false)
   expect(fixture.frames.filter(frame => frame.method === 'thread/name/set').map(frame => frame.params)).toEqual([
@@ -6704,7 +6728,7 @@ for (const titleSave of ['completed', 'delayed success', 'delayed rejection'] as
     fixture.enableForks()
     if (titleSave !== 'completed') fixture.deferForkTitle()
     await page.goto('/#/thread/alpha')
-    await page.locator('#fork-thread').click()
+    await page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true }).click()
     await expect(page).toHaveURL(/#\/thread\/fork-1$/)
 
     const regions = [page.locator('#sidebar .fork-feedback'), page.locator('main .fork-feedback')]
@@ -6752,7 +6776,7 @@ test('persists the same next generation for sibling forks from a selected turn',
     await expect(page).toHaveURL(new RegExp(`#/thread/${id}$`))
     await expect(heading).toHaveText('Fork[10]: Design Notes')
     if (id === 'fork-1') {
-      await page.getByRole('link', { name: 'Source conversation', exact: true }).click()
+      await (await relatedThreadLink(page, 'Source conversation')).click()
       await expect(page).toHaveURL(/#\/thread\/alpha$/)
       await expect(heading).toHaveText('Fork[9]: Design Notes')
     }
@@ -6777,7 +6801,7 @@ for (const failure of ['rejected', 'malformed'] as const) {
     fixture.enableForks()
     fixture.deferForkTitle()
     await page.goto('/#/thread/alpha')
-    await page.locator('#fork-thread').click()
+    await page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true }).click()
     await expect(page).toHaveURL(/#\/thread\/fork-1$/)
     await expect(page.getByRole('textbox', { name: 'Message' })).toBeEnabled()
     const feedback = page.locator('main .fork-feedback')
@@ -6800,7 +6824,7 @@ test('enables the Plan toggle after retrying a fork’s saved history', { tag: [
   fixture.enableForks()
   fixture.failFirstForkItems()
   await page.goto('/#/thread/alpha')
-  const fork = page.locator('#fork-thread')
+  const fork = page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true })
   await fork.click()
   await expect(page).toHaveURL(/#\/thread\/fork-1$/)
   const retry = page.getByRole('button', { name: 'Retry saved items' })
@@ -6881,7 +6905,7 @@ for (const [width, pending] of [[1280, 'running'], [1280, 'approval'], [360, 'qu
     })
     await expect(page.locator('[data-turn-id=live]')).toHaveAttribute('data-status', 'inProgress')
     await expect(action('live')).toHaveCount(0)
-    await expect(page.locator('#fork-thread')).toBeHidden()
+    await expect(page.locator('#fork-thread')).toHaveCount(0)
     if (pending !== 'running') {
       const requestDialog = page.locator(pending === 'approval' ? '#approval-dialog' : '#user-input-dialog')
       await requestDialog.getByRole('button', { name: 'Close' }).click()
@@ -6896,7 +6920,7 @@ for (const [width, pending] of [[1280, 'running'], [1280, 'approval'], [360, 'qu
     await expect(page.getByRole('textbox', { name: 'Message' })).toBeEnabled()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
 
-    await page.getByRole('link', { name: 'Source conversation', exact: true }).click()
+    await (await relatedThreadLink(page, 'Source conversation')).click()
     await expect(page).toHaveURL(/#\/thread\/alpha$/)
     await expect(page.getByText('Later answer')).toBeVisible()
     await expect(page.locator('[data-turn-id=live]')).toHaveAttribute('data-status', 'inProgress')
@@ -6922,8 +6946,7 @@ test('keeps the destination accessible when navigation changes during a pending 
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks('defer')
   await page.goto('/#/thread/alpha')
-  await page.getByRole('button', { name: 'Conversation actions' }).click()
-  await page.locator('#fork-thread-menu').click()
+  await page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.getByText('Creating conversation fork…').filter({ visible: true })).toBeVisible()
   await page.getByRole('button', { name: 'Threads', exact: true }).click()
@@ -6947,7 +6970,7 @@ test('warns again after reload and retries only the selected turn after Fork aga
   const forks = () => fixture.frames.filter(frame => frame.method === 'thread/fork')
   const retry = page.getByRole('main').getByRole('button', { name: 'Fork again', exact: true })
   await page.goto('/#/thread/alpha')
-  await page.locator('#fork-thread').click()
+  await page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true }).click()
   const warning = page.getByRole('main').getByText('App Server may have created the fork.', { exact: false })
   await expect(warning).toBeVisible()
   await expect(page).toHaveURL(/#\/thread\/alpha$/)
@@ -6973,7 +6996,7 @@ test('warns again after reload and retries only the selected turn after Fork aga
   await expect(page.getByText('Middle answer', { exact: true })).toBeVisible()
   await expect(page.getByText('Later answer', { exact: true })).toHaveCount(0)
   expect(forks().map(frame => frame.params)).toEqual([
-    { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true },
+    { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true, lastTurnId: 'later' },
     { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true, lastTurnId: 'middle' },
   ])
 })
@@ -6981,7 +7004,7 @@ test('warns again after reload and retries only the selected turn after Fork aga
 test('blocks a fork when its browser storage marker cannot be saved and recovers after reload', { tag: ['@fork', '@persistence', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks()
-  const fork = page.locator('#fork-thread')
+  const fork = page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true })
   const forks = () => fixture.frames.filter(frame => frame.method === 'thread/fork')
   await page.goto('/#/thread/alpha')
   await page.evaluate(() => {
@@ -7002,7 +7025,7 @@ test('blocks a fork when its browser storage marker cannot be saved and recovers
   await fork.click()
   await expect(page).toHaveURL(/#\/thread\/fork-1$/)
   expect(forks().map(frame => frame.params)).toEqual([
-    { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true },
+    { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true, lastTurnId: 'later' },
   ])
 })
 
@@ -7010,16 +7033,16 @@ test('checks another tab’s unconfirmed fork before submitting from an already 
   const first = await installFixture(page, '**/codex/ws', false, true, true)
   first.enableForks()
   await page.goto('/#/thread/alpha')
-  await page.locator('#fork-thread').click()
+  await page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true }).click()
   await expect(page).toHaveURL(/#\/thread\/fork-1$/)
-  await page.getByRole('link', { name: 'Source conversation', exact: true }).click()
+  await (await relatedThreadLink(page, 'Source conversation')).click()
   await expect(page).toHaveURL(/#\/thread\/alpha$/)
 
   const other = await context.newPage()
   const second = await installFixture(other, '**/codex/ws', false, true, true)
   second.enableForks('uncertain')
   await other.goto('/#/thread/alpha')
-  await other.locator('#fork-thread').click()
+  await other.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true }).click()
   const warning = 'App Server may have created the fork.'
   await expect(other.locator('main .fork-feedback')).toContainText(warning)
 
@@ -7035,7 +7058,7 @@ test('checks another tab’s unconfirmed fork before submitting from an already 
   await retry.click()
   await expect(page).toHaveURL(/#\/thread\/fork-2$/)
   expect(forks(first).map(frame => frame.params)).toEqual([
-    { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true },
+    { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true, lastTurnId: 'later' },
     { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true, lastTurnId: 'middle' },
   ])
   expect(forks(second)).toHaveLength(1)
@@ -7046,7 +7069,7 @@ for (const outcome of ['saved', 'rejected'] as const) {
     const first = await installFixture(page, '**/codex/ws', false, true, true)
     first.enableForks('defer')
     await page.goto('/#/thread/alpha')
-    await page.locator('#fork-thread').click()
+    await page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true }).click()
     const forks = (fixture: typeof first) => fixture.frames.filter(frame => frame.method === 'thread/fork')
     await expect.poll(() => forks(first).length).toBe(1)
 
@@ -7056,7 +7079,7 @@ for (const outcome of ['saved', 'rejected'] as const) {
     await other.goto('/#/thread/alpha')
     const retry = other.getByRole('button', { name: 'Fork again', exact: true })
     const warning = other.locator('main .fork-feedback')
-    const fullFork = other.locator('#fork-thread')
+    const fullFork = other.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true })
     await fullFork.click()
     await expect(retry).toBeVisible()
     expect(forks(second)).toHaveLength(0)
@@ -7087,14 +7110,14 @@ for (const outcome of ['saved', 'rejected'] as const) {
     await expect(other).toHaveURL(/#\/thread\/fork-2$/)
     await expect(other.getByText('Middle answer', { exact: true })).toBeVisible()
     await expect(other.getByText('Later answer', { exact: true })).toHaveCount(0)
-    await other.getByRole('link', { name: 'Source conversation', exact: true }).click()
+    await (await relatedThreadLink(other, 'Source conversation')).click()
     await expect(other).toHaveURL(/#\/thread\/alpha$/)
     await fullFork.click()
     await expect(other).toHaveURL(/#\/thread\/fork-3$/)
     expect(forks(second).map(frame => frame.params)).toEqual([
-      { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true },
+      { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true, lastTurnId: 'later' },
       { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true, lastTurnId: 'middle' },
-      { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true },
+      { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true, lastTurnId: 'later' },
     ])
     expect(forks(first)).toHaveLength(1)
   })
@@ -7117,14 +7140,14 @@ test('expires a retry for an old fork flag after another tab records a new attem
   const second = await installFixture(other, '**/codex/ws', false, true, true)
   second.enableForks()
   await other.goto('/#/thread/alpha')
-  const fullFork = other.locator('#fork-thread')
+  const fullFork = other.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true })
   await fullFork.click()
   const otherRetry = other.getByRole('button', { name: 'Fork again', exact: true })
   await expect(otherRetry).toBeVisible()
   expect(forks(second)).toHaveLength(0)
   await otherRetry.click()
   await expect(other).toHaveURL(/#\/thread\/fork-1$/)
-  await other.getByRole('link', { name: 'Source conversation', exact: true }).click()
+  await (await relatedThreadLink(other, 'Source conversation')).click()
   second.enableForks('uncertain')
   await fullFork.click()
   await expect(other.locator('main .fork-feedback')).toContainText('App Server may have created the fork.')
@@ -7148,7 +7171,7 @@ test('expires a retry for an old fork flag after another tab records a new attem
 test('invalidates the offered fork retry when switching conversations or reconnecting', { tag: ['@fork', '@connection', '@threads'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks('uncertain')
-  const fork = page.locator('#fork-thread')
+  const fork = page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true })
   const retry = page.getByRole('button', { name: 'Fork again', exact: true })
   const warning = page.getByRole('main').getByText('App Server may have created the fork.', { exact: false })
   await page.goto('/#/thread/alpha')
@@ -7175,7 +7198,7 @@ test('invalidates the offered fork retry when switching conversations or reconne
 test('retires an offered fork retry when a New thread link is visited and Back returns to the source', { tag: ['@fork', '@threads', '@composer'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks('uncertain')
-  const fork = page.locator('#fork-thread')
+  const fork = page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true })
   const retry = page.getByRole('button', { name: 'Fork again', exact: true })
   const feedback = page.locator('main .fork-feedback')
   await page.goto('/#/thread/alpha')
@@ -7770,21 +7793,17 @@ test('keeps transfer operations in their originating draft and reports cancellat
     && (frame.params?.command as string[]).at(-1) === 'hold-endpoint.bin')).toHaveLength(1)
 })
 
-test('forks the full conversation directly from the mobile menu and focuses sidebar search', { tag: ['@fork', '@threads', '@mobile'] }, async ({ page }) => {
+test('forks through the latest turn on mobile and focuses sidebar search', { tag: ['@fork', '@threads', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks()
   await page.goto('/#/thread/alpha')
-  const threadActions = page.getByRole('button', { name: 'Conversation actions' })
-  await threadActions.click()
-  const menuFork = page.locator('#fork-thread-menu')
-  await expect(menuFork).toHaveText('Fork')
-  await menuFork.click()
+  await page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page).toHaveURL(/#\/thread\/fork-1$/)
   await expect(page.getByText('Later answer', { exact: true })).toBeVisible()
   expect(fixture.frames.filter(frame => frame.method === 'thread/fork').map(frame => frame.params)).toEqual([
-    { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true },
+    { threadId: 'alpha', modelProvider: 'fixture-provider', excludeTurns: true, lastTurnId: 'later' },
   ])
   await page.getByRole('button', { name: 'Threads', exact: true }).click()
   await page.getByRole('button', { name: 'Search and filters' }).click()
@@ -9182,4 +9201,174 @@ test('restores the same reading paragraph when the viewport narrows during stand
   await expect.poll(() => anchor.evaluate((node, original) =>
     Math.abs(node.getBoundingClientRect().top - node.closest('#scroll')!.getBoundingClientRect().top - original), position,
   )).toBeLessThanOrEqual(1)
+})
+
+for (const width of [1280, 390]) {
+  test(`shares the target-bound thread menu and management flow at ${width}px`, { tag: ['@threads', '@approvals-subagents', '@protocol', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 760 })
+    const fixture = await installFixture(page, '**/codex/ws', false, true)
+    fixture.useNativeSidebar()
+    fixture.setThreadMetadata('beta', { parentThreadId: 'gamma', forkedFromId: 'alpha',
+      section: { id: 'custom-section', name: 'Custom', appearance: null } })
+    fixture.setDescendants('beta', [
+      { ...beta, id: 'child-b', parentThreadId: 'beta', source: { subAgent: { thread_spawn: { agent_path: '/root/b' } } } },
+      { ...beta, id: 'nested-b', parentThreadId: 'child-b', source: { subAgent: { thread_spawn: { agent_path: '/root/b/nested' } } } },
+    ])
+    await page.goto('/#/thread/alpha')
+    const header = page.getByRole('button', { name: 'Conversation actions', exact: true })
+    const menu = page.locator('#thread-menu')
+    const item = (name: string) => menu.getByRole('menuitem', { name, exact: true })
+    const dialog = page.locator('#thread-actions-dialog')
+    const expected = ['Related threads', 'Rename', 'Pin', 'Archive', 'Mark as unread', 'Properties']
+    const inView = async () => {
+      const box = (await menu.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(0)
+      expect(box.y).toBeGreaterThanOrEqual(0)
+      expect(box.x + box.width).toBeLessThanOrEqual(width)
+      expect(box.y + box.height).toBeLessThanOrEqual(760)
+    }
+    await header.click()
+    await expect(menu.locator(':scope > [role=menuitem]')).toHaveText(expected)
+    await inView()
+    await expect(item('Rename').locator('.icon-pencil')).toHaveCSS('mask-image', /icons\/pencil.svg/)
+    await expect(item('Related threads').locator('.ui-icon')).toHaveCSS('mask-image', /icons\/chevron-down.svg/)
+    await expect(page.locator('#fork-thread, #fork-thread-menu, #show-subagents, #fork-source, #back-to-parent')).toHaveCount(0)
+    await item('Related threads').press('ArrowRight')
+    const related = menu.getByRole('menu', { name: 'Related threads', exact: true })
+    await expect(related.getByRole('status')).toHaveText('No related threads.')
+    if (width < 768) {
+      await expect(item('Rename')).toBeHidden()
+      await related.getByRole('menuitem', { name: 'Back', exact: true }).click()
+      await expect(item('Rename')).toBeVisible()
+      await item('Related threads').press('Enter')
+    }
+    await page.keyboard.press('Escape')
+    await expect(header).toBeFocused()
+    await header.press('Enter')
+    await page.keyboard.press('End')
+    await page.keyboard.press('Enter')
+    await expect(dialog.getByRole('heading')).toHaveText('Alpha')
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+
+    await header.evaluate(node => { Object.assign(node.style, { position: 'fixed', right: '8px', bottom: '8px', zIndex: '1000' }) })
+    await header.click()
+    await inView()
+    const origin = (await header.boundingBox())!
+    const bounds = (await menu.boundingBox())!
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(origin.y)
+    await item('Related threads').click()
+    const relatedBounds = (await related.boundingBox())!
+    expect(relatedBounds.y).toBeGreaterThanOrEqual(0)
+    expect(relatedBounds.y + relatedBounds.height).toBeLessThanOrEqual(760)
+    expect(relatedBounds.x).toBeGreaterThanOrEqual(0)
+    expect(relatedBounds.x + relatedBounds.width).toBeLessThanOrEqual(width)
+    await page.keyboard.press('Escape')
+    await expect(header).toBeFocused()
+    await header.evaluate(node => node.removeAttribute('style'))
+
+    if (width < 768) await page.getByRole('button', { name: 'Threads', exact: true }).click()
+    await page.getByRole('button', { name: 'More threads', exact: true }).click()
+    const row = page.locator('[data-action-thread=beta]')
+    const openRow = async () => { await row.click(); await expect(page).toHaveURL(/#\/thread\/alpha$/) }
+    const loading = fixture.holdThreadPage(params => params.ancestorThreadId === 'beta')
+    await openRow()
+    await expect(menu.locator(':scope > [role=menuitem]')).toHaveText(expected)
+    await inView()
+    await item('Related threads').click()
+    await expect(related.getByRole('status')).toHaveText('Loading related threads…')
+    await expect(related.locator('a')).toHaveText(['Back to parent', 'Source conversation'])
+    await expect(related.locator('a').first()).toHaveAttribute('href', '#/thread/gamma')
+    loading(true)
+    await expect(related.getByRole('status')).toHaveText('Could not load related threads.')
+    await expect(related.locator('a').first()).toBeEnabled()
+    await related.getByRole('menuitem', { name: 'Retry loading related threads' }).click()
+    await expect(related.locator('a > span')).toHaveText(['Back to parent', 'Source conversation', '/root/b', '/root/b/nested'])
+    await expect.poll(() => fixture.frames.filter(frame => frame.method === 'thread/list' && frame.params?.ancestorThreadId).map(frame => frame.params?.ancestorThreadId))
+      .toEqual(width < 768 ? ['alpha', 'alpha', 'alpha', 'beta', 'beta'] : ['alpha', 'alpha', 'beta', 'beta'])
+    await related.locator('a[href="#/thread/child-b"]').click()
+    await expect(page).toHaveURL(/#\/thread\/child-b$/)
+    await page.goBack()
+    await expect(page.locator('#title')).toHaveText('Alpha')
+    if (width < 768) await page.getByRole('button', { name: 'Threads', exact: true }).click()
+    await openRow()
+    await item('Rename').click()
+    const name = dialog.getByLabel('Thread name')
+    await expect(name).toHaveValue('Beta')
+    expect(await name.evaluate((node: HTMLInputElement) => [node.selectionStart, node.selectionEnd])).toEqual([0, 4])
+    await name.fill('Beta renamed')
+    await dialog.getByRole('button', { name: 'Save name' }).click()
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(page.locator('#title')).toHaveText('Alpha')
+    expect(fixture.frames.filter(frame => frame.method === 'thread/name/set').map(frame => frame.params?.threadId)).toEqual(['beta'])
+    await openRow()
+    await item('Mark as unread').click()
+    await openRow()
+    await expect(item('Mark as read')).toBeVisible()
+    await item('Mark as read').click()
+    expect(fixture.frames.filter(frame => frame.method === 'thread/readState/update' && frame.params?.threadId === 'beta').map(frame => frame.params?.operation))
+      .toEqual([{ type: 'unread' }, { type: 'read' }])
+    await openRow()
+    await item('Properties').click()
+    await expect(dialog.getByRole('heading')).toHaveText('Beta renamed')
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await openRow()
+    await item('Pin').click()
+    await expect(dialog).toContainText('replaces this conversation’s current section')
+    expect(fixture.frames.filter(frame => frame.method === 'thread/section/move')).toHaveLength(0)
+    await dialog.getByRole('button', { name: 'Pin', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await openRow()
+    await expect(item('Unpin')).toBeVisible()
+    await item('Archive').click()
+    expect(fixture.frames.filter(frame => frame.method === 'thread/archive')).toHaveLength(0)
+    await expect(dialog).toContainText('Their history remains available')
+    await dialog.getByRole('button', { name: 'Archive', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    expect(fixture.frames.filter(frame => frame.method === 'thread/archive').map(frame => frame.params?.threadId)).toEqual(['beta'])
+    await expect(page).toHaveURL(/#\/thread\/alpha$/)
+    await page.getByRole('button', { name: 'Search and filters' }).click()
+    await page.getByRole('button', { name: 'Archived conversations', exact: true }).click()
+    await openRow()
+    await item('Restore').click()
+    expect(fixture.frames.filter(frame => frame.method === 'thread/unarchive').map(frame => frame.params?.threadId)).toEqual(['beta'])
+  })
+}
+
+test('retires related fetches on row and endpoint changes without navigating the displayed thread', { tag: ['@threads', '@approvals-subagents', '@connection', '@protocol'] }, async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true)
+  fixture.useNativeSidebar()
+  fixture.setDescendants('beta', [{ ...beta, id: 'retired-child' }])
+  const remote = 'wss://menu-target.example.test/codex/ws'
+  await installFixture(page, remote, true, true)
+  await page.goto('/#/thread/alpha')
+  await page.getByRole('button', { name: 'More threads', exact: true }).click()
+  const menu = page.locator('#thread-menu')
+  const rowB = page.locator('[data-action-thread=beta]')
+  const old = fixture.holdThreadPage(params => params.ancestorThreadId === 'beta')
+  await rowB.click()
+  await menu.getByRole('menuitem', { name: 'Related threads', exact: true }).click()
+  await expect(menu.getByRole('status')).toHaveText('Loading related threads…')
+  await page.locator('[data-action-thread=alpha]').click()
+  await menu.getByRole('menuitem', { name: 'Related threads', exact: true }).click()
+  await expect(menu.getByRole('status')).toHaveText('No related threads.')
+  old()
+  await expect(menu.locator('a')).toHaveCount(0)
+  await expect(page).toHaveURL(/#\/thread\/alpha$/)
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-action-thread=alpha]')).toBeFocused()
+  const late = fixture.holdThreadPage(params => params.ancestorThreadId === 'beta')
+  await rowB.click()
+  await menu.getByRole('menuitem', { name: 'Related threads', exact: true }).click()
+  await page.getByRole('button', { name: 'Connection Settings' }).click()
+  await expect(menu).toBeHidden()
+  await page.getByLabel('WebSocket URL').fill(remote)
+  await page.getByRole('button', { name: 'Save and connect' }).click()
+  late()
+  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(menu).toBeHidden()
+  await page.locator('[data-thread-id=alpha]').click()
+  await page.getByRole('button', { name: 'Conversation actions' }).click()
+  await menu.getByRole('menuitem', { name: 'Related threads', exact: true }).click()
+  await expect(menu.locator('a')).toHaveCount(0)
+  await expect(menu.getByRole('status')).toHaveText('No related threads.')
 })

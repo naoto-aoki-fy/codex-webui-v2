@@ -1,3 +1,4 @@
+import { openRelatedThreads, relatedThreadLink } from '../fixtures/browser.ts'
 import { expect, test, type WebSocketRoute } from '../fixtures/browser.ts'
 
 const parentId = 'subagent-parent'
@@ -103,43 +104,19 @@ test.describe('', { tag: ['@approvals-subagents', '@history', '@threads', '@prot
       const emit = (method: string, params: object) => socket!.send(JSON.stringify({ method, params }))
       const event = (item: object, method = 'item/completed') => emit(method, { threadId: parentId, turnId: 'delegation', item })
       await page.goto(`/${path(parentId)}`)
-      const toggle = page.locator('#show-subagents')
-      const icon = toggle.locator('.ui-icon[aria-hidden=true]')
-      const count = toggle.locator('#subagents-count')
-      const fork = page.locator('#fork-thread')
-      const panel = page.getByRole('region', { name: 'Subagents' })
+      const panel = page.getByRole('menu', { name: 'Related threads', exact: true })
+      const toggle = { click: async () => {
+        if (await panel.isVisible()) await page.keyboard.press('Escape')
+        else await openRelatedThreads(page)
+      } }
       const input = page.locator('#draft')
       const scroll = page.locator('#scroll')
-      const back = page.getByRole('link', { name: 'Back to parent' })
-      const expectToggle = async (open: boolean, result?: number) => {
-        const countText = result === undefined ? '' : `(${result})`
-        await expect(toggle).toHaveAttribute('title', 'Subagents')
-        await expect(toggle).toHaveAccessibleName(countText ? `Subagents ${countText}` : 'Subagents')
-        await expect(toggle).toHaveAttribute('aria-expanded', String(open))
-        await expect(icon).toBeVisible()
-        await expect(toggle).toHaveText(countText)
-        if (result === undefined) {
-          await expect(count).toBeHidden()
-          return
-        }
-        await expect(count).toHaveText(countText)
-        await expect(count).toBeVisible()
-        const [buttonBox, iconBox, countBox] = await Promise.all([toggle.boundingBox(), icon.boundingBox(), count.boundingBox()])
-        expect(iconBox!.x).toBeGreaterThanOrEqual(buttonBox!.x)
-        expect(countBox!.x).toBeGreaterThan(iconBox!.x + iconBox!.width)
-        expect(countBox!.x + countBox!.width).toBeLessThanOrEqual(buttonBox!.x + buttonBox!.width)
-        expect(buttonBox!.x + buttonBox!.width).toBeLessThanOrEqual(viewport.width)
-        expect(Math.abs(iconBox!.y + iconBox!.height / 2 - countBox!.y - countBox!.height / 2)).toBeLessThanOrEqual(1)
+      const back = () => relatedThreadLink(page, 'Back to parent')
+      const expectToggle = async (open: boolean, _count?: number) => {
+        if (open) await expect(panel).toBeVisible()
+        else await expect(panel).toBeHidden()
       }
-      await expect(toggle).toBeEnabled()
-      await expectToggle(false)
       await expect(panel).toBeHidden()
-      await expect(icon).toHaveCSS('mask-image', /\/icons\/ai-agents\.svg"\)$/)
-      if (viewport.width >= 768) await expect(fork).toBeVisible()
-      const forkIcon = fork.locator('.ui-icon')
-      for (const property of ['width', 'height', 'background-color']) {
-        await expect(icon).toHaveCSS(property, await forkIcon.evaluate((node, key) => getComputedStyle(node).getPropertyValue(key), property))
-      }
       await input.fill('Preserve the parent draft')
       for (const item of launches) event(item)
       event(delegation('wait', 'wait', [alphaId, betaId], {}, 'inProgress'), 'item/started')
@@ -150,17 +127,17 @@ test.describe('', { tag: ['@approvals-subagents', '@history', '@threads', '@prot
       savedEvents = true
 
       await toggle.click()
-      await expect(panel.getByRole('status')).toHaveText('Loading subagents…')
+      await expect(panel.getByRole('status')).toHaveText('Loading related threads…')
       await expectToggle(true)
       firstList!()
-      await expect(panel.getByRole('status')).toHaveText('Could not load subagents.')
-      await panel.getByRole('button', { name: 'Retry loading subagents' }).click()
+      await expect(panel.getByRole('status')).toHaveText('Could not load related threads.')
+      await panel.getByRole('menuitem', { name: 'Retry loading related threads' }).click()
       await expectToggle(true, 2)
-      const alphaLink = panel.getByRole('link', { name: 'Alpha · worker' })
-      const betaLink = panel.getByRole('link', { name: '/root/beta' })
+      const alphaLink = panel.getByRole('menuitem', { name: 'Alpha · worker' })
+      const betaLink = panel.getByRole('menuitem', { name: '/root/beta' })
       const assertStates = async (excerpt: string) => {
-        await expect(panel.getByRole('listitem').filter({ has: page.getByRole('link', { name: 'Alpha · worker' }) })).toContainText('Completed')
-        await expect(panel.getByRole('listitem').filter({ has: page.getByRole('link', { name: '/root/beta' }) })).toContainText('Running')
+        await expect(panel.getByRole('menuitem').filter({ hasText: 'Alpha · worker' })).toContainText('Completed')
+        await expect(panel.getByRole('menuitem').filter({ hasText: '/root/beta' })).toContainText('Running')
         await expect(panel.getByText(excerpt, { exact: true })).toBeVisible()
         await expect(panel.locator('strong')).toHaveCount(0)
       }
@@ -185,16 +162,19 @@ test.describe('', { tag: ['@approvals-subagents', '@history', '@threads', '@prot
       const assertChild = async (id: string, content: string) => {
         await expect(page).toHaveURL(new RegExp(`${path(id)}$`))
         await expect(page.getByText(content, { exact: true })).toBeVisible()
-        await expect(back).toHaveAttribute('href', path(parentId))
+        await expect(await back()).toHaveAttribute('href', path(parentId))
         await expect(input).toBeDisabled()
+        await page.keyboard.press('Escape')
       }
 
+      await page.keyboard.press('Escape')
       await setPosition()
       if (viewport.width < 768) await page.getByRole('button', { name: 'Threads', exact: true }).click()
       const before = listRequests
       await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
       if (viewport.width < 768) await page.getByRole('button', { name: 'Close threads' }).click()
       await expect.poll(() => connections).toBe(2)
+      await openRelatedThreads(page)
       await expect.poll(() => listRequests).toBeGreaterThan(before)
       await assertStates('Alpha conversation result')
       await toggle.click()
@@ -205,15 +185,7 @@ test.describe('', { tag: ['@approvals-subagents', '@history', '@threads', '@prot
       await setPosition()
       await alphaLink.click()
       await assertChild(alphaId, 'Alpha conversation result')
-      if (mobile) {
-        const context = page.locator('.conversation-context')
-        expect((await context.boundingBox())?.height).toBe(24)
-        expect((await back.boundingBox())?.height).toBe(24)
-        await expect(back).toHaveCSS('align-items', 'center')
-        await back.tap()
-      } else {
-        await back.click()
-      }
+      await (await back()).click()
       await assertParent()
 
       // Back retraces the most recent explicit navigation to the parent.
@@ -224,7 +196,7 @@ test.describe('', { tag: ['@approvals-subagents', '@history', '@threads', '@prot
       await toggle.click()
       await betaLink.click()
       await assertChild(betaId, 'Beta conversation result')
-      await back.click()
+      await (await back()).click()
       await assertParent()
 
       async function openEvent(tool: string, id: string) {
@@ -247,7 +219,7 @@ test.describe('', { tag: ['@approvals-subagents', '@history', '@threads', '@prot
       ]) {
         const top = await openEvent(tool, id)
         await assertChild(id, content)
-        await back.click()
+        await (await back()).click()
         await expect(input).toHaveValue('Preserve the parent draft')
         await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBe(top)
       }
@@ -257,15 +229,12 @@ test.describe('', { tag: ['@approvals-subagents', '@history', '@threads', '@prot
       await assertChild(betaId, 'Beta conversation result')
       await expectToggle(false)
       await toggle.click()
-      await expect(panel.getByRole('status')).toHaveText('No subagents.')
+      await expect(panel.getByRole('menuitem', { name: 'Back to parent', exact: true })).toBeVisible()
       await expectToggle(true, 0)
       await toggle.click()
       await expectToggle(false, 0)
       await expect(panel).toBeHidden()
-      if (mobile) {
-        await page.addStyleTag({ content: '#back-to-parent { font-size: 32px; }' })
-        expect((await back.boundingBox())?.height).toBeGreaterThan(24)
-      }
+
     })
   }
 })

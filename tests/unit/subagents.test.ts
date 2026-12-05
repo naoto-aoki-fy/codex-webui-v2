@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { AppState } from '../../src/state/app.ts'
 import { Conversation } from '../../src/state/conversation.ts'
 import { subagentTargets } from '../../src/state/subagents.ts'
+import type { Thread } from '../../src/protocol/generated/v2/Thread.ts'
 import type { ThreadItem } from '../../src/protocol/generated/v2/ThreadItem.ts'
 import { MockTransport } from './mock-transport.ts'
 
@@ -302,5 +303,72 @@ test('keeps pending questions and approvals bound to their original requests acr
     { id: 'question', result: { answers: { answer: { answers: ['user_note: Continue the parent turn'] } } } },
     { id: 'approval', result: { decision: 'decline' } },
   ])
+  socket.disconnect()
+})
+
+test('loads descendants of an independent menu target and retires results when another row opens', async () => {
+  const { app, connect, lists } = fixture()
+  await app.select('parent')
+  const socket = await connect()
+  app.threadLists.merge(thread('other-row') as Thread, app.threadLists.begin())
+  app.threadLists.merge(thread('third-row') as Thread, app.threadLists.begin())
+  app.openSubagents('other-row')
+  const old = lists(socket)[0]
+  expect(old.params).toMatchObject({ ancestorThreadId: 'other-row' })
+  expect(app.activeId).toBe('parent')
+  app.openSubagents('third-row')
+  const next = lists(socket)[1]
+  expect(next.params).toMatchObject({ ancestorThreadId: 'third-row' })
+  socket.receive({ id: old.id, result: turnPage([thread('stale')], 'retired-cursor') })
+  socket.receive({ id: next.id, result: turnPage([thread('correct')]) })
+  await vi.waitFor(() => expect(app.subagentRows?.map(row => row.id)).toEqual(['correct']))
+  expect(app.threads.has('stale')).toBe(false)
+  expect(lists(socket)).toHaveLength(2)
+  expect(app.activeId).toBe('parent')
+  app.closeSubagents()
+  expect(app.subagents.open).toBe(false)
+  socket.disconnect()
+})
+
+test('reads indexed menu ancestry without selection and retires stale metadata', async () => {
+  const { app, connect, lists } = fixture()
+  await app.select('parent')
+  const socket = await connect()
+  const row = (id: string) => app.threadLists.mergeRow({ id, name: id, cwd: '/work', createdAt: 1, updatedAt: 1 }, app.threadLists.begin())
+  row('indexed')
+  app.openSubagents('indexed')
+  socket.reply('thread/list', turnPage())
+  socket.reply('thread/read', { thread: thread('indexed', { parentThreadId: 'other-parent', forkedFromId: 'source' }) })
+  await vi.waitFor(() => expect(app.subagents.status).toBe('ready'))
+  expect(app.parentOf('indexed')).toBe('other-parent')
+  expect(app.threads.get('indexed')?.forkedFromId).toBe('source')
+  expect(app.activeId).toBe('parent')
+  expect(socket.sent.some(frame => frame.method === 'thread/readState/update')).toBe(false)
+  expect(socket.sent.filter(frame => frame.method === 'thread/resume')).toHaveLength(1)
+
+  row('stale-indexed')
+  app.openSubagents('stale-indexed')
+  const oldList = lists(socket).at(-1)!
+  const oldRead = socket.sent.filter(frame => frame.method === 'thread/read').at(-1)!
+  app.openSubagents('parent')
+  socket.receive({ id: oldRead.id, result: { thread: thread('stale-indexed', { forkedFromId: 'stale-source' }) } })
+  socket.receive({ id: oldList.id, result: turnPage([thread('stale-child')]) })
+  socket.reply('thread/list', turnPage())
+  await vi.waitFor(() => expect(app.subagents.status).toBe('ready'))
+  expect(app.threads.has('stale-indexed')).toBe(false)
+  expect(app.threads.has('stale-child')).toBe(false)
+
+  row('retry-indexed')
+  app.openSubagents('retry-indexed')
+  socket.reply('thread/list', turnPage())
+  const failedRead = socket.sent.filter(frame => frame.method === 'thread/read').at(-1)!
+  socket.receive({ id: failedRead.id, error: { code: -32603, message: 'Fixture failure' } })
+  await vi.waitFor(() => expect(app.subagents.status).toBe('error'))
+  const retry = app.loadSubagents()
+  socket.reply('thread/list', turnPage())
+  socket.reply('thread/read', { thread: thread('retry-indexed') })
+  await retry
+  expect(app.subagents.status).toBe('ready')
+  expect(app.subagentRows).toEqual([])
   socket.disconnect()
 })

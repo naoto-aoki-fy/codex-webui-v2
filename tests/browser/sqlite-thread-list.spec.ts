@@ -23,6 +23,7 @@ async function installFixture(page: Page, initialMissing: string[] = [], directo
   const calls: { method: string; params: Record<string, unknown> }[] = []
   const sockets: WebSocketRoute[] = []
   const resumed: string[] = []
+  const nativeMetadata = new Map<string, object>()
   let missing = new Set(initialMissing)
   let failure = false
   let directoryPathFailure = false
@@ -41,6 +42,7 @@ async function installFixture(page: Page, initialMissing: string[] = [], directo
         id: threadId, name: 'Native ' + threadId, cwd: '/native', projectId: project.id,
         section: threadId === pinned.id ? pin : null,
         status: active ? { type: 'active', activeFlags: [] } : { type: 'idle' },
+        ...nativeMetadata.get(threadId),
       })
       switch (method) {
         case 'initialize': return reply({ userAgent: 'fixture', platformOs: 'linux', codexHome: '/codex-home' })
@@ -118,6 +120,7 @@ async function installFixture(page: Page, initialMissing: string[] = [], directo
             nextCursor: null,
           } })
         case 'thread/list':
+          if (params.ancestorThreadId) return reply({ data: [], nextCursor: null })
           if (params.includedThreadIds) {
             if (missing.has('membership') && params.cursor === null) {
               return reply({ data: [native('outside-candidate')], nextCursor: 'candidate-page',
@@ -136,7 +139,7 @@ async function installFixture(page: Page, initialMissing: string[] = [], directo
       }
     })
   })
-  return { requests, calls, sockets, resumed, fallback: () => calls.filter(call => listApis.includes(call.method)),
+  return { requests, calls, sockets, resumed, metadata: (id: string, extras: object) => nativeMetadata.set(id, extras), fallback: () => calls.filter(call => listApis.includes(call.method)),
     fail: (value: boolean) => { failure = value },
     failDirectoryPaths: (value: boolean) => { directoryPathFailure = value },
     failDirectory: (cwd: string) => { directoryFailures.add(cwd) },
@@ -163,6 +166,29 @@ async function expand(page: Page) {
 }
 
 test.describe('', { tag: ['@threads', '@protocol'] }, () => {
+  test('loads related ancestry for an indexed row without opening or acknowledging it', { tag: '@approvals-subagents' }, async ({ page }) => {
+    const fixture = await installFixture(page)
+    fixture.metadata('row-44', { parentThreadId: 'native-parent', forkedFromId: 'selected-thread' })
+    await startInProjectsView(page)
+    await page.goto('/#/thread/selected-thread')
+    await expect(members(page).first()).toHaveAttribute('data-thread-id', 'row-44')
+    await workspace(page).locator('[data-action-thread=row-44]').click()
+    const menu = page.locator('#thread-menu')
+    await menu.getByRole('menuitem', { name: 'Related threads', exact: true }).click()
+    const related = menu.getByRole('menu', { name: 'Related threads', exact: true })
+    await expect(related.locator('a > span')).toHaveText(['Back to parent', 'Source conversation'])
+    await expect(related.locator('a').first()).toHaveAttribute('href', '#/thread/native-parent')
+    await expect(related.locator('a').last()).toHaveAttribute('href', '#/thread/selected-thread')
+    await expect(related.getByRole('status')).toHaveCount(0)
+    expect(fixture.calls.filter(call => call.method === 'thread/list' && call.params.ancestorThreadId)
+      .map(call => call.params.ancestorThreadId)).toEqual(['row-44'])
+    expect(fixture.calls.filter(call => call.method === 'thread/readState/update' && call.params.threadId === 'row-44')).toEqual([])
+    expect(fixture.resumed).toEqual(['selected-thread'])
+    await expect(page).toHaveURL(/#\/thread\/selected-thread$/)
+    await page.keyboard.press('Escape')
+    await expect(workspace(page).locator('[data-action-thread=row-44]')).toBeFocused()
+  })
+
   test('keeps loaded SQLite pages on reconnect until a manual sidebar refresh', { tag: '@connection' }, async ({ page }) => {
     const fixture = await installFixture(page)
     await startInProjectsView(page)
@@ -736,7 +762,10 @@ test.describe('', { tag: ['@threads', '@protocol'] }, () => {
     await page.goto('/')
     await expect(page.locator('#status')).toHaveText('Connected')
     const actions = page.locator('#thread-actions-dialog')
-    const openActions = (id: string) => workspace(page).locator(`[data-action-thread=${id}]`).click()
+    const openActions = async (id: string) => {
+      await workspace(page).locator(`[data-action-thread=${id}]`).click()
+      await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
+    }
     const readCalls = () => fixture.calls.filter(call => call.method === 'thread/readState/update')
       .map(call => call.params)
 
@@ -781,6 +810,7 @@ test.describe('', { tag: ['@threads', '@protocol'] }, () => {
     await expect(row).toBeVisible()
     await expect(row.getByAltText('Unread', { exact: true })).toHaveCount(0)
     await workspace(page).locator('[data-action-thread=row-42]').click()
+    await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
     await expect(page.locator('#thread-actions-dialog').getByRole('button', { name: /Mark as (un)?read/ })).toHaveCount(0)
     expect(fixture.fallback().map(call => call.method)).toEqual(['thread/list'])
   })

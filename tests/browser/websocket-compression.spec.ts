@@ -254,6 +254,7 @@ test.describe('', { tag: ['@connection', '@protocol'] }, () => {
         expect(session.window).toBe(0x48)
         await page.locator('#threads [data-thread-id=alpha]').click()
         await page.getByRole('button', { name: 'Conversation actions' }).click()
+        await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
         await page.getByRole('button', { name: 'Rename', exact: true }).click()
         await page.getByRole('textbox', { name: 'Thread name' }).fill('日本語の会話')
         await page.getByRole('button', { name: 'Save name' }).click()

@@ -49,6 +49,7 @@ async function fixture(page: Page, phase: (frame: Frame, reply: Reply, fail: (co
 
 async function openActions(page: Page) {
   await page.getByRole('button', { name: 'Conversation actions' }).click()
+  await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
   return page.locator('#thread-actions-dialog')
 }
 

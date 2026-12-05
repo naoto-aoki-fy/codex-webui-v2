@@ -34,3 +34,16 @@ export const test = base.extend<{ mockMarked: void; sharedWorker: boolean; confi
     await use()
   }, { auto: true }],
 })
+
+export async function openRelatedThreads(page: Page) {
+  const menu = page.locator('#thread-menu')
+  if (await menu.isVisible()) await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Conversation actions', exact: true }).click()
+  await menu.getByRole('menuitem', { name: 'Related threads', exact: true }).click()
+  return menu.getByRole('menu', { name: 'Related threads', exact: true })
+}
+
+export async function relatedThreadLink(page: Page, name: string) {
+  const menu = await openRelatedThreads(page)
+  return menu.getByRole('menuitem', { name, exact: true })
+}

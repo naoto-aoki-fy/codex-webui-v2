@@ -9,6 +9,7 @@ import { standby } from './standby.ts'
 import { byId, decorativeIcon, onPrimaryLink, options } from './elements.ts'
 import { copyText, element, setText } from './text-block.ts'
 import { mountProjectDialog, projectOptions } from './projects.ts'
+import { mountThreadMenu } from './thread-menu.ts'
 
 const folderThreadPageSize = 5
 
@@ -99,7 +100,7 @@ function threadTime(timestamp: number) {
 
 export function mountThreadSidebar(
   app: AppState, select: (id: string) => void, newThread: (target: NewThreadTarget, source: HTMLElement) => void,
-  mobile: MediaQueryList, fork: (source: HTMLButtonElement) => void, openGoal: (id: string) => void,
+  mobile: MediaQueryList, openGoal: (id: string) => void,
 ) {
   const projectDialog = mountProjectDialog(app)
   const sidebar = document.querySelector<HTMLElement>('.sidebar-scroll')!
@@ -136,7 +137,6 @@ export function mountThreadSidebar(
   const activeActions = byId<HTMLButtonElement>('active-thread-actions')
   const dialog = byId<HTMLDialogElement>('thread-actions-dialog')
   const heading = byId('thread-actions-heading')
-  const forkMenu = byId<HTMLButtonElement>('fork-thread-menu')
   const notice = byId('thread-action-notice')
   const form = byId<HTMLFormElement>('thread-action-form')
   const goalTrigger = byId<HTMLButtonElement>('open-thread-goal')
@@ -306,13 +306,18 @@ export function mountThreadSidebar(
   const mainList = () => app.search.term ? 'search' : app.archivedView ? 'archived' : 'ordinary'
   more.onclick = () => { void app.listThreads(mainList()) }
   refreshList.onclick = () => { void app.refreshSidebar() }
-  activeActions.onclick = () => { if (app.activeId) open(app.activeId, activeActions) }
+  const menu = mountThreadMenu(app, mobile, (id, source, action) => {
+    const section = app.threadLists.sectionId(id)
+    if (!action || action === 'rename' || action === 'archive'
+      || (action === 'pin' && section && !app.threadLists.isPinned(id))) {
+      open(id, source)
+      if (action) ask(action)
+    } else {
+      void app.manageThread(id, action)
+    }
+  })
+  activeActions.onclick = () => { if (app.activeId) menu.open(app.activeId, activeActions) }
 
-  forkMenu.onclick = event => {
-    if (event.detail > 1 || !dialog.open || forkMenu.hidden || trigger !== activeActions || dialogId !== app.activeId || !app.canFork) return
-    dialog.close()
-    fork(activeActions)
-  }
   review.trigger.onclick = () => { if (dialogId) review.open(dialogId) }
   goalTrigger.onclick = () => { if (dialogId) openGoal(dialogId) }
   compact.onclick = () => { if (dialogId) void app.compact(dialogId) }
@@ -386,7 +391,6 @@ export function mountThreadSidebar(
       : confirmation === 'project' ? 'Choose a project or remove the assignment. The working directory stays the same.'
       : !isArchived && unsafe ? 'Archiving is unavailable while the conversation has active work or pending requests.'
       : ''
-    forkMenu.hidden = !!confirmation || !mobile.matches || trigger !== activeActions || id !== app.activeId || !app.canFork
     const configuration = app.threadRunConfiguration(id)
     byId('thread-run-configuration').hidden = !!confirmation
     const unavailable = configuration ? 'Not reported' : 'Not retrieved'
@@ -502,18 +506,19 @@ export function mountThreadSidebar(
     const path = element('small')
     const provider = element('small', 'thread-provider')
     const project = element('small')
-    const menu = button('', () => open(id, menu))
+    const menuButton = button('', () => menu.open(id, menuButton))
     const menuIcon = element('span', 'ui-icon icon-dots')
     menuIcon.setAttribute('aria-hidden', 'true')
-    menu.append(menuIcon)
-    menu.className = 'thread-actions'
-    menu.dataset.actionThread = id
-    menu.setAttribute('aria-label', 'Thread actions')
-    menu.setAttribute('aria-haspopup', 'dialog')
-    menu.title = 'Thread actions'
+    menuButton.append(menuIcon)
+    menuButton.className = 'thread-actions'
+    menuButton.dataset.actionThread = id
+    menuButton.setAttribute('aria-label', 'Thread actions')
+    menuButton.setAttribute('aria-haspopup', 'menu')
+    menuButton.setAttribute('aria-expanded', 'false')
+    menuButton.title = 'Thread actions'
     const time = element('time', 'thread-time')
     row.append(openThread, time)
-    if (!app.demo) row.append(menu)
+    if (!app.demo) row.append(menuButton)
     let unreadIcon: ReturnType<typeof statusIcon> | undefined
     let executionIcon: ReturnType<typeof statusIcon> | undefined
     let previousActivity = ''
@@ -530,7 +535,7 @@ export function mountThreadSidebar(
       }
       setText(label, title)
       openThread.title = title
-      menu.setAttribute('aria-description', title)
+      menuButton.setAttribute('aria-description', title)
       const detailItems: HTMLElement[] = []
       if (showCwdAndProvider) {
         setText(path, thread.cwd)
@@ -748,9 +753,13 @@ export function mountThreadSidebar(
     if (currentLists !== app.threadLists) {
       currentLists = app.threadLists
       projectMessage = ''
+      menu.close()
       if (dialog.open) dialog.close()
     }
-    if (app.connection === 'connecting' && dialog.open) dialog.close()
+    if (app.connection === 'connecting') {
+      menu.close()
+      if (dialog.open) dialog.close()
+    }
     projectDialog.refresh()
     searchProjectSignature = updateOptions(searchProject, 'All projects', app.search.projectId ?? '', searchProjectSignature)
     searchProject.hidden = scope.value !== 'titles' || !app.projects.records.size
@@ -966,6 +975,7 @@ export function mountThreadSidebar(
     activeActions.hidden = !!app.demo || !app.activeId || !store.has(app.activeId)
   }
   return { renderThreads, renderActions: () => {
+    menu.render()
     if (dialog.open) renderDialog()
     else renderInspections(false)
     review.render()

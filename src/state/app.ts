@@ -53,6 +53,7 @@ import { SubagentProgress, subagentTargets } from './subagents.ts'
 
 type Status = 'disconnected' | 'connecting' | 'connected'
 type SubagentList = {
+  targetId?: string
   open: boolean
   status?: 'loading' | 'ready' | 'error'
   ids?: string[]
@@ -1317,7 +1318,7 @@ export class AppState {
     }
     const previous = this.client
     const sameEndpoint = this.historyEndpoint === endpoint
-    this.subagents = { open: sameEndpoint && this.subagents.open }
+    this.subagents = { open: sameEndpoint && this.subagents.open, targetId: sameEndpoint ? this.subagents.targetId : undefined }
     this.subagentProgress.reset(sameEndpoint)
     const historyDirectory = this.historyDirectory
     const retainSidebar = sameEndpoint && this.sidebarHistoryDirectory === historyDirectory
@@ -2168,7 +2169,7 @@ export class AppState {
     return this.activeId ? this.parentOf(this.activeId) : undefined
   }
 
-  private parentOf(id: string) {
+  parentOf(id: string) {
     const parent = this.threads.get(id)?.parentThreadId
     return isThreadId(parent) && parent !== id ? parent : undefined
   }
@@ -2196,25 +2197,39 @@ export class AppState {
     })
   }
 
+  closeSubagents() {
+    this.subagents = { open: false }
+    this.emit({ type: 'subagents' })
+  }
+
+  openSubagents(targetId: string) {
+    this.subagents = { open: true, targetId }
+    void this.loadSubagents()
+  }
+
   toggleSubagents() {
-    if (this.subagents.open) {
-      const { ids } = this.subagents
-      this.subagents = { open: false, ids }
-      this.emit({ type: 'subagents' })
-    } else if (this.activeId && this.connection === 'connected') {
-      this.subagents = { open: true }
-      void this.loadSubagents()
-    }
+    if (this.subagents.open) this.closeSubagents()
+    else if (this.activeId) this.openSubagents(this.activeId)
   }
 
   async loadSubagents() {
-    const { activeId: parent, client, threadLists: store } = this
+    const { client, threadLists: store } = this
+    const parent = this.subagents.targetId
     if (!parent || !client || this.connection !== 'connected' || !this.subagents.open
       || this.subagents.status === 'loading') return
-    const request = this.subagents = { open: true, status: 'loading', ids: this.subagents.ids, turns: this.subagents.turns }
-    const current = () => this.client === client && this.activeId === parent && this.subagents === request
+    const request = this.subagents = { open: true, targetId: parent, status: 'loading', ids: this.subagents.ids, turns: this.subagents.turns }
+    const current = () => this.client === client && this.subagents === request && this.threadLists === store
     const revision = store.begin()
     const descendants = new Map<string, Thread>()
+    // Indexed sidebar rows carry no native ancestry. Read metadata without selecting
+    // or acknowledging the target, and retire it with the descendant request.
+    const metadata = store.metadata.has(parent) ? Promise.resolve(true) : client.readThread(parent).then(({ thread, readState }) => {
+      if (!current()) return false
+      if (thread.id !== parent) return false
+      store.merge(thread, revision, readState)
+      this.emit({ type: 'subagents' })
+      return true
+    }, () => false)
     this.emit({ type: 'subagents' })
     try {
       for await (const page of client.listSubagents(parent)) {
@@ -2228,7 +2243,9 @@ export class AppState {
         store.setArchived(id, false, revision)
       }
       this.subagents.ids = [...descendants.keys()]
-      this.subagents.status = 'ready'
+      const metadataReady = await metadata
+      if (!current()) return
+      this.subagents.status = metadataReady ? 'ready' : 'error'
     } catch {
       if (current()) this.subagents.status = 'error'
     } finally {
@@ -2434,8 +2451,8 @@ export class AppState {
       if (live) live.ready = false
     }
     if (!changed) return
-    if (snapshotRevision === undefined && this.activeId && id !== this.activeId
-      && [...this.threadAncestry(id)].includes(this.activeId)) this.refreshSubagents()
+    if (snapshotRevision === undefined && this.subagents.targetId && id !== this.subagents.targetId
+      && [...this.threadAncestry(id)].includes(this.subagents.targetId)) this.refreshSubagents()
     this.refreshDirectoryThread(id)
     if (this.activeId === id || [...(this.historyMetadata?.snapshot?.turns.values() ?? [])]
       .some(turn => turn.ownerId === id)) this.refreshHistoricalMetadata(true)
@@ -3697,7 +3714,8 @@ export class AppState {
         const revision = this.threadLists.begin()
         this.threadLists.merge(thread, revision)
         this.threadLists.setArchived(thread.id, false, revision)
-        if (this.activeId && thread.id !== this.activeId && [...this.threadAncestry(thread.id)].includes(this.activeId)) {
+        if (this.subagents.targetId && thread.id !== this.subagents.targetId
+          && [...this.threadAncestry(thread.id)].includes(this.subagents.targetId)) {
           this.refreshSubagents()
           this.emit({ type: 'subagents' })
         }
@@ -3909,7 +3927,7 @@ export class AppState {
           : undefined
         if (!conversation.updateItem(turnId, item, event.method === 'item/completed', timestampMs(timestamp) ? timestamp : undefined)) break
         if (this.subagentProgress.observe(item)) {
-          if (threadId === this.activeId && event.method === 'item/completed'
+          if (threadId === this.subagents.targetId && event.method === 'item/completed'
             && ((item.type === 'collabAgentToolCall' && item.tool === 'spawnAgent' && item.status === 'completed')
               || (item.type === 'subAgentActivity' && item.kind === 'started'))
             && subagentTargets(item).some(id => !this.subagents.ids?.includes(id))) this.refreshSubagents()

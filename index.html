@@ -116,14 +116,10 @@
             <div class="conversation-context">
               <p id="conversation-provider" hidden></p>
               <p id="cwd"></p>
-              <a id="back-to-parent" hidden>Back to parent</a>
-              <a id="fork-source" hidden>Source conversation</a>
             </div>
           </div>
           <div class="toolbar-actions">
-            <button id="show-subagents" class="icon-button subagents-toggle" type="button" aria-label="Subagents" title="Subagents" aria-expanded="false" aria-controls="subagents" hidden><span class="ui-icon icon-ai-agents" aria-hidden="true"></span><span id="subagents-count" hidden></span></button>
-            <button id="fork-thread" class="icon-button" type="button" aria-label="Fork" title="Fork" hidden><span class="ui-icon icon-git-fork" aria-hidden="true"></span></button>
-            <button id="active-thread-actions" type="button" class="thread-actions" aria-label="Conversation actions" aria-haspopup="dialog" hidden><span class="ui-icon icon-dots" aria-hidden="true"></span></button>
+            <button id="active-thread-actions" type="button" class="thread-actions" aria-label="Conversation actions" aria-haspopup="menu" aria-expanded="false" hidden><span class="ui-icon icon-dots" aria-hidden="true"></span></button>
           </div>
         </header>
         <section id="demo-banner" aria-label="Scripted response demo" hidden>
@@ -135,11 +131,6 @@
             <button id="restart-demo" type="button">Restart demo</button>
             <button id="exit-demo" type="button">Exit demo</button>
           </div>
-        </section>
-        <section id="subagents" aria-label="Subagents" hidden>
-          <p id="subagents-status" role="status"></p>
-          <button id="retry-subagents" type="button" hidden>Retry loading subagents</button>
-          <ul id="subagent-rows" hidden></ul>
         </section>
         <p id="error" class="error" role="alert" hidden></p>
         <div class="fork-feedback" hidden>
@@ -359,7 +350,6 @@
         <button id="open-thread-goal" type="button">Thread goal</button>
         <button id="compact-thread" type="button">Compact context</button>
         <div id="thread-action-buttons"></div>
-        <button id="fork-thread-menu" type="button" hidden>Fork</button>
         <label id="thread-name-label" for="thread-name" hidden>Thread name</label>
         <input id="thread-name" type="text" hidden>
         <label id="move-project-label" for="move-project" hidden>Destination project</label>

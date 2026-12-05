@@ -2,7 +2,9 @@
 
 ## Find and manage threads
 
-Use the sidebar thread actions to rename, pin, archive, restore, copy a link, or mark supported threads read or unread. **Archived conversations** opens stored history without restoring it. Use **Search threads** to search titles and previews or persisted user and assistant messages on the connected server.
+Open **…** in the conversation header or beside a sidebar thread to use the same menu: **Related threads**, **Rename**, **Pin / Unpin**, **Archive / Restore**, **Mark as read / Mark as unread**, then **Properties**. The header targets the displayed thread; a sidebar menu targets its own row without opening that conversation. Unavailable actions are disabled. Rename selects the current name. Archiving and replacing an existing section with a pin require confirmation. **Properties** opens thread details, including **Copy thread link**. **Archived conversations** opens stored history without restoring it. Use **Search threads** to search titles and previews or persisted user and assistant messages on the connected server.
+
+Menus open beside the pressed **…** and adjust at screen edges. Use arrow keys and Enter to navigate, Escape to close and return focus to that **…**, or click outside to dismiss. On mobile, **Related threads** replaces the main menu; use **Back** or Left Arrow to return.
 
 Conversation URLs use `#/thread/<threadId>` and work under a GitHub Pages repository path. A link opens the thread on the currently configured App Server. Open `#/` to return to the thread list. [Thread management and synchronization](protocol.md#thread-management)
 
@@ -10,7 +12,7 @@ Conversation URLs use `#/thread/<threadId>` and work under a GitHub Pages reposi
 
 Use **New project** to register existing directories on the App Server host. Projects keep their server-defined order and can contain several roots. Start a thread from a project to preselect its first root, or use **New thread** to choose a project and working directory. Use **Browse directory** to list server directories, or enter an absolute path on the App Server host. The UI checks the directory using the server's filesystem API.
 
-**Move to Project** in thread actions changes the native assignment while preserving the thread’s working directory, history and pin. Deleting a project leaves its conversations and workspace files available. [Projects and workspace selection](protocol.md#projects-and-workspace-selection)
+**Move to Project** in **Properties** changes the native assignment while preserving the thread’s working directory, history and pin. Deleting a project leaves its conversations and workspace files available. [Projects and workspace selection](protocol.md#projects-and-workspace-selection)
 
 ## Choose a provider and execution settings
 
@@ -28,11 +30,11 @@ Historical messages show recorded item times and, where available, the recorded 
 
 ## Clear a thread goal
 
-Open **Thread goal** from the Goal summary, **Conversation actions** or the composer's **+** menu. Select **Clear goal** once to remove the current goal and its usage totals. After App Server confirms the clear, the dialog stays open, shows **No goal saved.** and hides **Clear goal**. If the change is unconfirmed, use **Refresh goal** to check the saved state before trying again.
+Open **Thread goal** from the Goal summary, **Conversation actions → Properties** or the composer's **+** menu. Select **Clear goal** once to remove the current goal and its usage totals. After App Server confirms the clear, the dialog stays open, shows **No goal saved.** and hides **Clear goal**. If the change is unconfirmed, use **Refresh goal** to check the saved state before trying again.
 
 ## Open a subagent conversation
 
-Select the **Subagents** icon in the conversation header to see non-archived descendants, their status and a short excerpt when a result is available. The count appears beside the icon when the list loads. Agent paths identify nested agents. If the list fails to load, use **Retry loading subagents**. An open list refreshes when you reconnect.
+Open **… → Related threads** in the header or a sidebar row. Links appear in this order: **Back to parent**, **Source conversation**, then all non-archived descendant agents at the same level, with agent paths, status and available result excerpts. Only known parent and source targets appear. Descendants load for the thread whose menu you opened; known links remain usable while loading. Use **Retry loading related threads** after a failure. An empty successful list shows **No related threads.** Reopen the menu after reconnecting.
 
 Select an agent in the list or open a launch, wait or activity event in the timeline and follow its agent link. A saved event can still open an archived child. **Back to parent** opens the immediate parent, including from a direct child link or a nested agent. Browser Back retraces the conversations you visited. Drafts and reading position are restored when you return.
 
@@ -40,7 +42,7 @@ The child view loads its own history. When direct input is unavailable, prompts,
 
 ## Fork a conversation
 
-Select **Fork** in the header of an idle, stored conversation to open a separate native conversation with its full history. On mobile, use **Conversation actions → Fork**. Select **Fork** in the footer of a completed, interrupted or failed turn to include history through that turn. Each action starts the fork immediately. Any live work, approvals and questions stay in the source conversation. The fork starts with its own empty draft. Its title uses the parent’s displayed title with a generation prefix such as `Fork: ` or `Fork[2]: `.
+Select **Fork** in the footer of a completed, interrupted or failed turn to open a separate native conversation with history through that turn. Select the latest completed turn to include all history through it. The action starts the fork immediately. Any live work, approvals and questions stay in the source conversation. The fork starts with its own empty draft. Its title uses the parent’s displayed title with a generation prefix such as `Fork: ` or `Fork[2]: `.
 
 Forking copies conversation history only. Both conversations share the same working directory and current files. If the previous fork is unconfirmed, selecting **Fork** shows a warning in the conversation, even after a reload or in another tab. Check the thread list for the earlier fork. To create another with the history you selected, choose **Fork again**. After switching conversations, opening **New thread** or reconnecting, select **Fork** on the source to review the warning and get a fresh retry option. If a sent fork completes after you leave the source, **Open fork** lets you open it when you are ready.
 
@@ -54,7 +56,7 @@ On supported Linux App Servers, **Workspace files** also offers bounded text and
 
 ## Configure and use skills
 
-Open **Conversation actions → Tools → Skills** for the thread’s working directory. To use the connected server’s default working directory, open **Connection Settings → Skills**, including before you open a thread. Expand a skill to see its description, scope, exact path and providing plugin. Use **Enable skill** or **Disable skill** to save the setting on the connected server for that path. Skills with the same name can have different settings. Available rows remain visible if some locations cannot be read.
+Open **Conversation actions → Properties → Tools → Skills** for the thread’s working directory. To use the connected server’s default working directory, open **Connection Settings → Skills**, including before you open a thread. Expand a skill to see its description, scope, exact path and providing plugin. Use **Enable skill** or **Disable skill** to save the setting on the connected server for that path. Skills with the same name can have different settings. Available rows remain visible if some locations cannot be read.
 
 In a created thread, open **+ → Add skills** and check one or more enabled skills. Type in the focused **Search skills** field to filter the thread’s skills by any part of their name, description, or path. Search ignores capitalization and spaces at the beginning or end of the query. Clear the field to see all enabled skills again. Selections stay checked while filtered out, the query stays in place through a refresh, and the field starts empty the next time you open the picker.
 

@@ -293,6 +293,7 @@ test('shows configuration and usage and operates on goals, Compact and Review on
   await expect(page.locator('#title')).toHaveText('Alpha')
   const actions = page.locator('#thread-actions-dialog')
   await page.getByRole('button', { name: 'Conversation actions' }).click()
+  await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
   await expect(actions.locator('#thread-sandbox')).toHaveText('workspaceWrite')
   server.emit('thread/settings/updated', { threadId: 'alpha', threadSettings: {
     sandboxPolicy: { type: 'readOnly' }, approvalPolicy: 'never', activePermissionProfile: { id: ':read-only' },
@@ -383,6 +384,7 @@ test('opens the selected thread goal from either entry point and saves from the 
   const read = (threadId: string) => ({ method: 'thread/goal/get', params: { threadId } })
 
   await page.getByRole('button', { name: 'Conversation actions' }).click()
+  await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
   const action = actions.getByRole('button', { name: 'Thread goal', exact: true })
   await action.click()
   await expect(objective).toHaveValue('Alpha objective')
@@ -659,6 +661,7 @@ for (const width of [1280, 320]) {
       await page.getByRole('button', { name: 'Thread goal…', exact: true }).click()
     } else {
       await page.getByRole('button', { name: 'Conversation actions' }).click()
+      await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
       await caller.click()
     }
     const goal = page.getByRole('dialog', { name: 'Thread goal' })
@@ -784,6 +787,7 @@ for (const { outcome, feedback } of [
     server.seedGoal('alpha', 'Stored objective')
     await page.goto('/#/thread/alpha')
     await page.getByRole('button', { name: 'Conversation actions' }).click()
+    await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
     await page.getByRole('button', { name: 'Thread goal', exact: true }).click()
     const goal = page.getByRole('dialog', { name: 'Thread goal' })
     const objective = goal.getByLabel('Objective')
@@ -871,6 +875,7 @@ test('a late save acknowledgment leaves a reopened goal editor open', { tag: ['@
   const server = await fixture(page, { delayGoalSave: true })
   await page.goto('/#/thread/alpha')
   await page.getByRole('button', { name: 'Conversation actions' }).click()
+  await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
   const caller = page.getByRole('button', { name: 'Thread goal', exact: true })
   await caller.click()
   const goal = page.getByRole('dialog', { name: 'Thread goal' })
@@ -931,6 +936,7 @@ test('keeps Phase 9 execution controls disabled on archived and read-only thread
     await page.goto(`/#/thread/${id}`)
     await expect(page.locator('#title')).toHaveText(id === 'readonly' ? 'Read-only' : 'Archived fixture')
     await page.getByRole('button', { name: 'Conversation actions' }).click()
+    await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Compact context' })).toBeDisabled()
     await expect(page.getByRole('button', { name: 'Code review' })).toBeDisabled()
     await page.getByRole('button', { name: 'Thread goal' }).click()
@@ -953,6 +959,7 @@ test('sends the selected native uncommitted, branch and commit review targets', 
   await page.goto('/#/thread/alpha')
   for (const { target, field, input } of choices) {
     await page.getByRole('button', { name: 'Conversation actions' }).click()
+    await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
     await page.locator('#open-code-review').click()
     const review = page.getByRole('dialog', { name: 'Code review' })
     await review.getByLabel('Review target').selectOption(target.type)
@@ -970,6 +977,7 @@ test('sends the selected native uncommitted, branch and commit review targets', 
 
 async function openGoal(page: Page, thread = 'alpha') {
   await page.locator(`[data-action-thread="${thread}"]`).click()
+  await page.getByRole('menuitem', { name: 'Properties', exact: true }).click()
   await page.getByRole('button', { name: 'Thread goal', exact: true }).click()
   return page.getByRole('dialog', { name: 'Thread goal', exact: true })
 }

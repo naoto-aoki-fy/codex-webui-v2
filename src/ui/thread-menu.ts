@@ -1,0 +1,265 @@
+import { isThreadId } from '../codex/wire.ts'
+import type { AppState, ThreadAction } from '../state/app.ts'
+import { threadHash } from '../state/thread-route.ts'
+import { decorativeIcon } from './elements.ts'
+import { element } from './text-block.ts'
+
+const labels: Partial<Record<ThreadAction, string>> = {
+  rename: 'Rename', pin: 'Pin', unpin: 'Unpin', archive: 'Archive', restore: 'Restore',
+  read: 'Mark as read', unread: 'Mark as unread',
+}
+
+export function mountThreadMenu(app: AppState, mobile: MediaQueryList,
+  act: (id: string, source: HTMLButtonElement, action?: ThreadAction) => void,
+) {
+  const menu = element('div', 'thread-menu')
+  menu.id = 'thread-menu'
+  menu.popover = 'manual'
+  menu.setAttribute('role', 'menu')
+  menu.setAttribute('aria-label', 'Thread actions')
+  const related = element('div', 'related-thread-menu')
+  related.id = 'related-thread-menu'
+  related.tabIndex = -1
+  related.setAttribute('role', 'menu')
+  related.setAttribute('aria-label', 'Related threads')
+  related.hidden = true
+  document.body.append(menu)
+  let target: { id: string; source: HTMLButtonElement; store: AppState['threadLists']; endpoint: string; selection: string | null } | undefined
+  let submenu = false
+  let signature = ''
+  let relatedSignature = ''
+  let relatedButton: HTMLButtonElement | undefined
+
+  function button(label: string, click: () => void, icon?: string) {
+    const node = element('button')
+    node.type = 'button'
+    node.setAttribute('role', 'menuitem')
+    if (icon) node.append(decorativeIcon(icon))
+    node.append(document.createTextNode(label))
+    node.onclick = click
+    return node
+  }
+
+  function close(focus = false) {
+    const source = target?.source
+    target = undefined
+    submenu = false
+    menu.hidePopover()
+    related.hidden = true
+    related.replaceChildren()
+    source?.setAttribute('aria-expanded', 'false')
+    if (app.subagents.open) app.closeSubagents()
+    if (focus && source?.isConnected) source.focus({ preventScroll: true })
+  }
+
+  function position() {
+    if (!target) return
+    const edge = 8
+    const bounds = target.source.getBoundingClientRect()
+    const viewport = window.visualViewport
+    const left = viewport?.offsetLeft ?? 0
+    const top = viewport?.offsetTop ?? 0
+    const width = viewport?.width ?? innerWidth
+    const height = viewport?.height ?? innerHeight
+    menu.style.maxHeight = `${height - edge * 2}px`
+    const rect = menu.getBoundingClientRect()
+    const x = Math.max(left + edge, Math.min(bounds.right - rect.width, left + width - rect.width - edge))
+    const below = bounds.bottom + 4
+    const y = below + rect.height <= top + height - edge ? below : Math.max(top + edge, bounds.top - rect.height - 4)
+    menu.style.left = `${x}px`
+    menu.style.top = `${y}px`
+    if (submenu && !mobile.matches && relatedButton) {
+      const anchor = relatedButton.getBoundingClientRect()
+      const subrect = related.getBoundingClientRect()
+      related.style.left = `${x + rect.width + subrect.width + 4 <= left + width - edge
+        ? x + rect.width + 4 : Math.max(left + edge, x - subrect.width - 4)}px`
+      related.style.top = `${Math.max(top + edge, Math.min(anchor.top, top + height - subrect.height - edge))}px`
+      related.style.maxHeight = `${height - edge * 2}px`
+    }
+  }
+
+  function items(panel: HTMLElement) {
+    return [...panel.querySelectorAll<HTMLElement>('[role=menuitem]')]
+      .filter(node => !node.hidden && !(node instanceof HTMLButtonElement && node.disabled))
+  }
+
+  function showRelated() {
+    if (!target) return
+    if (submenu) {
+      const first = items(related)[0] ?? related
+      first.focus()
+      return
+    }
+    submenu = true
+    relatedSignature = ''
+    // Known links are rendered before starting the request.
+    render()
+    if (!target) return
+    app.openSubagents(target.id)
+    render()
+    const first = items(related)[0] ?? related
+    first.focus()
+  }
+
+  function back() {
+    submenu = false
+    related.hidden = true
+    app.closeSubagents()
+    render()
+    relatedButton?.focus()
+  }
+
+  function renderRelated() {
+    if (!target || !submenu) return
+    const { id } = target
+    const parent = app.parentOf(id)
+    const source = app.threads.get(id)?.forkedFromId
+    const rows = app.subagents.targetId === id ? app.subagentRows : undefined
+    const phase = app.subagents.targetId === id ? app.subagents.status : undefined
+    const key = JSON.stringify([parent, source, rows, phase, app.connection, mobile.matches])
+    if (key === relatedSignature) return
+    relatedSignature = key
+    const hadFocus = related.contains(document.activeElement)
+    const focused = (document.activeElement as HTMLElement)?.dataset.relatedKey
+    const nodes: HTMLElement[] = []
+    if (mobile.matches) {
+      const previous = button('Back', back, 'menu-back')
+      previous.dataset.relatedKey = 'back'
+      nodes.push(previous)
+    }
+    const link = (threadId: string, label: string, status?: string, excerpt?: string) => {
+      const node = element('a')
+      node.href = threadHash(threadId)
+      node.setAttribute('role', 'menuitem')
+      node.dataset.relatedKey = JSON.stringify([threadId, label])
+      const title = element('span')
+      title.textContent = label
+      node.append(title)
+      if (status) {
+        const state = element('small')
+        state.textContent = status
+        node.append(state)
+      }
+      if (excerpt) {
+        const result = element('small', 'subagent-excerpt')
+        result.textContent = excerpt
+        node.append(result)
+      }
+      node.addEventListener('click', () => close())
+      nodes.push(node)
+    }
+    if (parent) link(parent, 'Back to parent')
+    if (isThreadId(source) && source !== id) link(source, 'Source conversation')
+    for (const row of rows ?? []) link(row.id, row.name, row.status, row.excerpt)
+    const status = element('p')
+    status.setAttribute('role', 'status')
+    status.textContent = phase === 'error' ? 'Could not load related threads.'
+      : app.connection !== 'connected' ? 'Connect to load related threads.'
+      : phase !== 'ready' ? 'Loading related threads…' : nodes.length === (mobile.matches ? 1 : 0) ? 'No related threads.' : ''
+    if (status.textContent) nodes.push(status)
+    if (phase === 'error') {
+      const retry = button('Retry loading related threads', () => { void app.loadSubagents() })
+      retry.dataset.relatedKey = 'retry'
+      retry.disabled = app.connection !== 'connected'
+      nodes.push(retry)
+    }
+    related.replaceChildren(...nodes)
+    if (hadFocus) (items(related).find(node => node.dataset.relatedKey === focused) ?? items(related)[0] ?? related).focus({ preventScroll: true })
+  }
+
+  function render() {
+    if (!target) return
+    if (target.store !== app.threadLists || target.endpoint !== app.connectionEndpoint
+      || target.selection !== app.activeId || target.source.closest('[inert]') || !target.source.getClientRects().length
+      || !target.source.isConnected || !app.threadLists.has(target.id) || app.connection === 'connecting') {
+      close()
+      return
+    }
+    const focusedRelated = related.contains(document.activeElement) ? document.activeElement as HTMLElement : undefined
+    const { id, source } = target
+    const available = app.threadActions(id)
+    const pending = app.pendingThreadActions.has(id)
+    const unsafe = app.archiveUnsafe(id)
+    const key = JSON.stringify([available, pending, unsafe, submenu, mobile.matches])
+    if (key !== signature) {
+      signature = key
+      const focused = (document.activeElement as HTMLElement)?.dataset.menuKey
+      const nodes: HTMLElement[] = []
+      relatedButton = button('Related threads', showRelated)
+      relatedButton.append(decorativeIcon('menu-forward'))
+      relatedButton.dataset.menuKey = 'related'
+      relatedButton.setAttribute('aria-haspopup', 'menu')
+      relatedButton.setAttribute('aria-controls', related.id)
+      relatedButton.setAttribute('aria-expanded', String(submenu))
+      nodes.push(relatedButton)
+      for (const action of ['rename', app.threadLists.isPinned(id) ? 'unpin' : 'pin',
+        app.threadLists.archiveState(id) ? 'restore' : 'archive',
+        app.threadLists.readState(id)?.firstUnread ? 'read' : 'unread'] as ThreadAction[]) {
+        const node = button(labels[action]!, () => {
+          if (!target || !app.threadActions(id).includes(action)) return
+          close(true)
+          act(id, source, action)
+        }, action === 'rename' ? 'pencil' : undefined)
+        node.dataset.menuKey = action
+        node.disabled = pending || !available.includes(action) || (action === 'archive' && unsafe)
+        nodes.push(node)
+      }
+      const properties = button('Properties', () => { close(); act(id, source) })
+      properties.dataset.menuKey = 'properties'
+      nodes.push(properties)
+      for (const node of nodes) node.hidden = submenu && mobile.matches
+      menu.replaceChildren(...nodes, related)
+      if (focused) (items(menu).find(node => node.dataset.menuKey === focused) ?? items(menu)[0])?.focus({ preventScroll: true })
+    }
+    related.hidden = !submenu
+    if (focusedRelated?.isConnected) focusedRelated.focus({ preventScroll: true })
+    renderRelated()
+    position()
+  }
+
+  menu.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      close(true)
+      return
+    }
+    if (event.key === 'ArrowLeft' && submenu) { event.preventDefault(); back(); return }
+    if (event.key === 'ArrowRight' && document.activeElement === relatedButton) {
+      event.preventDefault(); showRelated(); return
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    const panel = submenu && related.contains(document.activeElement) ? related : menu
+    const choices = items(panel).filter(node => panel === related || !related.contains(node))
+    const index = choices.indexOf(document.activeElement as HTMLElement)
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? choices.length - 1
+      : (index + (event.key === 'ArrowUp' ? -1 : 1) + choices.length) % choices.length
+    choices[next]?.focus()
+  })
+  document.addEventListener('pointerdown', event => {
+    if (target && event.target instanceof Node && !menu.contains(event.target) && !target.source.contains(event.target)) close()
+  }, { capture: true })
+  document.addEventListener('focusin', event => {
+    if (target && event.target instanceof Node && !menu.contains(event.target) && !target.source.contains(event.target)) close()
+  })
+  window.addEventListener('resize', position)
+  window.visualViewport?.addEventListener('resize', position)
+  window.addEventListener('scroll', event => { if (!(event.target instanceof Node) || !menu.contains(event.target)) position() }, true)
+  mobile.addEventListener('change', render)
+
+  return {
+    close, render,
+    open(id: string, source: HTMLButtonElement) {
+      if (target?.source === source) { close(); return }
+      close()
+      target = { id, source, store: app.threadLists, endpoint: app.connectionEndpoint, selection: app.activeId }
+      signature = relatedSignature = ''
+      source.setAttribute('aria-expanded', 'true')
+      source.setAttribute('aria-controls', menu.id)
+      menu.showPopover()
+      render()
+      items(menu)[0]?.focus()
+    },
+  }
+}

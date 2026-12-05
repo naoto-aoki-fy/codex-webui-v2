@@ -52,13 +52,13 @@ const featureRules = [
   [/^src\/(?:state|ui)\/skills\.ts$/, 'goals-skills composer workspace history persistence'],
   // Vite imports the Python helper as raw source for the browser's native goal-text commands.
   [/^src\/(?:goals\/goal-texts\.(?:py|ts)|ui\/(?:goal-texts|thread-goal)\.ts)$/, 'goals-skills history composer'],
-  [/^src\/(?:state|ui)\/subagents\.ts$/, 'approvals-subagents threads history composer'],
+  [/^src\/state\/subagents\.ts$/, 'approvals-subagents threads history composer'],
   [/^src\/ui\/(?:approvals|request-auto-display|user-input)\.ts$/, 'approvals-subagents history notifications'],
 ]
 
 const fullRules = [
   [/^(?:src\/(?:main|page-connection|state\/app|ui\/(?:app|elements|standby|text-block)|storage\/preferences|codex\/(?:client|initialize|wire))\.ts|src\/style\.css|index\.html)$/, 'shared application infrastructure'],
-  [/^src\/ui\/threads\.ts$/, 'shared thread sidebar and conversation actions'],
+  [/^src\/ui\/(?:threads|thread-menu)\.ts$/, 'shared thread sidebar and conversation actions'],
   [/^src\/(?:transport|rpc|protocol)\//, 'shared transport, RPC or protocol'],
   [/^(?:tests\/(?:browser|fixtures)\/|public\/icons\/)/, 'shared browser fixtures or assets'],
   [/^(?:scripts\/test-impact[^/]*\.mjs|tests\/unit\/test-impact\.test\.ts|AGENTS\.md)$/, 'test-selection infrastructure'],
