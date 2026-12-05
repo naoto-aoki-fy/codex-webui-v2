@@ -9474,3 +9474,28 @@ for (const width of [1280, 390]) {
     await expect(page).toHaveURL(/#\/new$/)
   })
 }
+
+for (const width of [1280, 390]) {
+  test(`keeps an unaffected Properties button clickable across read-state updates at ${width}px`, { tag: ['@threads', '@protocol', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 760 })
+    const fixture = await installFixture(page, '**/codex/ws', false, true)
+    fixture.useNativeSidebar()
+    await page.goto('/#/thread/alpha')
+    if (width < 768) await page.getByRole('button', { name: 'Threads', exact: true }).click()
+    await page.getByRole('button', { name: 'More threads', exact: true }).click()
+    await page.locator('[data-action-thread=beta]').click()
+    const menu = page.locator('#thread-menu')
+    const properties = menu.getByRole('menuitem', { name: 'Properties', exact: true })
+    const bounds = (await properties.boundingBox())!
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+    await page.mouse.down()
+    fixture.notify('thread/readState/changed', { threadId: 'beta', readState: {
+      firstUnread: { type: 'threadStart' }, revision: 'beta-external',
+    } })
+    await expect(menu.getByRole('menuitem', { name: 'Mark as read', exact: true })).toBeVisible()
+    await page.mouse.up()
+    await expect(page.locator('#thread-actions-dialog').getByRole('heading', { name: 'Beta', exact: true })).toBeVisible()
+    await expect(page).toHaveURL(/#\/thread\/alpha$/)
+  })
+
+}

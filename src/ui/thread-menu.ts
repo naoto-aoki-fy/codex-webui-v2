@@ -30,6 +30,7 @@ export function mountThreadMenu(app: AppState, mobile: MediaQueryList, select: (
   let relatedSignature = ''
   let placement: { key: string; x: number; y: number; height: number } | undefined
   let relatedButton: HTMLButtonElement | undefined
+  const mainButtons = new Map<string, HTMLButtonElement>()
   const relatedLinks = new Map<string, ReturnType<typeof createRelatedLink>>()
   const backButton = button('Back', back, 'menu-back')
   backButton.dataset.relatedKey = 'back'
@@ -44,6 +45,13 @@ export function mountThreadMenu(app: AppState, mobile: MediaQueryList, select: (
     return node
   }
 
+  function mainButton(key: string, create: () => HTMLButtonElement) {
+    const node = mainButtons.get(key) ?? create()
+    node.dataset.menuKey = key
+    mainButtons.set(key, node)
+    return node
+  }
+
   function close(focus = false) {
     const source = target?.source
     target = undefined
@@ -53,6 +61,7 @@ export function mountThreadMenu(app: AppState, mobile: MediaQueryList, select: (
     related.hidden = true
     related.replaceChildren()
     relatedLinks.clear()
+    mainButtons.clear()
     source?.setAttribute('aria-expanded', 'false')
     if (app.subagents.open) app.closeSubagents()
     if (focus && source?.isConnected) source.focus({ preventScroll: true })
@@ -210,27 +219,31 @@ export function mountThreadMenu(app: AppState, mobile: MediaQueryList, select: (
       signature = key
       const focused = (document.activeElement as HTMLElement)?.dataset.menuKey
       const nodes: HTMLElement[] = []
-      relatedButton = button('Related threads', showRelated)
-      relatedButton.append(decorativeIcon('menu-forward'))
-      relatedButton.dataset.menuKey = 'related'
-      relatedButton.setAttribute('aria-haspopup', 'menu')
-      relatedButton.setAttribute('aria-controls', related.id)
+      relatedButton = mainButton('related', () => {
+        const node = button('Related threads', showRelated)
+        node.append(decorativeIcon('menu-forward'))
+        node.setAttribute('aria-haspopup', 'menu')
+        node.setAttribute('aria-controls', related.id)
+        return node
+      })
       relatedButton.setAttribute('aria-expanded', String(submenu))
       nodes.push(relatedButton)
       for (const action of ['rename', app.threadLists.isPinned(id) ? 'unpin' : 'pin',
         app.threadLists.archiveState(id) ? 'restore' : 'archive',
         app.threadLists.readState(id)?.firstUnread ? 'read' : 'unread'] as ThreadAction[]) {
-        const node = button(labels[action]!, () => {
+        const node = mainButton(action, () => button(labels[action]!, () => {
           if (!target || !app.threadActions(id).includes(action)) return
           close(true)
           act(id, source, action)
-        }, action === 'rename' ? 'pencil' : undefined)
-        node.dataset.menuKey = action
+        }, action === 'rename' ? 'pencil' : undefined))
         node.disabled = pending || !available.includes(action) || (action === 'archive' && unsafe)
         nodes.push(node)
       }
-      const properties = button('Properties', () => { close(); act(id, source) })
-      properties.dataset.menuKey = 'properties'
+      const properties = mainButton('properties', () => button('Properties', () => {
+        if (!target || target.id !== id) return
+        close()
+        act(id, source)
+      }))
       nodes.push(properties)
       for (const node of nodes) node.hidden = submenu && mobile.matches
       updateChildren(menu, [...nodes, related])
