@@ -1,7 +1,7 @@
 import { isThreadId } from '../codex/wire.ts'
 import type { AppState, ThreadAction } from '../state/app.ts'
 import { threadHash } from '../state/thread-route.ts'
-import { decorativeIcon } from './elements.ts'
+import { decorativeIcon, onPrimaryLink } from './elements.ts'
 import { element } from './text-block.ts'
 
 const labels: Partial<Record<ThreadAction, string>> = {
@@ -9,7 +9,7 @@ const labels: Partial<Record<ThreadAction, string>> = {
   read: 'Mark as read', unread: 'Mark as unread',
 }
 
-export function mountThreadMenu(app: AppState, mobile: MediaQueryList,
+export function mountThreadMenu(app: AppState, mobile: MediaQueryList, select: (id: string) => void,
   act: (id: string, source: HTMLButtonElement, action?: ThreadAction) => void,
 ) {
   const menu = element('div', 'thread-menu')
@@ -62,10 +62,12 @@ export function mountThreadMenu(app: AppState, mobile: MediaQueryList,
     const width = viewport?.width ?? innerWidth
     const height = viewport?.height ?? innerHeight
     menu.style.maxHeight = `${height - edge * 2}px`
+    menu.style.maxWidth = related.style.maxWidth = `${width - edge * 2}px`
     const rect = menu.getBoundingClientRect()
     const x = Math.max(left + edge, Math.min(bounds.right - rect.width, left + width - rect.width - edge))
     const below = bounds.bottom + 4
-    const y = below + rect.height <= top + height - edge ? below : Math.max(top + edge, bounds.top - rect.height - 4)
+    const preferredY = below + rect.height <= top + height - edge ? below : bounds.top - rect.height - 4
+    const y = Math.max(top + edge, Math.min(preferredY, top + height - rect.height - edge))
     menu.style.left = `${x}px`
     menu.style.top = `${y}px`
     if (submenu && !mobile.matches && relatedButton) {
@@ -75,7 +77,7 @@ export function mountThreadMenu(app: AppState, mobile: MediaQueryList,
         ? x + rect.width + 4 : Math.max(left + edge, x - subrect.width - 4)}px`
       related.style.top = `${Math.max(top + edge, Math.min(anchor.top, top + height - subrect.height - edge))}px`
       related.style.maxHeight = `${height - edge * 2}px`
-    }
+    } else related.style.maxHeight = ''
   }
 
   function items(panel: HTMLElement) {
@@ -145,7 +147,10 @@ export function mountThreadMenu(app: AppState, mobile: MediaQueryList,
         result.textContent = excerpt
         node.append(result)
       }
-      node.addEventListener('click', () => close())
+      onPrimaryLink(node, () => {
+        close()
+        select(threadId)
+      })
       nodes.push(node)
     }
     if (parent) link(parent, 'Back to parent')

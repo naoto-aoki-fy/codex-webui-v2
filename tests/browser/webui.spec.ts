@@ -9285,6 +9285,15 @@ for (const width of [1280, 390]) {
     await expect(related.locator('a > span')).toHaveText(['Back to parent', 'Source conversation', '/root/b', '/root/b/nested'])
     await expect.poll(() => fixture.frames.filter(frame => frame.method === 'thread/list' && frame.params?.ancestorThreadId).map(frame => frame.params?.ancestorThreadId))
       .toEqual(width < 768 ? ['alpha', 'alpha', 'alpha', 'beta', 'beta'] : ['alpha', 'alpha', 'beta', 'beta'])
+    if (width < 768) {
+      await related.getByRole('menuitem', { name: 'Source conversation', exact: true }).click()
+      await expect(page).toHaveURL(/#\/thread\/alpha$/)
+      await expect(page.locator('.layout')).toHaveAttribute('data-sidebar', 'closed')
+      await expect(page.locator('#title')).toHaveText('Alpha')
+      await page.getByRole('button', { name: 'Threads', exact: true }).click()
+      await openRow()
+      await item('Related threads').click()
+    }
     await related.locator('a[href="#/thread/child-b"]').click()
     await expect(page).toHaveURL(/#\/thread\/child-b$/)
     await page.goBack()
@@ -9371,4 +9380,31 @@ test('retires related fetches on row and endpoint changes without navigating the
   await menu.getByRole('menuitem', { name: 'Related threads', exact: true }).click()
   await expect(menu.locator('a')).toHaveCount(0)
   await expect(menu.getByRole('status')).toHaveText('No related threads.')
+})
+
+test('keeps menu items reachable in short viewports and after the trigger moves offscreen', { tag: ['@threads', '@approvals-subagents'] }, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 190 })
+  await installFixture(page, '**/codex/ws', false, true)
+  await page.goto('/#/thread/alpha')
+  const trigger = page.getByRole('button', { name: 'Conversation actions', exact: true })
+  await trigger.click()
+  const menu = page.locator('#thread-menu')
+  const properties = menu.getByRole('menuitem', { name: 'Properties', exact: true })
+  await page.keyboard.press('End')
+  await expect(properties).toBeFocused()
+  await expect(properties).toBeInViewport({ ratio: 1 })
+  await page.keyboard.press('Enter')
+  await expect(page.locator('#thread-actions-dialog')).toBeVisible()
+  await page.locator('#thread-actions-dialog').getByRole('button', { name: 'Close', exact: true }).click()
+  await page.setViewportSize({ width: 1280, height: 760 })
+  await trigger.click()
+  for (const top of [-100, 900]) {
+    await trigger.evaluate((node, top) => {
+      Object.assign(node.style, { position: 'fixed', top: `${top}px`, right: '8px' })
+      window.dispatchEvent(new Event('scroll'))
+    }, top)
+    const bounds = (await menu.boundingBox())!
+    expect(bounds.y).toBeGreaterThanOrEqual(8)
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(752)
+  }
 })

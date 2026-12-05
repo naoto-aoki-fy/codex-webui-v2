@@ -306,7 +306,7 @@ export function mountThreadSidebar(
   const mainList = () => app.search.term ? 'search' : app.archivedView ? 'archived' : 'ordinary'
   more.onclick = () => { void app.listThreads(mainList()) }
   refreshList.onclick = () => { void app.refreshSidebar() }
-  const menu = mountThreadMenu(app, mobile, (id, source, action) => {
+  const menu = mountThreadMenu(app, mobile, select, (id, source, action) => {
     const section = app.threadLists.sectionId(id)
     if (!action || action === 'rename' || action === 'archive'
       || (action === 'pin' && section && !app.threadLists.isPinned(id))) {

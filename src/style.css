@@ -1448,7 +1448,7 @@ dialog :is(select, summary):focus-visible {
   color: var(--text);
   box-shadow: 0 4px 18px #0003;
 }
-.thread-menu { position: fixed; inset: auto; margin: 0; overflow: visible; }
+.thread-menu { position: fixed; inset: auto; margin: 0; overflow: auto; }
 .related-thread-menu { position: fixed; overflow: auto; }
 .thread-menu [role=menuitem] {
   display: flex;
@@ -1473,7 +1473,6 @@ dialog :is(select, summary):focus-visible {
 .icon-menu-forward { --icon: url('/icons/chevron-down.svg'); transform: rotate(-90deg); }
 .icon-menu-back { --icon: url('/icons/chevron-down.svg'); transform: rotate(90deg); }
 @media (max-width: 767px) {
-  .thread-menu { overflow: auto; }
   .thread-menu [role=menuitem] { min-height: 44px; }
   .related-thread-menu { position: static; width: 100%; max-height: none; padding: 0; border: 0; box-shadow: none; }
 }
