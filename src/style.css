@@ -218,6 +218,13 @@ button:hover:not(:disabled) { background: var(--highlight); }
   mask: var(--icon) center / contain no-repeat;
 }
 .icon-settings { --icon: url('/icons/settings.svg'); }
+.icon-folder-open { --icon: url('/icons/folder-open.svg'); }
+.icon-photo { --icon: url('/icons/photo.svg'); }
+.icon-paperclip { --icon: url('/icons/paperclip.svg'); }
+.icon-puzzle { --icon: url('/icons/puzzle.svg'); }
+.icon-list-check { --icon: url('/icons/list-check.svg'); }
+.icon-target { --icon: url('/icons/target.svg'); }
+.icon-shield-check { --icon: url('/icons/shield-check.svg'); }
 .icon-zzz { --icon: url('/icons/zzz.svg'); }
 .icon-refresh { --icon: url('/icons/refresh.svg'); }
 .icon-dots { --icon: url('/icons/dots.svg'); }
@@ -1136,9 +1143,20 @@ dialog :is(select, summary):focus-visible {
   display: grid;
   gap: .2rem;
   width: min(16rem, 75vw);
+  max-height: calc(var(--visual-height, 100dvh) - 5rem);
+  overflow: auto;
 }
-#composer-plan-mode .ui-icon { vertical-align: text-bottom; }
-.attachment-menu button { background: transparent; border-color: transparent; text-align: start; }
+.attachment-menu button {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-width: 0;
+  background: transparent;
+  border-color: transparent;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+#composer-plan-mode .icon-check { margin-inline-start: auto; }
 @media (max-width: 767px) {
   .composer-tools summary, #create-empty-thread { min-width: 44px; min-height: 44px; }
   .composer-actions:has(#composer-plan-label:not([hidden])):has(#steer:not([hidden])) { flex-wrap: wrap; }

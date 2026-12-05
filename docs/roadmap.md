@@ -472,3 +472,13 @@ Latest partial verification on `3eba11b09a6665e1f2f9cc3ba43d701ce1ea0b61` used t
 The subsequent smoke repair on `dc711673659cb490bdda40fc34b58927302ab199` passed type checking, 407 Vitest tests, 68 Python tests with three platform skips, unfiltered mocked Chrome and the production build. It matched all 351 Chrome identities, with the known composer focus case passing on retry. Dedicated smoke matched all four cases on the first attempt. This is prior evidence, not the final validation of the later owning-spec and project-prerequisite checks.
 
 Final `verify:full` is separate evidence on the documentation-inclusive commit. Native App Server, authenticated-provider and deployed-browser checks were outside this verification.
+
+## Pinnable sidebar controls and composer menu icons
+
+The sidebar’s top **…** now contains six controls, with no initial pins. Each row’s pin is independent of its action and persists as a local display preference. Pinned shortcuts retain menu order and share action availability and connection state with their menu rows. At 320 px the shortcut strip scrolls independently so the **…** stays reachable. The footer is gone, and **Refresh list** is now the first item under **Threads → List options**.
+
+The composer’s **+** menu uses Tabler Icons v3.54.0 outline icons and reuses the bundled settings icon. Mocked Chrome checks all eight accessible names, the conditional items, a wrapping pending policy note and independent Plan mode item and selection icons at 320 px in both themes.
+
+**Partial verification.** The first run of `npm run verify:partial -- --base 6ced1d65935d9413850dcddff7e1074481759862 --workers=6 --retries=0` passed type checking, 416 Vitest tests and 69 Python tests with three platform skips. The shared UI changes selected all 394 Chrome cases. In 450.13 s the command passed 393 Chrome cases and exited 1 because an existing New thread link test checked visibility before opening Sidebar options. The corrected test passed its focused Chrome check, including its middle-click path.
+
+The repeat against the same baseline exited 0 after 438.69 s. Type checking and all 416 Vitest tests passed, with 69 Python passes and three platform skips. Unfiltered mocked Chrome matched the plan and passed all 394 cases in 386.59 s with no skips or retries. The final full check is separate from this partial evidence. Native App Server, authenticated-provider and hosted deployment checks were not run for these changes.

@@ -26,7 +26,7 @@ Use **New project** to register existing directories on the App Server host. Pro
 
 Use **New thread** to choose a configured model provider, model and reasoning effort. One App Server connection can open conversations from several providers. The sidebar shows and filters by provider. **Connection Settings** shows the App Server default and offers a confirmed server-wide change when allowed. [Model providers](model-providers.md)
 
-Open **Execution settings** beside the message field to choose a server-advertised model, reasoning effort and collaboration mode. Plan Mode and Fast appear when App Server advertises the relevant support. Settings and drafts are saved independently for each endpoint and thread. Automatic settings retain the thread’s native configuration. [Composer and execution settings](protocol.md#composer-and-execution-settings)
+Open **+ → Execution settings** beside the message field to choose a server-advertised model, reasoning effort and collaboration mode. The **+** menu pairs each label with an icon. The checkmark to the right of **Plan mode** appears only when Plan mode is on. **Thread policies** shows **Changes for next turn** when edits are pending. Plan Mode and Fast appear when App Server advertises the relevant support. Settings and drafts are saved independently for each endpoint and thread. Automatic settings retain the thread’s native configuration. [Composer and execution settings](protocol.md#composer-and-execution-settings)
 
 ## Run and review a conversation
 

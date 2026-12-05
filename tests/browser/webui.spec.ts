@@ -3787,7 +3787,8 @@ test('toggles Plan mode from the composer menu and sends the selected per-conver
 
   await tools.click()
   await expect(plan).toHaveAttribute('aria-pressed', 'true')
-  await expectTablerIcon(plan, 'check')
+  await expect(plan.locator('.icon-check')).toBeVisible()
+  await expect(plan.locator('.icon-check')).toHaveCSS('mask-image', /icons\/check\.svg/)
   await settings.click()
   await expect(mode).toHaveValue('plan')
   await mode.selectOption('')
@@ -3839,6 +3840,78 @@ test('toggles Plan mode from the composer menu and sends the selected per-conver
   await expect(plan).toBeDisabled()
   expect(turnRequests()).toHaveLength(2)
 })
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`keeps all eight composer menu icons and labels keyboard reachable at 320px in ${colorScheme} mode`, { tag: ['@composer', '@mobile', '@workspace', '@providers', '@goals-skills'] }, async ({ page }) => {
+    const fixture = await installFixture(page)
+    fixture.enableWorkspaceCommands()
+    await page.setViewportSize({ width: 320, height: 640 })
+    await page.emulateMedia({ colorScheme })
+    await page.goto('/#/thread/alpha')
+    await expect(page.locator('#draft')).toBeEnabled()
+    const tools = page.getByLabel('Attachments', { exact: true })
+    const menu = page.locator('.attachment-menu')
+    const policies = menu.locator('#composer-policies')
+    const plan = menu.getByRole('button', { name: 'Plan mode', exact: true })
+    const check = plan.locator('.icon-check')
+    await tools.press('Enter')
+    await expect(policies).toHaveAccessibleName('Thread policies')
+    await policies.press('Enter')
+    const policyDialog = page.getByRole('dialog', { name: 'Thread policies' })
+    await policyDialog.getByLabel('Approval policy for next turn').selectOption('on-request')
+    await policyDialog.getByRole('button', { name: 'Done', exact: true }).press('Enter')
+    await expect(tools).toBeFocused()
+    await tools.press('Space')
+
+    const items = [
+      ['Workspace files', 'folder-open'], ['Attach images', 'photo'], ['Attach files', 'paperclip'],
+      ['Add skills', 'puzzle'], ['Plan mode', 'list-check'], ['Thread goal…', 'target'],
+      ['Execution settings', 'settings'], ['Thread policies · Changes for next turn', 'shield-check'],
+    ]
+    const labelStarts: number[] = []
+    for (const [name, asset] of items) {
+      const button = menu.getByRole('button', { name, exact: true })
+      const icon = button.locator(':scope > .ui-icon').first()
+      await expect(button).toHaveAccessibleName(name!)
+      await expect(button).toBeEnabled()
+      await expect(icon).toHaveAttribute('aria-hidden', 'true')
+      await expect(icon).toHaveCSS('mask-image', new RegExp('/icons/' + asset + '\\.svg'))
+      await expect(icon).toHaveCSS('background-color', await button.evaluate(node => getComputedStyle(node).color))
+      await page.keyboard.press('Tab')
+      await expect(button).toBeFocused()
+      const label = button.locator(':scope > span:not(.ui-icon)')
+      const { x, width } = (await label.boundingBox())!
+      labelStarts.push(x)
+      expect(x + width).toBeLessThanOrEqual(320)
+    }
+    expect(Math.max(...labelStarts) - Math.min(...labelStarts)).toBeLessThan(1)
+    expect(await policies.evaluate(button => {
+      const label = button.querySelector('.ui-icon + span')!
+      const indicator = label.querySelector('#pending-policy-indicator')!
+      return [...indicator.getClientRects()].every(rect =>
+        rect.right <= label.getBoundingClientRect().right + 1 &&
+        rect.bottom <= button.getBoundingClientRect().bottom)
+    })).toBe(true)
+    await expect(plan).toHaveAttribute('aria-pressed', 'false')
+    await expect(check).toBeHidden()
+    await plan.press('Space')
+    await expect(tools).toBeFocused()
+    await tools.press('Enter')
+    await expect(plan).toHaveAttribute('aria-pressed', 'true')
+    await expect(plan.locator('.icon-list-check')).toBeVisible()
+    await expect(check).toBeVisible()
+    await expect(check).toHaveAttribute('aria-hidden', 'true')
+    await expect(check).toHaveCSS('mask-image', /\/icons\/check\.svg/)
+    expect((await check.boundingBox())!.x).toBeGreaterThan((await plan.getByText('Plan mode').boundingBox())!.x)
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
+    await expect(tools).toBeFocused()
+    await page.goto('/#/new')
+    await tools.press('Enter')
+    await expect(menu.getByRole('button', { name: 'Add skills', exact: true })).toBeHidden()
+    await expect(policies).toBeHidden()
+  })
+}
 
 async function openExecutionSettings(page: Page) {
   await page.getByLabel('Attachments', { exact: true }).click()
