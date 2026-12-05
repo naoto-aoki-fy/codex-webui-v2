@@ -120,7 +120,24 @@ Type checking, 193 unit tests, 98 mocked Chrome tests and the production build p
 
 The minimized Composer overlays the bottom-right of the conversation pane. **Stop** appears to the left of **Show message input** during generation. The scroll area extends behind these buttons and ends above inline approval and question controls. Trailing scroll space accounts for the button height and bottom safe area, and disappears when the Composer is restored. Mocked Chrome at 1280 and 390 px verified the end of a long conversation with a message, then a Goal, then status. It also checked stable mid-history reading, the panel clearance, Stop, and restoration of the draft and focus. The mobile test simulated a 24 px bottom safe area.
 
-Existing threads and New thread share a 5rem minimum message field height, with right padding for each screen's controls. Mocked Chrome at 1280 and 390 px verifies equal empty field heights and focus when clicking above the action row in an empty or one-line field. The empty conversation composer measures about 139 px on desktop and 140 px on mobile. The mobile input still grows with longer drafts.
+Existing threads and New thread share a 5rem minimum message field height. Mocked Chrome at 1280 and 390 px verifies equal empty field heights and focus when clicking above the action row in an empty or one-line field. The empty conversation composer measures about 139 px on desktop and 140 px on mobile. The mobile input still grows with longer drafts.
+
+### New thread composer parity
+
+The New thread Check, Model and Effort controls use the existing thread's flex layout and `.35rem` gap, with Send at the right edge. The Check and Plus controls have the same footprint. Both composers share the expanded layout, and New thread exposes only Threads and Restore in the top-right. Restore and Escape focus the draft. Threads exits expansion and opens the desktop sidebar or mobile drawer. All three preserve the draft and creation settings. A valid Send restores the normal view before awaiting creation. A rejected creation leaves the draft and error visible. Attachment and skill list spacing is unchanged.
+
+Mocked Chrome 158 measured these values in both New thread and the existing thread, at the same viewport size. The spacing test opens the existing thread with Check immediately after measuring New thread.
+
+| Viewport | Check and Plus size | Gap between adjacent controls | Icon center to model label | Expanded composer |
+| --- | ---: | ---: | ---: | ---: |
+| 1280 px wide | 36 × 36 px | 5.59 px | 29.98 px | 1252 × 732 px |
+| 390 px wide | 44 × 44 px | 5.59 px | 33.98 px | 374 × 744 px |
+
+The expanded layout was measured at a 760 px viewport height. Before the change, the New thread expanded composer measured 931 × 676 px on desktop and 374 × 696 px on mobile. On mobile, the New thread Model-to-Effort gap was 41.42 px instead of 5.59 px. The focused regressions detect these differences and check the right-aligned Send control, top-right actions, drawer and sidebar behavior, focus, draft and settings preservation, and the mobile Back/Forward path. A held mock response verifies that Enter inserts a newline without sending, Send restores before the response, success issues exactly one `thread/start` and one `turn/start`, and rejection issues no `turn/start`.
+
+The text area keeps equal `.75rem` padding on both sides in all eight desktop/mobile, New/existing and normal/expanded combinations, allowing text under the operation buttons. At 390 px in an expanded existing thread, a 356 px `clientWidth` gives 332 px of usable text width, up from 209.6 px. With the regression's Japanese text, a separate Chrome probe measured 20 characters on the first line, up from 13. Automated pass/fail uses the measured width rather than a font-dependent character count and checks that toggling the view preserves the text.
+
+**Partial verification against `00e8843`.** `npm run verify:partial -- --base 00e8843 --workers=4 --retries=1` exited 0 in 397.94 s. Type checking, 411 Vitest tests and 71 Python cases with three platform skips passed. Shared layout code triggered unfiltered mocked Chrome fallback. All 356 planned identities passed on the first attempt in 345.90 s, with no skips. The command ran in an unprivileged nested sandbox with a test root owned by the test user and the existing network access needed by the pinned compression test. The original sandbox presented its root as UID 65534, which the unchanged SQLite helpers reject. The separate early Chrome run passed 355 cases and reproduced the previously documented 390 px focus test timeout on both attempts. Waiting for the closing backdrop before the same coordinate click preserved the focus assertion and passed three focused repeats at each width. Partial verification does not include the production build or native, authenticated or deployment checks.
 
 ### Icon button spacing
 

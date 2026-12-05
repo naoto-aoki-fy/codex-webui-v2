@@ -138,7 +138,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
   let releaseSubmit: (() => void) | undefined
   let releaseSearch: (() => void) | undefined
   let deferCreation = false
-  let releaseCreation: (() => void) | undefined
+  let finishCreation: ((reject: boolean) => void) | undefined
   let extraWorkspaceDirectories = 0
   let longThreads: typeof alpha[] | undefined
   let sidebarPages: Map<string | null, ReturnType<typeof pageOf<typeof alpha>>> | undefined
@@ -438,10 +438,13 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
         case 'thread/start': {
           const thread = projectsEnabled ? { ...created, cwd: String(params.cwd), section: null,
             projectId: String(params.projectId ?? '') || null } : created
-          if (projectsEnabled && 'projectId' in thread) managed.set(thread.id, { ...thread, updatedAt: thread.createdAt })
-          const acknowledge = () => reply({ thread, model: fastModel.model, reasoningEffort: 'medium' })
-          if (deferCreation) releaseCreation = acknowledge
-          else acknowledge()
+          const complete = (reject: boolean) => {
+            if (reject) { rejected(-32602); return }
+            if (projectsEnabled && 'projectId' in thread) managed.set(thread.id, { ...thread, updatedAt: thread.createdAt })
+            reply({ thread, model: fastModel.model, reasoningEffort: 'medium' })
+          }
+          if (deferCreation) finishCreation = complete
+          else complete(false)
           break
         }
         case 'thread/fork': {
@@ -602,7 +605,8 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
     deferSubmit() { deferSubmit = true },
     releaseSubmit() { releaseSubmit?.() },
     deferCreation() { deferCreation = true },
-    releaseCreation() { releaseCreation?.() },
+    releaseCreation() { finishCreation?.(false) },
+    rejectCreation() { finishCreation?.(true) },
     releaseSearch() { releaseSearch?.() },
     disconnectSubmit() { disconnectSubmit = true },
     setRecentItems(items: object[]) { recentItems = items },
@@ -4966,6 +4970,7 @@ for (const width of [1280, 390]) {
       await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
       await expect(draft).toBeEditable()
       await expect(draft).toHaveValue('')
+      await expect(page.locator('#sidebar-backdrop')).toBeHidden()
       const empty = (await draft.boundingBox())!
       expect(empty.height).toBe(80)
 
@@ -4979,6 +4984,120 @@ for (const width of [1280, 390]) {
         await expect(draft).toHaveValue(value)
       }
     }
+  })
+
+  test(`matches expanded Composer layout and keeps equal body padding at ${width}px`, {
+    tag: ['@composer', '@threads', ...(width < 768 ? ['@mobile'] : [])],
+  }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 760 })
+    await installFixture(page, '**/codex/ws', false, true, true)
+    await page.goto('/#/thread/alpha')
+    const history = page.getByLabel('Conversation history')
+    await expect(history.getByText('Recent history')).toBeVisible()
+    const composer = page.getByRole('form', { name: 'Composer' })
+    const draft = composer.getByRole('textbox', { name: 'Message' })
+    const expand = composer.locator('#expand-composer')
+    const list = composer.getByRole('button', { name: 'Threads', exact: true })
+    const sidebar = page.locator('#sidebar')
+    const resizeHandle = page.locator('#sidebar-resize')
+    const toolbar = page.locator('main > .toolbar')
+    const settings = page.getByRole('region', { name: 'New thread settings' })
+    const directory = settings.getByLabel('Working directory on the App Server host')
+    const project = settings.getByLabel('Project', { exact: true })
+    const closeThreads = page.getByRole('button', { name: 'Close threads' })
+    const text = '画面幅に合わせて入力欄と操作ボタンの間隔を確認します'.repeat(12)
+    const measure = () => draft.evaluate(node => {
+      const { paddingLeft, paddingRight } = getComputedStyle(node)
+      const left = parseFloat(paddingLeft)
+      const right = parseFloat(paddingRight)
+      return {
+        left, right, clientWidth: node.clientWidth, textWidth: node.clientWidth - left - right,
+        composer: node.closest('form')!.getBoundingClientRect().toJSON(),
+        draft: node.getBoundingClientRect().toJSON(),
+      }
+    })
+    const restored = async () => {
+      await expect(expand).toHaveAttribute('aria-expanded', 'false')
+      await expect(draft).toBeFocused()
+      await expect(draft).toHaveValue(text)
+    }
+
+    await draft.fill(text)
+    const existingNormal = await measure()
+    await expand.click()
+    const existingExpanded = await measure()
+    await expect(draft).toHaveValue(text)
+    await expand.click()
+    await restored()
+    await expect(history).toBeVisible()
+
+    if (width < 768) await page.locator('#show-threads').click()
+    await page.getByRole('link', { name: 'New thread', exact: true }).click()
+    if (width < 768) await settings.getByRole('button', { name: 'Thread settings' }).click()
+    await project.selectOption('project-b')
+    await directory.fill('/workspace/Team ü')
+    await draft.fill(text)
+    const newNormal = await measure()
+    await expect(composer.getByRole('button', { name: 'Hide message input' })).toBeHidden()
+    await expand.click()
+    const newExpanded = await measure()
+    await test.info().attach('composer layout and text area', {
+      body: JSON.stringify({ width, existingNormal, existingExpanded, newNormal, newExpanded }),
+      contentType: 'application/json',
+    })
+    for (const measured of [existingNormal, existingExpanded, newNormal, newExpanded]) {
+      expect(measured.left).toBe(12)
+      expect(measured.right).toBe(12)
+    }
+    if (width === 390) {
+      expect(existingExpanded.clientWidth).toBe(356)
+      expect(existingExpanded.textWidth).toBe(332)
+    }
+    expect(newExpanded.composer).toEqual(existingExpanded.composer)
+    expect(newExpanded.draft).toEqual(existingExpanded.draft)
+    expect(newExpanded.draft.height).toBeGreaterThan(newNormal.draft.height)
+    for (const hidden of [sidebar, resizeHandle, toolbar, settings]) await expect(hidden).toBeHidden()
+    await expect(draft).toHaveValue(text)
+    await expect(draft).toBeFocused()
+    const visibleActions = composer.locator('.composer-view-actions button:visible')
+    expect(await visibleActions.evaluateAll(buttons => buttons.map(button => button.id)))
+      .toEqual(['show-threads-from-expanded', 'expand-composer'])
+    await expect(expand).toHaveAccessibleName('Exit expanded input')
+    const [listBox, restoreBox, editorBox] = await Promise.all(
+      [list, expand, composer.locator('#composer-editor')].map(node => node.boundingBox()),
+    )
+    expect(listBox!.x + listBox!.width).toBe(restoreBox!.x)
+    expect(listBox!.y).toBe(restoreBox!.y)
+    expect(restoreBox!.x + restoreBox!.width).toBeCloseTo(editorBox!.x + editorBox!.width - 1.6, 0)
+    expect(restoreBox!.y).toBeCloseTo(editorBox!.y + 1.6, 0)
+
+    const preservedSettings = async () => {
+      await expect(settings).toBeVisible()
+      await expect(project).toBeVisible()
+      await expect(project).toHaveValue('project-b')
+      await expect(directory).toHaveValue('/workspace/Team ü')
+    }
+    await expand.click()
+    await restored()
+    await preservedSettings()
+    await expand.click()
+    await draft.press('Escape')
+    await restored()
+    await preservedSettings()
+    if (width >= 768) await closeThreads.click()
+    await expect(sidebar).toBeHidden()
+    await expand.click()
+    await list.click()
+    await expect(sidebar).toBeVisible()
+    await expect(page).toHaveURL(/#\/new/)
+    if (width < 768) {
+      await expect(page.locator('#sidebar-backdrop')).toBeVisible()
+      await closeThreads.click()
+      await expect(sidebar).toBeHidden()
+    } else await expect(resizeHandle).toBeVisible()
+    await expect(expand).toHaveAttribute('aria-expanded', 'false')
+    await expect(draft).toHaveValue(text)
+    await preservedSettings()
   })
 
   test(`places New thread settings in the message area above the bottom composer at ${width}px`, { tag: ['@composer', '@providers', '@threads', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
@@ -5195,6 +5314,28 @@ test('places Create first on desktop and mobile and opens an empty thread with t
   const send = page.getByRole('button', { name: 'Send', exact: true })
   const attachments = page.getByLabel('Attachments', { exact: true })
   const mutations = () => fixture.frames.filter(frame => frame.method === 'thread/start' || frame.method === 'turn/start')
+  const measureRow = (existing: boolean) => actions.evaluate((row, existing) => {
+    const leading = row.querySelector(existing ? '.composer-tools > summary' : '#create-empty-thread')!
+    const model = row.querySelector('#pick-model')!
+    const effort = row.querySelector('#pick-effort')!
+    const send = row.querySelector(existing ? '#send' : '#send-new-thread')!
+    const icon = leading.querySelector('.ui-icon')!.getBoundingClientRect()
+    const label = model.firstElementChild!.getBoundingClientRect()
+    const [lead, pick, reasoning, submit] = [leading, model, effort, send].map(el => el.getBoundingClientRect())
+    const css = getComputedStyle(row)
+    return {
+      display: css.display,
+      gap: parseFloat(css.columnGap),
+      leadingWidth: lead.width,
+      leadingHeight: lead.height,
+      leadingToModel: pick.left - lead.right,
+      modelToEffort: reasoning.left - pick.right,
+      iconToModelLabel: label.left - (icon.left + icon.width / 2),
+      sendOffset: row.getBoundingClientRect().right - submit.right,
+      centerOffsets: [pick, reasoning, submit].map(control =>
+        (control.top + control.bottom - lead.top - lead.bottom) / 2),
+    }
+  }, existing)
   await expect(page.getByLabel('Working directory on the App Server host', { exact: true })).toBeVisible()
   await expect(draft).toHaveAttribute('placeholder', 'Type a message…')
   await expect(actions.locator(':scope > :first-child')).toHaveAttribute('id', 'create-empty-thread')
@@ -5206,7 +5347,9 @@ test('places Create first on desktop and mobile and opens an empty thread with t
   await expect(create).toBeEnabled()
   await expect(send).toBeDisabled()
   await expect(attachments).toBeHidden()
-  for (const width of [1280, 390]) {
+  const widths = [1280, 390] as const
+  const newRows = []
+  for (const width of widths) {
     await page.setViewportSize({ width, height: 720 })
     await expect(create).toBeInViewport({ ratio: 1 })
     const rowBox = (await actions.boundingBox())!
@@ -5221,6 +5364,7 @@ test('places Create first on desktop and mobile and opens an empty thread with t
       expect(createBox.y + createBox.height / 2).toBeCloseTo(box.y + box.height / 2, 0)
       previous = box
     }
+    newRows.push(await measureRow(false))
     await draft.focus()
     await page.keyboard.press('Tab')
     await expect(create).toBeFocused()
@@ -5236,6 +5380,22 @@ test('places Create first on desktop and mobile and opens an empty thread with t
   await expect(page).toHaveURL(/#\/thread\/new$/)
   await expect(draft).toHaveValue('New draft')
   await expect(create).toBeHidden()
+  const measurements = []
+  for (const [index, width] of widths.entries()) {
+    await page.setViewportSize({ width, height: 720 })
+    await expect(attachments).toBeVisible()
+    measurements.push({ width, newThread: newRows[index], existingThread: await measureRow(true) })
+  }
+  await test.info().attach('composer action spacing', { body: JSON.stringify(measurements), contentType: 'application/json' })
+  for (const { newThread, existingThread } of measurements) {
+    expect(newThread).toEqual(existingThread)
+    expect(newThread.display).toBe('flex')
+    expect(newThread.gap).toBeCloseTo(5.6, 1)
+    expect(newThread.leadingToModel).toBeCloseTo(5.6, 1)
+    expect(newThread.modelToEffort).toBeCloseTo(5.6, 1)
+    expect(newThread.sendOffset).toBeCloseTo(0, 1)
+    for (const offset of newThread.centerOffsets) expect(offset).toBeCloseTo(0, 1)
+  }
   await attachments.click()
   await expect(page.getByRole('button', { name: 'Attach images' })).toBeEnabled()
   await page.locator('#attachment-input').setInputFiles({ name: 'new.png', mimeType: 'image/png', buffer: png })
@@ -5317,6 +5477,82 @@ test('inserts a newline in expanded New thread input and submits on Enter in the
     { method: 'thread/start', params: { cwd: '/workspace/new' } },
     { method: 'turn/start', params: { threadId: 'new', input: [{ type: 'text', text: 'First message\nSecond line' }] } },
   ])
+})
+
+for (const outcome of ['acknowledgment', 'rejection'] as const) {
+  const width = outcome === 'rejection' ? 390 : 1280
+  test(`restores New thread input before creation ${outcome} at ${width}px`, {
+    tag: ['@threads', '@composer', '@protocol', ...(width === 390 ? ['@mobile'] : [])],
+  }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 760 })
+    const fixture = await installFixture(page)
+    fixture.deferCreation()
+    await page.goto('/#/new?cwd=%2Fworkspace%2Fnew')
+    const settings = page.getByRole('region', { name: 'New thread settings' })
+    const draft = page.getByRole('textbox', { name: 'Message' })
+    const expand = page.locator('#expand-composer')
+    const send = page.getByRole('button', { name: 'Send', exact: true })
+    const methods = () => fixture.frames.filter(frame => frame.method === 'thread/start' || frame.method === 'turn/start')
+      .map(frame => frame.method)
+    await draft.fill('First line')
+    await expect(send).toBeEnabled()
+    await expand.click()
+    await draft.press('End')
+    await draft.press('Enter')
+    await page.keyboard.insertText('Second line')
+    const text = 'First line\nSecond line'
+    await expect(draft).toHaveValue(text)
+    await expect(expand).toHaveAttribute('aria-expanded', 'true')
+    expect(methods()).toEqual([])
+
+    await send.click()
+    await expect(expand).toHaveAttribute('aria-expanded', 'false')
+    await expect(settings).toBeVisible()
+    await expect(draft).toHaveValue(text)
+    await expect(page.getByRole('status').filter({ hasText: 'Creating thread…' })).toBeVisible()
+    await expect.poll(methods).toEqual(['thread/start'])
+
+    if (outcome === 'rejection') {
+      fixture.rejectCreation()
+      await expect(page.locator('#new-thread-error')).toHaveText('App Server rejected thread/start (RPC code -32602).')
+      await expect(page).toHaveURL(/#\/new\?/)
+      await expect(expand).toHaveAttribute('aria-expanded', 'false')
+      await expect(settings).toBeVisible()
+      await expect(draft).toHaveValue(text)
+      await expect(send).toBeEnabled()
+      expect(methods()).toEqual(['thread/start'])
+    } else {
+      fixture.releaseCreation()
+      await expect(page).toHaveURL(/#\/thread\/new$/)
+      await expect(page.locator('[data-type=userMessage] .markdown')).toHaveText('First line Second line')
+      expect(methods()).toEqual(['thread/start', 'turn/start'])
+    }
+  })
+}
+
+test('keeps the mobile thread drawer reachable after going back from expanded New thread', {
+  tag: ['@threads', '@composer', '@mobile'],
+}, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 760 })
+  await installFixture(page)
+  await page.goto('/#/')
+  const sidebar = page.locator('#sidebar')
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  const expand = page.locator('#expand-composer')
+  const directory = page.getByLabel('Working directory on the App Server host')
+  await sidebar.getByRole('link', { name: 'New thread', exact: true }).click()
+  await directory.fill('/workspace/new')
+  await draft.fill('Preserved on browser Forward')
+  await expand.click()
+  await expect(sidebar).toBeHidden()
+
+  await page.goBack()
+  await expect(page).toHaveURL(/#\/$/)
+  await expect(sidebar).toBeVisible()
+  await page.goForward()
+  await expect(expand).toHaveAttribute('aria-expanded', 'false')
+  await expect(draft).toHaveValue('Preserved on browser Forward')
+  await expect(directory).toHaveValue('/workspace/new')
 })
 
 test('saves a late creation draft without sending after leaving the Composer', { tag: ['@threads', '@composer', '@persistence'] }, async ({ page }) => {

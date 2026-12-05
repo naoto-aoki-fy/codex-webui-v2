@@ -250,7 +250,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   })
 
   function resizeComposer() {
-    if (!newDraft && composerView !== 'normal') return
+    if (composerView !== 'normal') return
     const draftTop = draft.scrollTop
     draft.style.setProperty('--draft-height', '0px')
     const border = draft.offsetHeight - draft.clientHeight
@@ -657,6 +657,8 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       closePickers()
     }
     routeError = message
+    // Leaving New thread for the unselected route must not hide the thread drawer.
+    if (changed && !newThread && !id && composerView === 'expanded') setComposerView('normal', false)
     if (changed || id !== routedThread) {
       routedThread = id
       userInput.render()
@@ -890,6 +892,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       && !!route && location.hash === route.hash
     if (!body || !current() || (send ? sendNew.disabled : createEmpty.disabled)) return
     body.error = ''
+    if (send && composerView === 'expanded') setComposerView('normal')
     await app.create(directory.value, body.project || undefined, { ...providers.choice(), policies: body.policies }, current, {
       text: body.body, send,
       transferred: () => {

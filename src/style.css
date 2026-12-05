@@ -150,9 +150,10 @@ button:hover:not(:disabled) { background: var(--highlight); }
 #sidebar-resize::before { content: ''; position: absolute; inset: 0 -4px; }
 #sidebar-resize:is(:hover, :focus-visible) { background: var(--muted); }
 #sidebar-resize:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
-.layout[data-sidebar="closed"], .layout:not([data-new-thread])[data-composer="expanded"] { grid-template-columns: minmax(0, 1fr); }
+.layout[data-sidebar="closed"], .layout[data-composer="expanded"] { grid-template-columns: minmax(0, 1fr); }
 .layout[data-sidebar="closed"] #sidebar-resize,
-.layout:not([data-new-thread])[data-composer="expanded"] :is(.sidebar, #sidebar-resize, .toolbar, #conversation-pane, main > .fork-feedback) { display: none; }
+.layout[data-composer="expanded"] :is(.sidebar, #sidebar-resize, .toolbar, #conversation-pane, #new-thread-settings,
+  main > .fork-feedback) { display: none; }
 @media (min-width: 768px) {
   .layout[data-sidebar="closed"] .sidebar,
   .layout:not([data-sidebar="closed"]) #show-threads { display: none; }
@@ -595,8 +596,6 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
   border: 0;
   font-size: .875rem;
 }
-.layout:not([data-new-thread]) #draft { padding-inline-end: 4.65rem; }
-[data-new-thread] #draft { padding-inline-end: 3.35rem; }
 #draft:focus-visible { outline-offset: -2px; }
 textarea { width: 100%; min-height: 3.5rem; max-height: 25dvh; resize: vertical; }
 .composer-actions { position: relative; flex: none; gap: .35rem; }
@@ -624,7 +623,6 @@ textarea { width: 100%; min-height: 3.5rem; max-height: 25dvh; resize: vertical;
 .layout[data-composer="expanded"] :is(#composer-editor, .composer-scroll, #draft) { flex: 1; }
 .layout[data-composer="expanded"] .composer-scroll { display: flex; flex-direction: column; }
 .layout[data-composer="expanded"] #draft { max-height: none; }
-.layout:not([data-new-thread])[data-composer="expanded"] #draft { padding-inline-end: 6.65rem; }
 #approvals { display: grid; gap: .45rem; max-height: 30dvh; overflow: auto; margin-block-end: .35rem; }
 .approval { border-radius: .85rem; }
 .approval-target { color: var(--muted); overflow-wrap: anywhere; }
@@ -814,8 +812,6 @@ dialog h2 { font-size: 1rem; font-weight: 600; }
   .layout:not([data-composer="collapsed"], [data-composer="expanded"]) #composer { min-height: min(132px, 42%); }
   #draft, #directory, #endpoint { font-size: 1rem; }
   #draft { max-height: calc(var(--visual-height, 100dvh) / 4); }
-  .layout:not([data-new-thread]) #draft { padding-inline-end: 5.6rem; }
-  .layout:not([data-new-thread])[data-composer="expanded"] #draft { padding-inline-end: 8.4rem; }
   #approval-dialog[open] {
     inset: auto 0 .5rem;
     margin: 0 auto;
@@ -876,13 +872,6 @@ select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 #pick-effort { max-width: min(9rem, 30%); }
 @media (max-width: 767px) {
   .composer-picker { min-width: 44px; min-height: 44px; }
-}
-@media (max-width: 480px) {
-  [data-new-thread] .composer-actions {
-    display: grid;
-    grid-template-columns: auto repeat(2, minmax(0, 1fr)) auto;
-  }
-  [data-new-thread] .composer-picker { max-width: 100%; justify-self: start; }
 }
 .execution-settings, .settings-field, .user-input, #user-input-requests, .user-input-request {
   display: grid;
@@ -1100,12 +1089,11 @@ dialog :is(select, summary):focus-visible {
 .workspace-file-actions:empty { display: none; }
 #workspace-path, #workspace-shortcuts, #workspace-search { width: 100%; min-width: 0; }
 .composer-tools { position: relative; flex: none; }
+.composer-tools summary, #create-empty-thread { width: 2.25rem; height: 2.25rem; }
 .composer-tools summary {
   display: grid;
   place-items: center;
   cursor: pointer;
-  width: 2.25rem;
-  height: 2.25rem;
   border-radius: .45rem;
   font-size: 1.25rem;
   color: var(--muted);
@@ -1133,7 +1121,7 @@ dialog :is(select, summary):focus-visible {
 #composer-plan-mode .ui-icon { vertical-align: text-bottom; }
 .attachment-menu button { background: transparent; border-color: transparent; text-align: start; }
 @media (max-width: 767px) {
-  .composer-tools summary { min-width: 44px; min-height: 44px; }
+  .composer-tools summary, #create-empty-thread { min-width: 44px; min-height: 44px; }
   .composer-actions:has(#composer-plan-label:not([hidden])):has(#steer:not([hidden])) { flex-wrap: wrap; }
   #composer-attachments, #composer-skills { padding-inline-end: 5.6rem; }
   #composer-editor .attachment-list { max-height: min(5rem, 14dvh); }
@@ -1307,8 +1295,7 @@ dialog :is(select, summary):focus-visible {
 #new-thread-model-status, #new-thread-provider-status, #composer-provider { overflow-wrap: anywhere; }
 [data-new-thread] :is(.conversation-context, .toolbar-actions, #conversation-project, #conversation-pane,
   main > .fork-feedback:not(:has(> a:not([hidden]))), #approvals, #approval-summary,
-  #hide-composer, #show-threads-from-expanded) { display: none; }
-.layout[data-composer="expanded"] #new-thread-settings { display: none; }
+  #hide-composer) { display: none; }
 #new-thread-composer-feedback:not(:has(> :not([hidden]))) { display: none; }
 #new-thread-settings-fields {
   display: grid;
