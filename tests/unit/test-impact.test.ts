@@ -12,6 +12,10 @@ const recovery = 'src/ui/message-recovery.ts'
 const markdown = 'src/ui/markdown.ts'
 const goalHelper = 'src/goals/goal-texts.py'
 const changedSpec = 'tests/browser/mixed.spec.ts'
+const sharedThreads = 'src/ui/threads.ts'
+const sharedThreadsReason = 'shared thread sidebar and conversation actions'
+const goalReopen = 'a late save acknowledgment leaves a reopened goal editor open'
+const forkTitleCases = ['rejected', 'malformed'].map(failure => `opens the confirmed fork when its title save is ${failure}`)
 const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')))
 const folders: string[] = []
 afterEach(() => {
@@ -119,6 +123,10 @@ test('includes the exact cross-feature consumers from installed Playwright disco
       path: 'src/ui/page-title.ts', area: 'threads', spec: 'webui.spec.ts',
       titles: ['searches Workspace files and inserts a quoted path over selected draft text'],
     },
+    {
+      path: 'src/state/thread-lists.ts', area: 'fork', spec: 'webui.spec.ts',
+      titles: forkTitleCases,
+    },
   ]
   for (const { path, area, spec, titles } of cases) {
     const result = planSelection('impact', [{ path, statuses: [{ source: 'unstaged', status: 'M' }] }], inventory)
@@ -130,6 +138,21 @@ test('includes the exact cross-feature consumers from installed Playwright disco
       }))
     }
   }
+
+  const shared = planSelection('impact', [{ path: sharedThreads, statuses: [{ source: 'unstaged', status: 'M' }] }], inventory)
+  expect(shared).toMatchObject({
+    mode: 'full', fallbacks: [{ path: sharedThreads, reason: sharedThreadsReason }],
+    counts: { discovered: inventory.length, uniquePlanned: inventory.length },
+  })
+  expect(shared.selected).toContainEqual(expect.objectContaining({
+    project: '', spec: 'tests/browser/websocket-compression.spec.ts',
+    titlePath: ['negotiates binary and text upgrades, falls back once on a legacy proxy, and sends each operation once'],
+    tags: expect.arrayContaining(['connection', 'protocol', 'threads']), reasons: ['full'],
+  }))
+  expect(shared.selected).toContainEqual(expect.objectContaining({
+    project: '', spec: 'tests/browser/phase9.spec.ts', titlePath: [goalReopen],
+    tags: expect.arrayContaining(['goals-skills']), reasons: ['full'],
+  }))
 }, 20_000)
 
 test('compares the installed JSON reporter tags without normalizing a second @', () => {
@@ -201,24 +224,27 @@ test('includes both Markdown renderers and workspace consumers and follows the r
     .toEqual(['chrome', 'second'])
 })
 
-test.each([
-  {
-    path: 'src/ui/threads.ts', area: 'goals-skills', file: 'phase9.spec.ts',
-    titles: ['a late save acknowledgment leaves a reopened goal editor open'],
-  },
-  {
-    path: 'src/state/thread-lists.ts', area: 'fork', file: 'webui.spec.ts',
-    titles: ['rejected', 'malformed'].map(failure => `opens the confirmed fork when its title save is ${failure}`),
-  },
-])('selects $area cases for the indirect consumer of $path', ({ path, area, file, titles }) => {
+test('falls back visibly for shared thread UI, including indirect goal coverage', () => {
+  const project = repo()
+  project.edit(sharedThreads)
+  const result = plan(project, [...cases, { title: goalReopen, file: 'phase9.spec.ts', tags: ['goals-skills', 'protocol'] }])
+  expect(result).toMatchObject({
+    mode: 'full', fallbacks: [{ path: sharedThreads, reason: sharedThreadsReason }],
+    counts: { discovered: cases.length + 1, uniquePlanned: cases.length + 1 },
+  })
+  expect(result.selected.find(item => item.titlePath[0] === goalReopen)?.reasons).toEqual(['full'])
+})
+
+test('selects both fork title cases for an indirect thread-list state change', () => {
+  const path = 'src/state/thread-lists.ts'
   const project = repo()
   project.edit(path)
-  const samples = titles.map(title => ({ title, file, tags: [area, 'protocol'] }))
+  const samples = forkTitleCases.map(title => ({ title, file: 'webui.spec.ts', tags: ['fork', 'protocol'] }))
   const result = plan(project, [...cases, ...samples])
   expect(result.mode).toBe('affected')
-  expect(result.affectedAreas).toContainEqual({ area, paths: [path] })
-  expect(result.selected.filter(item => item.spec === `tests/browser/${file}`).map(item => [item.titlePath[0], item.reasons]))
-    .toEqual(titles.map(title => [title, [`area:${area}`]]))
+  expect(result.affectedAreas).toContainEqual({ area: 'fork', paths: [path] })
+  expect(result.selected.filter(item => item.spec === 'tests/browser/webui.spec.ts').map(item => [item.titlePath[0], item.reasons]))
+    .toEqual(forkTitleCases.map(title => [title, ['area:fork']]))
 })
 
 test('unions committed, staged, reversed unstaged, and untracked changes with their original statuses', () => {

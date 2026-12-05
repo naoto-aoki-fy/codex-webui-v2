@@ -220,7 +220,7 @@ test.describe('', { tag: ['@connection', '@protocol'] }, () => {
     })
   }
 
-  test('negotiates binary and text upgrades, falls back once on a legacy proxy, and sends each operation once', async ({ page, compressionServer }) => {
+  test('negotiates binary and text upgrades, falls back once on a legacy proxy, and sends each operation once', { tag: '@threads' }, async ({ page, compressionServer }) => {
     const { endpoint, upgrades, sessions, failures } = compressionServer
     const moduleRequests: string[] = []
     page.on('request', request => {

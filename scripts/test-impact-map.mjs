@@ -18,7 +18,6 @@ const featureRules = [
   // List state also supplies fork titles, history archive state and provider routing after reconnect.
   [/^src\/state\/thread-lists\.ts$/, 'threads workspace persistence fork history connection providers'],
   [/^src\/(?:state\/thread-route|ui\/thread-navigation)\.ts$/, 'threads fork history composer workspace providers approvals-subagents notifications'],
-  [/^src\/ui\/threads\.ts$/, 'threads fork history composer workspace providers approvals-subagents notifications goals-skills'],
   [/^src\/storage\/fork-attempts\.ts$/, 'fork persistence'],
 
   // Reconciliation also drives reconnect checkpoints, approvals and restored fork content.
@@ -58,6 +57,7 @@ const featureRules = [
 
 const fullRules = [
   [/^(?:src\/(?:main|page-connection|state\/app|ui\/(?:app|elements|standby|text-block)|storage\/preferences|codex\/(?:client|initialize|wire))\.ts|src\/style\.css|index\.html)$/, 'shared application infrastructure'],
+  [/^src\/ui\/threads\.ts$/, 'shared thread sidebar and conversation actions'],
   [/^src\/(?:transport|rpc|protocol)\//, 'shared transport, RPC or protocol'],
   [/^(?:tests\/(?:browser|fixtures)\/|public\/icons\/)/, 'shared browser fixtures or assets'],
   [/^(?:scripts\/test-impact[^/]*\.mjs|tests\/unit\/test-impact\.test\.ts|AGENTS\.md)$/, 'test-selection infrastructure'],
