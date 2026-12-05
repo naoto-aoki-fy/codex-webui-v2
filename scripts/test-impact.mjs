@@ -141,6 +141,36 @@ export function readPlaywrightInventory(report, cwd) {
   return [...tests.values()]
 }
 
+const testListParts = test => [`[${test.project}]`, test.listFile, ...test.titlePath]
+
+function isTestListLiteral(test) {
+  // Playwright trims fields, splits on the literal separator and strips trailing file coordinates.
+  return testListParts(test).every(part => part && part.trim() === part && !/[\r\n›]/.test(part))
+    && !/:\d+(?::\d*)?$/.test(test.listFile)
+}
+
+function testListFallback(candidates) {
+  const selected = new Map()
+  for (const { test, reasons } of candidates) {
+    if (!reasons.length) continue
+    if (!isTestListLiteral(test)) {
+      return { path: test.spec, reason: 'Playwright --test-list cannot represent this identity literally', test: identity(test) }
+    }
+    selected.set(identityKey(test), test)
+  }
+  // A test-list title is a prefix match within its project and file, not an exact match.
+  for (const { test, reasons } of candidates) {
+    if (reasons.length) continue
+    for (let length = 1; length < test.titlePath.length; length++) {
+      const prefix = selected.get(identityKey({ ...test, titlePath: test.titlePath.slice(0, length) }))
+      if (prefix) return {
+        path: test.spec, reason: 'Playwright --test-list title prefix would include an unselected case',
+        test: identity(prefix), unselectedTest: identity(test),
+      }
+    }
+  }
+}
+
 export function planSelection(command, changedPaths, inventory) {
   if (!inventory.length) throw new Error('No Playwright tests were discovered.')
   const unclassified = inventory.filter(test => !test.tags.some(tag => functionalAreas.includes(tag)))
@@ -174,22 +204,28 @@ export function planSelection(command, changedPaths, inventory) {
     return { ...change, inclusion }
   })
 
-  const explicitFull = command === 'full' || command === 'verify-full'
-  const mode = explicitFull || fallbacks.length ? 'full' : affected.size || specPaths.size ? 'affected' : 'smoke'
-  const reason = explicitFull ? 'full verification requested'
-    : fallbacks.length ? 'one or more changes require unfiltered browser coverage'
-      : command === 'smoke' ? 'smoke requested'
-        : !changes.length ? 'no Git changes; smoke only'
-          : mode === 'smoke' ? 'non-runtime changes only; smoke only' : 'affected groups plus smoke'
-  const groups = new Map([['smoke', 0], ...[...affected.keys()].map(tag => [`area:${tag}`, 0]),
-    ...[...specPaths].map(path => [`spec:${path}`, 0])])
-  if (mode === 'full') groups.set('full', 0)
-  const chosen = []
-  for (const test of inventory) {
+  const candidates = inventory.map(test => {
     const reasons = []
     if (test.tags.includes('smoke')) reasons.push('smoke')
     for (const tag of test.tags) if (affected.has(tag)) reasons.push(`area:${tag}`)
     if (specPaths.has(test.spec)) reasons.push(`spec:${test.spec}`)
+    return { test, reasons }
+  })
+  const explicitFull = command === 'full' || command === 'verify-full'
+  const listFallback = !explicitFull && !fallbacks.length && command !== 'smoke' && testListFallback(candidates)
+  if (listFallback) fallbacks.push(listFallback)
+  const mode = explicitFull || fallbacks.length ? 'full' : affected.size || specPaths.size ? 'affected' : 'smoke'
+  const reason = explicitFull ? 'full verification requested'
+    : listFallback ? 'the exact selection cannot be represented by Playwright --test-list'
+      : fallbacks.length ? 'one or more changes require unfiltered browser coverage'
+        : command === 'smoke' ? 'smoke requested'
+          : !changes.length ? 'no Git changes; smoke only'
+            : mode === 'smoke' ? 'non-runtime changes only; smoke only' : 'affected groups plus smoke'
+  const groups = new Map([['smoke', 0], ...[...affected.keys()].map(tag => [`area:${tag}`, 0]),
+    ...[...specPaths].map(path => [`spec:${path}`, 0])])
+  if (mode === 'full') groups.set('full', 0)
+  const chosen = []
+  for (const { test, reasons } of candidates) {
     if (mode === 'full') reasons.push('full')
     if (!reasons.length) continue
     for (const group of reasons) groups.set(group, groups.get(group) + 1)
@@ -207,11 +243,11 @@ export function planSelection(command, changedPaths, inventory) {
 export function makeTestList(selected, inventory) {
   const listFiles = new Map(inventory.map(test => [identityKey(test), test.listFile]))
   return selected.map(test => {
-    const parts = [`[${test.project}]`, listFiles.get(identityKey(test)), ...test.titlePath]
-    if (parts.some(part => !part || part.trim() !== part || /[\r\n›]/.test(part))) {
+    const entry = { ...test, listFile: listFiles.get(identityKey(test)) }
+    if (!isTestListLiteral(entry)) {
       throw new Error(`Playwright --test-list cannot represent ${display(test)}.`)
     }
-    return parts.join(' › ')
+    return testListParts(entry).join(' › ')
   }).join('\n') + '\n'
 }
 
@@ -246,6 +282,9 @@ function showPlan(log, report) {
     log(`  ${JSON.stringify(change.path)} [${statuses}] — ${change.inclusion.areas?.join(', ') ?? change.inclusion.reason}`)
   }
   log(`Browser mode: ${report.mode} (${report.reason}).`)
+  for (const { reason, test, unselectedTest } of report.fallbacks) {
+    if (test) log(`  ${reason}: ${JSON.stringify(test)}${unselectedTest ? ` also matches ${JSON.stringify(unselectedTest)}` : ''}`)
+  }
   log(`Planned ${report.counts.uniquePlanned} / ${report.counts.discovered} unique cases.`)
   log(`Groups (overlap allowed): ${Object.entries(report.counts.groups).map(([group, count]) => `${group}=${count}`).join(', ')}.`)
   if (report.selected.length <= 20) for (const test of report.selected) log(`  ${display(test)}`)
@@ -306,7 +345,9 @@ export function runCommand(args, {
     if (options.command !== 'impact') {
       const executionFile = join(folder, 'execution.json')
       const argv = ['--', '--reporter=dot,json', '--forbid-only', ...options.browserArgs]
-      if (report.mode !== 'full') {
+      if (options.command === 'smoke') {
+        argv.push('--grep', '(?:^|\\s)@smoke(?=\\s|$)')
+      } else if (report.mode !== 'full') {
         const list = join(folder, 'selected.txt')
         writeFileSync(list, makeTestList(report.selected, inventory))
         argv.push('--test-list', list)

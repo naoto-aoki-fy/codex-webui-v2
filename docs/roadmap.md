@@ -385,4 +385,6 @@ Each arm ran once in the listed order on the same archived application revision.
 
 The environment was Rocky Linux 9.8 x86_64 on an Intel i7-6700K with eight logical CPUs, Google Chrome 158.0.8127.36, Playwright 1.65.1, Node.js 22.23.2, npm 10.9.8 and Python 3.9.25. All three arms used four workers and one retry in a non-root Bubblewrap namespace with existing dependencies. The savings are observations from these runs, not a timing guarantee. See [reproduction instructions](testing.md#measure-selection-savings).
 
+Post-review partial verification on `53a6e9ce558a6953d23baac730031c326e26dee8` passed type checking, 391 Vitest tests, 68 Python tests with three platform skips, and all 351 mocked Chrome cases on the first attempt. A subsequent partial check with disposable specs and the pinned Playwright runner verified unfiltered fallback for a literal title separator, a newline in a filename and a title prefix matching an unselected case. Ordinary lists and prefixes covering only selected cases kept their exact selections. The real favicon and composer/persistence plans kept the same 23 and 140 identities as the benchmark.
+
 Final `verify:full` is separate evidence on the documentation-inclusive commit. Native App Server, authenticated-provider and deployed-browser checks were outside this verification.

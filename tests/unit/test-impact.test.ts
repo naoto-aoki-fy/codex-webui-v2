@@ -153,7 +153,7 @@ test('unions committed, staged, reversed unstaged, and untracked changes with th
   project.git('add', '--', recovery)
   // The working tree is now identical to HEAD for this path. A single diff would miss it.
   project.put(recovery)
-  const created = 'tests/browser/new case\tline\nbreak.spec.ts'
+  const created = 'tests/browser/new case\twith space.spec.ts'
   project.edit(created)
   const changeSet = project.changes()
   expect(changeSet).toMatchObject({
@@ -165,7 +165,7 @@ test('unions committed, staged, reversed unstaged, and untracked changes with th
       { path: created, statuses: [{ source: 'untracked', status: '??' }] },
     ],
   })
-  expect(names(plan(project, [...cases, { title: 'new case', file: 'new case\tline\nbreak.spec.ts', tags: ['threads'] }]))).toEqual([
+  expect(names(plan(project, [...cases, { title: 'new case', file: 'new case\twith space.spec.ts', tags: ['threads'] }]))).toEqual([
     'starts cleanly', 'badge event', 'recovers draft', 'remembers theme', 'new case',
   ])
 })
@@ -310,6 +310,79 @@ test('executes the exact list in one browser invocation and verifies identities 
     matchesPlan: true, observedCount: 3, outcomes: { expected: 3, skipped: 0, unexpected: 0, flaky: 0 },
   })
   expect(outcome.report.elapsedMs).toBeGreaterThanOrEqual(outcome.report.execution.elapsedMs)
+})
+
+test.each([
+  { title: 'opens › literal separator', file: 'mixed.spec.ts' },
+  { title: 'opens a file', file: 'name\nwith newline.spec.ts' },
+  { title: ' title with leading space', file: 'mixed.spec.ts' },
+  { title: 'file with coordinates', file: 'mixed.spec.ts:12:' },
+])('plans full coverage before executing an unrepresentable test list entry $title', ({ title, file }) => {
+  const project = repo()
+  project.edit(favicon)
+  const discovered = [...cases, { title, file, tags: ['notifications'] }]
+  const inspection = command(project, ['impact', '--base', project.base], { discovered })
+  expect(inspection.code).toBe(0)
+  expect(inspection.calls).toHaveLength(1)
+  expect(inspection.report).toMatchObject({
+    mode: 'full', counts: { uniquePlanned: discovered.length },
+    fallbacks: [{ path: `tests/browser/${file}`, reason: expect.stringContaining('cannot represent'),
+      test: { project: '', spec: `tests/browser/${file}`, titlePath: [title] } }],
+  })
+  const run = command(project, ['affected', '--base', project.base], { discovered, executed: discovered })
+  expect(run.code).toBe(0)
+  expect(run.calls.filter(args => args.includes('test:browser'))).toHaveLength(1)
+  expect(run.calls.flat()).not.toContain('--test-list')
+  expect(run.report.selected).toEqual(inspection.report.selected)
+  expect(run.report.execution.matchesPlan).toBe(true)
+})
+
+test('falls back for a prefix collision within the same project and file', () => {
+  const project = repo()
+  project.edit(favicon)
+  const prefix = { title: 'profile', file: 'mixed.spec.ts', tags: ['notifications'], project: 'chrome' }
+  const descendant = { title: 'opens', suite: 'profile', file: 'mixed.spec.ts', tags: ['threads'], project: 'chrome' }
+  const discovered = [...cases, prefix, descendant]
+  const inspection = command(project, ['impact', '--base', project.base], { discovered })
+  expect(inspection.report).toMatchObject({
+    mode: 'full', reason: expect.stringContaining('--test-list'),
+    fallbacks: [{ path: changedSpec, reason: expect.stringContaining('title prefix'),
+      test: { project: 'chrome', titlePath: ['profile'] },
+      unselectedTest: { project: 'chrome', titlePath: ['profile', 'opens'] } }],
+  })
+  const run = command(project, ['affected', '--base', project.base], { discovered, executed: discovered })
+  expect(run.code).toBe(0)
+  expect(run.calls.flat()).not.toContain('--test-list')
+  expect(run.calls.filter(args => args.includes('test:browser'))).toHaveLength(1)
+  expect(run.report.execution.matchesPlan).toBe(true)
+})
+
+test('keeps a prefix selection narrow if all matching descendants are already selected', () => {
+  const project = repo()
+  project.edit(favicon)
+  const prefix = { title: 'profile', file: 'mixed.spec.ts', tags: ['notifications'], project: 'chrome' }
+  const descendant = { ...prefix, title: 'opens > account', suite: 'profile' }
+  const discovered = [...cases, prefix, descendant,
+    { ...descendant, project: 'other', tags: ['threads'] },
+    { ...descendant, file: 'another.spec.ts', tags: ['threads'] },
+    { title: 'unselected › title', file: 'mixed.spec.ts', tags: ['threads'] },
+  ]
+  const result = command(project, ['affected', '--base', project.base],
+    { discovered, executed: [cases[0], cases[1], cases[3], prefix, descendant] })
+  expect(result.code).toBe(0)
+  expect(result.report).toMatchObject({ mode: 'affected', fallbacks: [], counts: { uniquePlanned: 5 } })
+  expect(result.calls[1]).toContain('--test-list')
+  expect(result.calls[2][1]).toContain('[chrome] › mixed.spec.ts › profile › opens > account')
+})
+
+test('keeps the dedicated smoke command smoke-only without a test list', () => {
+  const project = repo()
+  const special = { ...cases[0], title: 'smoke case › title with a separator' }
+  const result = command(project, ['smoke'], { discovered: [special, ...cases.slice(1)], executed: [special] })
+  expect(result.code).toBe(0)
+  expect(result.report).toMatchObject({ mode: 'smoke', fallbacks: [], counts: { uniquePlanned: 1 } })
+  expect(result.calls[1]).toContain('--grep')
+  expect(result.calls[1]).not.toContain('--test-list')
 })
 
 test('detects a same-count substitution, a missing attempt, and an unsuccessful runner exit', () => {
