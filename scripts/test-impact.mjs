@@ -127,7 +127,8 @@ export function readPlaywrightInventory(report, cwd) {
         }
         const test = {
           project: result.projectName, spec: path, titlePath: [...parentTitles, spec.title],
-          listFile, tags: [...new Set(spec.tags.map(tag => tag.startsWith('@') ? tag.slice(1) : tag))],
+          // Playwright's JSON reporter already strips one leading '@'.
+          listFile, tags: [...new Set(spec.tags)],
           result,
         }
         const key = identityKey(test)

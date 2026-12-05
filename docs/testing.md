@@ -50,6 +50,8 @@ Use Playwright's test details `{ tag: ... }`. Tag a focused group with `test.des
 
 Use `@persistence`, `@mobile` and `@protocol` as additional tags where cases assert storage or restored state, narrow or touch interaction, or wire behavior. Add `@smoke` sparingly. Smoke must stay nonempty, fast and representative of startup, reading an opened thread, sending a message and reconnecting after an uncertain send. Keep parameterized variants and their titles intact. When changing classification alone, capture the unfiltered `--list --reporter=json` before and after, then require exact equality by project, repository-relative spec path and full title path. Ignore line changes, tag lists and listing order in that comparison.
 
+Write a single `@` prefix in Playwright tags. Its JSON reporter removes that prefix, so the selector compares the reported names as-is. A double prefix does not count as a functional or smoke tag. Unrelated title tokens can coexist with a valid functional tag.
+
 Review [the path map](../scripts/test-impact-map.mjs) when moving or changing code. Enumerate each consumer, including indirect ones. For example, the Markdown renderer affects live and saved items as well as workspace links, and the raw goal-text Python helper is imported by the browser goal editor. Use a full rule when the impact is broad or uncertain. Update the selector regressions for new mapping behavior and check an actual discovery report before relying on a narrow run.
 
 ## Record evidence

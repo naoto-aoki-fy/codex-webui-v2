@@ -82,8 +82,7 @@ function plan(project: ReturnType<typeof repo>, samples = cases) {
 
 const names = (result: ReturnType<typeof plan>) => result.selected.map(item => item.titlePath.at(-1))
 
-test('includes the exact cross-feature consumers from installed Playwright discovery', () => {
-  const cwd = fileURLToPath(new URL('../../', import.meta.url))
+function discoverPlaywright(cwd: string) {
   const cli = createRequire(import.meta.url).resolve('@playwright/test/cli')
   const folder = mkdtempSync(join(tmpdir(), 'codex-impact-real-discovery-'))
   folders.push(folder)
@@ -95,8 +94,12 @@ test('includes the exact cross-feature consumers from installed Playwright disco
   expect(discovery.status, discovery.error?.message || discovery.stderr || discovery.stdout).toBe(0)
   const json = JSON.parse(readFileSync(report, 'utf8'))
   expect(json.errors).toEqual([])
-  const inventory = readPlaywrightInventory(json, cwd)
+  return readPlaywrightInventory(json, cwd)
+}
 
+test('includes the exact cross-feature consumers from installed Playwright discovery', () => {
+  const cwd = fileURLToPath(new URL('../../', import.meta.url))
+  const inventory = discoverPlaywright(cwd)
   const endpointApprovals = 'switches servers, restores endpoint-specific drafts and recovers from a failed URL'
   const cases = [
     {
@@ -127,6 +130,31 @@ test('includes the exact cross-feature consumers from installed Playwright disco
       }))
     }
   }
+}, 20_000)
+
+test('compares the installed JSON reporter tags without normalizing a second @', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'codex-impact-tag-fixture-'))
+  folders.push(cwd)
+  const playwright = createRequire(import.meta.url).resolve('@playwright/test')
+  writeFileSync(join(cwd, 'playwright.config.cjs'), "module.exports = { testDir: '.' }\n")
+  writeFileSync(join(cwd, 'tag-catalog.spec.cjs'), `
+    const { test } = require(${JSON.stringify(playwright)})
+    test('genuine smoke', { tag: ['@connection', '@smoke'] }, () => {})
+    test('malformed feature', { tag: '@@history' }, () => {})
+    test('malformed smoke', { tag: ['@history', '@@smoke'] }, () => {})
+    test('functional with an unrelated @filename title token', { tag: '@history' }, () => {})
+  `)
+  const inventory = discoverPlaywright(cwd)
+  expect(inventory).toHaveLength(4)
+  const byTitle = new Map(inventory.map(item => [item.titlePath.at(-1), item]))
+  expect(byTitle.get('malformed feature')?.tags).toEqual(['@history'])
+  expect(byTitle.get('malformed smoke')?.tags).toEqual(['history', '@smoke'])
+  expect(byTitle.get('functional with an unrelated @filename title token')?.tags).toEqual(['filename', 'history'])
+  expect(() => planSelection('impact', [], inventory)).toThrow('Missing recognized functional tags')
+  const classified = inventory.filter(item => item.titlePath.at(-1) !== 'malformed feature')
+  expect(() => planSelection('impact', [], classified.filter(item => !item.tags.includes('smoke'))))
+    .toThrow('The @smoke inventory is empty')
+  expect(names(planSelection('impact', [], classified))).toEqual(['genuine smoke'])
 }, 20_000)
 
 test('uses smoke for an explicitly reported empty Git change set or documented non-runtime paths', () => {
@@ -339,6 +367,23 @@ test('discovery-only commands fail on discovery errors, empty inventories, inval
     const result = command(project, args, { discovered: [...inventory] })
     expect(result.code).not.toBe(0)
     expect(result.report.error).toContain(text)
+  }
+})
+
+test.each([
+  { tag: '@history', error: 'Missing recognized functional tags', validSmoke: true },
+  { tag: '@smoke', error: 'The @smoke inventory is empty', validSmoke: false },
+])('reports malformed reporter tag $tag and stops before any browser run', ({ tag, error, validSmoke }) => {
+  const project = repo()
+  const sample = { title: 'malformed tag', file: 'malformed.spec.ts', tags: validSmoke ? [tag] : ['history', tag] }
+  const discovered = [...(validSmoke ? cases : cases.slice(1)), sample]
+  for (const mode of ['impact', 'affected']) {
+    const result = command(project, [mode, '--base', project.base], { discovered })
+    expect(result.code).toBe(1)
+    expect(result.report.error).toContain(error)
+    expect(result.calls).toHaveLength(1)
+    expect(result.calls[0]).toContain('--list')
+    expect(result.report.stages).toEqual([])
   }
 })
 

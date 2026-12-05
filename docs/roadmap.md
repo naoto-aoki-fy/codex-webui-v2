@@ -387,4 +387,14 @@ The environment was Rocky Linux 9.8 x86_64 on an Intel i7-6700K with eight logic
 
 Post-review partial verification on `53a6e9ce558a6953d23baac730031c326e26dee8` passed type checking, 391 Vitest tests, 68 Python tests with three platform skips, and all 351 mocked Chrome cases on the first attempt. A subsequent partial check with disposable specs and the pinned Playwright runner verified unfiltered fallback for a literal title separator, a newline in a filename and a title prefix matching an unselected case. Ordinary lists and prefixes covering only selected cases kept their exact selections. The real favicon and composer/persistence plans kept the same 23 and 140 identities as the benchmark.
 
+**Refreshed partial benchmark on `78843727f7e7dc1400eec3f126d23e03256e530a`.** Cross-feature tagging added the four Plan-post draft recovery variants to the composer selection. The favicon selection and unfiltered inventory stayed unchanged. The app runtime bytes, environment, Git scenarios, execution order and settings matched the earlier benchmark. Each arm ran once with four workers and one retry.
+
+| Git scenario | Planned and matched | Wall time | Observed savings |
+| --- | ---: | ---: | ---: |
+| Favicon asset, `public/favicon-dark-notification.svg` | 23 of 351 | 19.59 s | 94.40% |
+| Composer and persistence, `src/ui/message-recovery.ts` | 144 of 351 | 199.75 s | 42.94% |
+| Cumulative infrastructure fallback, unfiltered | 351 of 351 | 350.09 s | Baseline |
+
+The refreshed `verify:partial` used the same task start and passed type checking, all 399 Vitest tests including 34 selector tests, and 68 Python tests with three platform skips. All Chrome case identities matched exactly. The favicon cases passed on the first attempt. The composer and unfiltered runs each needed one retry for the known 390 px composer focus case. For the unfiltered comparison, the 376.70 s total minus 26.611 s for type checking and unit tests leaves 350.089 s including discovery and selection. The browser stage itself took 346.523 s.
+
 Final `verify:full` is separate evidence on the documentation-inclusive commit. Native App Server, authenticated-provider and deployed-browser checks were outside this verification.
