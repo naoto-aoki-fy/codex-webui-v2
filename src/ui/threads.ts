@@ -88,7 +88,7 @@ function threadTime(timestamp: number) {
 
 export function mountThreadSidebar(
   app: AppState, select: (id: string) => void, newThread: (target: NewThreadTarget, source: HTMLElement) => void,
-  mobile: MediaQueryList, openGoal: (id: string) => void, feedbackChanged: () => void,
+  mobile: MediaQueryList, openGoal: (id: string) => void,
 ) {
   const projectDialog = mountProjectDialog(app)
   const sidebar = document.querySelector<HTMLElement>('.sidebar-scroll')!
@@ -151,7 +151,6 @@ export function mountThreadSidebar(
   const folderThreadLimits = new Map<string, number>()
   let confirmation: ThreadAction | undefined
   let message = ''
-  let directAction: { store: AppState['threadLists']; endpoint: string; message: string } | undefined
   let menuSignature = ''
   let timer: number | undefined
 
@@ -302,24 +301,12 @@ export function mountThreadSidebar(
       open(id, source)
       if (action) ask(action)
     } else {
-      void runDirectAction(id, action)
+      void app.manageThread(id, action)
     }
   })
-  function directActionFeedback() {
-    if (directAction && (directAction.store !== app.threadLists || directAction.endpoint !== app.connectionEndpoint
-      || app.connection === 'connecting')) directAction = undefined
-    return directAction?.message ?? ''
-  }
-
-  async function runDirectAction(id: string, action: ThreadAction) {
-    const title = app.threadLists.displayThread(id)?.title ?? id
-    const context = directAction = { store: app.threadLists, endpoint: app.connectionEndpoint, message: '' }
-    feedbackChanged()
-    const result = await app.manageThread(id, action)
-    if (directAction !== context || context.store !== app.threadLists || context.endpoint !== app.connectionEndpoint
-      || app.connection === 'connecting') return
-    context.message = result ? `${actions[action]} for ${title}: ${result}` : ''
-    feedbackChanged()
+  function threadActionFeedback() {
+    return [...app.threadActionErrors].map(([id, { action, message }]) =>
+      `${actions[action]} for ${app.threadLists.displayThread(id)?.title ?? id}: ${message}`).join('\n')
   }
 
   activeActions.onclick = () => { if (app.activeId) menu.open(app.activeId, activeActions) }
@@ -980,7 +967,7 @@ export function mountThreadSidebar(
     }
     activeActions.hidden = !!app.demo || !app.activeId || !store.has(app.activeId)
   }
-  return { renderThreads, directActionFeedback, renderActions: () => {
+  return { renderThreads, threadActionFeedback, renderActions: () => {
     menu.render()
     if (dialog.open) renderDialog()
     else renderInspections(false)

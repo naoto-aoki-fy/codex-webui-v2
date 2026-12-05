@@ -215,7 +215,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const renderConnectionDetails = mountConnectionDetails(app, connectionDialog)
   const userInput = mountUserInput(app, displayedThread, autoDisplay.displayed)
   const scheduleRequestDisplay = autoDisplay.watch(userInput.open, approvals.open)
-  const { renderThreads, renderActions, directActionFeedback } = mountThreadSidebar(app, selectThread, navigateNewThread, mobile, goal.open, renderControls)
+  const { renderThreads, renderActions, threadActionFeedback } = mountThreadSidebar(app, selectThread, navigateNewThread, mobile, goal.open)
 
   function selectThread(id: string) {
     if (newThreadRoute && id === app.activeId) leaveNewThread()
@@ -354,7 +354,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       connectionSkills.render()
     }
     renderConnectionDetails()
-    const actionFeedback = directActionFeedback()
+    const actionFeedback = threadActionFeedback()
     const message = routeError || (newDraft ? (app.connection !== 'connected' ? app.error : '') || actionFeedback
       : app.error || app.newThreadFeedback || actionFeedback || app.threadActionError)
     for (const alert of [error, listError]) {

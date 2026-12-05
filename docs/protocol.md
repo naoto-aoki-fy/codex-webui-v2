@@ -56,6 +56,8 @@ The generator lists the exact methods and retained definitions. Runtime checks a
 
 A move to Pinned replaces any existing section membership. Project assignment is a separate native field. Codex retains pinned membership when archiving; the pin becomes visible again on restoration. Discovery hides pin actions when the server lacks the built-in section. A deleted-thread notification prunes the row and returns to the list if the thread was selected. This client exposes no deletion action.
 
+Management failures are held in memory by Thread ID alongside the existing native operation state. All callers use the same failure lifecycle: retrying a target clears its prior warning, independent target failures remain visible, and reconnect retires these connection-scoped records. The shared UI identifies the target and action even while a New thread draft is open. This adds no native method, persistence format or mutation replay.
+
 The server has no atomic idle-only archive option. The browser checks native activity before sending the mutation and keeps its local prompt controls guarded while archive is pending. Another client can still start work between the check and the archive RPC. The pinned server’s default `created_at` message-search cursor can omit or repeat results at a page boundary. The verified `updated_at` cursor retains subsecond precision. The client follows opaque cursors and stops on repeated cursors.
 
 ## Subagent conversations

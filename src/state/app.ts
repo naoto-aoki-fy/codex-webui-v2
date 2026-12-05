@@ -129,6 +129,7 @@ export class AppState {
   archivedView = false
   search: { term: string; scope: SearchScope; projectId?: string } = { term: '', scope: 'titles' }
   threadActionError = ''
+  readonly threadActionErrors = new Map<string, { action: ThreadAction; message: string }>()
   private readonly acknowledgedSectionMoves = new Map<string, string | null>()
   readonly pendingThreadActions = new Map<string, ThreadAction>()
   readonly blockedThreadActions = new Map<string, ThreadAction>()
@@ -1375,6 +1376,7 @@ export class AppState {
     this.threadStartUnconfirmed = false
     this.pinnedError = ''
     this.threadActionError = ''
+    this.threadActionErrors.clear()
     this.pendingThreadActions.clear()
     this.acknowledgedSectionMoves.clear()
     this.blockedThreadActions.clear()
@@ -2552,6 +2554,12 @@ export class AppState {
     return actions
   }
 
+  private recordThreadActionError(id: string, action: ThreadAction, message: string) {
+    this.threadActionError = message
+    if (message) this.threadActionErrors.set(id, { action, message })
+    else this.threadActionErrors.delete(id)
+  }
+
   async manageThread(id: string, action: ThreadAction, name = '') {
     const client = this.client
     const store = this.threadLists
@@ -2560,14 +2568,14 @@ export class AppState {
     if (action === 'archive' && this.archiveUnsafe(id)) return
     const receipt = store.readState(id)
     if (action === 'rename' && !/[^\p{White_Space}]/u.test(name)) {
-      this.threadActionError = 'Enter a non-empty thread name.'
+      this.recordThreadActionError(id, action, 'Enter a non-empty thread name.')
       this.emit({ type: 'threads' })
       return this.threadActionError
     }
 
     const revision = store.begin()
     this.pendingThreadActions.set(id, action)
-    this.threadActionError = ''
+    this.recordThreadActionError(id, action, '')
     this.emit({ type: 'threads' })
     let sent = false
     let acknowledged = false
@@ -2653,6 +2661,7 @@ export class AppState {
           : 'Reconnect to check the server state before trying again.'
         this.threadActionError = `Could not confirm the thread change. ${this.message(error)} ${instruction}`
       }
+      this.recordThreadActionError(id, action, this.threadActionError)
       return this.threadActionError
     } finally {
       if (this.client === client) {

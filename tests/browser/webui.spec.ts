@@ -9439,7 +9439,7 @@ for (const width of [1280, 390]) {
     if (width < 768) await expect(page.locator('.layout')).toHaveAttribute('data-sidebar', 'closed')
   })
 
-  test(`reports immediate sidebar action failures while preserving a New thread draft at ${width}px`, { tag: ['@threads', '@composer', '@protocol', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
+  for (const recovery of ['menu', 'properties']) test(`reports immediate sidebar action failures with ${recovery} retry while preserving a New thread draft at ${width}px`, { tag: ['@threads', '@composer', '@protocol', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 })
     const fixture = await installFixture(page, '**/codex/ws', false, true, true)
     fixture.useNativeSidebar()
@@ -9466,7 +9466,12 @@ for (const width of [1280, 390]) {
     expect(mutations().map(frame => frame.params?.threadId)).toEqual(['alpha'])
     expect(fixture.frames.filter(frame => frame.method === 'thread/resume')).toHaveLength(0)
     await page.locator('[data-action-thread=alpha]').click()
-    await page.locator('#thread-menu').getByRole('menuitem', { name: 'Mark as read', exact: true }).click()
+    if (recovery === 'properties') {
+      await page.locator('#thread-menu').getByRole('menuitem', { name: 'Properties', exact: true }).click()
+      await page.locator('#thread-actions-dialog').getByRole('button', { name: 'Mark as read', exact: true }).click()
+      await expect(page.locator('#thread-actions-dialog').getByRole('button', { name: 'Mark as unread', exact: true })).toBeVisible()
+      await page.locator('#thread-actions-dialog').getByRole('button', { name: 'Close', exact: true }).click()
+    } else await page.locator('#thread-menu').getByRole('menuitem', { name: 'Mark as read', exact: true }).click()
     await expect.poll(() => mutations().length).toBe(2)
     await expect(page.locator('[data-thread-id=alpha]').getByAltText('Unread', { exact: true })).toHaveCount(0)
     await expect(alert).toBeHidden()
@@ -9498,4 +9503,60 @@ for (const width of [1280, 390]) {
     await expect(page).toHaveURL(/#\/thread\/alpha$/)
   })
 
+  for (const betaOutcome of ['success', 'failure']) test(`retains concurrent sidebar outcomes after Beta ${betaOutcome} on New thread at ${width}px`, { tag: ['@threads', '@composer', '@protocol', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 760 })
+    const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+    fixture.useNativeSidebar()
+    fixture.deferDiscovery('thread/readState/update')
+    await page.goto('/#/new')
+    const layout = page.locator('.layout')
+    if (width < 768 && await layout.getAttribute('data-sidebar') === 'open') {
+      await page.getByRole('button', { name: 'Close threads', exact: true }).click()
+    }
+    const draft = page.getByRole('textbox', { name: 'Message', exact: true })
+    await draft.fill('Preserve the concurrent action draft')
+    if (width < 768) await page.getByRole('button', { name: 'Threads', exact: true }).click()
+    await page.getByRole('button', { name: 'More threads', exact: true }).click()
+    const menu = page.locator('#thread-menu')
+    await page.locator('[data-action-thread=alpha]').click()
+    await menu.getByRole('menuitem', { name: 'Mark as read', exact: true }).click()
+    const updates = () => fixture.frames.filter(frame => frame.method === 'thread/readState/update')
+    await expect.poll(() => updates().length).toBe(1)
+    const alphaRequest = updates()[0]
+    if (betaOutcome === 'failure') fixture.deferDiscovery('thread/readState/update')
+    await page.locator('[data-action-thread=beta]').click()
+    await menu.getByRole('menuitem', { name: 'Mark as unread', exact: true }).click()
+    await expect.poll(() => updates().length).toBe(2)
+    const reject = (frame: Frame) => fixture.sockets.at(-1)!.send(JSON.stringify({ id: frame.id,
+      error: { code: -32603, message: 'Concurrent fixture rejection' } }))
+    const alert = page.locator(width < 768 ? '#list-error' : '#error')
+    if (betaOutcome === 'failure') {
+      reject(updates()[1])
+      await expect(alert).toContainText('Mark as unread for Beta')
+    } else await expect(page.locator('[data-thread-id=beta]').getByAltText('Unread', { exact: true })).toHaveCount(1)
+    reject(alphaRequest)
+    await expect(alert).toBeVisible()
+    await expect(alert).toContainText('Mark as read for Alpha')
+    if (betaOutcome === 'failure') await expect(alert).toContainText('Mark as unread for Beta')
+    await expect(draft).toHaveValue('Preserve the concurrent action draft')
+    await expect(page).toHaveURL(/#\/new$/)
+    expect(updates().map(frame => frame.params?.threadId)).toEqual(['alpha', 'beta'])
+    expect(fixture.frames.filter(frame => frame.method === 'thread/resume')).toHaveLength(0)
+    if (betaOutcome === 'failure') {
+      await page.locator('[data-action-thread=alpha]').click()
+      await menu.getByRole('menuitem', { name: 'Properties', exact: true }).click()
+      const dialog = page.locator('#thread-actions-dialog')
+      await dialog.getByRole('button', { name: 'Mark as read', exact: true }).click()
+      await expect(dialog.getByRole('button', { name: 'Mark as unread', exact: true })).toBeVisible()
+      await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+      await expect(alert).not.toContainText('Mark as read for Alpha')
+      await expect(alert).toContainText('Mark as unread for Beta')
+      await page.locator('[data-action-thread=beta]').click()
+      await menu.getByRole('menuitem', { name: 'Mark as unread', exact: true }).click()
+      await expect(page.locator('[data-thread-id=beta]').getByAltText('Unread', { exact: true })).toHaveCount(1)
+      await expect(alert).toBeHidden()
+      expect(updates().map(frame => frame.params?.threadId)).toEqual(['alpha', 'beta', 'alpha', 'beta'])
+      await expect(draft).toHaveValue('Preserve the concurrent action draft')
+    }
+  })
 }

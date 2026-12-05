@@ -3067,3 +3067,39 @@ test.each(['directory', 'rejected creation', 'unknown creation', 'lost creation'
     }
   },
 )
+
+for (const secondOutcome of ['success', 'failure']) test(`retains per-thread management failures after a concurrent ${secondOutcome} and clears only the retried target`, async () => {
+  const { app, initialize } = setup()
+  const socket = await initialize()
+  for (const id of ['a', 'b']) app.threadLists.setReadState(id, unreadReceipt)
+  const first = app.manageThread('a', 'read')
+  const firstRequest = readUpdates(socket).at(-1)!
+  const second = app.manageThread('b', 'read')
+  const secondRequest = readUpdates(socket).at(-1)!
+  const reject = async (id: string, requestId: string | number | undefined, pending: Promise<unknown>) => {
+    socket.receive({ id: requestId, error: { code: -32603, message: 'Fixture rejection' } })
+    await vi.waitFor(() => expect(socket.sent.some(frame => frame.method === 'thread/read'
+      && (frame.params as { threadId?: string } | undefined)?.threadId === id)).toBe(true))
+    const read = socket.sent.findLast(frame => frame.method === 'thread/read'
+      && (frame.params as { threadId?: string } | undefined)?.threadId === id)!
+    socket.receive({ id: read.id, result: { thread: thread(id), readState: unreadReceipt } })
+    await pending
+  }
+  if (secondOutcome === 'failure') await reject('b', secondRequest.id, second)
+  else {
+    socket.receive({ id: secondRequest.id, result: { readState: { firstUnread: null, revision: 'b-read' } } })
+    await second
+  }
+  await reject('a', firstRequest.id, first)
+  expect(app.threadActionErrors.get('a')).toMatchObject({ action: 'read', message: expect.stringContaining('Could not confirm') })
+  expect(app.threadActionErrors.has('b')).toBe(secondOutcome === 'failure')
+  const retry = app.manageThread('a', 'read')
+  expect(app.threadActionErrors.has('a')).toBe(false)
+  expect(app.threadActionErrors.has('b')).toBe(secondOutcome === 'failure')
+  socket.reply('thread/readState/update', { readState: { firstUnread: null, revision: 'a-read' } })
+  await retry
+  expect(app.threadActionErrors.size).toBe(secondOutcome === 'failure' ? 1 : 0)
+  expect(readUpdates(socket)).toHaveLength(3)
+  await initialize({ endpoint: 'ws://errors.example/codex' })
+  expect(app.threadActionErrors.size).toBe(0)
+})
