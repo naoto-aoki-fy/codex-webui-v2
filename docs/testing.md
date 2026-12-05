@@ -51,6 +51,7 @@ Use Playwright's test details `{ tag: ... }`. Tag a focused group with `test.des
 | `@goals-skills` | Thread goals, saved goal text, skills, plugins and apps |
 | `@approvals-subagents` | Approval and question requests, subagent activity and navigation |
 | `@notifications` | Desktop notifications, favicon and visible badge state |
+| `@demo` | Browser-only scripted demo, isolation and production subpath startup |
 
 Use `@persistence`, `@mobile` and `@protocol` as additional tags where cases assert storage or restored state, narrow or touch interaction, or wire behavior. Add `@smoke` sparingly. Smoke must stay nonempty, fast and representative of startup, reading an opened thread, sending a message and reconnecting after an uncertain send. Keep parameterized variants and their titles intact. When changing classification alone, capture the unfiltered `--list --reporter=json` before and after, then require exact equality by project, repository-relative spec path and full title path. Ignore line changes, tag lists and listing order in that comparison.
 

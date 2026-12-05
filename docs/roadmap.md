@@ -8,6 +8,7 @@ Implementation and verification are tracked separately. Implemented indicates a 
 | --- | --- | --- | --- | --- | --- |
 | 1.0 | MVP-01 | P1 | Static client, threads, prompts, streaming, interruption and approvals | Implemented | Verified in mocked Chrome. See native fixture scope in the [deployment guide](deployment.md#verification). |
 | 1.0 | MVP-02 | P1 | Production and rootless Nginx, Tailscale and GitHub Pages | Implemented | Local rootless and Pages proxy checks passed. Hosted Pages publication was verified with the previous workflow. See QA-03 for the updated workflow. Production proxy and remote tailnet acceptance pending. |
+| 1.0 | DEMO-01 | P2 | Browser-only sample histories and one scripted turn at `?demo=1` | Implemented | Desktop and mobile-emulated Chrome verified the scenario. A local production build at a Pages-style subpath verified direct linking, reload and the absence of a backend connection. [Demo verification](#browser-only-demo-verification) |
 | 1.5 | QA-01 | P0 | RPC safety, recovery, draft preservation and approval lifecycle | Implemented | Unit and mocked browser coverage. Native scope recorded separately. |
 | 1.5 | QA-02 | P0 | Review deployment trust boundaries and safe rendering | Implemented | Plain-text rendering exercised in Chrome. Private permissive Origin risk remains. |
 | 1.5 | QA-03 | P1 | History reconciliation, streaming performance and Pages deployment | Implemented | Type checking, unit, Python and mocked Chrome tests, and the production build passed locally. GitHub Actions uses the same Vite build for pushes to `main` and manual runs from `main`. The Vite build generated `dist/index.html` locally. Publication with the updated workflow awaits merge to `main`. |
@@ -88,6 +89,12 @@ For fork feedback, type checking, 346 unit tests, 15 focused mocked Chrome tests
 **Phase 7A** covers Native Workspace Browsing and Inline Images. **Phase 7B** covers Command-Assisted Workspace and File Transfer.
 
 See [Phase 8A verification](historical-response-metadata.md#verification), [Phase 7B verification](protocol.md#phase-7b-verification), [Phase 7A verification](protocol.md#phase-7a-verification), [Phase 6 verification](protocol.md#phase-6-verification), [Phase 5 verification](protocol.md#phase-5-verification), [Phase 4 verification](protocol.md#phase-4-verification), [Phase 3 verification](protocol.md#phase-3-verification) and [protected product requirements](product-requirements.md) for acceptance criteria. Future feasibility work starts with native APIs and does not authorize an application backend.
+
+## Browser-only demo verification
+
+Chrome 158.0.8127.36 at 1280 × 650 and in a 390 × 760 mobile emulation verified initial history, command output disclosure, scrolling, sidebar navigation, incremental text, completion while viewing another thread, duplicate-send protection and restart. A separate tab retained its endpoint, draft, sidebar width and navigation scope. The production build served locally from `/codex-webui-v2/` opened directly at `?demo=1`, reset on reload and made zero WebSocket or SharedWorker constructions, zero local or session storage accesses and zero external requests. The normal build loaded without fetching the demo chunk, and no emitted JavaScript chunk included Playwright.
+
+**Partial verification.** `npm run verify:partial -- --base 362459e1c4b09cc86e185595ba1618681b8f63c2 --workers=4 --retries=1` exited 0 after 407.96 s. Type checking and all 412 Vitest tests passed. Python passed 69 of 72 cases with three platform skips. Shared startup and UI changes triggered all 367 Chrome cases, including four demo cases. The browser stage matched the plan and passed all 367 on the first attempt in 355.16 s, with no skips. The production subpath check built the bundle locally within Chrome's test suite. This did not exercise hosted Pages, a native App Server, an authenticated provider or deployment proxies.
 
 ## Linux directory ownership
 

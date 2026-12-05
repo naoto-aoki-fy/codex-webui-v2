@@ -256,6 +256,16 @@ button:hover:not(:disabled) { background: var(--highlight); }
 }
 .thread small, #cwd, [data-connection-status], #thread-status, .empty { color: var(--muted); }
 main { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--canvas); }
+#demo-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .45rem .75rem;
+  padding: .45rem .75rem;
+  border-block-end: 1px solid var(--line);
+}
+#demo-status { margin: .2rem 0 0; }
 .toolbar { min-height: 3.5rem; padding: .35rem .75rem; }
 .conversation-heading { flex: 1; min-width: 0; }
 .conversation-title { display: flex; align-items: baseline; gap: .5rem; }

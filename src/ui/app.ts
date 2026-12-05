@@ -2,6 +2,7 @@ import { historyPath } from '../history/command.ts'
 import { mountConnectionDetails } from './connection-details.ts'
 import { mountProviderControls } from './providers.ts'
 import type { AppState } from '../state/app.ts'
+import { Preferences } from '../storage/preferences.ts'
 import { NewThreadDraft } from '../state/new-thread.ts'
 import { isAbsoluteWorkspace } from '../codex/workspace-path.ts'
 import { mountApprovals } from './approvals.ts'
@@ -30,6 +31,7 @@ import { mountSubagents } from './subagents.ts'
 import { mountPolicies } from './policies.ts'
 
 export function mount(app: AppState, clearFavicon?: () => void) {
+  const demo = app.demo
   const layout = document.querySelector<HTMLElement>('.layout')!
   const enterStandby = byId<HTMLButtonElement>('enter-standby')
   const standbyScreen = byId('standby-screen')
@@ -151,7 +153,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     () => ({ filesystem: conversationFilesystem, cwd: app.workspaceCwd, signal: fileSession.signal }),
     (id, path) => app.subagentName(id, path))
   const renderSubagents = mountSubagents(app)
-  const sidebar = mountSidebarLayout(layout, mobile, !app.activeId)
+  const sidebar = mountSidebarLayout(layout, mobile, !app.activeId, demo ? new Preferences(undefined, true) : undefined)
   const composerTools = byId<HTMLDetailsElement>('composer-tools')
   const composerToolsTrigger = composerTools.querySelector('summary')!
   const renderComposerSkills = mountComposerSkills(app, composerTools)
@@ -177,6 +179,15 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const expandComposer = byId<HTMLButtonElement>('expand-composer')
   const composerViewActions = expandComposer.parentElement!
   const composerEditor = byId('composer-editor')
+  const demoStatus = byId('demo-status')
+  if (demo) {
+    byId('demo-banner').hidden = false
+    byId('restart-demo').onclick = () => location.reload()
+    enterStandby.parentElement!.hidden = create.hidden = composerTools.hidden = composerViewActions.hidden = true
+    byId('pick-model').hidden = byId('pick-effort').hidden = true
+    draft.readOnly = true
+    draft.removeAttribute('placeholder')
+  }
   const showThreadsFromExpanded = byId<HTMLButtonElement>('show-threads-from-expanded')
   const showComposer = byId<HTMLButtonElement>('show-composer')
   let composerView: 'normal' | 'collapsed' | 'expanded' = 'normal'
@@ -327,7 +338,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     const project = displayed?.projectId
     createTarget = creationCwd ? (project ? { cwd: creationCwd, project } : { cwd: creationCwd }) : project ? { project } : null
     create.setAttribute('href', newThreadHash(createTarget))
-    const creationDisabled = !connected || app.creating || app.threadStartUnconfirmed
+    const creationDisabled = !!demo || !connected || app.creating || app.threadStartUnconfirmed
     create.setAttribute('aria-disabled', String(creationDisabled))
     create.tabIndex = creationDisabled ? -1 : 0
     if (newDraft) renderNewThread()
@@ -389,19 +400,28 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     draft.disabled = newDraft ? app.creating : !id || app.verifyingForkHistory || app.subagentViewOnly
     const value = newDraft ? newDraft.body : app.draft
     const draftChanged = draft.value !== value
-    const stopHidden = !!newDraft || !active?.running
+    const stopHidden = !!demo || !!newDraft || !active?.running
     const draftWidthChanged = stop.hidden !== stopHidden
     if (draftChanged) draft.value = value
     workspaceFiles.render(!!newDraft)
     renderAttachments()
     renderComposerSkills(!!newDraft)
     showComposer.hidden = !collapsed
-    send.hidden = !!newDraft || collapsed || !!active?.running
+    send.hidden = !!newDraft || collapsed || (!demo && !!active?.running)
     send.disabled = !!newDraft || !app.canSend
-    steer.hidden = !!newDraft || collapsed || !active?.running
+    steer.hidden = !!demo || !!newDraft || collapsed || !active?.running
     steer.disabled = !!newDraft || !app.canSteer
     stop.hidden = stopHidden
     stop.disabled = !!newDraft || !app.canStop
+    if (demo) {
+      composer.hidden = id !== demo.threadIds[0]
+      const description = composer.hidden ? 'This sample conversation is view-only.'
+        : value ? 'Press Send to play one scripted response.'
+        : active?.running || (id && app.submitting.has(id)) ? 'Playing the scripted response…'
+        : 'Scripted response complete. Restart the demo to play it again.'
+      if (demoStatus.textContent !== description) demoStatus.textContent = description
+      draft.placeholder = value ? '' : 'Scripted question sent.'
+    }
     const archived = !!id && app.threadLists.archiveState(id) === true
     const hideRetry = !connected || !id || (archived && !!active?.historyLoaded) || !!active?.ready || !!active?.loading
     const providerIssue = app.activeProviderIssue
@@ -787,7 +807,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   draft.addEventListener('compositionstart', () => { composingDraft = true })
   draft.addEventListener('compositionend', () => { composingDraft = false })
   draft.addEventListener('keydown', event => {
-    if (event.key !== 'Enter' || event.defaultPrevented || event.shiftKey || event.ctrlKey || event.altKey
+    if (demo || event.key !== 'Enter' || event.defaultPrevented || event.shiftKey || event.ctrlKey || event.altKey
       || event.metaKey || composingDraft || event.isComposing || event.keyCode === 229 || composerView === 'expanded') return
     event.preventDefault()
     if (event.repeat) return

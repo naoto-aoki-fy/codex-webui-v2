@@ -7,13 +7,14 @@ const minimumWidth = 260
 const maximumWidth = 620
 const defaultWidth = 320
 
-export function mountSidebarLayout(layout: HTMLElement, mobile: MediaQueryList, initialDrawer: boolean) {
+export function mountSidebarLayout(layout: HTMLElement, mobile: MediaQueryList, initialDrawer: boolean,
+  preferences = new Preferences(),
+) {
   const sidebar = byId('sidebar')
   const main = layout.querySelector('main')!
   const opener = byId<HTMLButtonElement>('show-threads')
   const closer = byId<HTMLButtonElement>('close-sidebar')
   const separator = byId('sidebar-resize')
-  const preferences = new Preferences()
   let drawerOpen = initialDrawer
   let desktopOpen = true
   let width: number

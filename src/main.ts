@@ -6,12 +6,16 @@ import { mount } from './ui/app.ts'
 import { mountFavicon } from './ui/favicon.ts'
 import './style.css'
 
-const app = new AppState(
-  browserConnection(() => { void app.connect() }),
-  undefined,
-  defaultWebSocketEndpoint(location),
-)
-mount(app, mountFavicon(app))
-window.addEventListener('storage', event => app.handleComposerStorage(event))
-void app.connect('initial')
-reconnectOnPageReturn(app, document, window)
+if (new URLSearchParams(location.search).get('demo') === '1') {
+  void import('./demo/start.ts').then(({ startDemo }) => startDemo())
+} else {
+  const app = new AppState(
+    browserConnection(() => { void app.connect() }),
+    undefined,
+    defaultWebSocketEndpoint(location),
+  )
+  mount(app, mountFavicon(app))
+  window.addEventListener('storage', event => app.handleComposerStorage(event))
+  void app.connect('initial')
+  reconnectOnPageReturn(app, document, window)
+}

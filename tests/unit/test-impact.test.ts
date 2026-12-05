@@ -141,6 +141,14 @@ test('includes the exact cross-feature consumers from installed Playwright disco
     }
   }
 
+  const demo = planSelection('impact', [{ path: 'src/demo/transport.ts',
+    statuses: [{ source: 'unstaged', status: 'M' }] }], inventory)
+  expect(demo.mode).toBe('affected')
+  expect(demo.selected.filter(item => item.reasons.includes('area:demo')).map(item => item.titlePath)).toEqual(
+    inventory.filter(item => item.spec === 'tests/browser/demo.spec.ts').map(item => item.titlePath),
+  )
+  expect(demo.selected.filter(item => item.reasons.includes('area:demo'))).toHaveLength(4)
+
   const shared = planSelection('impact', [{ path: sharedThreads, statuses: [{ source: 'unstaged', status: 'M' }] }], inventory)
   expect(shared).toMatchObject({
     mode: 'full', fallbacks: [{ path: sharedThreads, reason: sharedThreadsReason }],

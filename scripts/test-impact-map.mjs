@@ -1,11 +1,12 @@
 export const functionalAreas = [
   'connection', 'threads', 'fork', 'history', 'composer', 'workspace',
-  'providers', 'goals-skills', 'approvals-subagents', 'notifications',
+  'providers', 'goals-skills', 'approvals-subagents', 'notifications', 'demo',
 ]
 export const areas = [...functionalAreas, 'persistence', 'mobile', 'protocol']
 
 // Keep these rules tied to consumers, not folder names. Anything not listed falls back to full.
 const featureRules = [
+  [/^src\/demo\//, 'demo'],
   [/^public\/(?:favicon-(?:light|dark)(?:-notification)?\.(?:png|svg)|apple-touch-icon\.png)$/, 'notifications'],
   [/^src\/ui\/(?:browser-notifications|favicon)\.ts$/, 'notifications'],
   [/^src\/ui\/page-title\.ts$/, 'threads notifications'],
@@ -13,11 +14,11 @@ const featureRules = [
   [/^src\/ui\/connection-diagnostics\.ts$/, 'connection workspace'],
   [/^src\/diagnostics\/(?:response-log|log-file)\.ts$/, 'connection history providers'],
   [/^src\/ui\/model-picker-log\.ts$/, 'connection composer providers'],
-  [/^src\/ui\/sidebar-layout\.ts$/, 'threads persistence mobile'],
+  [/^src\/ui\/sidebar-layout\.ts$/, 'threads persistence mobile demo'],
   [/^src\/(?:state\/(?:directory-threads|projects)|ui\/projects)\.ts$/, 'threads workspace persistence'],
   // List state also supplies fork titles, history archive state and provider routing after reconnect.
   [/^src\/state\/thread-lists\.ts$/, 'threads workspace persistence fork history connection providers'],
-  [/^src\/(?:state\/thread-route|ui\/thread-navigation)\.ts$/, 'threads fork history composer workspace providers approvals-subagents notifications'],
+  [/^src\/(?:state\/thread-route|ui\/thread-navigation)\.ts$/, 'threads fork history composer workspace providers approvals-subagents notifications demo'],
   [/^src\/storage\/fork-attempts\.ts$/, 'fork persistence'],
 
   // Reconciliation also drives reconnect checkpoints, approvals and restored fork content.
@@ -29,7 +30,7 @@ const featureRules = [
   [/^src\/ui\/(?:timeline|items)\.ts$/, 'history fork workspace goals-skills approvals-subagents composer'],
   [/^src\/ui\/(?:diff|item-timestamp)\.ts$/, 'history approvals-subagents'],
   // The same renderer is used for live items, reopened history and links into the workspace.
-  [/^src\/ui\/markdown(?:-loader)?\.ts$/, 'history workspace'],
+  [/^src\/ui\/markdown(?:-loader)?\.ts$/, 'history workspace demo'],
   [/^src\/(?:workspace\/file-reference|ui\/conversation-file)\.ts$/, 'history workspace goals-skills'],
 
   [/^src\/(?:state|ui)\/composer\.ts$/, 'composer providers threads fork persistence workspace goals-skills'],

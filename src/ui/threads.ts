@@ -114,6 +114,7 @@ export function mountThreadSidebar(
   const projectOrder = byId<HTMLSelectElement>('project-sort')
   const listOptions = byId<HTMLDetailsElement>('history-options')
   const searchToggle = byId<HTMLButtonElement>('toggle-thread-search')
+  if (app.demo) searchToggle.hidden = refreshList.hidden = true
   const searchPanel = byId('history-search')
   const threadOrderField = byId('thread-order-field')
   const threadOrder = byId<HTMLSelectElement>('thread-order')
@@ -511,7 +512,8 @@ export function mountThreadSidebar(
     menu.setAttribute('aria-haspopup', 'dialog')
     menu.title = 'Thread actions'
     const time = element('time', 'thread-time')
-    row.append(openThread, time, menu)
+    row.append(openThread, time)
+    if (!app.demo) row.append(menu)
     let unreadIcon: ReturnType<typeof statusIcon> | undefined
     let executionIcon: ReturnType<typeof statusIcon> | undefined
     let previousActivity = ''
@@ -770,7 +772,7 @@ export function mountThreadSidebar(
     filterHelp.textContent = filterHelp.hidden ? '' : 'Message search includes all providers.'
     const view = app.sidebarView
     regularControls.hidden = kind !== 'ordinary'
-    listOptions.hidden = kind !== 'ordinary' && byId('new-project').hidden
+    listOptions.hidden = !!app.demo || (kind !== 'ordinary' && byId('new-project').hidden)
     for (const input of views) input.checked = input.value === view
     projectOrderField.hidden = view !== 'projects'
     projectOrder.value = app.projects.sortKey
@@ -961,7 +963,7 @@ export function mountThreadSidebar(
         scrollToDirectory(title)
       }
     }
-    activeActions.hidden = !app.activeId || !store.has(app.activeId)
+    activeActions.hidden = !!app.demo || !app.activeId || !store.has(app.activeId)
   }
   return { renderThreads, renderActions: () => {
     if (dialog.open) renderDialog()

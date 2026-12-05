@@ -20,6 +20,11 @@ export type NewThreadRoute = { hash: string; target: NewThreadTarget }
 export function mountThreadNavigation(app: AppState,
   display: (id: string | null, error: string, newThread?: NewThreadRoute) => void,
 ) {
+  if (app.demo) {
+    const showSelection = () => display(app.activeId, '')
+    app.subscribe(change => { if (change.type === 'selection') showSelection() })
+    return { initialize: showSelection, openNew: () => {}, cancelNew: () => {} }
+  }
   let endpoint = app.connectionEndpoint
   let scope = scopeFor(endpoint, true)
   let reading = false

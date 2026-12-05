@@ -7,6 +7,10 @@ const src = 'https://cdn.jsdelivr.net/npm/marked@18.3.0/lib/marked.umd.js'
 const integrity = 'sha384-hH4NOxDIQY57RnVrD2fqqLH/RL4DK2iPPnw/nHh2KuepyxA6z62hUUPNnuXf6AMX'
 let attempt: Promise<MarkdownLexer | undefined> | undefined
 
+export function useLocalMarkdown(lexer: MarkdownLexer) {
+  attempt = Promise.resolve(lexer)
+}
+
 export function loadMarkdown() {
   attempt ??= new Promise(resolve => {
     const script = document.createElement('script')

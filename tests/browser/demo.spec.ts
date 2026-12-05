@@ -1,0 +1,274 @@
+import { createServer } from 'node:http'
+import { extname } from 'node:path'
+import { expect, test, type Page } from '@playwright/test'
+import { build } from 'vite'
+
+const home = 'Investigating Test Failures'
+const other = 'Drafting Release Notes'
+const question = 'Summarize the changes.'
+const firstDelta = 'The route filter now shows all trails when the search is blank.'
+const secondDelta = 'It also trims whitespace before matching'
+const lastDelta = 'The full test suite passed (9 tests).'
+const done = 'Scripted response complete. Restart the demo to play it again.'
+
+async function observeIsolation(page: Page, viteDev = false) {
+  await page.addInitScript(viteDev => {
+    const counts: Record<string, number> = {}
+    Object.defineProperty(window, '__demoCounts', { value: counts })
+    for (const key of ['WebSocket', 'SharedWorker'] as const) {
+      const constructor = window[key]
+      if (typeof constructor !== 'function') throw new Error(`${key} is not available in this Chrome fixture`)
+      counts[key] = 0
+      Object.defineProperty(window, key, { value: new Proxy(constructor, {
+        construct(target, args, newTarget) {
+          // Vite tooling opens its own socket on the development server only.
+          if (!viteDev || key !== 'WebSocket' || args[1] !== 'vite-hmr') counts[key]++
+          return Reflect.construct(target, args, newTarget)
+        },
+      }) })
+    }
+    for (const key of ['localStorage', 'sessionStorage'] as const) {
+      const storage = window[key]
+      counts[key] = 0
+      Object.defineProperty(window, key, { get() { counts[key]++; return storage } })
+    }
+  }, viteDev)
+  return async () => expect(await page.evaluate(() => Reflect.get(window, '__demoCounts'))).toEqual({
+    WebSocket: 0, SharedWorker: 0, localStorage: 0, sessionStorage: 0,
+  })
+}
+
+for (const mobile of [false, true]) {
+  test.describe(mobile ? 'mobile' : 'desktop', () => {
+    test.use({ viewport: mobile ? { width: 390, height: 760 } : { width: 1280, height: 650 },
+      isMobile: mobile, hasTouch: mobile })
+
+    test('browses sample history and keeps one scripted exchange across navigation', {
+      tag: ['@demo', '@threads', '@history', '@composer', ...(mobile ? ['@mobile'] : [])],
+    }, async ({ page }) => {
+      const assertIsolated = await observeIsolation(page, true)
+      const now = Date.now()
+      await page.clock.install({ time: now })
+      await page.clock.pauseAt(now + 1_000)
+
+      // Even a pre-existing new-thread route cannot select normal history or open a new draft.
+      await page.goto('/?demo=1#/new')
+      const heading = page.locator('#title')
+      const prompt = page.getByRole('textbox', { name: 'Message' })
+      const send = page.getByRole('button', { name: 'Send', exact: true })
+      const timeline = page.locator('#timeline')
+      const history = page.locator('#scroll')
+      const message = (body: string) => timeline.getByText(body, { exact: true })
+      const status = page.locator('#demo-status')
+      const select = async (title: string) => {
+        if (mobile) await page.getByRole('button', { name: 'Threads', exact: true }).tap()
+        const link = page.getByRole('link', { name: new RegExp(title) })
+        if (mobile) await link.tap()
+        else await link.click()
+        await expect(heading).toHaveText(title)
+      }
+
+      await expect(heading).toHaveText(home)
+      await expect(page.getByRole('region', { name: 'Scripted response demo' })).toBeVisible()
+      await expect(prompt).toHaveValue(question)
+      await expect(prompt).not.toBeEditable()
+      await expect(send).toBeEnabled()
+      await prompt.press('Enter')
+      await expect(message(question)).toHaveCount(0)
+      await expect(timeline).toContainText('The filter treats an empty search')
+      await expect(timeline).toContainText('The rerun passed all 9 tests')
+      await expect(page.getByRole('button', { name: 'Connection Settings' })).toHaveCount(0)
+      await expect(page.getByRole('link', { name: 'New thread' })).toHaveCount(0)
+      await expect(page.getByLabel('Attachments', { exact: true })).toBeHidden()
+
+      const failed = timeline.locator('[data-type=commandExecution]').filter({ hasText: 'Exit code 1' })
+      const output = failed.getByLabel('Command output', { exact: true })
+      await expect(output).toBeHidden()
+      await failed.locator('summary').click()
+      await expect(output).toContainText('AssertionError: expected 3 trails, received 0')
+      await failed.locator('summary').click()
+      await expect(output).toBeHidden()
+      await failed.locator('summary').click()
+      const passed = timeline.locator('[data-type=commandExecution]').filter({ hasText: 'Exit code 0' })
+      await passed.locator('summary').click()
+      await expect(passed.getByLabel('Command output', { exact: true })).toContainText('Tests: 9 passed, 0 failed')
+      await history.evaluate(node => { node.scrollTop = 0 })
+      await expect.poll(() => history.evaluate(node => node.scrollTop)).toBe(0)
+      await history.evaluate(node => { node.scrollTop = node.scrollHeight })
+      await expect.poll(() => history.evaluate(node => node.scrollTop)).toBeGreaterThan(0)
+
+      await select(other)
+      await expect(timeline.getByRole('heading', { name: 'Trail Notes 0.4' })).toBeVisible()
+      await expect(status).toHaveText('This sample conversation is view-only.')
+      await expect(send).toBeHidden()
+      await select(home)
+      await expect(timeline).toContainText('The rerun passed all 9 tests')
+
+      if (mobile) await send.tap()
+      else await send.click()
+      await page.locator('#send').evaluate((button: HTMLButtonElement) => { button.click(); button.click() })
+      await expect(send).toBeDisabled()
+      await expect(status).toHaveText('Playing the scripted response…')
+      await expect(message(question)).toHaveCount(1)
+      await page.clock.runFor(600)
+      await expect(message(firstDelta)).toBeVisible()
+      await expect(timeline).not.toContainText(secondDelta)
+
+      await select(other)
+      await page.clock.runFor(550)
+      await select(home)
+      await expect(message(firstDelta)).toHaveCount(1)
+      await expect(timeline).toContainText(secondDelta)
+      await expect(timeline).not.toContainText(lastDelta)
+
+      await select(other)
+      await page.clock.runFor(1_100)
+      await select(home)
+      await expect(status).toHaveText(done)
+      await expect(send).toBeDisabled()
+      await expect(message(question)).toHaveCount(1)
+      await expect(message(firstDelta)).toHaveCount(1)
+      await expect(timeline.getByText(lastDelta, { exact: false })).toHaveCount(1)
+      await assertIsolated()
+
+      await page.getByRole('button', { name: 'Restart demo' }).click()
+      await expect(heading).toHaveText(home)
+      await expect(prompt).toHaveValue(question)
+      await expect(send).toBeEnabled()
+      await expect(message(question)).toHaveCount(0)
+      await expect(message(firstDelta)).toHaveCount(0)
+      await expect(output).toBeHidden()
+      await assertIsolated()
+    })
+  })
+}
+
+test('leaves the connection, draft, sidebar width and navigation scope of a normal tab untouched', {
+  tag: ['@demo', '@connection', '@persistence', '@composer'],
+}, async ({ context }) => {
+  const endpoint = 'ws://saved.example.test/codex/ws'
+  const normal = await context.newPage()
+  // The normal tab uses the direct RPC connection to the mock, while the demo
+  // tab retains the real constructors so its zero counts are meaningful.
+  await normal.addInitScript(() => { Object.defineProperty(window, 'SharedWorker', { value: undefined }) })
+  const thread = { id: 'normal-thread', name: 'Normal conversation', cwd: '/home/work', status: { type: 'idle' } }
+  await normal.routeWebSocket(endpoint, socket => socket.onMessage(raw => {
+    const { id, method } = JSON.parse(String(raw))
+    if (id === undefined) return
+    const results: Record<string, object> = {
+      initialize: { userAgent: 'fixture' },
+      'thread/list': { data: [thread], nextCursor: null },
+      'thread/resume': { thread, initialTurnsPage: { data: [], nextCursor: null } },
+      'thread/read': { thread },
+      'thread/goal/get': { goal: null },
+    }
+    socket.send(JSON.stringify({ id, result: results[method] ?? { data: [], nextCursor: null } }))
+  }))
+  await normal.goto('/?demo=0')
+  await normal.evaluate(endpoint => {
+    localStorage.setItem('codex-webui.v2.endpoint', endpoint)
+    localStorage.setItem('codex-webui.v2.display.sidebar-width', '444')
+  }, endpoint)
+  await normal.reload()
+  await normal.getByRole('link', { name: /Normal conversation/ }).click()
+  const draft = normal.getByRole('textbox', { name: 'Message' })
+  await draft.fill('Unsaved normal draft')
+  const snapshot = () => normal.evaluate(() => ({
+    local: { ...localStorage },
+    session: { ...sessionStorage },
+  }))
+  const before = await snapshot()
+  expect(before.local['codex-webui.v2.endpoint']).toBe(endpoint)
+  expect(before.session['codex-webui.v2.navigation-scope']).toBeTruthy()
+
+  const demo = await context.newPage()
+  const assertIsolated = await observeIsolation(demo, true)
+  await demo.goto('/?demo=1')
+  const separator = demo.getByRole('separator', { name: 'Resize sidebar' })
+  await expect(separator).toHaveAttribute('aria-valuenow', '320')
+  await separator.press('ArrowRight')
+  await expect(separator).toHaveAttribute('aria-valuenow', '336')
+  await expect(demo.getByRole('textbox', { name: 'Message' })).toHaveValue(question)
+  await demo.getByRole('button', { name: 'Send', exact: true }).click()
+  await demo.getByRole('link', { name: /Drafting Release Notes/ }).click()
+  await assertIsolated()
+  await demo.close()
+
+  expect(await snapshot()).toEqual(before)
+  await normal.reload()
+  await expect(normal.locator('#status')).toHaveText('Connected')
+  await expect(draft).toHaveValue('Unsaved normal draft')
+  await expect(normal.getByRole('separator', { name: 'Resize sidebar' })).toHaveAttribute('aria-valuenow', '444')
+  await normal.getByRole('button', { name: 'Connection Settings' }).click()
+  await expect(normal.locator('#endpoint')).toHaveValue(endpoint)
+})
+
+test('loads and reloads the lazy demo from a production build at a Pages subpath', {
+  tag: ['@demo', '@connection', '@history'],
+}, async ({ page, context }) => {
+  const result = await build({ logLevel: 'warn', build: { write: false } })
+  if (!('output' in result)) throw new Error('Expected one production build output.')
+  const demoEntry = result.output.find(file => file.type === 'chunk' && file.facadeModuleId?.endsWith('/src/demo/start.ts'))
+  expect(demoEntry).toBeDefined()
+  expect(result.output.flatMap(file => file.type === 'chunk' ? file.moduleIds : []).join('\n')).not.toContain('playwright')
+  const base = '/codex-webui-v2/'
+  const requested: string[] = []
+  const served = new Map(result.output.map(file => [base + file.fileName, file.type === 'chunk' ? file.code : file.source]))
+  served.set(base, served.get(base + 'index.html')!)
+  const mime: Record<string, string> = { '': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }
+  const server = createServer((request, response) => {
+    const { pathname } = new URL(request.url!, 'http://localhost')
+    requested.push(pathname)
+    const content = served.get(pathname)
+    if (!content) return response.writeHead(404).end()
+    response.writeHead(200, { 'Content-Type': mime[extname(pathname)] ?? 'application/octet-stream' }).end(content)
+  })
+  await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('No production fixture address.')
+  const origin = `http://127.0.0.1:${address.port}`
+  const url = origin + base
+  const external: string[] = []
+  await context.route(`**/*`, route => {
+    if (new URL(route.request().url()).origin === origin) return route.continue()
+    external.push(route.request().url())
+    return route.abort()
+  })
+  try {
+    const normal = await context.newPage()
+    await normal.addInitScript(() => { Object.defineProperty(window, 'SharedWorker', { value: undefined }) })
+    await normal.routeWebSocket('**/codex/ws', socket => socket.onMessage(raw => {
+      const { id, method } = JSON.parse(String(raw))
+      if (id === undefined) return
+      const result = method === 'initialize' ? { userAgent: 'fixture' } : { data: [], nextCursor: null }
+      socket.send(JSON.stringify({ id, result }))
+    }))
+    await normal.goto(url + '?demo=0')
+    await expect(normal.locator('#status')).toHaveText('Connected')
+    expect(requested).not.toContain(base + demoEntry!.fileName)
+    await normal.close()
+
+    const assertIsolated = await observeIsolation(page)
+    const errors: string[] = []
+    page.on('pageerror', error => errors.push(error.message))
+    await page.goto(url + '?demo=1')
+    await expect(page.locator('#title')).toHaveText(home)
+    expect(requested).toContain(base + demoEntry!.fileName)
+    await page.getByRole('button', { name: 'Send', exact: true }).click()
+    await expect(page.locator('#demo-status')).toHaveText(done)
+    await page.getByRole('link', { name: /Drafting Release Notes/ }).click()
+    await expect(page.getByRole('heading', { name: 'Trail Notes 0.4' })).toBeVisible()
+    await assertIsolated()
+
+    await page.reload()
+    await expect(page).toHaveURL(url + '?demo=1')
+    await expect(page.locator('#title')).toHaveText(home)
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
+    await expect(page.locator('#timeline')).not.toContainText(lastDelta)
+    await assertIsolated()
+    expect(external).toEqual([])
+    expect(errors).toEqual([])
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+  }
+})

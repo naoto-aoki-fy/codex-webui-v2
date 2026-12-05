@@ -103,6 +103,8 @@ function awaitsRequest({ status }: Thread) {
 
 type ComposerSelection = { raw: string; localOnly?: boolean; legacyProvider?: string }
 
+type DemoScenario = { threadIds: readonly [string, string]; question: string }
+
 export class AppState {
   readonly responseLog = new ResponseLog()
   connection: Status = 'disconnected'
@@ -183,11 +185,13 @@ export class AppState {
     private readonly transport: (endpoint: string, useCompression: boolean, intent: ConnectionIntent) => Transport,
     private readonly preferences = new Preferences(),
     private readonly defaultEndpoint = '/codex/ws',
+    readonly demo?: DemoScenario,
   ) {
     this.messageDrafts = new MessageDrafts(preferences)
     this.attachmentDrafts = new Attachments(() => this.emit({ type: 'controls' }), this.messageDrafts)
     this.endpoint = preferences.get('endpoint')
-    this.activeId = this.savedSelection()
+    this.activeId = demo?.threadIds[0] ?? this.savedSelection()
+    if (demo) this.setDraft(demo.threadIds[0], demo.question)
     this.projects = new Projects(this.savedProjectSort())
   }
 
@@ -262,6 +266,7 @@ export class AppState {
   saveEndpoint(input: string, directory?: string, historyDirectory?: string, useCompression?: boolean, goalTextDirectory?: string,
     policies?: PolicySelection,
   ) {
+    if (this.demo) return
     const endpoint = parseWebSocketEndpoint(input)
     if (directory && !absoluteCommandPath(directory)) throw new Error('Use a normalized absolute Linux path for the attachment directory.')
     if (historyDirectory && !historyPath(historyDirectory, 'linux') && !historyPath(historyDirectory, 'windows')) {
@@ -989,6 +994,7 @@ export class AppState {
   }
 
   set draft(value: string) {
+    if (this.demo) return
     if (this.activeId) this.setDraft(this.activeId, value)
     this.emit({ type: 'controls' })
   }
@@ -1039,7 +1045,7 @@ export class AppState {
   }
 
   get canAttach() {
-    return !!this.activeId && this.connection === 'connected' && !!this.active?.acceptsInput
+    return !this.demo && !!this.activeId && this.connection === 'connected' && !!this.active?.acceptsInput
       && this.threadLists.archiveState(this.activeId) !== true
   }
 
@@ -1252,6 +1258,7 @@ export class AppState {
   }
 
   private get sendSettings() {
+    if (this.demo && (this.activeId !== this.demo.threadIds[0] || this.draft !== this.demo.question)) return
     if (!this.idleThread || this.activeProviderIssue || this.uncertainSubmission || this.stashedMessage
       || this.checkingComposerSettings || !this.preparedInput) return
     const { settings, planIssue } = this.composerSettings
@@ -1268,6 +1275,7 @@ export class AppState {
   }
 
   get canSteer() {
+    if (this.demo) return false
     const id = this.activeId
     const active = this.active
     return !!id && this.connection === 'connected' && !!active?.ready && !this.activeProviderIssue && !this.inputLocked(id) && active.acceptsInput
@@ -1277,6 +1285,7 @@ export class AppState {
   }
 
   get canStop() {
+    if (this.demo) return false
     const id = this.activeId
     const running = this.active?.running
     return !!id && this.connection === 'connected' && !this.subagentViewOnly && !!running?.started && !running.reviewRoot
@@ -2305,6 +2314,7 @@ export class AppState {
   }
 
   async select(id: string | null, explicit = false) {
+    if (this.demo && (id === null || !this.demo.threadIds.includes(id))) return
     const changed = this.activeId !== id
     if (changed) this.setSelection(id)
     if (!id) return
@@ -2507,6 +2517,7 @@ export class AppState {
   }
 
   threadActions(id: string): ThreadAction[] {
+    if (this.demo) return []
     const thread = this.threadLists.displayThread(id)
     if (!thread || this.connection !== 'connected' || this.blockedThreadActions.has(id) || !this.threadLists.isFresh(id)) return []
     const actions: ThreadAction[] = []

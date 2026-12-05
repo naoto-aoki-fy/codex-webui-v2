@@ -33,6 +33,12 @@ A custom endpoint scopes selection, composer preferences, drafts and unconfirmed
 
 The socket transport distinguishes failed upgrades and opening timeouts after fallback from errors after a socket opens. The SharedWorker forwards the opening failure reason with the tab's binding token. The tab discards messages for retired bindings. Only the active page-load attempt with a blank WebSocket URL can prompt the tab to open Connection Settings. Opening Settings manually or leaving the page suppresses that prompt for the current document.
 
+## Browser-only demo
+
+`?demo=1` lazily loads the sample histories and a page-local transport in `src/demo/`. The demo uses the same RPC client, native Thread → Turn → Item reconciliation and renderer as a normal tab. It uses full saved history for its small fixtures. A single scripted turn emits the normal item deltas and completion events and retains the completed turn in its history snapshot. Switching conversations leaves this transport running in the same page.
+
+Demo startup bypasses the WebSocket, connection SharedWorker and normal reconnect handlers. Preferences, drafts, sidebar width and selection stay in page memory, with no access to normal browser storage or navigation scope. The demo chunk supplies the Markdown lexer locally. Connections, thread management and other conversation writes are unavailable. Restarting reloads the page with new sample state.
+
 ## Browser notifications and connection diagnostics
 
 Desktop notifications are off by default. Connection Settings applies the toggle immediately to the current destination. Only the Enable button can prompt for browser permission. An asynchronous permission result can update the preference only if the destination has stayed the same. The browser manages permission at the page origin.
