@@ -368,3 +368,21 @@ Type checking, all 647 TypeScript unit tests, all 314 mocked Chrome tests and th
 App Server 0.171.0 with a credential-free local Responses fixture generated two V1 children and a view-only V2 child. The native fixture matched generated IDs across the descendant pages, launch, wait and path activity events, and opened history. Production Chrome opened the native conversations from the list and stored events. Authenticated provider and hosted deployment checks remain pending. [Protocol and native fixture](protocol.md#subagent-conversations)
 
 At widths of 767 px or less, **Back to parent** has a 24 px minimum height. Mocked Chrome at 390 px measures the single-line supplemental row at 24 px, checks that the link grows with larger text, and verifies that tapping the link returns to the parent.
+
+## Impact-based test selection
+
+**Partial verification on `cbe56b61627ce31f9da520ce32d0755faa854a71`.** Classification preserved all 351 discovered identities across 16 specs by project, relative spec path and full title. Smoke contains four existing cases covering startup, opening saved history, sending and recovering an uncertain send. Real discovery with disposable Git scenarios planned 4 for an empty diff, 23 for a favicon change, 140 for overlapping composer and persistence groups, and all 351 for shared app state. The selector change itself triggered unfiltered fallback.
+
+`verify:partial` against task start `d7a8ce926e272bb4e4f3d99948a73b312d6d2688` passed type checking, all 389 Vitest tests including 24 selector regressions, and 68 Python tests with three platform skips. It matched all 351 planned Chrome identities, with 350 first-attempt passes and the previously documented 390 px composer focus case passing on its first retry. The earlier zero-retry run passed the other 350 and correctly returned nonzero for that unchanged case.
+
+| Git scenario | Planned and matched | Wall time | Observed savings |
+| --- | ---: | ---: | ---: |
+| Favicon asset, `public/favicon-dark-notification.svg` | 23 of 351 | 19.66 s | 94.37% |
+| Composer and persistence, `src/ui/message-recovery.ts` | 140 of 351 | 192.20 s | 44.95% |
+| Cumulative infrastructure fallback, unfiltered | 351 of 351 | 349.11 s | Baseline |
+
+Each arm ran once in the listed order on the same archived application revision. The selected arms used separate Git repositories with an unstaged edit to a tracked sentinel path. GNU `time` measured the commands including discovery and selection. The unfiltered arm used `verify:partial`. Its 376.16 s wall time minus 27.054 s for type checking and unit tests leaves 349.106 s for the browser and selection, including the 345.547 s browser stage. Both selected arms passed without retries and all arms checked exact identities.
+
+The environment was Rocky Linux 9.8 x86_64 on an Intel i7-6700K with eight logical CPUs, Google Chrome 158.0.8127.36, Playwright 1.65.1, Node.js 22.23.2, npm 10.9.8 and Python 3.9.25. All three arms used four workers and one retry in a non-root Bubblewrap namespace with existing dependencies. The savings are observations from these runs, not a timing guarantee. See [reproduction instructions](testing.md#measure-selection-savings).
+
+Final `verify:full` is separate evidence on the documentation-inclusive commit. Native App Server, authenticated-provider and deployed-browser checks were outside this verification.
