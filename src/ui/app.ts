@@ -47,6 +47,11 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   let connectionPromptDismissed = false
   window.addEventListener('pagehide', () => { connectionPromptDismissed = true }, { once: true })
   const connectionForm = byId<HTMLFormElement>('connection-form')
+  byId('try-demo').onclick = () => {
+    const url = new URL(location.href)
+    url.searchParams.set('demo', '1')
+    location.assign(url.href)
+  }
   const settingsContent = byId('settings-content')
   const settingsTabs = connectionForm.querySelectorAll<HTMLButtonElement>('[data-settings-tab]')
   const settingsSections = settingsContent.querySelectorAll<HTMLElement>('[data-settings-category]')
@@ -183,6 +188,11 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   if (demo) {
     byId('demo-banner').hidden = false
     byId('restart-demo').onclick = () => location.reload()
+    byId('exit-demo').onclick = () => {
+      const url = new URL(location.href)
+      url.searchParams.delete('demo')
+      location.assign(url.href)
+    }
     enterStandby.parentElement!.hidden = create.hidden = composerTools.hidden = composerViewActions.hidden = true
     byId('pick-model').hidden = byId('pick-effort').hidden = true
     draft.readOnly = true

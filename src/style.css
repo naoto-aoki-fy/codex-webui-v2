@@ -266,6 +266,7 @@ main { display: flex; flex-direction: column; min-height: 0; min-width: 0; backg
   border-block-end: 1px solid var(--line);
 }
 #demo-status { margin: .2rem 0 0; }
+.demo-actions { display: flex; gap: .5rem; }
 .toolbar { min-height: 3.5rem; padding: .35rem .75rem; }
 .conversation-heading { flex: 1; min-width: 0; }
 .conversation-title { display: flex; align-items: baseline; gap: .5rem; }
@@ -665,6 +666,7 @@ dialog h2 { font-size: 1rem; font-weight: 600; }
   padding: 0;
 }
 #connection-form { display: flex; flex-direction: column; gap: 0; max-height: calc(90dvh - 2px); }
+#try-demo { align-self: flex-start; margin: .65rem 1rem; }
 .settings-header {
   display: flex;
   align-items: center;

@@ -131,7 +131,10 @@
             <strong>Scripted response demo</strong>
             <p id="demo-status" role="status">Browse the sample conversations. No App Server connection is needed.</p>
           </div>
-          <button id="restart-demo" type="button">Restart demo</button>
+          <div class="demo-actions">
+            <button id="restart-demo" type="button">Restart demo</button>
+            <button id="exit-demo" type="button">Exit demo</button>
+          </div>
         </section>
         <section id="subagents" aria-label="Subagents" hidden>
           <p id="subagents-status" role="status"></p>
@@ -567,6 +570,7 @@
           <h2 id="connection-heading" tabindex="-1" autofocus>Connection Settings</h2>
           <button id="close-connection" class="icon-button" type="button" aria-label="Close settings" title="Close settings"><span class="ui-icon icon-close" aria-hidden="true"></span></button>
         </div>
+        <button id="try-demo" type="button">Try demo</button>
         <div class="settings-categories mobile-only" role="group" aria-label="Settings categories">
           <button type="button" data-settings-tab="connection" aria-controls="settings-connection" aria-pressed="true">Connection</button>
           <button type="button" data-settings-tab="history" aria-controls="settings-history" aria-pressed="false">History &amp; Attachments</button>
