@@ -9408,3 +9408,35 @@ test('keeps menu items reachable in short viewports and after the trigger moves 
     expect(bounds.y + bounds.height).toBeLessThanOrEqual(752)
   }
 })
+
+for (const width of [1280, 390]) {
+  for (const count of [1, 30]) test(`keeps known related links clickable across ${count} descendants loading at ${width}px`, { tag: ['@threads', '@approvals-subagents', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 760 })
+    const fixture = await installFixture(page, '**/codex/ws', false, true)
+    fixture.useNativeSidebar()
+    fixture.setThreadMetadata('alpha', { parentThreadId: 'beta' })
+    fixture.setDescendants('alpha', Array.from({ length: count }, (_, index) => ({
+      ...beta, id: index ? `known-child-${index}` : 'known-child', parentThreadId: 'alpha',
+    })))
+    const release = fixture.holdThreadPage(params => params.ancestorThreadId === 'alpha')
+    await page.goto('/#/thread/alpha')
+    const trigger = page.getByRole('button', { name: 'Conversation actions', exact: true })
+    if (count > 1) await trigger.evaluate(node => { Object.assign(node.style, { position: 'fixed', right: '8px', bottom: '8px', zIndex: '1000' }) })
+    await trigger.click()
+    const menu = page.locator('#thread-menu')
+    await menu.getByRole('menuitem', { name: 'Related threads', exact: true }).click()
+    const related = menu.getByRole('menu', { name: 'Related threads', exact: true })
+    await expect(related.getByRole('status')).toHaveText('Loading related threads…')
+    const parent = related.getByRole('menuitem', { name: 'Back to parent', exact: true })
+    const bounds = (await parent.boundingBox())!
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+    await page.mouse.down()
+    release()
+    await expect(related.locator('a[href="#/thread/known-child"]')).toBeVisible()
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())))
+    await page.mouse.up()
+    await expect(page).toHaveURL(/#\/thread\/beta$/)
+    if (width < 768) await expect(page.locator('.layout')).toHaveAttribute('data-sidebar', 'closed')
+  })
+
+}

@@ -6,7 +6,7 @@ import type { AppState, ThreadAction } from '../state/app.ts'
 import type { CwdOrder, ListKind, SearchScope, SidebarView, ThreadOrder } from '../state/thread-lists.ts'
 import { newThreadHash, threadHash, type NewThreadTarget } from '../state/thread-route.ts'
 import { standby } from './standby.ts'
-import { byId, decorativeIcon, onPrimaryLink, options } from './elements.ts'
+import { byId, decorativeIcon, onPrimaryLink, options, updateChildren } from './elements.ts'
 import { copyText, element, setText } from './text-block.ts'
 import { mountProjectDialog, projectOptions } from './projects.ts'
 import { mountThreadMenu } from './thread-menu.ts'
@@ -42,18 +42,6 @@ function statusIcon(status: keyof typeof statusIcons) {
   still.srcset = `${src}?motion=reduce#still`
   picture.append(still, icon)
   return picture
-}
-
-function updateChildren(parent: HTMLElement, nodes: readonly HTMLElement[]) {
-  const visible = new Set(nodes)
-  for (const child of Array.from(parent.children)) {
-    if (!visible.has(child as HTMLElement)) child.remove()
-  }
-  let cursor = parent.firstElementChild
-  for (const node of nodes) {
-    if (node === cursor) cursor = cursor.nextElementSibling
-    else parent.insertBefore(node, cursor)
-  }
 }
 
 function button(label: string, click: (event: MouseEvent) => void) {

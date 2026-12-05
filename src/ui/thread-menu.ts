@@ -1,8 +1,8 @@
 import { isThreadId } from '../codex/wire.ts'
 import type { AppState, ThreadAction } from '../state/app.ts'
 import { threadHash } from '../state/thread-route.ts'
-import { decorativeIcon, onPrimaryLink } from './elements.ts'
-import { element } from './text-block.ts'
+import { decorativeIcon, onPrimaryLink, updateChildren } from './elements.ts'
+import { element, setText } from './text-block.ts'
 
 const labels: Partial<Record<ThreadAction, string>> = {
   rename: 'Rename', pin: 'Pin', unpin: 'Unpin', archive: 'Archive', restore: 'Restore',
@@ -28,7 +28,11 @@ export function mountThreadMenu(app: AppState, mobile: MediaQueryList, select: (
   let submenu = false
   let signature = ''
   let relatedSignature = ''
+  let placement: { key: string; x: number; y: number; height: number } | undefined
   let relatedButton: HTMLButtonElement | undefined
+  const relatedLinks = new Map<string, ReturnType<typeof createRelatedLink>>()
+  const backButton = button('Back', back, 'menu-back')
+  backButton.dataset.relatedKey = 'back'
 
   function button(label: string, click: () => void, icon?: string) {
     const node = element('button')
@@ -44,9 +48,11 @@ export function mountThreadMenu(app: AppState, mobile: MediaQueryList, select: (
     const source = target?.source
     target = undefined
     submenu = false
+    placement = undefined
     menu.hidePopover()
     related.hidden = true
     related.replaceChildren()
+    relatedLinks.clear()
     source?.setAttribute('aria-expanded', 'false')
     if (app.subagents.open) app.closeSubagents()
     if (focus && source?.isConnected) source.focus({ preventScroll: true })
@@ -61,22 +67,37 @@ export function mountThreadMenu(app: AppState, mobile: MediaQueryList, select: (
     const top = viewport?.offsetTop ?? 0
     const width = viewport?.width ?? innerWidth
     const height = viewport?.height ?? innerHeight
-    menu.style.maxHeight = `${height - edge * 2}px`
     menu.style.maxWidth = related.style.maxWidth = `${width - edge * 2}px`
-    const rect = menu.getBoundingClientRect()
-    const x = Math.max(left + edge, Math.min(bounds.right - rect.width, left + width - rect.width - edge))
-    const below = bounds.bottom + 4
-    const preferredY = below + rect.height <= top + height - edge ? below : bounds.top - rect.height - 4
-    const y = Math.max(top + edge, Math.min(preferredY, top + height - rect.height - edge))
-    menu.style.left = `${x}px`
-    menu.style.top = `${y}px`
+    const key = JSON.stringify([bounds.top, bounds.bottom, bounds.right, left, top, width, height,
+      menu.getBoundingClientRect().width, mobile.matches])
+    if (placement?.key !== key) {
+      menu.style.maxHeight = `${height - edge * 2}px`
+      let rect = menu.getBoundingClientRect()
+      const below = bounds.bottom + 4
+      const belowSpace = top + height - edge - below
+      const aboveSpace = bounds.top - 4 - top - edge
+      const opensBelow = rect.height <= belowSpace || (rect.height > aboveSpace && belowSpace >= aboveSpace)
+      menu.style.maxHeight = `${Math.max(0, Math.min(height - edge * 2, opensBelow ? belowSpace : aboveSpace))}px`
+      rect = menu.getBoundingClientRect()
+      const x = Math.max(left + edge, Math.min(bounds.right - rect.width, left + width - rect.width - edge))
+      const preferredY = opensBelow ? below : bounds.top - rect.height - 4
+      const y = Math.max(top + edge, Math.min(preferredY, top + height - rect.height - edge))
+      const end = opensBelow ? top + height - edge : Math.min(top + height - edge, bounds.top - 4)
+      placement = { key, x, y, height: Math.max(0, end - y) }
+    }
+    // Loading can grow the menu. Keep known links in place and scroll new rows.
+    menu.style.left = `${placement.x}px`
+    menu.style.top = `${placement.y}px`
+    menu.style.maxHeight = `${placement.height}px`
     if (submenu && !mobile.matches && relatedButton) {
       const anchor = relatedButton.getBoundingClientRect()
+      const y = Math.max(top + edge, Math.min(anchor.top, top + height - edge))
+      related.style.top = `${y}px`
+      related.style.maxHeight = `${top + height - edge - y}px`
+      const rect = menu.getBoundingClientRect()
       const subrect = related.getBoundingClientRect()
-      related.style.left = `${x + rect.width + subrect.width + 4 <= left + width - edge
-        ? x + rect.width + 4 : Math.max(left + edge, x - subrect.width - 4)}px`
-      related.style.top = `${Math.max(top + edge, Math.min(anchor.top, top + height - subrect.height - edge))}px`
-      related.style.maxHeight = `${height - edge * 2}px`
+      related.style.left = `${placement.x + rect.width + subrect.width + 4 <= left + width - edge
+        ? placement.x + rect.width + 4 : Math.max(left + edge, placement.x - subrect.width - 4)}px`
     } else related.style.maxHeight = ''
   }
 
@@ -111,6 +132,22 @@ export function mountThreadMenu(app: AppState, mobile: MediaQueryList, select: (
     relatedButton?.focus()
   }
 
+  function createRelatedLink(threadId: string, key: string) {
+    const node = element('a')
+    node.href = threadHash(threadId)
+    node.setAttribute('role', 'menuitem')
+    node.dataset.relatedKey = key
+    const title = element('span')
+    const state = element('small')
+    const result = element('small', 'subagent-excerpt')
+    node.append(title, state, result)
+    onPrimaryLink(node, () => {
+      close()
+      select(threadId)
+    })
+    return { node, title, state, result }
+  }
+
   function renderRelated() {
     if (!target || !submenu) return
     const { id } = target
@@ -124,38 +161,21 @@ export function mountThreadMenu(app: AppState, mobile: MediaQueryList, select: (
     const hadFocus = related.contains(document.activeElement)
     const focused = (document.activeElement as HTMLElement)?.dataset.relatedKey
     const nodes: HTMLElement[] = []
-    if (mobile.matches) {
-      const previous = button('Back', back, 'menu-back')
-      previous.dataset.relatedKey = 'back'
-      nodes.push(previous)
+    if (mobile.matches) nodes.push(backButton)
+    const link = (kind: string, threadId: string, label: string, status?: string, excerpt?: string) => {
+      const key = JSON.stringify([kind, threadId])
+      const row = relatedLinks.get(key) ?? createRelatedLink(threadId, key)
+      relatedLinks.set(key, row)
+      setText(row.title, label)
+      setText(row.state, status ?? '')
+      row.state.hidden = !status
+      setText(row.result, excerpt ?? '')
+      row.result.hidden = !excerpt
+      nodes.push(row.node)
     }
-    const link = (threadId: string, label: string, status?: string, excerpt?: string) => {
-      const node = element('a')
-      node.href = threadHash(threadId)
-      node.setAttribute('role', 'menuitem')
-      node.dataset.relatedKey = JSON.stringify([threadId, label])
-      const title = element('span')
-      title.textContent = label
-      node.append(title)
-      if (status) {
-        const state = element('small')
-        state.textContent = status
-        node.append(state)
-      }
-      if (excerpt) {
-        const result = element('small', 'subagent-excerpt')
-        result.textContent = excerpt
-        node.append(result)
-      }
-      onPrimaryLink(node, () => {
-        close()
-        select(threadId)
-      })
-      nodes.push(node)
-    }
-    if (parent) link(parent, 'Back to parent')
-    if (isThreadId(source) && source !== id) link(source, 'Source conversation')
-    for (const row of rows ?? []) link(row.id, row.name, row.status, row.excerpt)
+    if (parent) link('parent', parent, 'Back to parent')
+    if (isThreadId(source) && source !== id) link('source', source, 'Source conversation')
+    for (const row of rows ?? []) link('agent', row.id, row.name, row.status, row.excerpt)
     const status = element('p')
     status.setAttribute('role', 'status')
     status.textContent = phase === 'error' ? 'Could not load related threads.'
@@ -168,7 +188,7 @@ export function mountThreadMenu(app: AppState, mobile: MediaQueryList, select: (
       retry.disabled = app.connection !== 'connected'
       nodes.push(retry)
     }
-    related.replaceChildren(...nodes)
+    updateChildren(related, nodes)
     if (hadFocus) (items(related).find(node => node.dataset.relatedKey === focused) ?? items(related)[0] ?? related).focus({ preventScroll: true })
   }
 
@@ -213,7 +233,7 @@ export function mountThreadMenu(app: AppState, mobile: MediaQueryList, select: (
       properties.dataset.menuKey = 'properties'
       nodes.push(properties)
       for (const node of nodes) node.hidden = submenu && mobile.matches
-      menu.replaceChildren(...nodes, related)
+      updateChildren(menu, [...nodes, related])
       if (focused) (items(menu).find(node => node.dataset.menuKey === focused) ?? items(menu)[0])?.focus({ preventScroll: true })
     }
     related.hidden = !submenu

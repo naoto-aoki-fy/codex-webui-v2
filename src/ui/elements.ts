@@ -29,3 +29,15 @@ export function onPrimaryLink(link: HTMLAnchorElement, activate: () => void) {
     activate()
   }
 }
+
+export function updateChildren(parent: HTMLElement, nodes: readonly HTMLElement[]) {
+  const visible = new Set(nodes)
+  for (const child of Array.from(parent.children)) {
+    if (!visible.has(child as HTMLElement)) child.remove()
+  }
+  let cursor = parent.firstElementChild
+  for (const node of nodes) {
+    if (node === cursor) cursor = cursor.nextElementSibling
+    else parent.insertBefore(node, cursor)
+  }
+}
