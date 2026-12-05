@@ -31,6 +31,8 @@ An empty diff or non-runtime-only changes run smoke and report why. Changed or a
 
 An impact selection also falls back to full if Playwright's `--test-list` cannot express it exactly. For example, a literal `›` in a selected title or a newline in a selected filename cannot be written into the list. A selected title path can also match an unselected case in the same file and project if it is a prefix of that case's title path. `test:impact` reports the reason and identities without running tests.
 
+The spec that registers a test owns its identity, even when a helper supplies the declaration. An edited spec includes all those cases. If a selected case is declared outside its owner, the literal list cannot reliably load the owner and match the helper's declaration, so the plan uses unfiltered coverage. A selected project linked to setup or teardown also triggers unfiltered coverage so the plan includes the prerequisites Playwright will run. Discovery reads those links from the installed reporter API in the same listing pass. Unrelated independent projects can still be selected narrowly.
+
 The dedicated smoke command runs only the discovered smoke identities. It uses `--test-list` when the list is exact and a Playwright reporter checks the planned identities and excludes other cases before their bodies can run. That check also handles smoke identities the list cannot express. Keep smoke cases independently runnable, as this command skips project dependencies and uses temporary browser output and last-run metadata so it does not disturb another run's artifacts.
 
 ## Maintain tags and the map

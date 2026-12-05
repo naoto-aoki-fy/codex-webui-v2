@@ -61,7 +61,8 @@ const cases = [
   { title: 'opens a child', file: 'extras.spec.ts', tags: ['approvals-subagents'] },
 ]
 
-type FixtureCase = typeof cases[number] & { noAttempt?: boolean, intentionalSkip?: boolean }
+type FixtureCase = typeof cases[number] & { owner?: string, noAttempt?: boolean, intentionalSkip?: boolean }
+type FixtureProject = { name: string, dependencies: string[], teardown: string | null }
 
 function playwrightReport(cwd: string, samples: FixtureCase[], execution = false) {
   return {
@@ -75,7 +76,8 @@ function playwrightReport(cwd: string, samples: FixtureCase[], execution = false
           results: execution && !sample.noAttempt ? [{ workerIndex: 0, status: 'passed' }] : [],
         }],
       }]
-      return sample.suite ? { specs: [], suites: [{ title: sample.suite, specs }] } : { specs }
+      const file = sample.owner ?? sample.file
+      return sample.suite ? { file, specs: [], suites: [{ title: sample.suite, specs }] } : { file, specs }
     }),
   }
 }
@@ -338,7 +340,7 @@ test.each([
 
 function command(project: ReturnType<typeof repo>, args: string[], {
   discovered = cases as FixtureCase[], executed = cases as FixtureCase[], browserExit = 0, discoveryExit = 0,
-  unitFailure = '', gitFailure = false,
+  unitFailure = '', gitFailure = false, projects = [] as FixtureProject[],
 } = {}) {
   let output = ''
   const calls: string[][] = []
@@ -354,6 +356,9 @@ function command(project: ReturnType<typeof repo>, args: string[], {
       const samples = argv.includes('--list') ? discovered : executed
       writeFileSync(path, JSON.stringify(playwrightReport(project.cwd, samples, !argv.includes('--list'))))
     }
+    if (options.env.CODEX_IMPACT_DISCOVERY_PROJECTS) {
+      writeFileSync(options.env.CODEX_IMPACT_DISCOVERY_PROJECTS, JSON.stringify(projects))
+    }
     if (argv.includes('--test-list')) calls.push(['test-list contents', readFileSync(argv.at(-1)!, 'utf8')])
     if (options.env.CODEX_IMPACT_SMOKE_SELECTION) {
       calls.push(['smoke identity contents', readFileSync(options.env.CODEX_IMPACT_SMOKE_SELECTION, 'utf8')])
@@ -365,6 +370,206 @@ function command(project: ReturnType<typeof repo>, args: string[], {
   })
   return { code, report: JSON.parse(output), calls }
 }
+
+function pinnedCommand(project: ReturnType<typeof repo>, args: string[], env = gitEnv) {
+  let output = ''
+  const discoveries: string[][] = []
+  const browserCalls: string[][] = []
+  const run = (executable: string, argv: string[], options: SpawnSyncOptions) => {
+    if (argv.includes('--list')) discoveries.push(argv)
+    if (argv.includes('test:browser')) browserCalls.push(argv)
+    return spawnSync(executable, argv, { ...options, stdio: ['ignore', 'pipe', 'pipe'], timeout: 15_000 })
+  }
+  const code = runCommand([...args, '--json'], {
+    cwd: project.cwd, env, run, stdout: { write: (line: string) => { output += line } },
+  })
+  return { code, report: JSON.parse(output), discoveries, browserCalls, output }
+}
+
+function addPinnedConfig(project: ReturnType<typeof repo>, config: string) {
+  const require = createRequire(import.meta.url)
+  const cli = require.resolve('@playwright/test/cli')
+  project.put('package.json', JSON.stringify({ private: true, scripts: { 'test:browser': `node "${cli}" test` } }))
+  project.put('playwright.config.cjs', `module.exports = ${config}\n`)
+  project.put('.gitignore', 'ignored/\ntest-results/\n')
+  return require.resolve('@playwright/test')
+}
+
+test('reports a changed owning spec and plans full if a selected case is declared in a helper', () => {
+  const project = repo()
+  project.edit(changedSpec)
+  const helper = { title: 'registered body', file: '../fixtures/registration.ts', owner: 'mixed.spec.ts', tags: ['workspace'] }
+  const discovered = [...cases, helper]
+  const impact = command(project, ['impact', '--base', project.base], { discovered })
+  expect(impact.code).toBe(0)
+  expect(impact.report).toMatchObject({
+    mode: 'full', fallbacks: [{ path: changedSpec, declaration: helper.file, reason: expect.stringContaining('helper-defined case') }],
+  })
+  expect(impact.report.selected.find((item: {titlePath: string[]}) => item.titlePath[0] === helper.title)).toMatchObject({
+    spec: changedSpec, reasons: [`spec:${changedSpec}`, 'full'],
+  })
+})
+
+test('plans full for teardown-linked projects and leaves an independent project narrow', () => {
+  const project = repo()
+  project.edit(favicon)
+  const projects = [
+    { name: 'setup', dependencies: [], teardown: 'cleanup' },
+    { name: 'cleanup', dependencies: [], teardown: null },
+    { name: 'independent', dependencies: [], teardown: null },
+  ]
+  const sample = { title: 'badge', file: 'badge.spec.ts', tags: ['notifications'], project: 'setup' }
+  const smoke = { ...cases[0], project: 'independent' }
+  const affected = command(project, ['impact', '--base', project.base], { discovered: [smoke, sample], projects })
+  expect(affected.code).toBe(0)
+  expect(affected.report).toMatchObject({
+    mode: 'full', fallbacks: [{ reason: expect.stringContaining('setup or teardown'), projects: [projects[0]] }],
+  })
+  const independent = command(project, ['impact', '--base', project.base], {
+    discovered: [smoke, { ...sample, project: 'independent' }], projects,
+  })
+  expect(independent.code).toBe(0)
+  expect(independent.report).toMatchObject({ mode: 'affected', fallbacks: [] })
+})
+
+test('pinned Playwright matches both helper owners, including the failure an owner edit must not omit', () => {
+  const project = repo()
+  const playwright = addPinnedConfig(project, "{ testDir: 'tests/browser', testMatch: /\\.spec\\.cjs$/, workers: 1 }")
+  const owners = ['tests/browser/owner-a.spec.cjs', 'tests/browser/owner-b.spec.cjs']
+  const helper = 'tests/fixtures/register.cjs'
+  const markers = join(project.cwd, 'ignored/helper-markers.txt')
+  project.put('ignored/helper-markers.txt', '')
+  const env = { ...gitEnv, CODEX_IMPACT_FIXTURE_MARKERS: markers }
+  project.put(helper, `
+    const { appendFileSync } = require('node:fs')
+    const { test, expect } = require(${JSON.stringify(playwright)})
+    const mark = label => appendFileSync(process.env.CODEX_IMPACT_FIXTURE_MARKERS, label + '\\n')
+    module.exports = (owner, succeeds) => {
+      test('registered helper', { tag: '@history' }, () => { mark(owner + ' helper'); expect(succeeds).toBe(true) })
+      test('registered smoke', { tag: ['@connection', '@smoke'] }, () => mark(owner + ' smoke'))
+    }
+  `)
+  const source = (owner: string, succeeds: boolean) => `
+    const { appendFileSync } = require('node:fs')
+    const { test } = require(${JSON.stringify(playwright)})
+    test('direct case', { tag: '@workspace' }, () => appendFileSync(process.env.CODEX_IMPACT_FIXTURE_MARKERS, '${owner} direct\\n'))
+    require('../fixtures/register.cjs')('${owner}', ${succeeds})
+  `
+  project.put(owners[0], source('A', false))
+  project.put(owners[1], source('B', true))
+  project.git('add', '--', ...owners, helper, 'package.json', 'playwright.config.cjs', '.gitignore')
+  project.git('commit', '-qm', 'pinned helper fixture')
+  const base = project.git('rev-parse', 'HEAD')
+  project.put(owners[0], source('A', false) + '\n// edit to the owning spec\n')
+
+  const impact = pinnedCommand(project, ['impact', '--base', base], env)
+  expect(impact.code, impact.output).toBe(0)
+  expect(impact.discoveries).toHaveLength(1)
+  expect(impact.browserCalls).toHaveLength(0)
+  expect(impact.report).toMatchObject({
+    mode: 'full', fallbacks: [{ path: owners[0], reason: expect.stringContaining('helper-defined case') }],
+    counts: { uniquePlanned: 6 },
+  })
+  const affected = pinnedCommand(project, ['affected', '--base', base, '--workers=1', '--retries=0'], env)
+  expect(affected.report.selected).toEqual(impact.report.selected)
+  expect(affected.report.fallbacks).toEqual(impact.report.fallbacks)
+  expect(affected.code, affected.output).toBe(1)
+  expect(affected.discoveries).toHaveLength(1)
+  expect(affected.browserCalls).toHaveLength(1)
+  expect(affected.browserCalls[0]).not.toContain('--test-list')
+  expect(affected.report.execution).toMatchObject({
+    matchesPlan: true, observedCount: 6, exitCode: 1, outcomes: { expected: 5, unexpected: 1 },
+  })
+  expect(readFileSync(markers, 'utf8').trim().split('\n').sort()).toEqual(
+    ['A direct', 'A helper', 'A smoke', 'B direct', 'B helper', 'B smoke'])
+  writeFileSync(markers, '')
+  const smoke = pinnedCommand(project, ['smoke'], env)
+  expect(smoke.code, smoke.output).toBe(0)
+  expect(smoke.discoveries).toHaveLength(1)
+  expect(smoke.browserCalls).toHaveLength(1)
+  expect(smoke.browserCalls[0]).toContain('--add-reporter')
+  expect(smoke.browserCalls[0]).not.toContain('--test-list')
+  expect(smoke.report.execution).toMatchObject({ matchesPlan: true, observedCount: 2 })
+  expect(smoke.report.selected.map(({ spec, titlePath }: { spec: string, titlePath: string[] }) => [spec, titlePath]))
+    .toEqual(owners.map(owner => [owner, ['registered smoke']]))
+  expect(readFileSync(markers, 'utf8').trim().split('\n').sort()).toEqual(['A smoke', 'B smoke'])
+}, 35_000)
+
+test('pinned project setup and teardown run once in full fallback while independent selection stays narrow', () => {
+  const project = repo()
+  const playwright = addPinnedConfig(project, `{
+    testDir: 'tests/browser', workers: 1, projects: [
+      { name: 'setup', testMatch: 'setup.spec.cjs', default: false, teardown: 'cleanup' },
+      { name: 'dependent', testMatch: 'dependent.spec.cjs', dependencies: ['setup'] },
+      { name: 'cleanup', testMatch: 'cleanup.spec.cjs', default: false },
+      { name: 'independent', testMatch: 'independent.spec.cjs' },
+    ]
+  }`)
+  const markers = join(project.cwd, 'ignored/project-markers.txt')
+  project.put('ignored/project-markers.txt', '')
+  const env = { ...gitEnv, CODEX_IMPACT_FIXTURE_MARKERS: markers }
+  const prefix = `
+    const { test, expect } = require(${JSON.stringify(playwright)})
+    const { readFileSync, appendFileSync } = require('node:fs')
+    const file = process.env.CODEX_IMPACT_FIXTURE_MARKERS
+    const mark = label => appendFileSync(file, label + '\\n')
+  `
+  const fixtures = [
+    ['setup', "test('prepares state', { tag: '@workspace' }, () => mark('setup'))"],
+    ['dependent', "test('uses setup state', { tag: '@notifications' }, () => { expect(readFileSync(file, 'utf8')).toContain('setup'); mark('dependent') })"],
+    ['cleanup', "test('cleans up after the dependent case', { tag: '@workspace' }, () => { expect(readFileSync(file, 'utf8')).toContain('dependent'); mark('cleanup') })"],
+    ['independent', `test('smoke', { tag: ['@connection', '@smoke'] }, () => mark('smoke'))
+      test('writes a draft', { tag: '@composer' }, () => mark('draft'))`],
+  ]
+  const specs = fixtures.map(([name, code]) => {
+    const path = `tests/browser/${name}.spec.cjs`
+    project.put(path, prefix + code)
+    return path
+  })
+  project.git('add', '--', ...specs, 'package.json', 'playwright.config.cjs', '.gitignore')
+  project.git('commit', '-qm', 'pinned project fixture')
+  const base = project.git('rev-parse', 'HEAD')
+  project.edit(favicon)
+  const impact = pinnedCommand(project, ['impact', '--base', base], env)
+  expect(impact.code, impact.output).toBe(0)
+  expect(impact.discoveries).toHaveLength(1)
+  expect(impact.browserCalls).toHaveLength(0)
+  expect(impact.report).toMatchObject({
+    mode: 'full', fallbacks: [{ reason: expect.stringContaining('setup or teardown'),
+      projects: [{ name: 'dependent', dependencies: ['setup'], teardown: null }] }],
+    counts: { uniquePlanned: 5 },
+  })
+  const full = pinnedCommand(project, ['affected', '--base', base], env)
+  expect(full.code, full.output).toBe(0)
+  expect(full.report.selected).toEqual(impact.report.selected)
+  expect(full.report.fallbacks).toEqual(impact.report.fallbacks)
+  expect(full.discoveries).toHaveLength(1)
+  expect(full.browserCalls).toHaveLength(1)
+  expect(full.browserCalls[0]).not.toContain('--test-list')
+  expect(full.report.execution).toMatchObject({ matchesPlan: true, observedCount: 5 })
+  expect(readFileSync(markers, 'utf8').trim().split('\n').sort()).toEqual(['cleanup', 'dependent', 'draft', 'setup', 'smoke'])
+
+  writeFileSync(markers, '')
+  project.put(favicon)
+  project.edit(recovery)
+  const narrow = pinnedCommand(project, ['affected', '--base', base], env)
+  expect(narrow.code, narrow.output).toBe(0)
+  expect(narrow.discoveries).toHaveLength(1)
+  expect(narrow.browserCalls).toHaveLength(1)
+  expect(narrow.browserCalls[0], narrow.output).toContain('--test-list')
+  expect(narrow.report).toMatchObject({ mode: 'affected', fallbacks: [], execution: { matchesPlan: true, observedCount: 2 } })
+  expect(readFileSync(markers, 'utf8').trim().split('\n').sort()).toEqual(['draft', 'smoke'])
+
+  writeFileSync(markers, '')
+  project.put(specs[0], prefix + "test('prepares state', { tag: ['@workspace', '@smoke'] }, () => mark('setup'))")
+  const smoke = pinnedCommand(project, ['smoke'], env)
+  expect(smoke.code, smoke.output).toBe(0)
+  expect(smoke.discoveries).toHaveLength(1)
+  expect(smoke.browserCalls).toHaveLength(1)
+  expect(smoke.browserCalls[0]).toContain('--no-deps')
+  expect(smoke.report).toMatchObject({ mode: 'smoke', fallbacks: [], execution: { matchesPlan: true, observedCount: 2 } })
+  expect(readFileSync(markers, 'utf8').trim().split('\n').sort()).toEqual(['setup', 'smoke'])
+}, 35_000)
 
 test('rejects omitted and invalid baselines and a Git failure before running discovery', () => {
   const project = repo()

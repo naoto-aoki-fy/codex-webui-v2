@@ -399,4 +399,6 @@ The refreshed `verify:partial` used the same task start and passed type checking
 
 Latest partial verification on `3eba11b09a6665e1f2f9cc3ba43d701ce1ea0b61` used the original task baseline and four workers with one retry. Type checking, all 402 Vitest tests and 68 Python tests passed, with three Python platform skips. Unfiltered mocked Chrome matched all 351 identities, with 350 first-attempt passes and the known composer focus case passing its first retry. Shared thread UI changes now visibly fall back to full and the compressed Unicode rename is tagged as thread coverage. The exact 23 favicon and 144 composer/persistence identities were unchanged.
 
+The subsequent smoke repair on `dc711673659cb490bdda40fc34b58927302ab199` passed type checking, 407 Vitest tests, 68 Python tests with three platform skips, unfiltered mocked Chrome and the production build. It matched all 351 Chrome identities, with the known composer focus case passing on retry. Dedicated smoke matched all four cases on the first attempt. This is prior evidence, not the final validation of the later owning-spec and project-prerequisite checks.
+
 Final `verify:full` is separate evidence on the documentation-inclusive commit. Native App Server, authenticated-provider and deployed-browser checks were outside this verification.

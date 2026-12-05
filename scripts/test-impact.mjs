@@ -114,11 +114,10 @@ export function readPlaywrightInventory(report, cwd) {
     throw new Error('Invalid Playwright JSON inventory.')
   }
   const tests = new Map()
-  function visit(suite, parentTitles) {
+  function visit(suite, parentTitles, path, ownerFile) {
     for (const spec of suite.specs ?? []) {
       const listFile = spec.file
-      const path = posixPath(relative(cwd, resolve(report.config.rootDir, listFile)))
-      if (!path || path.startsWith('../') || !Array.isArray(spec.tags) || !spec.tests?.length) {
+      if (typeof listFile !== 'string' || !listFile || !Array.isArray(spec.tags) || !spec.tests?.length) {
         throw new Error('Invalid spec in Playwright JSON inventory.')
       }
       for (const result of spec.tests) {
@@ -128,7 +127,7 @@ export function readPlaywrightInventory(report, cwd) {
         const test = {
           project: result.projectName, spec: path, titlePath: [...parentTitles, spec.title],
           // Playwright's JSON reporter already strips one leading '@'.
-          listFile, tags: [...new Set(spec.tags)],
+          ownerFile, listFile, tags: [...new Set(spec.tags)],
           result,
         }
         const key = identityKey(test)
@@ -136,9 +135,18 @@ export function readPlaywrightInventory(report, cwd) {
         tests.set(key, test)
       }
     }
-    for (const child of suite.suites ?? []) visit(child, child.title ? [...parentTitles, child.title] : parentTitles)
+    for (const child of suite.suites ?? []) visit(child, child.title ? [...parentTitles, child.title] : parentTitles, path, ownerFile)
   }
-  for (const suite of report.suites) visit(suite, [])
+  for (const suite of report.suites) {
+    // The outer suite owns the case. A helper may supply its declaration location.
+    const ownerFile = suite.file
+    if (typeof ownerFile !== 'string' || !ownerFile) throw new Error('Missing owning spec in Playwright JSON inventory.')
+    const path = posixPath(relative(cwd, resolve(report.config.rootDir, ownerFile)))
+    if (!path || path === '..' || path.startsWith('../') || isAbsolute(path)) {
+      throw new Error('Owning spec is outside the test repository.')
+    }
+    visit(suite, [], path, ownerFile)
+  }
   return [...tests.values()]
 }
 
@@ -154,6 +162,12 @@ function testListFallback(candidates) {
   const selected = new Map()
   for (const { test, reasons } of candidates) {
     if (!reasons.length) continue
+    if (test.ownerFile !== test.listFile) {
+      return {
+        path: test.spec, reason: 'Playwright --test-list cannot address a helper-defined case through its owning spec',
+        test: identity(test), declaration: test.listFile,
+      }
+    }
     if (!isTestListLiteral(test)) {
       return { path: test.spec, reason: 'Playwright --test-list cannot represent this identity literally', test: identity(test) }
     }
@@ -172,7 +186,7 @@ function testListFallback(candidates) {
   }
 }
 
-export function planSelection(command, changedPaths, inventory) {
+export function planSelection(command, changedPaths, inventory, projects = []) {
   if (!inventory.length) throw new Error('No Playwright tests were discovered.')
   const unclassified = inventory.filter(test => !test.tags.some(tag => functionalAreas.includes(tag)))
   if (unclassified.length) throw new Error(`Missing recognized functional tags on ${unclassified.map(display).join('; ')}.`)
@@ -213,6 +227,12 @@ export function planSelection(command, changedPaths, inventory) {
     return { test, reasons }
   })
   const explicitFull = command === 'full' || command === 'verify-full'
+  const selectedProjects = new Set(candidates.filter(({ reasons }) => reasons.length).map(({ test }) => test.project))
+  const projectSetup = projects.filter(({ name, dependencies, teardown }) =>
+    (dependencies.length || teardown) && [name, ...dependencies, teardown].some(project => selectedProjects.has(project)))
+  const projectFallback = command !== 'smoke' && !explicitFull && !fallbacks.length && projectSetup.length
+    ? { reason: 'selected Playwright projects share setup or teardown coverage', projects: projectSetup } : undefined
+  if (projectFallback) fallbacks.push(projectFallback)
   const listIssue = !explicitFull && !fallbacks.length && testListFallback(candidates)
   const smokeIdentityFilter = command === 'smoke' && listIssue
   if (listIssue && !smokeIdentityFilter) fallbacks.push(listIssue)
@@ -221,9 +241,10 @@ export function planSelection(command, changedPaths, inventory) {
   const reason = command === 'smoke' ? smokeReason
     : explicitFull ? 'full verification requested'
       : listIssue ? 'the exact selection cannot be represented by Playwright --test-list'
-        : fallbacks.length ? 'one or more changes require unfiltered browser coverage'
-          : !changes.length ? 'no Git changes; smoke only'
-            : mode === 'smoke' ? 'non-runtime changes only; smoke only' : 'affected groups plus smoke'
+        : projectFallback ? projectFallback.reason
+          : fallbacks.length ? 'one or more changes require unfiltered browser coverage'
+            : !changes.length ? 'no Git changes; smoke only'
+              : mode === 'smoke' ? 'non-runtime changes only; smoke only' : 'affected groups plus smoke'
   const groups = new Map([['smoke', 0], ...[...affected.keys()].map(tag => [`area:${tag}`, 0]),
     ...[...specPaths].map(path => [`spec:${path}`, 0])])
   if (mode === 'full') groups.set('full', 0)
@@ -245,10 +266,10 @@ export function planSelection(command, changedPaths, inventory) {
 }
 
 export function makeTestList(selected, inventory) {
-  const listFiles = new Map(inventory.map(test => [identityKey(test), test.listFile]))
+  const entries = new Map(inventory.map(test => [identityKey(test), test]))
   return selected.map(test => {
-    const entry = { ...test, listFile: listFiles.get(identityKey(test)) }
-    if (!isTestListLiteral(entry)) {
+    const entry = entries.get(identityKey(test))
+    if (!entry || entry.ownerFile !== entry.listFile || !isTestListLiteral(entry)) {
       throw new Error(`Playwright --test-list cannot represent ${display(test)}.`)
     }
     return testListParts(entry).join(' › ')
@@ -286,9 +307,15 @@ function showPlan(log, report) {
     log(`  ${JSON.stringify(change.path)} [${statuses}] — ${change.inclusion.areas?.join(', ') ?? change.inclusion.reason}`)
   }
   log(`Browser mode: ${report.mode} (${report.reason}).`)
-  const listIssues = report.smokeIdentityFilter ? [...report.fallbacks, report.smokeIdentityFilter] : report.fallbacks
-  for (const { reason, test, unselectedTest } of listIssues) {
-    if (test) log(`  ${reason}: ${JSON.stringify(test)}${unselectedTest ? ` also matches ${JSON.stringify(unselectedTest)}` : ''}`)
+  const details = report.smokeIdentityFilter ? [...report.fallbacks, report.smokeIdentityFilter] : report.fallbacks
+  for (const { reason, test, unselectedTest, declaration, projects } of details) {
+    if (test) {
+      log(`  ${reason}: ${JSON.stringify(test)}${declaration ? ` declared at ${JSON.stringify(declaration)}` : ''}${unselectedTest ? ` also matches ${JSON.stringify(unselectedTest)}` : ''}`)
+    } else if (projects) {
+      for (const { name, dependencies, teardown } of projects) {
+        log(`  Project ${JSON.stringify(name)}: dependencies ${JSON.stringify(dependencies)}, teardown ${JSON.stringify(teardown)}.`)
+      }
+    }
   }
   log(`Planned ${report.counts.uniquePlanned} / ${report.counts.discovered} unique cases.`)
   log(`Groups (overlap allowed): ${Object.entries(report.counts.groups).map(([group, count]) => `${group}=${count}`).join(', ')}.`)
@@ -314,8 +341,13 @@ export function runCommand(args, {
     Object.assign(report, gitChanges(cwd, options.base, run, env))
     folder = mkdtempSync(join(tmpdir(), 'codex-test-impact-'))
     const discoveryFile = join(folder, 'discovery.json')
-    const discovery = run(process.execPath, [require.resolve('@playwright/test/cli'), 'test', '--list', '--forbid-only', '--reporter=json'], {
-      cwd, env: { ...env, PLAYWRIGHT_JSON_OUTPUT_FILE: discoveryFile }, maxBuffer: 16 * 1024 * 1024,
+    const projectFile = join(folder, 'discovery-projects.json')
+    const discoveryReporter = fileURLToPath(new URL('./test-impact-discovery-reporter.mjs', import.meta.url))
+    const discovery = run(process.execPath, [
+      require.resolve('@playwright/test/cli'), 'test', '--list', '--forbid-only', '--reporter=json', '--add-reporter', discoveryReporter,
+    ], {
+      cwd, env: { ...env, PLAYWRIGHT_JSON_OUTPUT_FILE: discoveryFile, CODEX_IMPACT_DISCOVERY_PROJECTS: projectFile },
+      maxBuffer: 16 * 1024 * 1024,
     })
     if (discovery.status !== 0) {
       stageExit = discovery.status ?? 1
@@ -325,7 +357,13 @@ export function runCommand(args, {
     const discoveryReport = JSON.parse(readFileSync(discoveryFile, 'utf8'))
     const inventory = readPlaywrightInventory(discoveryReport, cwd)
     if (discoveryReport.errors.length) throw new Error('Playwright discovery reported errors.')
-    Object.assign(report, planSelection(options.command, report.changedPaths, inventory))
+    const projects = JSON.parse(readFileSync(projectFile, 'utf8'))
+    if (!Array.isArray(projects) || projects.some(project => typeof project?.name !== 'string'
+      || !Array.isArray(project.dependencies) || project.dependencies.some(name => typeof name !== 'string')
+      || (project.teardown !== null && typeof project.teardown !== 'string'))) {
+      throw new Error('Invalid Playwright discovery project metadata.')
+    }
+    Object.assign(report, planSelection(options.command, report.changedPaths, inventory, projects))
     if (!asJson) showPlan(log, report)
 
     function execute(name, executable, argv, commandEnv = env) {
@@ -354,6 +392,11 @@ export function runCommand(args, {
       if (options.command === 'smoke') {
         // Playwright clears its output directory and writes last-run metadata, even for a filtered run.
         argv.push('--no-deps', '--output', join(folder, 'smoke-output'), '--last-failed-file', join(folder, 'smoke-last-run.json'))
+        const smokeProjects = new Set(report.selected.map(test => test.project))
+        // Discovery can include nondefault prerequisites. Let the exact filter reach an explicitly tagged case there.
+        if (projects.some(({ dependencies, teardown }) => [...dependencies, teardown].some(name => smokeProjects.has(name)))) {
+          argv.push('--project=*')
+        }
         const selectionFile = join(folder, 'smoke-selection.json')
         writeFileSync(selectionFile, JSON.stringify(report.selected.map(identityKey)))
         runnerEnv.CODEX_IMPACT_SMOKE_SELECTION = selectionFile

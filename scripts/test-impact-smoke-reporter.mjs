@@ -13,7 +13,10 @@ export default class SmokeIdentityReporter {
     const excluded = []
     for (const test of suite.allTests()) {
       const [, project, , ...titlePath] = test.titlePath()
-      const spec = relative(process.cwd(), test.location.file).split(sep).join('/')
+      let owner = test.parent
+      while (owner && owner.type !== 'file') owner = owner.parent
+      if (!owner?.location) throw new Error('Missing owning spec during smoke execution.')
+      const spec = relative(process.cwd(), owner.location.file).split(sep).join('/')
       const key = identityKey({ project, spec, titlePath })
       if (!expected.has(key)) {
         excluded.push(test)
