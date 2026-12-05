@@ -4986,6 +4986,35 @@ for (const width of [1280, 390]) {
     }
   })
 
+  test(`grows the New thread draft after minimizing an existing composer at ${width}px`, {
+    tag: ['@composer', '@threads', ...(width < 768 ? ['@mobile'] : [])],
+  }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 760 })
+    await installFixture(page)
+    await page.goto('/#/thread/alpha')
+    const draft = page.getByRole('textbox', { name: 'Message' })
+    const restore = page.getByRole('button', { name: 'Show message input' })
+    await draft.fill('Existing draft')
+    await page.getByRole('button', { name: 'Hide message input' }).click()
+    await expect(restore).toBeVisible()
+
+    if (width < 768) await page.locator('#show-threads').click()
+    await page.getByRole('link', { name: 'New thread', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'New thread', exact: true })).toBeVisible()
+    await expect(draft).toBeEditable()
+    await expect(draft).toHaveValue('')
+    await expect(restore).toBeHidden()
+    const initialHeight = (await draft.boundingBox())!.height
+    await draft.fill('New thread draft\n'.repeat(10))
+    await expect.poll(async () => (await draft.boundingBox())!.height).toBeGreaterThan(initialHeight)
+
+    await draft.press('Escape')
+    await expect(page).toHaveURL(/#\/thread\/alpha$/)
+    await expect(draft).toBeHidden()
+    await restore.click()
+    await expect(draft).toHaveValue('Existing draft')
+  })
+
   test(`matches expanded Composer layout and keeps equal body padding at ${width}px`, {
     tag: ['@composer', '@threads', ...(width < 768 ? ['@mobile'] : [])],
   }, async ({ page }) => {
@@ -5513,11 +5542,14 @@ for (const outcome of ['acknowledgment', 'rejection'] as const) {
     await expect.poll(methods).toEqual(['thread/start'])
 
     if (outcome === 'rejection') {
+      await expand.click()
+      await expect(expand).toHaveAttribute('aria-expanded', 'true')
       fixture.rejectCreation()
       await expect(page.locator('#new-thread-error')).toHaveText('App Server rejected thread/start (RPC code -32602).')
       await expect(page).toHaveURL(/#\/new\?/)
       await expect(expand).toHaveAttribute('aria-expanded', 'false')
       await expect(settings).toBeVisible()
+      await expect(settings.getByLabel('Working directory on the App Server host')).toHaveValue('/workspace/new')
       await expect(draft).toHaveValue(text)
       await expect(send).toBeEnabled()
       expect(methods()).toEqual(['thread/start'])
@@ -5553,6 +5585,39 @@ test('keeps the mobile thread drawer reachable after going back from expanded Ne
   await expect(expand).toHaveAttribute('aria-expanded', 'false')
   await expect(draft).toHaveValue('Preserved on browser Forward')
   await expect(directory).toHaveValue('/workspace/new')
+})
+
+test('keeps expanded New thread controls reachable after resizing with a mobile drawer open', {
+  tag: ['@threads', '@composer', '@mobile'],
+}, async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 760 })
+  await installFixture(page)
+  await page.goto('/#/new')
+  const main = page.locator('main')
+  const sidebar = page.locator('#sidebar')
+  const backdrop = page.locator('#sidebar-backdrop')
+  const composer = page.getByRole('form', { name: 'Composer' })
+  const draft = composer.getByRole('textbox', { name: 'Message' })
+  const expand = composer.getByRole('button', { name: 'Expand message input' })
+  const restore = composer.getByRole('button', { name: 'Exit expanded input' })
+  const threads = composer.getByRole('button', { name: 'Threads', exact: true })
+  await page.locator('#show-threads').click()
+  await expect(backdrop).toBeVisible()
+  await page.setViewportSize({ width: 1280, height: 760 })
+  await expand.click()
+
+  await page.setViewportSize({ width: 390, height: 760 })
+  await expect(main).toHaveJSProperty('inert', false)
+  await expect(backdrop).toBeHidden()
+  await expect(sidebar).toBeHidden()
+  await expect(restore).toBeVisible()
+  await expect(draft).toBeFocused()
+  await threads.click()
+  await expect(sidebar).toBeVisible()
+  await expect(backdrop).toBeVisible()
+  await expect(main).toHaveJSProperty('inert', true)
+  await page.getByRole('button', { name: 'Close threads' }).click()
+  await expect(expand).toBeVisible()
 })
 
 test('saves a late creation draft without sending after leaving the Composer', { tag: ['@threads', '@composer', '@persistence'] }, async ({ page }) => {

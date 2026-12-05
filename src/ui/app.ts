@@ -216,6 +216,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       composerTools.open = false
       closePickers()
       const expanded = view === 'expanded'
+      if (expanded) sidebar.showDrawer(false)
       const label = expanded ? 'Exit expanded input' : 'Expand message input'
       expandComposer.setAttribute('aria-expanded', String(expanded))
       expandComposer.setAttribute('aria-label', label)
@@ -250,7 +251,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   })
 
   function resizeComposer() {
-    if (composerView !== 'normal') return
+    if (composerView === 'expanded' || (composerView === 'collapsed' && !newDraft)) return
     const draftTop = draft.scrollTop
     draft.style.setProperty('--draft-height', '0px')
     const border = draft.offsetHeight - draft.clientHeight
@@ -901,7 +902,8 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       },
       failed: message => {
         body.error = message
-        if (body === newDraft) renderControls()
+        if (send && current() && composerView === 'expanded') setComposerView('normal', false)
+        else if (body === newDraft) renderControls()
       },
     })
   }
