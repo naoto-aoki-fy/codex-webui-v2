@@ -348,7 +348,7 @@ test.describe('', { tag: ['@history', '@protocol'] }, () => {
   })
 
   for (const additions of [false, true]) {
-    test(`keeps reading position and open output on reconnect ${additions ? 'with additional turns' : 'with unchanged history'}`, { tag: ['@connection', '@mobile'] }, async ({ page }) => {
+    test(`keeps reading position and open output on reconnect ${additions ? 'with additional turns' : 'with unchanged history'}`, { tag: '@connection' }, async ({ page }) => {
       const fixture = await install(page, { differential: true, additions })
       await page.goto(`/#/thread/${source}`)
       await expect.poll(() => fixture.pendingItems.has('source:latest')).toBe(true)

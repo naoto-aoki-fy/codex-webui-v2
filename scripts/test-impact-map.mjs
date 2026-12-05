@@ -14,8 +14,11 @@ const featureRules = [
   [/^src\/diagnostics\/(?:response-log|log-file)\.ts$/, 'connection history providers'],
   [/^src\/ui\/model-picker-log\.ts$/, 'connection composer providers'],
   [/^src\/ui\/sidebar-layout\.ts$/, 'threads persistence mobile'],
-  [/^src\/(?:state\/(?:directory-threads|projects|thread-lists)|ui\/projects)\.ts$/, 'threads workspace persistence'],
-  [/^src\/(?:state\/thread-route|ui\/(?:thread-navigation|threads))\.ts$/, 'threads fork history composer workspace providers approvals-subagents notifications'],
+  [/^src\/(?:state\/(?:directory-threads|projects)|ui\/projects)\.ts$/, 'threads workspace persistence'],
+  // List state also supplies fork titles, history archive state and provider routing after reconnect.
+  [/^src\/state\/thread-lists\.ts$/, 'threads workspace persistence fork history connection providers'],
+  [/^src\/(?:state\/thread-route|ui\/thread-navigation)\.ts$/, 'threads fork history composer workspace providers approvals-subagents notifications'],
+  [/^src\/ui\/threads\.ts$/, 'threads fork history composer workspace providers approvals-subagents notifications goals-skills'],
   [/^src\/storage\/fork-attempts\.ts$/, 'fork persistence'],
 
   // Reconciliation also drives reconnect checkpoints, approvals and restored fork content.

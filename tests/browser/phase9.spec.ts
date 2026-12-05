@@ -366,7 +366,7 @@ test('shows configuration and usage and operates on goals, Compact and Review on
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
 })
 
-test('opens the selected thread goal from either entry point and saves from the composer', { tag: ['@goals-skills', '@composer'] }, async ({ page }) => {
+test('opens the selected thread goal from either entry point and saves from the composer', { tag: ['@goals-skills', '@composer', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 })
   const server = await fixture(page)
   server.seedGoal('alpha', 'Alpha objective')

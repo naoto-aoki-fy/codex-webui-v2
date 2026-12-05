@@ -259,7 +259,7 @@ test.describe('', { tag: '@providers' }, () => {
     })
   }
 
-  test('scrolls long provider choices in the settings area and restores keyboard focus on selection', async ({ page }) => {
+  test('scrolls long provider choices in the settings area and restores keyboard focus on selection', { tag: '@mobile' }, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 500 })
     await fixture(page, 'alpha', 20)
     await page.goto('/#/new?cwd=%2Fteam')

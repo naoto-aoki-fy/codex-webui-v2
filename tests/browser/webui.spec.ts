@@ -1530,7 +1530,7 @@ test('resizes the desktop sidebar and retains the width after a reload', { tag: 
   await expect(divider).toHaveAttribute('aria-valuenow', '376')
 })
 
-test('preserves the draft through composer views and can stop with the editor hidden', { tag: '@composer' }, async ({ page }) => {
+test('preserves the draft through composer views and can stop with the editor hidden', { tag: ['@composer', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 })
   const fixture = await installFixture(page)
   await page.goto('/#/thread/alpha')
@@ -1709,7 +1709,7 @@ for (const action of ['Send', 'Steer'] as const) {
   })
 }
 
-test('keeps the visible paragraph in place when the final older page removes the pagination button', { tag: '@history' }, async ({ page }) => {
+test('keeps the visible paragraph in place when the final older page removes the pagination button', { tag: ['@history', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   const fixture = await installFixture(page)
   const lines = 'A line of history.\n\n'.repeat(45)
@@ -1784,7 +1784,7 @@ test('scrolls the entire desktop sidebar independently of conversation history',
   expect(Math.abs(finalHistoryTop - historyTop)).toBeLessThanOrEqual(1)
 })
 
-test('recovers a failed initial connection from the list and keeps it open on reconnect', { tag: ['@connection', '@threads'] }, async ({ page, baseURL }) => {
+test('recovers a failed initial connection from the list and keeps it open on reconnect', { tag: ['@connection', '@threads', '@mobile'] }, async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 320, height: 568 })
   const remoteEndpoint = 'wss://pc.example.test/codex/ws'
   const defaultEndpoint = new URL('/codex/ws', baseURL!.replace(/^http/, 'ws')).href
@@ -4716,7 +4716,7 @@ test('renders Tabler project actions in both themes on a narrow screen and keeps
   await expect(edit).toBeFocused()
 })
 
-test('uses a right-aligned project pagination icon through loading, more and retry states', { tag: '@threads' }, async ({ page }) => {
+test('uses a right-aligned project pagination icon through loading, more and retry states', { tag: ['@threads', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.populateSidebarViews()
@@ -6458,7 +6458,7 @@ for (const [width, pending] of [[1280, 'running'], [1280, 'approval'], [360, 'qu
   })
 }
 
-test('keeps the destination accessible when navigation changes during a pending fork', { tag: ['@fork', '@threads'] }, async ({ page }) => {
+test('keeps the destination accessible when navigation changes during a pending fork', { tag: ['@fork', '@threads', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 740 })
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks('defer')
@@ -7069,7 +7069,7 @@ test('keeps large directories navigable without rendering every entry at once', 
     && frame.params?.path === '/workspace/large')).toHaveLength(1)
 })
 
-test('rechecks Python and previews, copies and downloads bounded workspace content', { tag: ['@workspace', '@connection', '@protocol'] }, async ({ page }) => {
+test('rechecks Python and previews, copies and downloads bounded workspace content', { tag: ['@workspace', '@connection', '@protocol', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 750 })
   const fixture = await installFixture(page)
   await page.addInitScript(() => {
@@ -7395,7 +7395,7 @@ for (const [width, height] of [[1280, 820], [390, 720]]) {
   })
 }
 
-test('resizes an open picker and scrolls vertically only when the choices cannot fit', { tag: ['@providers', '@composer'] }, async ({ page }) => {
+test('resizes an open picker and scrolls vertically only when the choices cannot fit', { tag: ['@providers', '@composer', '@mobile'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.setModels(pickerCatalog())
   await page.setViewportSize({ width: 1280, height: 820 })
@@ -7848,7 +7848,7 @@ function completeReads(frames: Frame[]) {
   return fileReads(frames).filter(([, mode]) => mode === 'complete')
 }
 
-test('renders native skill badges in history and opens the exact selected skill text', { tag: ['@goals-skills', '@workspace', '@history', '@composer', '@protocol'] }, async ({ page }) => {
+test('renders native skill badges in history and opens the exact selected skill text', { tag: ['@goals-skills', '@workspace', '@history', '@composer', '@protocol', '@mobile'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.enableWorkspaceCommands()
   const singlePath = '/skills/verified\timplement/SKILL.md'
@@ -8417,7 +8417,7 @@ for (const width of [1280, 390]) {
     await expect(message).toHaveValue('Draft from expanded input')
   })
 
-  test(`freezes both views during standby and restores live state at ${width}px`, { tag: ['@connection', '@history', '@notifications', '@threads', '@composer', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
+  test(`freezes both views during standby and restores live state at ${width}px`, { tag: ['@connection', '@history', '@notifications', '@threads', '@composer', '@mobile'] }, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 })
     await page.emulateMedia({ colorScheme: 'light' })
     const fixture = await installFixture(page)

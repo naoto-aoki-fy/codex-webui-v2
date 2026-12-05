@@ -130,7 +130,7 @@ test.describe('', { tag: '@history' }, () => {
     }
   })
 
-  test('shows native item times while recovery runs and keeps historical attribution separate', { tag: ['@providers', '@protocol'] }, async ({ page }) => {
+  test('shows native item times while recovery runs and keeps historical attribution separate', { tag: ['@providers', '@protocol', '@mobile'] }, async ({ page }) => {
     const id = '00000000-0000-4000-a000-000000000001'
     const sourceId = '00000000-0000-4000-a000-000000000002'
     const ms = 1795916535492
@@ -363,7 +363,7 @@ test.describe('', { tag: '@history' }, () => {
     await expect(footer).toContainText('Inherited')
   })
 
-  test('shares live turn evidence across streaming responses and retires it on navigation and completion', { tag: ['@threads', '@providers', '@protocol'] }, async ({ page }) => {
+  test('shares live turn evidence across streaming responses and retires it on navigation and completion', { tag: ['@threads', '@providers', '@protocol', '@mobile'] }, async ({ page }) => {
     const ids = ['00000000-0000-4000-a000-000000000001', '00000000-0000-4000-a000-000000000002']
     const threads = ids.map((id, index) => ({ id, name: index ? 'Other conversation' : 'Live conversation',
       cwd: '/workspace', path: `/history/${id}.jsonl`, historyMode: 'paginated', status: { type: 'idle' } }))
@@ -915,7 +915,7 @@ test.describe('', { tag: '@history' }, () => {
     })
   }
 
-  test('timestamps live plans and operations and restores their turn footers after interruption and reload', { tag: ['@connection', '@persistence', '@providers', '@protocol'] }, async ({ page }) => {
+  test('timestamps live plans and operations and restores their turn footers after interruption and reload', { tag: ['@connection', '@persistence', '@providers', '@protocol', '@mobile'] }, async ({ page }) => {
     const id = '00000000-0000-4000-a000-000000000005'
     const thread = { id, name: 'Plan and operations', cwd: '/workspace', status: { type: 'idle' },
       path: '/history/plan.jsonl', historyMode: 'paginated' }

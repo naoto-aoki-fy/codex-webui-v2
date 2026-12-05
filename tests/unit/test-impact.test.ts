@@ -124,6 +124,26 @@ test('includes both Markdown renderers and workspace consumers and follows the r
     .toEqual(['chrome', 'second'])
 })
 
+test.each([
+  {
+    path: 'src/ui/threads.ts', area: 'goals-skills', file: 'phase9.spec.ts',
+    titles: ['a late save acknowledgment leaves a reopened goal editor open'],
+  },
+  {
+    path: 'src/state/thread-lists.ts', area: 'fork', file: 'webui.spec.ts',
+    titles: ['rejected', 'malformed'].map(failure => `opens the confirmed fork when its title save is ${failure}`),
+  },
+])('selects $area cases for the indirect consumer of $path', ({ path, area, file, titles }) => {
+  const project = repo()
+  project.edit(path)
+  const samples = titles.map(title => ({ title, file, tags: [area, 'protocol'] }))
+  const result = plan(project, [...cases, ...samples])
+  expect(result.mode).toBe('affected')
+  expect(result.affectedAreas).toContainEqual({ area, paths: [path] })
+  expect(result.selected.filter(item => item.spec === `tests/browser/${file}`).map(item => [item.titlePath[0], item.reasons]))
+    .toEqual(titles.map(title => [title, [`area:${area}`]]))
+})
+
 test('unions committed, staged, reversed unstaged, and untracked changes with their original statuses', () => {
   const project = repo()
   project.edit(favicon)
