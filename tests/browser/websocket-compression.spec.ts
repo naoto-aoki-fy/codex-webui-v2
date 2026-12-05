@@ -145,296 +145,298 @@ async function startCompressionServer(serve?: RequestListener) {
   }
 }
 
-test('production emits one zstd module and both dynamic imports resolve to it', ({ productionFiles }) => {
-  const files = [...productionFiles.keys()]
-  const codecs = files.filter(file => productionCodec.test(file))
-  expect(codecs).toHaveLength(1)
-  for (const name of ['index', 'shared-worker']) {
-    const entries = files.filter(file => file.startsWith(`assets/${name}-`) && file.endsWith('.js'))
-    expect(entries).toHaveLength(1)
-    const entry = entries[0]
-    const imports = [...String(productionFiles.get(entry)).matchAll(relativeCodecImport)]
-    const entryUrl = new URL(productionBase + entry, 'https://example.test')
-    expect(imports.map(([, , path]) => new URL(path, entryUrl).pathname)).toEqual([productionBase + codecs[0]])
-  }
-})
+test.describe('', { tag: ['@connection', '@protocol'] }, () => {
+  test('production emits one zstd module and both dynamic imports resolve to it', ({ productionFiles }) => {
+    const files = [...productionFiles.keys()]
+    const codecs = files.filter(file => productionCodec.test(file))
+    expect(codecs).toHaveLength(1)
+    for (const name of ['index', 'shared-worker']) {
+      const entries = files.filter(file => file.startsWith(`assets/${name}-`) && file.endsWith('.js'))
+      expect(entries).toHaveLength(1)
+      const entry = entries[0]
+      const imports = [...String(productionFiles.get(entry)).matchAll(relativeCodecImport)]
+      const entryUrl = new URL(productionBase + entry, 'https://example.test')
+      expect(imports.map(([, , path]) => new URL(path, entryUrl).pathname)).toEqual([productionBase + codecs[0]])
+    }
+  })
 
-for (const { name, path, protocol, offered, failCodec } of [
-  { name: 'zstd selected', path: '/compressed', protocol: zstd, offered: offers },
-  { name: 'JSON selected', path: '/disabled', protocol: json, offered: offers },
-  { name: 'compression disabled', path: '/compressed', protocol: '', offered: undefined },
-  { name: 'shared module missing', path: '/compressed', protocol: '', offered: offers, failCodec: true },
-]) {
-  test(`production page and SharedWorker with ${name}`, async ({ browser, productionFiles }) => {
-    const codecRequests: string[] = []
-    const mimeTypes: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }
-    const server = await startCompressionServer((request, response) => {
-      const pathname = new URL(request.url!, 'http://localhost').pathname
-      const isCodec = productionCodec.test(pathname)
-      if (isCodec) codecRequests.push(pathname)
-      const file = pathname.slice(productionBase.length) || 'index.html'
-      const source = pathname.startsWith(productionBase) && !(isCodec && failCodec) && productionFiles.get(file)
-      if (!source) return response.writeHead(404).end()
-      response.writeHead(200, { 'Content-Type': mimeTypes[extname(file)] ?? 'application/octet-stream' }).end(source)
-    })
-    const codecFile = [...productionFiles.keys()].find(file => productionCodec.test(file))
-    const expectedUpgrades = failCodec ? [[path, offers], [path, undefined]] : [[path, offered]]
-    try {
-      for (const shared of [false, true]) {
-        const context = await browser.newContext()
-        try {
-          // Make the test fail if the SharedWorker silently uses a direct socket.
-          await context.addInitScript(({ endpoint, shared, disabled }) => {
-            Object.defineProperty(window, shared ? 'WebSocket' : 'SharedWorker', { value: undefined })
-            localStorage.setItem('codex-webui.v2.endpoint', endpoint)
-            if (disabled) {
-              localStorage.setItem(`codex-webui.v2.endpoint:${encodeURIComponent(endpoint)}:websocket-compression`, 'disabled')
-            }
-          }, { endpoint: server.endpoint + path, shared, disabled: offered === undefined })
-          const page = await context.newPage()
-          const upgradeStart = server.upgrades.length
-          const sessionStart = server.sessions.length
-          const requestStart = codecRequests.length
-          await page.goto(server.origin + productionBase)
-          await expect(page.locator('#status')).toHaveText('Connected')
-          await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
+  for (const { name, path, protocol, offered, failCodec } of [
+    { name: 'zstd selected', path: '/compressed', protocol: zstd, offered: offers },
+    { name: 'JSON selected', path: '/disabled', protocol: json, offered: offers },
+    { name: 'compression disabled', path: '/compressed', protocol: '', offered: undefined },
+    { name: 'shared module missing', path: '/compressed', protocol: '', offered: offers, failCodec: true },
+  ]) {
+    test(`production page and SharedWorker with ${name}`, async ({ browser, productionFiles }) => {
+      const codecRequests: string[] = []
+      const mimeTypes: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }
+      const server = await startCompressionServer((request, response) => {
+        const pathname = new URL(request.url!, 'http://localhost').pathname
+        const isCodec = productionCodec.test(pathname)
+        if (isCodec) codecRequests.push(pathname)
+        const file = pathname.slice(productionBase.length) || 'index.html'
+        const source = pathname.startsWith(productionBase) && !(isCodec && failCodec) && productionFiles.get(file)
+        if (!source) return response.writeHead(404).end()
+        response.writeHead(200, { 'Content-Type': mimeTypes[extname(file)] ?? 'application/octet-stream' }).end(source)
+      })
+      const codecFile = [...productionFiles.keys()].find(file => productionCodec.test(file))
+      const expectedUpgrades = failCodec ? [[path, offers], [path, undefined]] : [[path, offered]]
+      try {
+        for (const shared of [false, true]) {
+          const context = await browser.newContext()
+          try {
+            // Make the test fail if the SharedWorker silently uses a direct socket.
+            await context.addInitScript(({ endpoint, shared, disabled }) => {
+              Object.defineProperty(window, shared ? 'WebSocket' : 'SharedWorker', { value: undefined })
+              localStorage.setItem('codex-webui.v2.endpoint', endpoint)
+              if (disabled) {
+                localStorage.setItem(`codex-webui.v2.endpoint:${encodeURIComponent(endpoint)}:websocket-compression`, 'disabled')
+              }
+            }, { endpoint: server.endpoint + path, shared, disabled: offered === undefined })
+            const page = await context.newPage()
+            const upgradeStart = server.upgrades.length
+            const sessionStart = server.sessions.length
+            const requestStart = codecRequests.length
+            await page.goto(server.origin + productionBase)
+            await expect(page.locator('#status')).toHaveText('Connected')
+            await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
 
-          expect(server.upgrades.slice(upgradeStart)).toEqual(expectedUpgrades)
-          expect(codecRequests.slice(requestStart)).toEqual(protocol === zstd || failCodec ? [productionBase + codecFile] : [])
-          const sessions = server.sessions.slice(sessionStart)
-          expect(sessions.map(session => session.protocol)).toEqual(failCodec ? [zstd, ''] : [protocol])
-          if (failCodec) expect(sessions[0].methods).toEqual([])
-          const connected = sessions.at(-1)!
-          expect(connected.methods.slice(0, 2)).toEqual(['initialize', 'initialized'])
-          expect(connected.methods).toContain('thread/list')
-          expect(connected.types.every(binary => binary === (protocol === zstd))).toBe(true)
-        } finally {
-          await context.close()
+            expect(server.upgrades.slice(upgradeStart)).toEqual(expectedUpgrades)
+            expect(codecRequests.slice(requestStart)).toEqual(protocol === zstd || failCodec ? [productionBase + codecFile] : [])
+            const sessions = server.sessions.slice(sessionStart)
+            expect(sessions.map(session => session.protocol)).toEqual(failCodec ? [zstd, ''] : [protocol])
+            if (failCodec) expect(sessions[0].methods).toEqual([])
+            const connected = sessions.at(-1)!
+            expect(connected.methods.slice(0, 2)).toEqual(['initialize', 'initialized'])
+            expect(connected.methods).toContain('thread/list')
+            expect(connected.types.every(binary => binary === (protocol === zstd))).toBe(true)
+          } finally {
+            await context.close()
+          }
         }
+        expect(server.failures).toEqual([])
+      } finally {
+        await server.close()
       }
-      expect(server.failures).toEqual([])
-    } finally {
-      await server.close()
-    }
-  })
-}
-
-test('negotiates binary and text upgrades, falls back once on a legacy proxy, and sends each operation once', async ({ page, compressionServer }) => {
-  const { endpoint, upgrades, sessions, failures } = compressionServer
-  const moduleRequests: string[] = []
-  page.on('request', request => {
-    if (codecModule.test(request.url())) moduleRequests.push(request.url())
-  })
-  await page.routeWebSocket('**/codex/ws', socket => socket.close())
-  await page.goto('/')
-  const expectedTypes = { disabled: json, legacy: '', compressed: zstd }
-  for (const [mode, protocol] of Object.entries(expectedTypes)) {
-    if (mode !== 'disabled') await page.getByRole('button', { name: 'Connection Settings' }).click()
-    await page.getByLabel('WebSocket URL').fill(`${endpoint}/${mode}`)
-    await page.getByRole('button', { name: 'Save and Connect' }).click()
-    await expect(page.locator('#status')).toHaveText('Connected')
-    await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
-    const session = sessions.at(-1)!
-    expect(session.path).toBe('/' + mode)
-    expect(session.protocol).toBe(protocol)
-    expect(session.methods[0]).toBe('initialize')
-    expect(session.methods.filter(method => method === 'initialize')).toHaveLength(1)
-    expect(session.methods).toContain('thread/list')
-    await page.getByRole('button', { name: 'Connection Settings', exact: true }).click()
-    const diagnostics = page.locator('#connection-diagnostics')
-    if (await diagnostics.getAttribute('open') === null) await diagnostics.locator('summary').click()
-    await expect(diagnostics.locator('#diagnostic-status')).toHaveText('Connected')
-    await expect(diagnostics.locator('#diagnostic-scheme')).toHaveText('ws')
-    await expect(diagnostics.locator('#diagnostic-method')).toHaveText(protocol || 'JSON without subprotocol')
-    await expect(diagnostics.locator('#diagnostic-response-time')).toHaveText(/^\d+ ms$/)
-    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
-
-    if (mode === 'compressed') {
-      expect(session.window).toBe(0x48)
-      await page.locator('#threads [data-thread-id=alpha]').click()
-      await page.getByRole('button', { name: 'Conversation actions' }).click()
-      await page.getByRole('button', { name: 'Rename', exact: true }).click()
-      await page.getByRole('textbox', { name: 'Thread name' }).fill('日本語の会話')
-      await page.getByRole('button', { name: 'Save name' }).click()
-      await expect(page.locator('#title')).toHaveText('日本語の会話')
-      await page.getByRole('dialog', { name: '日本語の会話' }).getByRole('button', { name: 'Close' }).click()
-    }
-    expect(moduleRequests).toHaveLength(mode === 'compressed' ? 1 : 0)
-    expect(session.types.every(binary => binary === (mode === 'compressed'))).toBe(true)
-  }
-  expect(upgrades).toEqual([
-    ['/disabled', offers], ['/legacy', offers], ['/legacy', undefined], ['/compressed', offers],
-  ])
-  expect(sessions.map(s => s.methods.filter(method => method === 'initialize').length)).toEqual([1, 0, 1, 1])
-  expect(sessions.map(s => s.methods.filter(method => method === 'thread/name/set').length)).toEqual([0, 0, 0, 1])
-  expect(failures).toEqual([])
-})
-
-test('saves a text-only preference per endpoint and restores automatic compression when enabled', async ({ page, compressionServer }) => {
-  const { endpoint, upgrades, sessions, failures } = compressionServer
-  const settings = page.getByRole('button', { name: 'Connection Settings', exact: true })
-  const url = page.getByLabel('WebSocket URL')
-  const compression = page.getByRole('checkbox', { name: 'Use zstd compression when available' })
-  const save = page.getByRole('button', { name: 'Save and Connect' })
-  const cancel = page.getByRole('button', { name: 'Cancel', exact: true })
-  const status = page.locator('#status')
-  const codecRequests: string[] = []
-  const moduleRequests: string[] = []
-  page.on('request', request => {
-    if (request.url() === codecUrl) codecRequests.push(request.url())
-    if (codecModule.test(request.url())) moduleRequests.push(request.url())
-  })
-  async function expectConnection(path: string, compressed: boolean) {
-    await expect(status).toHaveText('Connected')
-    await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
-    const session = sessions.at(-1)!
-    expect(session.path).toBe(path)
-    expect(session.protocol).toBe(compressed ? zstd : '')
-    expect(session.methods[0]).toBe('initialize')
-    expect(session.methods.filter(method => method === 'initialize')).toHaveLength(1)
-    expect(session.types.every(binary => binary === compressed)).toBe(true)
-  }
-
-  await page.routeWebSocket('**/codex/ws', socket => socket.close())
-  await page.goto('/')
-  await url.fill(`${endpoint}/compressed`)
-  await expect(compression).toBeChecked()
-  await compression.uncheck()
-  await save.click()
-  await expectConnection('/compressed', false)
-  expect(upgrades).toEqual([['/compressed', undefined]])
-
-  await settings.click()
-  await expect(compression).not.toBeChecked()
-  await compression.check()
-  await page.getByLabel('Attachment directory on App Server').fill('relative/path')
-  await save.click()
-  await expect(page.getByRole('dialog', { name: 'Connection Settings' }).getByRole('alert')).toContainText('absolute Linux path')
-  expect(upgrades).toHaveLength(1)
-  await page.getByLabel('Attachment directory on App Server').clear()
-  await cancel.click()
-  await expect(status).toHaveText('Connected')
-  expect(upgrades).toHaveLength(1)
-
-  await page.reload()
-  await expectConnection('/compressed', false)
-  await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
-  await expectConnection('/compressed', false)
-  expect(codecRequests).toHaveLength(0)
-  expect(moduleRequests).toHaveLength(0)
-
-  await settings.click()
-  await expect(compression).not.toBeChecked()
-  await url.fill(`${endpoint}/compressed-other`)
-  await expect(compression).toBeChecked()
-  await save.click()
-  await expectConnection('/compressed-other', true)
-  expect(codecRequests).toHaveLength(1)
-  expect(moduleRequests).toHaveLength(1)
-
-  await settings.click()
-  await url.fill(`  ${endpoint}/compressed  `)
-  await expect(compression).not.toBeChecked()
-  await compression.check()
-  await save.click()
-  await expectConnection('/compressed', true)
-  await page.reload()
-  await expectConnection('/compressed', true)
-
-  expect(upgrades).toEqual([
-    ['/compressed', undefined], ['/compressed', undefined], ['/compressed', undefined],
-    ['/compressed-other', offers], ['/compressed', offers], ['/compressed', offers],
-  ])
-  expect(failures).toEqual([])
-})
-
-test('falls back to text before RPC when the compression module cannot load', async ({ page, compressionServer }) => {
-  const { endpoint, upgrades, sessions, failures } = compressionServer
-  let moduleRequests = 0
-  await page.route(codecModule, async route => {
-    moduleRequests += 1
-    await route.abort()
-  })
-  await page.addInitScript(url => localStorage.setItem('codex-webui.v2.endpoint', url), `${endpoint}/compressed`)
-  await page.goto('/')
-  await expect(page.locator('#status')).toHaveText('Connected')
-  await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
-  expect(moduleRequests).toBe(1)
-  expect(upgrades).toEqual([['/compressed', offers], ['/compressed', undefined]])
-  expect(sessions[0].methods).toEqual([])
-  expect(sessions[1].methods.filter(method => method === 'initialize')).toEqual(['initialize'])
-  expect(sessions[1].types.every(binary => !binary)).toBe(true)
-  expect(failures).toEqual([])
-})
-
-test('falls back to text before RPC when the CDN codec fails integrity verification', async ({ page, compressionServer }) => {
-  const { endpoint, upgrades, sessions, failures } = compressionServer
-  let codecRequests = 0
-  await page.routeWebSocket('**/codex/ws', socket => socket.close())
-  await page.route(codecUrl, async route => {
-    codecRequests += 1
-    const response = await route.fetch()
-    expect(response.ok()).toBe(true)
-    // Change the hash while leaving the binding able to initialize.
-    await route.fulfill({
-      contentType: 'text/javascript',
-      headers: { 'Access-Control-Allow-Origin': '*' },
-      body: `${await response.text()}\n// Modified CDN response.`,
     })
-  })
-  await page.goto('/')
-  await page.getByLabel('WebSocket URL').fill(`${endpoint}/compressed`)
-  await page.getByRole('button', { name: 'Save and Connect' }).click()
-  await expect(page.locator('#status')).toHaveText('Connected')
-  await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
-  expect(codecRequests).toBe(1)
-  expect(upgrades).toEqual([['/compressed', offers], ['/compressed', undefined]])
-  expect(sessions.map(session => session.methods.filter(method => method === 'initialize'))).toEqual([[], ['initialize']])
-  expect(sessions[0].methods).toEqual([])
-  expect(sessions[1].types.every(binary => !binary)).toBe(true)
-  expect(failures).toEqual([])
-})
+  }
 
-test.describe('shared compression', () => {
-  test.use({ sharedWorker: true })
-
-  test('negotiates zstd in the worker and defers a saved change until the next shared connection', async ({
-    page, context, compressionServer,
-  }) => {
+  test('negotiates binary and text upgrades, falls back once on a legacy proxy, and sends each operation once', async ({ page, compressionServer }) => {
     const { endpoint, upgrades, sessions, failures } = compressionServer
-    await context.addInitScript(url => localStorage.setItem('codex-webui.v2.endpoint', url), `${endpoint}/compressed`)
-    const other = await context.newPage()
-    const tabs = [page, other]
-    const settings = (tab: typeof page) => tab.getByRole('button', { name: 'Connection Settings', exact: true })
-    async function expectMethod(tab: typeof page, method: string) {
-      await settings(tab).click()
-      const diagnostics = tab.locator('#connection-diagnostics')
+    const moduleRequests: string[] = []
+    page.on('request', request => {
+      if (codecModule.test(request.url())) moduleRequests.push(request.url())
+    })
+    await page.routeWebSocket('**/codex/ws', socket => socket.close())
+    await page.goto('/')
+    const expectedTypes = { disabled: json, legacy: '', compressed: zstd }
+    for (const [mode, protocol] of Object.entries(expectedTypes)) {
+      if (mode !== 'disabled') await page.getByRole('button', { name: 'Connection Settings' }).click()
+      await page.getByLabel('WebSocket URL').fill(`${endpoint}/${mode}`)
+      await page.getByRole('button', { name: 'Save and Connect' }).click()
+      await expect(page.locator('#status')).toHaveText('Connected')
+      await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
+      const session = sessions.at(-1)!
+      expect(session.path).toBe('/' + mode)
+      expect(session.protocol).toBe(protocol)
+      expect(session.methods[0]).toBe('initialize')
+      expect(session.methods.filter(method => method === 'initialize')).toHaveLength(1)
+      expect(session.methods).toContain('thread/list')
+      await page.getByRole('button', { name: 'Connection Settings', exact: true }).click()
+      const diagnostics = page.locator('#connection-diagnostics')
       if (await diagnostics.getAttribute('open') === null) await diagnostics.locator('summary').click()
-      await expect(diagnostics.locator('#diagnostic-method')).toHaveText(method)
-      await tab.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(diagnostics.locator('#diagnostic-status')).toHaveText('Connected')
+      await expect(diagnostics.locator('#diagnostic-scheme')).toHaveText('ws')
+      await expect(diagnostics.locator('#diagnostic-method')).toHaveText(protocol || 'JSON without subprotocol')
+      await expect(diagnostics.locator('#diagnostic-response-time')).toHaveText(/^\d+ ms$/)
+      await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+
+      if (mode === 'compressed') {
+        expect(session.window).toBe(0x48)
+        await page.locator('#threads [data-thread-id=alpha]').click()
+        await page.getByRole('button', { name: 'Conversation actions' }).click()
+        await page.getByRole('button', { name: 'Rename', exact: true }).click()
+        await page.getByRole('textbox', { name: 'Thread name' }).fill('日本語の会話')
+        await page.getByRole('button', { name: 'Save name' }).click()
+        await expect(page.locator('#title')).toHaveText('日本語の会話')
+        await page.getByRole('dialog', { name: '日本語の会話' }).getByRole('button', { name: 'Close' }).click()
+      }
+      expect(moduleRequests).toHaveLength(mode === 'compressed' ? 1 : 0)
+      expect(session.types.every(binary => binary === (mode === 'compressed'))).toBe(true)
+    }
+    expect(upgrades).toEqual([
+      ['/disabled', offers], ['/legacy', offers], ['/legacy', undefined], ['/compressed', offers],
+    ])
+    expect(sessions.map(s => s.methods.filter(method => method === 'initialize').length)).toEqual([1, 0, 1, 1])
+    expect(sessions.map(s => s.methods.filter(method => method === 'thread/name/set').length)).toEqual([0, 0, 0, 1])
+    expect(failures).toEqual([])
+  })
+
+  test('saves a text-only preference per endpoint and restores automatic compression when enabled', { tag: '@persistence' }, async ({ page, compressionServer }) => {
+    const { endpoint, upgrades, sessions, failures } = compressionServer
+    const settings = page.getByRole('button', { name: 'Connection Settings', exact: true })
+    const url = page.getByLabel('WebSocket URL')
+    const compression = page.getByRole('checkbox', { name: 'Use zstd compression when available' })
+    const save = page.getByRole('button', { name: 'Save and Connect' })
+    const cancel = page.getByRole('button', { name: 'Cancel', exact: true })
+    const status = page.locator('#status')
+    const codecRequests: string[] = []
+    const moduleRequests: string[] = []
+    page.on('request', request => {
+      if (request.url() === codecUrl) codecRequests.push(request.url())
+      if (codecModule.test(request.url())) moduleRequests.push(request.url())
+    })
+    async function expectConnection(path: string, compressed: boolean) {
+      await expect(status).toHaveText('Connected')
+      await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
+      const session = sessions.at(-1)!
+      expect(session.path).toBe(path)
+      expect(session.protocol).toBe(compressed ? zstd : '')
+      expect(session.methods[0]).toBe('initialize')
+      expect(session.methods.filter(method => method === 'initialize')).toHaveLength(1)
+      expect(session.types.every(binary => binary === compressed)).toBe(true)
     }
 
-    await Promise.all(tabs.map(tab => tab.goto('/#/thread/alpha')))
-    for (const tab of tabs) await expect(tab.locator('#status')).toHaveText('Connected')
-    expect(upgrades).toEqual([['/compressed', offers]])
-    expect(sessions[0].methods.slice(0, 2)).toEqual(['initialize', 'initialized'])
-    expect(sessions[0].types.every(Boolean)).toBe(true)
-    await expectMethod(page, zstd)
+    await page.routeWebSocket('**/codex/ws', socket => socket.close())
+    await page.goto('/')
+    await url.fill(`${endpoint}/compressed`)
+    await expect(compression).toBeChecked()
+    await compression.uncheck()
+    await save.click()
+    await expectConnection('/compressed', false)
+    expect(upgrades).toEqual([['/compressed', undefined]])
 
-    await settings(page).click()
-    await page.getByRole('checkbox', { name: 'Use zstd compression when available' }).uncheck()
+    await settings.click()
+    await expect(compression).not.toBeChecked()
+    await compression.check()
+    await page.getByLabel('Attachment directory on App Server').fill('relative/path')
+    await save.click()
+    await expect(page.getByRole('dialog', { name: 'Connection Settings' }).getByRole('alert')).toContainText('absolute Linux path')
+    expect(upgrades).toHaveLength(1)
+    await page.getByLabel('Attachment directory on App Server').clear()
+    await cancel.click()
+    await expect(status).toHaveText('Connected')
+    expect(upgrades).toHaveLength(1)
+
+    await page.reload()
+    await expectConnection('/compressed', false)
+    await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
+    await expectConnection('/compressed', false)
+    expect(codecRequests).toHaveLength(0)
+    expect(moduleRequests).toHaveLength(0)
+
+    await settings.click()
+    await expect(compression).not.toBeChecked()
+    await url.fill(`${endpoint}/compressed-other`)
+    await expect(compression).toBeChecked()
+    await save.click()
+    await expectConnection('/compressed-other', true)
+    expect(codecRequests).toHaveLength(1)
+    expect(moduleRequests).toHaveLength(1)
+
+    await settings.click()
+    await url.fill(`  ${endpoint}/compressed  `)
+    await expect(compression).not.toBeChecked()
+    await compression.check()
+    await save.click()
+    await expectConnection('/compressed', true)
+    await page.reload()
+    await expectConnection('/compressed', true)
+
+    expect(upgrades).toEqual([
+      ['/compressed', undefined], ['/compressed', undefined], ['/compressed', undefined],
+      ['/compressed-other', offers], ['/compressed', offers], ['/compressed', offers],
+    ])
+    expect(failures).toEqual([])
+  })
+
+  test('falls back to text before RPC when the compression module cannot load', async ({ page, compressionServer }) => {
+    const { endpoint, upgrades, sessions, failures } = compressionServer
+    let moduleRequests = 0
+    await page.route(codecModule, async route => {
+      moduleRequests += 1
+      await route.abort()
+    })
+    await page.addInitScript(url => localStorage.setItem('codex-webui.v2.endpoint', url), `${endpoint}/compressed`)
+    await page.goto('/')
+    await expect(page.locator('#status')).toHaveText('Connected')
+    await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
+    expect(moduleRequests).toBe(1)
+    expect(upgrades).toEqual([['/compressed', offers], ['/compressed', undefined]])
+    expect(sessions[0].methods).toEqual([])
+    expect(sessions[1].methods.filter(method => method === 'initialize')).toEqual(['initialize'])
+    expect(sessions[1].types.every(binary => !binary)).toBe(true)
+    expect(failures).toEqual([])
+  })
+
+  test('falls back to text before RPC when the CDN codec fails integrity verification', async ({ page, compressionServer }) => {
+    const { endpoint, upgrades, sessions, failures } = compressionServer
+    let codecRequests = 0
+    await page.routeWebSocket('**/codex/ws', socket => socket.close())
+    await page.route(codecUrl, async route => {
+      codecRequests += 1
+      const response = await route.fetch()
+      expect(response.ok()).toBe(true)
+      // Change the hash while leaving the binding able to initialize.
+      await route.fulfill({
+        contentType: 'text/javascript',
+        headers: { 'Access-Control-Allow-Origin': '*' },
+        body: `${await response.text()}\n// Modified CDN response.`,
+      })
+    })
+    await page.goto('/')
+    await page.getByLabel('WebSocket URL').fill(`${endpoint}/compressed`)
     await page.getByRole('button', { name: 'Save and Connect' }).click()
     await expect(page.locator('#status')).toHaveText('Connected')
-    expect(upgrades).toHaveLength(1)
-    for (const tab of tabs) await expectMethod(tab, zstd)
-
-    await other.locator('#reconnect').click()
-    await expect.poll(() => sessions.length).toBe(2)
-    for (const tab of tabs) await expect(tab.locator('#status')).toHaveText('Connected')
+    await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
+    expect(codecRequests).toBe(1)
     expect(upgrades).toEqual([['/compressed', offers], ['/compressed', undefined]])
-    expect(sessions[1].methods.slice(0, 2)).toEqual(['initialize', 'initialized'])
+    expect(sessions.map(session => session.methods.filter(method => method === 'initialize'))).toEqual([[], ['initialize']])
+    expect(sessions[0].methods).toEqual([])
     expect(sessions[1].types.every(binary => !binary)).toBe(true)
-    for (const tab of tabs) await expectMethod(tab, 'JSON without subprotocol')
     expect(failures).toEqual([])
+  })
+
+  test.describe('shared compression', () => {
+    test.use({ sharedWorker: true })
+
+    test('negotiates zstd in the worker and defers a saved change until the next shared connection', { tag: '@persistence' }, async ({
+      page, context, compressionServer,
+    }) => {
+      const { endpoint, upgrades, sessions, failures } = compressionServer
+      await context.addInitScript(url => localStorage.setItem('codex-webui.v2.endpoint', url), `${endpoint}/compressed`)
+      const other = await context.newPage()
+      const tabs = [page, other]
+      const settings = (tab: typeof page) => tab.getByRole('button', { name: 'Connection Settings', exact: true })
+      async function expectMethod(tab: typeof page, method: string) {
+        await settings(tab).click()
+        const diagnostics = tab.locator('#connection-diagnostics')
+        if (await diagnostics.getAttribute('open') === null) await diagnostics.locator('summary').click()
+        await expect(diagnostics.locator('#diagnostic-method')).toHaveText(method)
+        await tab.getByRole('button', { name: 'Cancel', exact: true }).click()
+      }
+
+      await Promise.all(tabs.map(tab => tab.goto('/#/thread/alpha')))
+      for (const tab of tabs) await expect(tab.locator('#status')).toHaveText('Connected')
+      expect(upgrades).toEqual([['/compressed', offers]])
+      expect(sessions[0].methods.slice(0, 2)).toEqual(['initialize', 'initialized'])
+      expect(sessions[0].types.every(Boolean)).toBe(true)
+      await expectMethod(page, zstd)
+
+      await settings(page).click()
+      await page.getByRole('checkbox', { name: 'Use zstd compression when available' }).uncheck()
+      await page.getByRole('button', { name: 'Save and Connect' }).click()
+      await expect(page.locator('#status')).toHaveText('Connected')
+      expect(upgrades).toHaveLength(1)
+      for (const tab of tabs) await expectMethod(tab, zstd)
+
+      await other.locator('#reconnect').click()
+      await expect.poll(() => sessions.length).toBe(2)
+      for (const tab of tabs) await expect(tab.locator('#status')).toHaveText('Connected')
+      expect(upgrades).toEqual([['/compressed', offers], ['/compressed', undefined]])
+      expect(sessions[1].methods.slice(0, 2)).toEqual(['initialize', 'initialized'])
+      expect(sessions[1].types.every(binary => !binary)).toBe(true)
+      for (const tab of tabs) await expectMethod(tab, 'JSON without subprotocol')
+      expect(failures).toEqual([])
+    })
   })
 })

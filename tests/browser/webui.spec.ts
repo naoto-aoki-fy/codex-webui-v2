@@ -691,7 +691,7 @@ async function createEmptyThread(page: Page) {
   await page.getByRole('button', { name: 'Create new thread', exact: true }).click()
 }
 
-test('switches servers, restores endpoint-specific drafts and recovers from a failed URL', async ({ page, baseURL }) => {
+test('switches servers, restores endpoint-specific drafts and recovers from a failed URL', { tag: ['@connection', '@composer', '@persistence', '@threads'] }, async ({ page, baseURL }) => {
   const defaultEndpoint = new URL('/codex/ws', baseURL!.replace(/^http/, 'ws')).href
   const remoteEndpoint = 'wss://pc.example.test/codex/ws'
   const failedEndpoint = 'wss://unreachable.example.test/codex/ws'
@@ -792,7 +792,7 @@ test('switches servers, restores endpoint-specific drafts and recovers from a fa
   expect(local.sockets).toHaveLength(3)
 })
 
-test('creates, streams, handles both approvals, interrupts and restores the thread', async ({ page }) => {
+test('creates, streams, handles both approvals, interrupts and restores the thread', { tag: ['@composer', '@approvals-subagents', '@history', '@protocol', '@threads'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/')
   await expect(page.locator('#status')).toHaveText('Connected')
@@ -869,7 +869,7 @@ test('creates, streams, handles both approvals, interrupts and restores the thre
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
 })
 
-test('places terminal turn status at the end and exposes Completed only to screen readers', async ({ page }) => {
+test('places terminal turn status at the end and exposes Completed only to screen readers', { tag: '@history' }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/#/thread/alpha')
   await expect(page.locator('#draft')).toBeEnabled()
@@ -889,7 +889,7 @@ test('places terminal turn status at the end and exposes Completed only to scree
   await expectBottomTurnStatus(failed, 'Failed')
 })
 
-test('paginates native history and ignores a delayed resume after switching threads', async ({ page }) => {
+test('paginates native history and ignores a delayed resume after switching threads', { tag: ['@history', '@threads', '@protocol', '@smoke'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.deferAlpha()
   await page.goto('/')
@@ -905,7 +905,7 @@ test('paginates native history and ignores a delayed resume after switching thre
   await expect(page.locator('[data-type=agentMessage] .markdown')).toHaveText(['Older history', 'Recent history'])
 })
 
-test('retains two native sidebar pages on reconnect and updates them on the first list notification', async ({ page }) => {
+test('retains two native sidebar pages on reconnect and updates them on the first list notification', { tag: ['@threads', '@connection', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.useNativeSidebar()
   const oldRows = Array.from({ length: 16 }, (_, index) => ({ ...alpha, id: `range-${index}`,
@@ -966,7 +966,7 @@ test('retains two native sidebar pages on reconnect and updates them on the firs
   await expect.poll(() => lists().at(-1)?.params?.cursor).toBe('new-tail')
 })
 
-test('keeps both native sidebar pages on refresh failure and retires a pending refresh on destination change', async ({ page }) => {
+test('keeps both native sidebar pages on refresh failure and retires a pending refresh on destination change', { tag: ['@threads', '@connection', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.useNativeSidebar()
   const remoteEndpoint = 'wss://sidebar-refresh.example.test/codex/ws'
@@ -1013,7 +1013,7 @@ test('keeps both native sidebar pages on refresh failure and retires a pending r
   await expect(page.locator('#thread-list-feedback')).toBeHidden()
 })
 
-test('refreshes only the visible search and discards an old query when the filter changes', async ({ page }) => {
+test('refreshes only the visible search and discards an old query when the filter changes', { tag: ['@threads', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.useNativeSidebar()
   await page.goto('/')
@@ -1040,7 +1040,7 @@ test('refreshes only the visible search and discards an old query when the filte
     .toEqual(['Alpha', 'Beta'])
 })
 
-test('restores an unconfirmed message and reconnects without replay on mobile', async ({ page }) => {
+test('restores an unconfirmed message and reconnects without replay on mobile', { tag: ['@composer', '@connection', '@history', '@persistence', '@mobile', '@protocol', '@smoke'] }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   const fixture = await installFixture(page)
   fixture.disconnectSubmit()
@@ -1079,7 +1079,7 @@ test('restores an unconfirmed message and reconnects without replay on mobile', 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
 })
 
-test('keeps a healthy socket and in-progress response across a tab return', async ({ page }) => {
+test('keeps a healthy socket and in-progress response across a tab return', { tag: ['@connection', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/#/thread/alpha')
   await expect(page.locator('#status')).toHaveText('Connected')
@@ -1101,7 +1101,7 @@ test('keeps a healthy socket and in-progress response across a tab return', asyn
   expect(fixture.sockets).toHaveLength(1)
 })
 
-test('reconnects after a tab return and restores history and approvals without replaying the uncertain send', async ({ page }) => {
+test('reconnects after a tab return and restores history and approvals without replaying the uncertain send', { tag: ['@connection', '@history', '@approvals-subagents', '@composer', '@persistence', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', true)
   fixture.disconnectSubmit()
   await page.goto('/#/thread/alpha')
@@ -1137,7 +1137,7 @@ test('reconnects after a tab return and restores history and approvals without r
 })
 
 for (const choice of ['Insert at top', 'Replace current draft', 'Discard stashed message'] as const) {
-  test(`recovers uploaded files and a separate next draft after reload with ${choice}`, async ({ page }) => {
+  test(`recovers uploaded files and a separate next draft after reload with ${choice}`, { tag: ['@workspace', '@composer', '@persistence', '@protocol'] }, async ({ page }) => {
     const fixture = await installFixture(page, '**/codex/ws', false, true)
     fixture.enableWorkspaceCommands()
     fixture.deferSubmit()
@@ -1194,7 +1194,7 @@ for (const choice of ['Insert at top', 'Replace current draft', 'Discard stashed
   })
 }
 
-test('keeps both image sets when inserting would exceed the attachment limit', async ({ page }) => {
+test('keeps both image sets when inserting would exceed the attachment limit', { tag: ['@workspace', '@composer', '@persistence'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.deferSteering()
   await page.goto('/#/thread/alpha')
@@ -1231,7 +1231,7 @@ test('keeps both image sets when inserting would exceed the attachment limit', a
   expect(fixture.frames.filter(frame => frame.method === 'turn/steer')).toHaveLength(1)
 })
 
-test('keeps the input and attachments when browser storage rejects the send', async ({ page }) => {
+test('keeps the input and attachments when browser storage rejects the send', { tag: ['@workspace', '@composer', '@persistence'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/#/thread/alpha')
   const draft = page.getByRole('textbox', { name: 'Message' })
@@ -1249,7 +1249,7 @@ test('keeps the input and attachments when browser storage rejects the send', as
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
 })
 
-test('a delayed acknowledgment leaves the selected thread and both next drafts intact', async ({ page }) => {
+test('a delayed acknowledgment leaves the selected thread and both next drafts intact', { tag: ['@threads', '@composer', '@persistence', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true)
   fixture.deferSubmit()
   await page.goto('/#/thread/alpha')
@@ -1269,7 +1269,7 @@ test('a delayed acknowledgment leaves the selected thread and both next drafts i
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
 })
 
-test('coalesces cached page restoration and visibility return in either event order', async ({ page }) => {
+test('coalesces cached page restoration and visibility return in either event order', { tag: '@connection' }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/')
   const status = page.locator('#status')
@@ -1292,7 +1292,7 @@ test('coalesces cached page restoration and visibility return in either event or
   }
 })
 
-test('offers manual reconnect after a failed automatic attempt for a late disconnect', async ({ page }) => {
+test('offers manual reconnect after a failed automatic attempt for a late disconnect', { tag: '@connection' }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/')
   const status = page.locator('#status')
@@ -1310,7 +1310,7 @@ test('offers manual reconnect after a failed automatic attempt for a late discon
   expect(fixture.sockets).toHaveLength(3)
 })
 
-test('coalesces streaming DOM updates and preserves the composer selection', async ({ page }) => {
+test('coalesces streaming DOM updates and preserves the composer selection', { tag: ['@history', '@composer'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/')
   await page.getByRole('link', { name: /Alpha/ }).click()
@@ -1343,7 +1343,7 @@ test('coalesces streaming DOM updates and preserves the composer selection', asy
   expect(await draft.evaluate(node => [node.selectionStart, node.selectionEnd])).toEqual([2, 7])
 })
 
-test('requires file change details before accepting an approval', async ({ page }) => {
+test('requires file change details before accepting an approval', { tag: ['@approvals-subagents', '@history', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/')
   await page.getByRole('link', { name: /Alpha/ }).click()
@@ -1364,7 +1364,7 @@ test('requires file change details before accepting an approval', async ({ page 
 })
 
 for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }]) {
-  test(`fits a 12-thread list and a compact conversation at ${viewport.width} × ${viewport.height}`, async ({ page }) => {
+  test(`fits a 12-thread list and a compact conversation at ${viewport.width} × ${viewport.height}`, { tag: ['@threads', '@history', '@mobile'] }, async ({ page }) => {
     await page.setViewportSize(viewport)
     const fixture = await installFixture(page)
     fixture.populateLongLists()
@@ -1481,7 +1481,7 @@ for (const viewport of [{ width: 320, height: 568 }, { width: 390, height: 760 }
   })
 }
 
-test('opens and dismisses the drawer without changing the selected conversation', async ({ page }) => {
+test('opens and dismisses the drawer without changing the selected conversation', { tag: ['@threads', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   await installFixture(page)
   await page.goto('/#/thread/alpha')
@@ -1508,7 +1508,7 @@ test('opens and dismisses the drawer without changing the selected conversation'
   await expect(page).toHaveURL(/#\/thread\/beta$/)
 })
 
-test('resizes the desktop sidebar and retains the width after a reload', async ({ page }) => {
+test('resizes the desktop sidebar and retains the width after a reload', { tag: ['@threads', '@persistence'] }, async ({ page }) => {
   await installFixture(page)
   await page.goto('/#/thread/alpha')
   const divider = page.getByRole('separator', { name: 'Resize sidebar' })
@@ -1530,7 +1530,7 @@ test('resizes the desktop sidebar and retains the width after a reload', async (
   await expect(divider).toHaveAttribute('aria-valuenow', '376')
 })
 
-test('preserves the draft through composer views and can stop with the editor hidden', async ({ page }) => {
+test('preserves the draft through composer views and can stop with the editor hidden', { tag: '@composer' }, async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 })
   const fixture = await installFixture(page)
   await page.goto('/#/thread/alpha')
@@ -1564,7 +1564,7 @@ test('preserves the draft through composer views and can stop with the editor hi
 })
 
 for (const width of [1280, 390]) {
-  test(`floats the minimized Composer above the end of history and request panels at ${width}px`, async ({ page }) => {
+  test(`floats the minimized Composer above the end of history and request panels at ${width}px`, { tag: ['@composer', '@history', '@approvals-subagents', '@threads', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 })
     const fixture = await installFixture(page)
     fixture.setRecentItems([agent(Array.from({ length: 70 }, (_, index) => `History paragraph ${index + 1}`).join('\n\n'))])
@@ -1654,7 +1654,7 @@ for (const width of [1280, 390]) {
 }
 
 for (const action of ['Send', 'Steer'] as const) {
-  test(`inserts a newline with Enter and restores history on ${action} from expanded input`, async ({ page }) => {
+  test(`inserts a newline with Enter and restores history on ${action} from expanded input`, { tag: ['@composer', '@history'] }, async ({ page }) => {
     const fixture = await installFixture(page)
     await page.goto('/#/thread/alpha')
     const history = page.getByLabel('Conversation history')
@@ -1709,7 +1709,7 @@ for (const action of ['Send', 'Steer'] as const) {
   })
 }
 
-test('keeps the visible paragraph in place when the final older page removes the pagination button', async ({ page }) => {
+test('keeps the visible paragraph in place when the final older page removes the pagination button', { tag: '@history' }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   const fixture = await installFixture(page)
   const lines = 'A line of history.\n\n'.repeat(45)
@@ -1724,7 +1724,7 @@ test('keeps the visible paragraph in place when the final older page removes the
   expect(Math.abs((await paragraph.boundingBox())!.y - before)).toBeLessThanOrEqual(1)
 })
 
-test('scrolls the entire desktop sidebar independently of conversation history', async ({ page }) => {
+test('scrolls the entire desktop sidebar independently of conversation history', { tag: ['@threads', '@history'] }, async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 550 })
   const fixture = await installFixture(page)
   fixture.populateLongLists()
@@ -1784,7 +1784,7 @@ test('scrolls the entire desktop sidebar independently of conversation history',
   expect(Math.abs(finalHistoryTop - historyTop)).toBeLessThanOrEqual(1)
 })
 
-test('recovers a failed initial connection from the list and keeps it open on reconnect', async ({ page, baseURL }) => {
+test('recovers a failed initial connection from the list and keeps it open on reconnect', { tag: ['@connection', '@threads'] }, async ({ page, baseURL }) => {
   await page.setViewportSize({ width: 320, height: 568 })
   const remoteEndpoint = 'wss://pc.example.test/codex/ws'
   const defaultEndpoint = new URL('/codex/ws', baseURL!.replace(/^http/, 'ws')).href
@@ -1855,7 +1855,7 @@ test('recovers a failed initial connection from the list and keeps it open on re
   await expect(draft).toHaveValue('Draft before disconnect')
 })
 
-test('resizes the mobile draft on Shift+Enter and paste, and sends by Enter after IME confirmation', async ({ page, context }) => {
+test('resizes the mobile draft on Shift+Enter and paste, and sends by Enter after IME confirmation', { tag: ['@composer', '@mobile'] }, async ({ page, context }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const fixture = await installFixture(page)
@@ -1909,7 +1909,7 @@ test('resizes the mobile draft on Shift+Enter and paste, and sends by Enter afte
   ])
 })
 
-test('keeps send, stop and decisions reachable with long content in the dark mobile layout', async ({ page }) => {
+test('keeps send, stop and decisions reachable with long content in the dark mobile layout', { tag: ['@composer', '@approvals-subagents', '@history', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 })
   await page.emulateMedia({ colorScheme: 'dark' })
   const fixture = await installFixture(page)
@@ -1942,7 +1942,7 @@ test('keeps send, stop and decisions reachable with long content in the dark mob
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
 })
 
-test('keeps mobile approval details and decision destinations aligned through queue changes', async ({ page }) => {
+test('keeps mobile approval details and decision destinations aligned through queue changes', { tag: ['@approvals-subagents', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 })
   const fixture = await installFixture(page)
   fixture.populateLongLists()
@@ -2026,7 +2026,7 @@ test('keeps mobile approval details and decision destinations aligned through qu
   await expect(title).toBeFocused()
 })
 
-test('renders native historical and live reasoning, plan, command and file changes', async ({ page }) => {
+test('renders native historical and live reasoning, plan, command and file changes', { tag: ['@history', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.setRecentItems([
     { id: 'history-plan', type: 'plan', text: 'Stored proposed plan' },
@@ -2134,7 +2134,7 @@ test('renders native historical and live reasoning, plan, command and file chang
   await expect(page.getByText(/Late Alpha content|Review Completed|Authoritative summary/)).toHaveCount(0)
 })
 
-test('keeps long code, commands and diffs inside a mobile conversation', async ({ page }) => {
+test('keeps long code, commands and diffs inside a mobile conversation', { tag: ['@history', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 740 })
   const fixture = await installFixture(page)
   await page.goto('/')
@@ -2164,7 +2164,7 @@ test('keeps long code, commands and diffs inside a mobile conversation', async (
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
 })
 
-test('loads Marked once on first Markdown and upgrades the latest visible bodies in place', async ({ page }) => {
+test('loads Marked once on first Markdown and upgrades the latest visible bodies in place', { tag: '@history' }, async ({ page }) => {
   const fixture = await installFixture(page)
   const source = 'Earlier **history**\n\n' + 'A history paragraph.\n\n'.repeat(60)
   fixture.setRecentItems([agent(source), { id: 'anchor', type: 'agentMessage', text: '**Reading anchor**' }])
@@ -2219,7 +2219,7 @@ test('loads Marked once on first Markdown and upgrades the latest visible bodies
   expect(requests).toBe(1)
 })
 
-test('upgrades the selected thread after switching while Marked loads', async ({ page }) => {
+test('upgrades the selected thread after switching while Marked loads', { tag: ['@history', '@threads'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.setRecentItems([agent('**Alpha history**')])
   const response = Promise.withResolvers<void>()
@@ -2247,7 +2247,7 @@ test('upgrades the selected thread after switching while Marked loads', async ({
 })
 
 for (const failure of ['network failure', 'CSP rejection', 'tampered response'] as const) {
-  test('preserves plain text and copy during loading and after ' + failure, async ({ page, context }) => {
+  test('preserves plain text and copy during loading and after ' + failure, { tag: '@history' }, async ({ page, context }) => {
     const fixture = await installFixture(page)
     const userSource = '  **Question**  \n\n\tA detail'
     const replySource = '**Answer**\n\n  A detail\t '
@@ -2333,7 +2333,7 @@ for (const failure of ['network failure', 'CSP rejection', 'tampered response'] 
   })
 }
 
-test('keeps the reading position during streaming and follows output near the bottom', async ({ page }) => {
+test('keeps the reading position during streaming and follows output near the bottom', { tag: '@history' }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.setRecentItems([agent('Earlier history\n' + 'History line\n'.repeat(100))])
   await page.goto('/')
@@ -2353,7 +2353,7 @@ test('keeps the reading position during streaming and follows output near the bo
   expect(await scroll.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThan(2)
 })
 
-test('places conversation status after the Goal and preserves the reading position when it changes', async ({ page }) => {
+test('places conversation status after the Goal and preserves the reading position when it changes', { tag: ['@history', '@goals-skills'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.setRecentItems([agent(Array.from({ length: 80 }, (_, index) => `Saved paragraph ${index + 1}`).join('\n\n'))])
   await page.goto('/#/thread/alpha')
@@ -2409,7 +2409,7 @@ test('places conversation status after the Goal and preserves the reading positi
   expect(await paragraphTop()).toBe(previousParagraph)
 })
 
-test('supports the selection clipboard fallback and reports when copying is unavailable', async ({ page }) => {
+test('supports the selection clipboard fallback and reports when copying is unavailable', { tag: '@history' }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', { value: undefined })
@@ -2457,7 +2457,7 @@ test('supports the selection clipboard fallback and reports when copying is unav
   expect(await execution.getByLabel('Command output', { exact: true }).textContent()).toBe(output)
 })
 
-test('crossfades only the copied button after clipboard success and restarts on re-copy', async ({ page }) => {
+test('crossfades only the copied button after clipboard success and restarts on re-copy', { tag: '@history' }, async ({ page }) => {
   const fixture = await installFixture(page)
   const source = 'Answer with a [reference](https://example.org)\n\n```ts\nconst value = 1\n```'
   fixture.setRecentItems([agent(source)])
@@ -2550,7 +2550,7 @@ test('crossfades only the copied button after clipboard success and restarts on 
 test.describe('touch copy feedback with reduced motion', () => {
   test.use({ viewport: { width: 390, height: 760 }, hasTouch: true, reducedMotion: 'reduce' })
 
-  test('shows the check for one second and switches back without fading', async ({ page }) => {
+  test('shows the check for one second and switches back without fading', { tag: ['@history', '@mobile'] }, async ({ page }) => {
     const fixture = await installFixture(page)
     fixture.setRecentItems([agent('Copy on touch')])
     await page.addInitScript(() => {
@@ -2588,7 +2588,7 @@ test.describe('touch copy feedback with reduced motion', () => {
 })
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 }]) {
-  test(`follows OS palette changes at ${viewport.width}×${viewport.height}`, async ({ page }, testInfo) => {
+  test(`follows OS palette changes at ${viewport.width}×${viewport.height}`, { tag: ['@threads', '@history', '@composer', ...(viewport.width < 768 ? ['@mobile'] : [])] }, async ({ page }, testInfo) => {
     await page.setViewportSize(viewport)
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
     const fixture = await installFixture(page, '**/codex/ws', false, false, true)
@@ -2789,7 +2789,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
   })
 }
 
-test('renders historical Markdown with safe links and without active HTML or embedded requests', async ({ page }) => {
+test('renders historical Markdown with safe links and without active HTML or embedded requests', { tag: '@history' }, async ({ page }) => {
   const fixture = await installFixture(page)
   const remote = 'https://markdown-test.invalid'
   const externalRequests: string[] = []
@@ -2857,7 +2857,7 @@ test('renders historical Markdown with safe links and without active HTML or emb
   await expect(user.locator('strong')).toHaveText('literal')
 })
 
-test('streams incomplete Markdown, reuses stable blocks and copies fenced code', async ({ page }) => {
+test('streams incomplete Markdown, reuses stable blocks and copies fenced code', { tag: '@history' }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.addInitScript(() => {
     const copied: string[] = []
@@ -2910,7 +2910,7 @@ test('streams incomplete Markdown, reuses stable blocks and copies fenced code',
   ])
 })
 
-test('copies each Codex response as Markdown while streaming, after completion and from saved history', async ({ page }) => {
+test('copies each Codex response as Markdown while streaming, after completion and from saved history', { tag: '@history' }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.addInitScript(() => {
     const writes: string[] = []
@@ -3000,7 +3000,7 @@ for (const [locale, normalTime] of [
   test.describe(`Item timestamps in ${locale}`, () => {
     test.use({ locale, timezoneId: 'Asia/Tokyo', viewport: { width: 320, height: 780 } })
 
-    test('shows dates through seconds and toggles precise details without overflow', async ({ page }) => {
+    test('shows dates through seconds and toggles precise details without overflow', { tag: ['@history', '@mobile'] }, async ({ page }) => {
       const fixture = await installFixture(page)
       const iso = '2026-12-01T05:23:07.492Z'
       const ms = Date.parse(iso)
@@ -3036,7 +3036,7 @@ for (const [locale, normalTime] of [
   })
 }
 
-test('copies Markdown from individual inputs, nested quotes, code and current plans', async ({ page }) => {
+test('copies Markdown from individual inputs, nested quotes, code and current plans', { tag: '@history' }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', { value: {
@@ -3142,7 +3142,7 @@ test('copies Markdown from individual inputs, nested quotes, code and current pl
 })
 
 for (const width of [1440, 360]) {
-  test(`places Markdown copy actions in their headers and native copy actions below their content at ${width}px`, async ({ page }) => {
+  test(`places Markdown copy actions in their headers and native copy actions below their content at ${width}px`, { tag: ['@history', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     const fixture = await installFixture(page)
     await page.addInitScript(() => {
@@ -3267,7 +3267,7 @@ for (const width of [1440, 360]) {
     }
   })
 
-  test(`places panel copy actions at the bottom right at ${width}px`, async ({ page }) => {
+  test(`places panel copy actions at the bottom right at ${width}px`, { tag: ['@approvals-subagents', '@connection', '@history', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     const fixture = await installFixture(page)
     fixture.enableWorkspaceCommands()
@@ -3305,7 +3305,7 @@ for (const width of [1440, 360]) {
   })
 }
 
-test('groups consecutive mixed operations while preserving disclosures and the reading position', async ({ page }) => {
+test('groups consecutive mixed operations while preserving disclosures and the reading position', { tag: '@history' }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.setRecentItems([agent('Earlier history\n\n' + 'History line\n'.repeat(120))])
   await page.goto('/#/thread/alpha')
@@ -3386,7 +3386,7 @@ test('groups consecutive mixed operations while preserving disclosures and the r
   await expect(groups.nth(1)).not.toHaveAttribute('open')
 })
 
-test('counts visible reasoning summaries in live and saved operation groups', async ({ page }) => {
+test('counts visible reasoning summaries in live and saved operation groups', { tag: ['@history', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/#/thread/alpha')
   await expect(page.getByText('Recent history')).toBeVisible()
@@ -3475,7 +3475,7 @@ test('counts visible reasoning summaries in live and saved operation groups', as
   await expect(saved.first().locator('blockquote em')).toBeVisible()
 })
 
-test('resolves references from later deltas and keeps pending content scoped to its thread', async ({ page }) => {
+test('resolves references from later deltas and keeps pending content scoped to its thread', { tag: ['@history', '@threads'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/')
   await page.getByRole('link', { name: /Alpha/ }).click()
@@ -3498,7 +3498,7 @@ test('resolves references from later deltas and keeps pending content scoped to 
   await expect(page.locator('#timeline')).not.toContainText(/Alpha only|streaming reference/)
 })
 
-test('configures native execution, restores per-thread settings, and isolates server catalogs', async ({ page }) => {
+test('configures native execution, restores per-thread settings, and isolates server catalogs', { tag: ['@providers', '@composer', '@connection', '@persistence', '@protocol'] }, async ({ page }) => {
   const local = await installFixture(page)
   const remoteEndpoint = 'wss://composer.example.test/codex/ws'
   await installFixture(page, remoteEndpoint, true)
@@ -3579,7 +3579,7 @@ test('configures native execution, restores per-thread settings, and isolates se
   await expect(speed).toBeHidden()
 })
 
-test('toggles Plan mode from the composer menu and sends the selected per-conversation mode', async ({ page }) => {
+test('toggles Plan mode from the composer menu and sends the selected per-conversation mode', { tag: ['@providers', '@composer', '@persistence', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.deferAlpha()
   fixture.inheritPlan('beta')
@@ -3680,7 +3680,7 @@ async function openExecutionSettings(page: Page) {
 
 for (const reload of [false, true]) {
   for (const selected of ['default', 'plan'] as const) {
-    test(`synchronizes ${selected} across tabs ${reload ? 'after reload' : 'without reload'}`, async ({ page, context }) => {
+    test(`synchronizes ${selected} across tabs ${reload ? 'after reload' : 'without reload'}`, { tag: ['@providers', '@composer', '@persistence'] }, async ({ page, context }) => {
       const first = await installFixture(page)
       const other = await context.newPage()
       const second = await installFixture(other)
@@ -3718,7 +3718,7 @@ for (const reload of [false, true]) {
   }
 }
 
-test('blocks Send when shared composer settings change before the storage event', async ({ page }) => {
+test('blocks Send when shared composer settings change before the storage event', { tag: ['@providers', '@composer', '@persistence'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/#/thread/alpha')
   const mode = await openExecutionSettings(page)
@@ -3743,7 +3743,7 @@ test('blocks Send when shared composer settings change before the storage event'
   ])
 })
 
-test('updates Automatic from server settings and preserves explicit Plan for the next turn', async ({ page }) => {
+test('updates Automatic from server settings and preserves explicit Plan for the next turn', { tag: ['@providers', '@composer', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/#/thread/alpha')
   const mode = await openExecutionSettings(page)
@@ -3789,7 +3789,7 @@ test('updates Automatic from server settings and preserves explicit Plan for the
 })
 
 for (const inherited of [false, true]) {
-  test(`disables Plan mode when the target preset is ${inherited ? 'missing' : 'incompatible'}`, async ({ page }) => {
+  test(`disables Plan mode when the target preset is ${inherited ? 'missing' : 'incompatible'}`, { tag: ['@providers', '@composer'] }, async ({ page }) => {
     const fixture = await installFixture(page)
     if (inherited) fixture.inheritPlan('alpha')
     fixture.setModes(inherited ? modes.filter(mode => mode.mode === 'plan')
@@ -3813,7 +3813,7 @@ for (const { method, loading, failure } of [
   { method: 'model/list', loading: 'Loading model catalog', failure: 'Model catalog unavailable' },
   { method: 'collaborationMode/list', loading: 'Loading collaboration modes', failure: 'Collaboration modes could not be loaded' },
 ]) {
-  test(`keeps saved Plan selected and blocks Send while ${method} is delayed or failed after reconnect`, async ({ page }) => {
+  test(`keeps saved Plan selected and blocks Send while ${method} is delayed or failed after reconnect`, { tag: ['@providers', '@composer', '@persistence', '@connection', '@protocol'] }, async ({ page }) => {
     const fixture = await installFixture(page)
     const tools = page.getByLabel('Attachments', { exact: true })
     const plan = page.getByRole('button', { name: 'Plan mode', exact: true })
@@ -3867,7 +3867,7 @@ for (const { method, loading, failure } of [
 }
 
 for (const recovery of ['Refetch model catalog', 'Automatic']) {
-  test(`recovers an incompatible saved Plan after reload via ${recovery}`, async ({ page }) => {
+  test(`recovers an incompatible saved Plan after reload via ${recovery}`, { tag: ['@providers', '@composer', '@persistence'] }, async ({ page }) => {
     const fixture = await installFixture(page)
     const tools = page.getByLabel('Attachments', { exact: true })
     const draft = page.getByRole('textbox', { name: 'Message' })
@@ -3906,7 +3906,7 @@ for (const recovery of ['Refetch model catalog', 'Automatic']) {
 }
 
 for (const end of ['completion', 'Stop']) {
-  test(`reserves Plan during a Default turn and sends the same draft and image after ${end}`, async ({ page }) => {
+  test(`reserves Plan during a Default turn and sends the same draft and image after ${end}`, { tag: ['@providers', '@composer', '@workspace', '@protocol'] }, async ({ page }) => {
     const fixture = await installFixture(page)
     const draft = page.getByRole('textbox', { name: 'Message' })
     const tools = page.getByLabel('Attachments', { exact: true })
@@ -3950,7 +3950,7 @@ for (const end of ['completion', 'Stop']) {
   })
 }
 
-test('retries a failed catalog while ordinary execution remains available', async ({ page }) => {
+test('retries a failed catalog while ordinary execution remains available', { tag: ['@providers', '@composer', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.failNextCatalog()
   await page.goto('/')
@@ -3971,7 +3971,7 @@ test('retries a failed catalog while ordinary execution remains available', asyn
   await expect(page.getByLabel('Model', { exact: true }).locator('option')).toHaveCount(3)
 })
 
-test('steers the current turn and retains the draft after a late rejection', async ({ page }) => {
+test('steers the current turn and retains the draft after a late rejection', { tag: ['@composer', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/')
   await page.locator('#threads [data-thread-id=alpha]').click()
@@ -4007,7 +4007,7 @@ test('steers the current turn and retains the draft after a late rejection', asy
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
 })
 
-test('answers the open thread’s request while preserving other threads’ requests and approvals', async ({ page }) => {
+test('answers the open thread’s request while preserving other threads’ requests and approvals', { tag: ['@approvals-subagents', '@threads', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/')
   await page.locator('#threads [data-thread-id=alpha]').click()
@@ -4061,7 +4061,7 @@ test('answers the open thread’s request while preserving other threads’ requ
   expect(fixture.responses.has('second')).toBe(false)
 })
 
-test('keeps optional Plan answer details when changing options and correlates them by question ID', async ({ page }) => {
+test('keeps optional Plan answer details when changing options and correlates them by question ID', { tag: ['@approvals-subagents', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/#/thread/alpha')
   await expect(page.locator('#title')).toHaveText('Alpha')
@@ -4117,7 +4117,7 @@ test('keeps optional Plan answer details when changing options and correlates th
   })
 })
 
-test('operates Plan mode and compact execution settings by keyboard at a narrow viewport', async ({ page }) => {
+test('operates Plan mode and compact execution settings by keyboard at a narrow viewport', { tag: ['@providers', '@composer', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 })
   const fixture = await installFixture(page)
   await page.goto('/')
@@ -4175,7 +4175,7 @@ test('operates Plan mode and compact execution settings by keyboard at a narrow 
     .toMatchObject([{ collaborationMode: { mode: 'plan' }, input: [{ text: 'Mobile draft' }] }])
 })
 
-test('manages names, native pins, receipts and archived history without losing the draft', async ({ page }) => {
+test('manages names, native pins, receipts and archived history without losing the draft', { tag: ['@threads', '@history', '@composer', '@persistence'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true)
   await page.goto('/')
   await expect(page).toHaveTitle('Codex WebUI')
@@ -4245,7 +4245,7 @@ test('manages names, native pins, receipts and archived history without losing t
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
 })
 
-test('can load the next pinned page when the current provider has no visible pins', async ({ page }) => {
+test('can load the next pinned page when the current provider has no visible pins', { tag: ['@threads', '@providers'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.populateSidebarViews()
   fixture.prependOtherProviderPin()
@@ -4263,7 +4263,7 @@ test('can load the next pinned page when the current provider has no visible pin
   await expect(page.locator('#threads > h3 + .thread-row [data-thread-id=pinned-sidebar]')).toBeVisible()
 })
 
-test('searches native titles and messages, then returns to the regular list', async ({ page }) => {
+test('searches native titles and messages, then returns to the regular list', { tag: ['@threads', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true)
   await page.goto('/')
   await page.getByRole('button', { name: 'Search and filters', exact: true }).click()
@@ -4291,7 +4291,7 @@ test('searches native titles and messages, then returns to the regular list', as
 })
 
 for (const early of [true, false]) {
-  test(`directory search can select ${early ? 'a fetched group during' : 'a later group after'} native pagination`, async ({ page }) => {
+  test(`directory search can select ${early ? 'a fetched group during' : 'a later group after'} native pagination`, { tag: ['@threads', '@protocol'] }, async ({ page }) => {
     const fixture = await installFixture(page)
     fixture.useNativeSidebar()
     const first = { ...beta, cwd: '/first/api' }
@@ -4343,7 +4343,7 @@ for (const early of [true, false]) {
   })
 }
 
-test('opens deep links on a Pages path and navigates Back and Forward on mobile', async ({ page, context }) => {
+test('opens deep links on a Pages path and navigates Back and Forward on mobile', { tag: ['@threads', '@history', '@mobile'] }, async ({ page, context }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const fixture = await installFixture(page, '**/codex/ws', false, true)
@@ -4373,7 +4373,7 @@ test('opens deep links on a Pages path and navigates Back and Forward on mobile'
   await expect(page.locator('[data-thread-id=alpha]')).toBeVisible()
 })
 
-test('pending work survives search and archive actions stay disabled while a thread is running', async ({ page }) => {
+test('pending work survives search and archive actions stay disabled while a thread is running', { tag: ['@threads', '@approvals-subagents', '@composer'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true)
   await page.goto('/')
   await page.locator('[data-thread-id=alpha]').click()
@@ -4395,7 +4395,7 @@ test('pending work survives search and archive actions stay disabled while a thr
   expect(fixture.responses.size).toBe(0)
 })
 
-test('retired endpoint history and search never open threads on the replacement socket', async ({ page, baseURL }) => {
+test('retired endpoint history and search never open threads on the replacement socket', { tag: ['@threads', '@connection', '@history'] }, async ({ page, baseURL }) => {
   const remoteEndpoint = 'wss://replacement.example.test/codex/ws'
   const local = await installFixture(page, new URL('/codex/ws', baseURL!.replace(/^http/, 'ws')).href, false, true)
   const remote = await installFixture(page, remoteEndpoint, false, true)
@@ -4418,7 +4418,7 @@ test('retired endpoint history and search never open threads on the replacement 
   expect(remote.frames.some(frame => frame.method === 'thread/resume' || frame.params?.searchTerm)).toBe(false)
 })
 
-test('directory search retires candidates when changing connection destinations', async ({ page, baseURL }) => {
+test('directory search retires candidates when changing connection destinations', { tag: ['@threads', '@connection'] }, async ({ page, baseURL }) => {
   const replacement = 'wss://replacement.example.test/codex/ws'
   await installFixture(page, new URL('/codex/ws', baseURL!.replace(/^http/, 'ws')).href)
   const remote = await installFixture(page, replacement)
@@ -4440,7 +4440,7 @@ test('directory search retires candidates when changing connection destinations'
   expect(remote.frames.some(frame => frame.method === 'thread/resume' || frame.method === 'thread/start')).toBe(false)
 })
 
-test('keeps pending approvals accessible in a mobile sidebar with no search results', async ({ page }) => {
+test('keeps pending approvals accessible in a mobile sidebar with no search results', { tag: ['@threads', '@approvals-subagents', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   const fixture = await installFixture(page, '**/codex/ws', false, true)
   await page.goto('/#/thread/alpha')
@@ -4463,7 +4463,7 @@ for (const mobile of [false, true]) {
     test.use({ hasTouch: mobile, isMobile: mobile, viewport: mobile
       ? { width: 390, height: 760 } : { width: 1440, height: 900 } })
 
-    test('dismiss menus outside while preserving control actions and focus', async ({ page }) => {
+    test('dismiss menus outside while preserving control actions and focus', { tag: ['@threads', '@approvals-subagents', ...(mobile ? ['@mobile'] : [])] }, async ({ page }) => {
       const fixture = await installFixture(page, '**/codex/ws', false, true)
       await page.goto('/#/thread/alpha')
       const press = (target: Locator, position?: { x: number; y: number }) =>
@@ -4621,7 +4621,7 @@ for (const mobile of [false, true]) {
   })
 }
 
-test('switches project sort orders, restores the choice on reload and moves projects in manual order', async ({ page }) => {
+test('switches project sort orders, restores the choice on reload and moves projects in manual order', { tag: ['@threads', '@persistence'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   await page.goto('/')
   const listOptions = page.locator('#history-options summary')
@@ -4663,7 +4663,7 @@ test('switches project sort orders, restores the choice on reload and moves proj
   await expect(moveDown).toHaveCount(0)
 })
 
-test('renders Tabler project actions in both themes on a narrow screen and keeps keyboard controls', async ({ page }) => {
+test('renders Tabler project actions in both themes on a narrow screen and keeps keyboard controls', { tag: ['@threads', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   await installFixture(page, '**/codex/ws', false, true, true)
   await page.goto('/#/thread/alpha')
@@ -4716,7 +4716,7 @@ test('renders Tabler project actions in both themes on a narrow screen and keeps
   await expect(edit).toBeFocused()
 })
 
-test('uses a right-aligned project pagination icon through loading, more and retry states', async ({ page }) => {
+test('uses a right-aligned project pagination icon through loading, more and retry states', { tag: '@threads' }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.populateSidebarViews()
@@ -4755,7 +4755,7 @@ test('uses a right-aligned project pagination icon through loading, more and ret
   await expect(project.locator('[data-thread-id=delta]')).toBeVisible()
 })
 
-test('creates, edits and reorders native projects with a browsable server workspace', async ({ page }) => {
+test('creates, edits and reorders native projects with a browsable server workspace', { tag: ['@threads', '@workspace', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.failProjectList()
   await page.goto('/')
@@ -4817,7 +4817,7 @@ test('creates, edits and reorders native projects with a browsable server worksp
   expect(fixture.frames.filter(frame => frame.method === 'thread/readState/update')).toHaveLength(0)
 })
 
-test('keeps the conversation actions button borderless and shows keyboard focus on desktop and mobile', async ({ page }) => {
+test('keeps the conversation actions button borderless and shows keyboard focus on desktop and mobile', { tag: ['@threads', '@mobile'] }, async ({ page }) => {
   await installFixture(page, '**/codex/ws', false, true)
   await page.goto('/#/thread/alpha')
   const actions = page.getByRole('button', { name: 'Conversation actions' })
@@ -4835,7 +4835,7 @@ test('keeps the conversation actions button borderless and shows keyboard focus 
   }
 })
 
-test('centers Tabler menu icons in both themes and opens the corresponding actions', async ({ page }) => {
+test('centers Tabler menu icons in both themes and opens the corresponding actions', { tag: ['@threads', '@fork', '@providers', '@goals-skills'] }, async ({ page }) => {
   await installFixture(page, '**/codex/ws', false, true)
   await page.setViewportSize({ width: 1440, height: 900 })
   const svg = page.waitForResponse(response => new URL(response.url()).pathname === '/icons/dots.svg')
@@ -4897,7 +4897,7 @@ test('centers Tabler menu icons in both themes and opens the corresponding actio
   }
 })
 
-test('preserves project thread history, draft, and cwd through moves, pinning, archive and project deletion', async ({ page }) => {
+test('preserves project thread history, draft, and cwd through moves, pinning, archive and project deletion', { tag: ['@threads', '@history', '@composer', '@persistence'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   await page.goto('/')
   await selectProjectsView(page)
@@ -4954,7 +4954,7 @@ test('preserves project thread history, draft, and cwd through moves, pinning, a
 })
 
 for (const width of [1280, 390]) {
-  test(`uses the same draft height and focuses near the action row at ${width}px`, async ({ page }) => {
+  test(`uses the same draft height and focuses near the action row at ${width}px`, { tag: ['@composer', '@threads', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 })
     await installFixture(page)
     const draft = page.getByRole('textbox', { name: 'Message' })
@@ -4981,7 +4981,7 @@ for (const width of [1280, 390]) {
     }
   })
 
-  test(`places New thread settings in the message area above the bottom composer at ${width}px`, async ({ page }) => {
+  test(`places New thread settings in the message area above the bottom composer at ${width}px`, { tag: ['@composer', '@providers', '@threads', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
     await page.setViewportSize({ width, height: 640 })
     const fixture = await installFixture(page, '**/codex/ws', false, true, true)
     fixture.populateWorkspaceDirectories(30)
@@ -5088,7 +5088,7 @@ for (const width of [1280, 390]) {
   })
 }
 
-test('creates one project thread on mobile and ignores superseded directory responses', async ({ page }) => {
+test('creates one project thread on mobile and ignores superseded directory responses', { tag: ['@threads', '@workspace', '@mobile', '@composer', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   await page.setViewportSize({ width: 320, height: 568 })
   await page.goto('/')
@@ -5126,7 +5126,7 @@ test('creates one project thread on mobile and ignores superseded directory resp
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
 })
 
-test('isolates the new draft from a running conversation across Back, tabs and reload', async ({ page, context }) => {
+test('isolates the new draft from a running conversation across Back, tabs and reload', { tag: ['@threads', '@composer', '@persistence'] }, async ({ page, context }) => {
   const fixture = await installFixture(context, '**/codex/ws', false, true, true)
   await page.goto('/#/thread/alpha')
   const draft = page.getByRole('textbox', { name: 'Message' })
@@ -5183,7 +5183,7 @@ test('isolates the new draft from a running conversation across Back, tabs and r
     'turn/steer'].includes(frame.method ?? ''))).toBe(false)
 })
 
-test('places Create first on desktop and mobile and opens an empty thread with the draft', async ({ page }) => {
+test('places Create first on desktop and mobile and opens an empty thread with the draft', { tag: ['@threads', '@composer', '@mobile'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.deferCreation()
   await page.goto('/#/new?cwd=%2Fworkspace%2Fnew')
@@ -5256,7 +5256,7 @@ test('places Create first on desktop and mobile and opens an empty thread with t
   ] })
 })
 
-test('validates and dispatches one first Send even after rapid clicks', async ({ page }) => {
+test('validates and dispatches one first Send even after rapid clicks', { tag: ['@threads', '@composer', '@workspace', '@protocol', '@smoke'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.deferCreation()
   fixture.deferSubmit()
@@ -5284,7 +5284,7 @@ test('validates and dispatches one first Send even after rapid clicks', async ({
   expect(mutations()[2].params).toMatchObject({ threadId: 'new', input: [{ type: 'text', text: 'Send once' }] })
 })
 
-test('inserts a newline in expanded New thread input and submits on Enter in the normal view', async ({ page }) => {
+test('inserts a newline in expanded New thread input and submits on Enter in the normal view', { tag: ['@threads', '@composer'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/#/new?cwd=%2Fworkspace%2Fnew')
   const draft = page.getByRole('textbox', { name: 'Message' })
@@ -5319,7 +5319,7 @@ test('inserts a newline in expanded New thread input and submits on Enter in the
   ])
 })
 
-test('saves a late creation draft without sending after leaving the Composer', async ({ page }) => {
+test('saves a late creation draft without sending after leaving the Composer', { tag: ['@threads', '@composer', '@persistence'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.deferCreation()
   await page.goto('/#/thread/alpha')
@@ -5342,7 +5342,7 @@ test('saves a late creation draft without sending after leaving the Composer', a
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(0)
 })
 
-test('opens a folder link from the mobile drawer and returns to the original conversation', async ({ page }) => {
+test('opens a folder link from the mobile drawer and returns to the original conversation', { tag: ['@threads', '@workspace', '@mobile'] }, async ({ page }) => {
   await installFixture(page, '**/codex/ws', false, true, true)
   await page.setViewportSize({ width: 390, height: 720 })
   await page.goto('/#/thread/alpha')
@@ -5355,7 +5355,7 @@ test('opens a folder link from the mobile drawer and returns to the original con
   await expect(page).toHaveURL(/#\/thread\/alpha$/)
 })
 
-test('opens the sidebar New thread link with the selected thread workspace and project', async ({ page, context }) => {
+test('opens the sidebar New thread link with the selected thread workspace and project', { tag: ['@threads', '@workspace'] }, async ({ page, context }) => {
   const fixture = await installFixture(context, '**/codex/ws', false, true, true)
   const cwd = '/second root/日本 #2 + more'
   const project = 'project 日本 & #2'
@@ -5400,7 +5400,7 @@ test('opens the sidebar New thread link with the selected thread workspace and p
   expect(fixture.frames.filter(frame => frame.method === 'thread/start')).toHaveLength(0)
 })
 
-test('opens sidebar links in place and in new tabs, preserving history and requiring confirmation', async ({ page, context }) => {
+test('opens sidebar links in place and in new tabs, preserving history and requiring confirmation', { tag: ['@threads', '@history'] }, async ({ page, context }) => {
   const fixture = await installFixture(context, '**/codex/ws', false, true, true)
   const cwd = '/workspace/日本 #1/'
   const projectId = 'project 日本 #1'
@@ -5506,7 +5506,7 @@ test('opens sidebar links in place and in new tabs, preserving history and requi
   expect(starts()).toHaveLength(1)
 })
 
-test('styles project and folder name links in both themes and keeps their keyboard focus outline', async ({ page }) => {
+test('styles project and folder name links in both themes and keeps their keyboard focus outline', { tag: '@threads' }, async ({ page }) => {
   await installFixture(page, '**/codex/ws', false, true, true)
   await page.goto('/')
   await selectProjectsView(page)
@@ -5546,7 +5546,7 @@ test('styles project and folder name links in both themes and keeps their keyboa
   await expectLinkStyle('alpha /workspace/alpha', true)
 })
 
-test('moves sidebar heading highlights with the selected thread, including collapsed projects', async ({ page }) => {
+test('moves sidebar heading highlights with the selected thread, including collapsed projects', { tag: '@threads' }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.populateSidebarViews()
   await page.emulateMedia({ colorScheme: 'light' })
@@ -5598,7 +5598,7 @@ test('moves sidebar heading highlights with the selected thread, including colla
   await expect(headerB).toHaveCSS('background-color', transparent)
 })
 
-test('reports why a project link is unavailable and supports retry and browser Back', async ({ page }) => {
+test('reports why a project link is unavailable and supports retry and browser Back', { tag: '@threads' }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.failProjectList()
   await page.goto('/#/')
@@ -5617,7 +5617,7 @@ test('reports why a project link is unavailable and supports retry and browser B
   expect(fixture.frames.filter(frame => frame.method === 'thread/start')).toHaveLength(0)
 })
 
-test('marks explicitly opened list, search, history navigation, and archived threads as read', async ({ page }) => {
+test('marks explicitly opened list, search, history navigation, and archived threads as read', { tag: ['@threads', '@history', '@persistence', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true)
   fixture.seedUnread('gamma')
   await page.goto('/')
@@ -5670,7 +5670,7 @@ test('marks explicitly opened list, search, history navigation, and archived thr
   ])
 })
 
-test('reads a direct link to the saved selection but leaves restoration and reconnect read-only', async ({ page }) => {
+test('reads a direct link to the saved selection but leaves restoration and reconnect read-only', { tag: ['@threads', '@connection', '@history', '@persistence'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true)
   const updates = () => fixture.frames.filter(frame => frame.method === 'thread/readState/update')
   const unread = page.locator('#threads [data-thread-id=alpha]').getByAltText('Unread', { exact: true })
@@ -5699,7 +5699,7 @@ test('reads a direct link to the saved selection but leaves restoration and reco
   expect(updates().at(-1)?.params).toMatchObject({ threadId: 'alpha', operation: { type: 'read' } })
 })
 
-test('keeps a running thread and pending requests reachable during project navigation and search', async ({ page }) => {
+test('keeps a running thread and pending requests reachable during project navigation and search', { tag: ['@threads', '@approvals-subagents'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   await page.goto('/')
   await selectProjectsView(page)
@@ -5737,7 +5737,7 @@ test('keeps a running thread and pending requests reachable during project navig
   expect(fixture.frames.some(frame => frame.method === 'turn/interrupt')).toBe(false)
 })
 
-test('uses endpoint-scoped project collapse preferences on a connection change', async ({ page, baseURL }) => {
+test('uses endpoint-scoped project collapse preferences on a connection change', { tag: ['@threads', '@connection', '@persistence'] }, async ({ page, baseURL }) => {
   const endpoint = new URL('/codex/ws', baseURL!.replace(/^http/, 'ws')).href
   const second = 'wss://project.example.test/codex/ws'
   const oldFixture = await installFixture(page, endpoint, false, true, true)
@@ -5760,7 +5760,7 @@ test('uses endpoint-scoped project collapse preferences on a connection change',
   expect(newFixture.frames.filter(frame => frame.method === 'project/list')).toHaveLength(2)
 })
 
-test('shows sidebar status icons in order and updates them as execution and read state change', async ({ page }) => {
+test('shows sidebar status icons in order and updates them as execution and read state change', { tag: ['@threads', '@history'] }, async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   const fixture = await installFixture(page, '**/codex/ws', false, true)
   await page.goto('/')
@@ -5850,7 +5850,7 @@ test('shows sidebar status icons in order and updates them as execution and read
 })
 
 for (const view of ['Directories', 'Threads', 'Projects', 'Pinned'] as const) {
-  test(`keeps the running loader connected in ${view} through sidebar updates`, async ({ page }) => {
+  test(`keeps the running loader connected in ${view} through sidebar updates`, { tag: ['@threads', '@history'] }, async ({ page }) => {
     const fixture = await installFixture(page, '**/codex/ws', false, true, true)
     fixture.populateSidebarViews()
     const id = view === 'Pinned' ? 'pinned-sidebar' : 'alpha'
@@ -5918,7 +5918,7 @@ for (const view of ['Directories', 'Threads', 'Projects', 'Pinned'] as const) {
   })
 }
 
-test('defaults to Directories, restores the selected view on reload and opens threads in all three views', async ({ page }) => {
+test('defaults to Directories, restores the selected view on reload and opens threads in all three views', { tag: ['@threads', '@persistence'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.populateSidebarViews()
   await page.goto('/')
@@ -6031,7 +6031,7 @@ test('defaults to Directories, restores the selected view on reload and opens th
   await expect(aardvark.locator('.thread-details')).toHaveCount(0)
 })
 
-test('limits fetched threads per group in Directories and resets expansion for a new destination or reload', async ({ page, baseURL }) => {
+test('limits fetched threads per group in Directories and resets expansion for a new destination or reload', { tag: ['@threads', '@connection', '@persistence'] }, async ({ page, baseURL }) => {
   const endpoint = new URL('/codex/ws', baseURL!.replace(/^http/, 'ws')).href
   const alternate = 'wss://folder-limits.example.test/codex/ws'
   const fixture = await installFixture(page, endpoint, false, true)
@@ -6132,7 +6132,7 @@ test('limits fetched threads per group in Directories and resets expansion for a
   await expect(expand(folderB)).toHaveCount(0)
 })
 
-test('creates forks directly from the header and turn icons by keyboard', async ({ page }) => {
+test('creates forks directly from the header and turn icons by keyboard', { tag: ['@fork', '@history', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks()
   await page.goto('/#/thread/alpha')
@@ -6159,7 +6159,7 @@ test('creates forks directly from the header and turn icons by keyboard', async 
     .toEqual([undefined, 'middle'])
 })
 
-test('does not fork the destination on the second click of a fast fork', async ({ page }) => {
+test('does not fork the destination on the second click of a fast fork', { tag: ['@fork', '@threads', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks()
   const fork = page.locator('#fork-thread')
@@ -6177,7 +6177,7 @@ test('does not fork the destination on the second click of a fast fork', async (
   expect(sources()).toEqual(['alpha', 'fork-1'])
 })
 
-test('forks full native history into its project and preserves back, forward, reload, and source composer preferences', async ({ page }) => {
+test('forks full native history into its project and preserves back, forward, reload, and source composer preferences', { tag: ['@fork', '@threads', '@history', '@composer', '@persistence', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks()
   await page.goto('/#/thread/alpha')
@@ -6240,7 +6240,7 @@ test('forks full native history into its project and preserves back, forward, re
 })
 
 for (const titleSave of ['completed', 'delayed success', 'delayed rejection'] as const) {
-  test(`dismisses fork feedback on navigation with ${titleSave} title save`, async ({ page }) => {
+  test(`dismisses fork feedback on navigation with ${titleSave} title save`, { tag: ['@fork', '@threads', '@protocol'] }, async ({ page }) => {
     const fixture = await installFixture(page, '**/codex/ws', false, true, true)
     fixture.enableForks()
     if (titleSave !== 'completed') fixture.deferForkTitle()
@@ -6280,7 +6280,7 @@ for (const titleSave of ['completed', 'delayed success', 'delayed rejection'] as
   })
 }
 
-test('persists the same next generation for sibling forks from a selected turn', async ({ page }) => {
+test('persists the same next generation for sibling forks from a selected turn', { tag: ['@fork', '@history', '@persistence', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks()
   await page.goto('/#/thread/alpha')
@@ -6313,7 +6313,7 @@ test('persists the same next generation for sibling forks from a selected turn',
 })
 
 for (const failure of ['rejected', 'malformed'] as const) {
-  test(`opens the confirmed fork when its title save is ${failure}`, async ({ page }) => {
+  test(`opens the confirmed fork when its title save is ${failure}`, { tag: ['@fork', '@protocol'] }, async ({ page }) => {
     const fixture = await installFixture(page, '**/codex/ws', false, true, true)
     fixture.enableForks()
     fixture.deferForkTitle()
@@ -6336,7 +6336,7 @@ for (const failure of ['rejected', 'malformed'] as const) {
   })
 }
 
-test('enables the Plan toggle after retrying a fork’s saved history', async ({ page }) => {
+test('enables the Plan toggle after retrying a fork’s saved history', { tag: ['@fork', '@history', '@providers', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks()
   fixture.failFirstForkItems()
@@ -6357,7 +6357,7 @@ test('enables the Plan toggle after retrying a fork’s saved history', async ({
   await expect(plan).toBeEnabled()
 })
 
-test('preserves question and response DOM order through partial completion on mobile', async ({ page }) => {
+test('preserves question and response DOM order through partial completion on mobile', { tag: ['@approvals-subagents', '@history', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks()
@@ -6394,7 +6394,7 @@ test('preserves question and response DOM order through partial completion on mo
 })
 
 for (const [width, pending] of [[1280, 'running'], [1280, 'approval'], [360, 'question']] as const) {
-  test(`forks a plan-only turn at ${width}px while the source is ${pending}`, async ({ page }) => {
+  test(`forks a plan-only turn at ${width}px while the source is ${pending}`, { tag: ['@fork', '@history', '@approvals-subagents', '@protocol', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
     await page.setViewportSize({ width, height: 750 })
     const fixture = await installFixture(page, '**/codex/ws', false, true, true)
     fixture.enableForks('normal', true)
@@ -6458,7 +6458,7 @@ for (const [width, pending] of [[1280, 'running'], [1280, 'approval'], [360, 'qu
   })
 }
 
-test('keeps the destination accessible when navigation changes during a pending fork', async ({ page }) => {
+test('keeps the destination accessible when navigation changes during a pending fork', { tag: ['@fork', '@threads'] }, async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 740 })
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks('defer')
@@ -6482,7 +6482,7 @@ test('keeps the destination accessible when navigation changes during a pending 
   expect(fixture.frames.filter(frame => frame.method === 'thread/fork')).toHaveLength(1)
 })
 
-test('warns again after reload and retries only the selected turn after Fork again', async ({ page }) => {
+test('warns again after reload and retries only the selected turn after Fork again', { tag: ['@fork', '@history', '@persistence', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks('uncertain')
   const forks = () => fixture.frames.filter(frame => frame.method === 'thread/fork')
@@ -6519,7 +6519,7 @@ test('warns again after reload and retries only the selected turn after Fork aga
   ])
 })
 
-test('blocks a fork when its browser storage marker cannot be saved and recovers after reload', async ({ page }) => {
+test('blocks a fork when its browser storage marker cannot be saved and recovers after reload', { tag: ['@fork', '@persistence', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks()
   const fork = page.locator('#fork-thread')
@@ -6547,7 +6547,7 @@ test('blocks a fork when its browser storage marker cannot be saved and recovers
   ])
 })
 
-test('checks another tab’s unconfirmed fork before submitting from an already used tab', async ({ page, context }) => {
+test('checks another tab’s unconfirmed fork before submitting from an already used tab', { tag: ['@fork', '@persistence', '@protocol'] }, async ({ page, context }) => {
   const first = await installFixture(page, '**/codex/ws', false, true, true)
   first.enableForks()
   await page.goto('/#/thread/alpha')
@@ -6583,7 +6583,7 @@ test('checks another tab’s unconfirmed fork before submitting from an already 
 })
 
 for (const outcome of ['saved', 'rejected'] as const) {
-  test(`retains an overlapping fork warning after the earlier attempt is ${outcome}`, async ({ page, context }) => {
+  test(`retains an overlapping fork warning after the earlier attempt is ${outcome}`, { tag: ['@fork', '@persistence', '@protocol'] }, async ({ page, context }) => {
     const first = await installFixture(page, '**/codex/ws', false, true, true)
     first.enableForks('defer')
     await page.goto('/#/thread/alpha')
@@ -6641,7 +6641,7 @@ for (const outcome of ['saved', 'rejected'] as const) {
   })
 }
 
-test('expires a retry for an old fork flag after another tab records a new attempt', async ({ page, context }) => {
+test('expires a retry for an old fork flag after another tab records a new attempt', { tag: ['@fork', '@persistence', '@protocol'] }, async ({ page, context }) => {
   const first = await installFixture(page, '**/codex/ws', false, true, true)
   first.enableForks()
   await page.goto('/#/thread/alpha')
@@ -6686,7 +6686,7 @@ test('expires a retry for an old fork flag after another tab records a new attem
   ])
 })
 
-test('invalidates the offered fork retry when switching conversations or reconnecting', async ({ page }) => {
+test('invalidates the offered fork retry when switching conversations or reconnecting', { tag: ['@fork', '@connection', '@threads'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks('uncertain')
   const fork = page.locator('#fork-thread')
@@ -6713,7 +6713,7 @@ test('invalidates the offered fork retry when switching conversations or reconne
   expect(fixture.frames.filter(frame => frame.method === 'thread/fork')).toHaveLength(1)
 })
 
-test('retires an offered fork retry when a New thread link is visited and Back returns to the source', async ({ page }) => {
+test('retires an offered fork retry when a New thread link is visited and Back returns to the source', { tag: ['@fork', '@threads', '@composer'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks('uncertain')
   const fork = page.locator('#fork-thread')
@@ -6737,7 +6737,7 @@ test('retires an offered fork retry when a New thread link is visited and Back r
 })
 
 for (const goBack of [false, true]) {
-  test(`retires the fork preflight when entering New thread${goBack ? ' and returning to the source' : ''}`, async ({ page }) => {
+  test(`retires the fork preflight when entering New thread${goBack ? ' and returning to the source' : ''}`, { tag: ['@fork', '@threads', '@composer'] }, async ({ page }) => {
     const fixture = await installFixture(page, '**/codex/ws', false, true, true)
     fixture.enableForks('defer')
     await page.goto('/#/thread/alpha')
@@ -6775,7 +6775,7 @@ for (const goBack of [false, true]) {
   })
 }
 
-test('keeps the mobile New thread draft and offers Open fork after a late fork acknowledgment', async ({ page }) => {
+test('keeps the mobile New thread draft and offers Open fork after a late fork acknowledgment', { tag: ['@fork', '@threads', '@composer', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks('defer')
@@ -6810,7 +6810,7 @@ test('keeps the mobile New thread draft and offers Open fork after a late fork a
   await expect(draft).toHaveValue('Keep this new draft')
 })
 
-test('browses server files, copies paths, and recovers from directory errors', async ({ page }) => {
+test('browses server files, copies paths, and recovers from directory errors', { tag: '@workspace' }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', { value: {
@@ -6845,7 +6845,7 @@ test('browses server files, copies paths, and recovers from directory errors', a
   await expect(workspace).toBeFocused()
 })
 
-test('searches Workspace files and inserts a quoted path over selected draft text', async ({ page }) => {
+test('searches Workspace files and inserts a quoted path over selected draft text', { tag: ['@workspace', '@composer'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/#/thread/alpha')
   const draft = page.getByRole('textbox', { name: 'Message' })
@@ -6878,7 +6878,7 @@ test('searches Workspace files and inserts a quoted path over selected draft tex
   expect(fixture.frames.some(frame => ['fs/readFile', 'fs/writeFile', 'turn/start'].includes(frame.method ?? ''))).toBe(false)
 })
 
-test('types and sends a literal @filename once from the normal composer', async ({ page }) => {
+test('types and sends a literal @filename once from the normal composer', { tag: ['@composer', '@workspace'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/#/thread/alpha')
   const draft = page.getByRole('textbox', { name: 'Message' })
@@ -6902,7 +6902,7 @@ test('types and sends a literal @filename once from the normal composer', async 
   expect(fixture.frames.filter(frame => frame.method === 'fuzzyFileSearch')).toHaveLength(0)
 })
 
-test('validates picker, drop and paste images and clears only the acknowledged draft inputs', async ({ page }) => {
+test('validates picker, drop and paste images and clears only the acknowledged draft inputs', { tag: ['@workspace', '@composer', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.deferSubmit()
   await page.goto('/#/thread/alpha')
@@ -6959,7 +6959,7 @@ test('validates picker, drop and paste images and clears only the acknowledged d
   ])
 })
 
-test('loads only safe inline historical images on demand in a mobile conversation', async ({ page }) => {
+test('loads only safe inline historical images on demand in a mobile conversation', { tag: ['@workspace', '@history', '@mobile'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   const requests: string[] = []
   await page.route('https://unsafe.example.test/**', route => {
@@ -6994,7 +6994,7 @@ test('loads only safe inline historical images on demand in a mobile conversatio
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
 })
 
-test('isolates pending images across threads and endpoints and preserves uncertain sends until reload', async ({ page, baseURL }) => {
+test('isolates pending images across threads and endpoints and preserves uncertain sends until reload', { tag: ['@workspace', '@connection', '@composer', '@persistence', '@threads'] }, async ({ page, baseURL }) => {
   const localEndpoint = new URL('/codex/ws', baseURL!.replace(/^http/, 'ws')).href
   const remoteEndpoint = 'wss://images-remote.example.test/codex/ws'
   const fixture = await installFixture(page, localEndpoint)
@@ -7048,7 +7048,7 @@ test('isolates pending images across threads and endpoints and preserves uncerta
   expect(fixture.frames.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
 })
 
-test('keeps large directories navigable without rendering every entry at once', async ({ page }) => {
+test('keeps large directories navigable without rendering every entry at once', { tag: '@workspace' }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/#/thread/alpha')
   await page.getByLabel('Attachments', { exact: true }).click()
@@ -7069,7 +7069,7 @@ test('keeps large directories navigable without rendering every entry at once', 
     && frame.params?.path === '/workspace/large')).toHaveLength(1)
 })
 
-test('rechecks Python and previews, copies and downloads bounded workspace content', async ({ page }) => {
+test('rechecks Python and previews, copies and downloads bounded workspace content', { tag: ['@workspace', '@connection', '@protocol'] }, async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 750 })
   const fixture = await installFixture(page)
   await page.addInitScript(() => {
@@ -7127,7 +7127,7 @@ test('rechecks Python and previews, copies and downloads bounded workspace conte
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360)
 })
 
-test('uploads and submits file references directly in each selected thread’s working directory by default', async ({ page }) => {
+test('uploads and submits file references directly in each selected thread’s working directory by default', { tag: ['@workspace', '@threads', '@composer', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true)
   fixture.enableWorkspaceCommands()
   await page.goto('/#/thread/alpha')
@@ -7167,7 +7167,7 @@ test('uploads and submits file references directly in each selected thread’s w
   await expect(directory).toHaveAccessibleDescription(/Leave blank to upload directly into the current thread’s working directory/)
 })
 
-test('disables upload when the thread has no valid working directory and enables it with an explicit destination', async ({ page }) => {
+test('disables upload when the thread has no valid working directory and enables it with an explicit destination', { tag: ['@workspace', '@threads', '@composer'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true)
   fixture.setThreadCwd('alpha', '')
   fixture.setThreadCwd('beta', 'relative/beta')
@@ -7199,7 +7199,7 @@ test('disables upload when the thread has no valid working directory and enables
   ])
 })
 
-test('prioritizes the configured attachment directory, prepares references separately and revalidates saved drafts after reload', async ({ page }) => {
+test('prioritizes the configured attachment directory, prepares references separately and revalidates saved drafts after reload', { tag: ['@workspace', '@threads', '@composer', '@persistence', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.enableWorkspaceCommands()
   fixture.deferSubmit()
@@ -7250,7 +7250,7 @@ test('prioritizes the configured attachment directory, prepares references separ
   expect([...fixture.commands.uploaded.keys()]).toEqual([path])
 })
 
-test('keeps transfer operations in their originating draft and reports cancellation, errors and connection loss', async ({ page, baseURL }) => {
+test('keeps transfer operations in their originating draft and reports cancellation, errors and connection loss', { tag: ['@workspace', '@composer', '@connection', '@protocol'] }, async ({ page, baseURL }) => {
   const local = new URL('/codex/ws', baseURL!.replace(/^http/, 'ws')).href
   const remote = 'wss://files-remote.example.test/codex/ws'
   const fixture = await installFixture(page, local)
@@ -7311,7 +7311,7 @@ test('keeps transfer operations in their originating draft and reports cancellat
     && (frame.params?.command as string[]).at(-1) === 'hold-endpoint.bin')).toHaveLength(1)
 })
 
-test('forks the full conversation directly from the mobile menu and focuses sidebar search', async ({ page }) => {
+test('forks the full conversation directly from the mobile menu and focuses sidebar search', { tag: ['@fork', '@threads', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
   fixture.enableForks()
@@ -7364,7 +7364,7 @@ function pickerCatalog() {
 }
 
 for (const [width, height] of [[1280, 820], [390, 720]]) {
-  test(`keeps every model and effort choice visible without scrolling at ${width}px`, async ({ page }) => {
+  test(`keeps every model and effort choice visible without scrolling at ${width}px`, { tag: ['@providers', '@composer', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
     const fixture = await installFixture(page)
     const models = pickerCatalog()
     fixture.setModels(models)
@@ -7395,7 +7395,7 @@ for (const [width, height] of [[1280, 820], [390, 720]]) {
   })
 }
 
-test('resizes an open picker and scrolls vertically only when the choices cannot fit', async ({ page }) => {
+test('resizes an open picker and scrolls vertically only when the choices cannot fit', { tag: ['@providers', '@composer'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.setModels(pickerCatalog())
   await page.setViewportSize({ width: 1280, height: 820 })
@@ -7426,7 +7426,7 @@ test('resizes an open picker and scrolls vertically only when the choices cannot
   await expect(picker).toHaveAttribute('title', 'Model: Model choice 26')
 })
 
-test('keeps code within the conversation column and saves choices from the mobile composer menus', async ({ page }) => {
+test('keeps code within the conversation column and saves choices from the mobile composer menus', { tag: ['@history', '@composer', '@providers', '@mobile'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.setRecentItems([agent(`\`\`\`sh\nprintf hello\n\`\`\`\n\n\`\`\`sh\n${'long-line-'.repeat(100)}\n\`\`\``)])
   await page.setViewportSize({ width: 390, height: 760 })
@@ -7519,7 +7519,7 @@ test.describe('connection diagnostic logs on a touch viewport', () => {
     return { name, raw, data: JSON.parse(raw) }
   }
 
-  test('downloads the response disappearance trace after disconnect and retries the same file', async ({ page }) => {
+  test('downloads the response disappearance trace after disconnect and retries the same file', { tag: ['@connection', '@history', '@mobile', '@protocol'] }, async ({ page }) => {
     const endpoint = 'wss://response-log-private.example.test/codex/ws'
     const fixture = await installFixture(page, endpoint)
     await page.addInitScript(endpoint => localStorage.setItem('codex-webui.v2.endpoint', endpoint), endpoint)
@@ -7577,7 +7577,7 @@ test.describe('connection diagnostic logs on a touch viewport', () => {
     await expect(diagnostics.getByRole('button', { name: 'Download response log' })).toBeDisabled()
   })
 
-  test('confirms model and effort taps after a destinationless focusout', async ({ page, context }) => {
+  test('confirms model and effort taps after a destinationless focusout', { tag: ['@providers', '@composer', '@connection', '@mobile'] }, async ({ page, context }) => {
     const endpoint = 'wss://model-log-secret.example.test/codex/ws'
     const fixture = await installFixture(page, endpoint)
     fixture.setRecentItems([agent('private conversation sentinel')])
@@ -7696,7 +7696,7 @@ test.describe('connection diagnostic logs on a touch viewport', () => {
     expect(fixture.frames.some(frame => frame.method === 'turn/start')).toBe(false)
   })
 
-  test('keeps the latest 500 events, freezes downloads, and clears on restart and reload', async ({ page }) => {
+  test('keeps the latest 500 events, freezes downloads, and clears on restart and reload', { tag: ['@connection', '@history', '@mobile', '@persistence'] }, async ({ page }) => {
     await installFixture(page)
     await page.goto('/#/thread/alpha')
     const picker = page.locator('#pick-model')
@@ -7735,7 +7735,7 @@ test.describe('connection diagnostic logs on a touch viewport', () => {
   })
 })
 
-test('preserves unsaved mobile settings across categories until Save and Connect', async ({ page }) => {
+test('preserves unsaved mobile settings across categories until Save and Connect', { tag: ['@connection', '@mobile', '@persistence'] }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   const local = await installFixture(page)
   const destination = 'wss://mobile-settings.example.test/codex/ws'
@@ -7787,7 +7787,7 @@ test('preserves unsaved mobile settings across categories until Save and Connect
   await expect(settings).toBeHidden()
 })
 
-test('requires confirmation for a permitted mobile approval decision and disarms an expired request', async ({ page }) => {
+test('requires confirmation for a permitted mobile approval decision and disarms an expired request', { tag: ['@approvals-subagents', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   const fixture = await installFixture(page)
   await page.goto('/#/thread/alpha')
@@ -7848,7 +7848,7 @@ function completeReads(frames: Frame[]) {
   return fileReads(frames).filter(([, mode]) => mode === 'complete')
 }
 
-test('renders native skill badges in history and opens the exact selected skill text', async ({ page }) => {
+test('renders native skill badges in history and opens the exact selected skill text', { tag: ['@goals-skills', '@workspace', '@history', '@composer', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.enableWorkspaceCommands()
   const singlePath = '/skills/verified\timplement/SKILL.md'
@@ -7965,7 +7965,7 @@ test('renders native skill badges in history and opens the exact selected skill 
   expect(fileReads(fixture.frames)).toEqual(selectedReads)
 })
 
-test('distinguishes same-name skill paths with visually similar characters', async ({ page }) => {
+test('distinguishes same-name skill paths with visually similar characters', { tag: ['@goals-skills', '@workspace', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.enableWorkspaceCommands()
   const internationalPath = '/skills/日本語/cafe\u0301/SKILL.md'
@@ -8007,7 +8007,7 @@ test('distinguishes same-name skill paths with visually similar characters', asy
   expect(fileReads(fixture.frames)).toEqual(cases.map(({ path }) => [path, 'complete', '0', String(10 * 1024 * 1024)]))
 })
 
-test('opens skills independently, reports their errors and cancels on thread or connection changes', async ({ page }) => {
+test('opens skills independently, reports their errors and cancels on thread or connection changes', { tag: ['@goals-skills', '@workspace', '@history', '@connection', '@threads'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.enableWorkspaceCommands()
   const missing = '/skills/missing.md'
@@ -8096,7 +8096,7 @@ test('opens skills independently, reports their errors and cancels on thread or 
 })
 
 for (const pageChange of ['reload', 'cached restore'] as const) {
-  test(`closes a pending skill tab and preserves an opened tab on source page ${pageChange}`, async ({ page }) => {
+  test(`closes a pending skill tab and preserves an opened tab on source page ${pageChange}`, { tag: ['@goals-skills', '@workspace', '@history', '@connection'] }, async ({ page }) => {
     const fixture = await installFixture(page)
     fixture.enableWorkspaceCommands()
     const path = '/skills/lifecycle.md'
@@ -8146,7 +8146,7 @@ for (const pageChange of ['reload', 'cached restore'] as const) {
   })
 }
 
-test('opens explicit conversation file references and saves original bytes on demand', async ({ page }) => {
+test('opens explicit conversation file references and saves original bytes on demand', { tag: ['@workspace', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.enableWorkspaceCommands()
   fixture.commands.contents.set('image without extension', png)
@@ -8256,7 +8256,7 @@ test('opens explicit conversation file references and saves original bytes on de
   expect(reads().at(-1)?.[0]).toBe('/artifacts/moving.webp')
 })
 
-test('highlights and scrolls to the linked text line in both themes', async ({ page }) => {
+test('highlights and scrolls to the linked text line in both themes', { tag: ['@workspace', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.enableWorkspaceCommands()
   fixture.commands.contents.set('highlight.txt', Buffer.from(
@@ -8282,7 +8282,7 @@ test('highlights and scrolls to the linked text line in both themes', async ({ p
   }
 })
 
-test('coalesces repeated file clicks and cancels at preview, operation group and thread boundaries', async ({ page }) => {
+test('coalesces repeated file clicks and cancels at preview, operation group and thread boundaries', { tag: ['@workspace', '@history', '@threads'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.enableWorkspaceCommands()
   fixture.setRecentItems([
@@ -8346,7 +8346,7 @@ async function enterStandbyFromSidebar(page: Page) {
 }
 
 for (const width of [1280, 390]) {
-  test(`enters Standby from the sidebar, opens a new tab and resumes at ${width}px`, async ({ page, context }) => {
+  test(`enters Standby from the sidebar, opens a new tab and resumes at ${width}px`, { tag: ['@connection', '@threads', '@composer', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page, context }) => {
     await page.setViewportSize({ width, height: 720 })
     await installFixture(context)
     await context.addInitScript(() => {
@@ -8417,7 +8417,7 @@ for (const width of [1280, 390]) {
     await expect(message).toHaveValue('Draft from expanded input')
   })
 
-  test(`freezes both views during standby and restores live state at ${width}px`, async ({ page }) => {
+  test(`freezes both views during standby and restores live state at ${width}px`, { tag: ['@connection', '@history', '@notifications', '@threads', '@composer', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 })
     await page.emulateMedia({ colorScheme: 'light' })
     const fixture = await installFixture(page)
@@ -8521,7 +8521,7 @@ for (const width of [1280, 390]) {
 }
 
 for (const width of [1280, 390]) {
-  test(`automatically reviews selected-thread requests at ${width}px`, async ({ page }) => {
+  test(`automatically reviews selected-thread requests at ${width}px`, { tag: ['@approvals-subagents', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 })
     const fixture = await installFixture(page)
     await page.goto('/#/thread/alpha')
@@ -8612,7 +8612,7 @@ for (const width of [1280, 390]) {
   })
 }
 
-test('hides the question controls with no open thread or while composing a New thread', async ({ page }) => {
+test('hides the question controls with no open thread or while composing a New thread', { tag: ['@approvals-subagents', '@threads'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/#/thread/alpha')
   await expect(page.getByText('Recent history')).toBeVisible()
@@ -8651,7 +8651,7 @@ test('hides the question controls with no open thread or while composing a New t
   expect(fixture.responses.size).toBe(0)
 })
 
-test('discards auto-displayed requests when the connection is replaced', async ({ page }) => {
+test('discards auto-displayed requests when the connection is replaced', { tag: ['@approvals-subagents', '@connection'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/#/thread/alpha')
   await expect(page.getByText('Recent history')).toBeVisible()
@@ -8670,7 +8670,7 @@ test('discards auto-displayed requests when the connection is replaced', async (
   expect(fixture.responses.size).toBe(0)
 })
 
-test('defers a Markdown upgrade that finishes during standby', async ({ page }) => {
+test('defers a Markdown upgrade that finishes during standby', { tag: '@history' }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.setRecentItems([agent('Waiting for **Markdown**')])
   const release = Promise.withResolvers<void>()
@@ -8700,7 +8700,7 @@ test('defers a Markdown upgrade that finishes during standby', async ({ page }) 
   await expect(message.locator('strong')).toHaveText('Markdown')
 })
 
-test('restores the same reading paragraph when the viewport narrows during standby', async ({ page }) => {
+test('restores the same reading paragraph when the viewport narrows during standby', { tag: ['@history', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 })
   const fixture = await installFixture(page)
   const paragraph = 'A long conversation paragraph that wraps at different viewport widths. '.repeat(5)

@@ -93,7 +93,7 @@ const notice = (page: Page) => dialog(page).getByText(failureText)
 const url = (page: Page) => dialog(page).getByLabel('WebSocket URL')
 
 for (const sharedWorker of [false, true]) {
-  test.describe(sharedWorker ? 'SharedWorker' : 'Direct WebSocket', () => {
+  test.describe(sharedWorker ? 'SharedWorker' : 'Direct WebSocket', { tag: ['@connection', '@protocol'] }, () => {
     test.use({ sharedWorker })
     if (sharedWorker) test.beforeEach(async ({ context }) => {
       await context.addInitScript(() => {
@@ -101,7 +101,7 @@ for (const sharedWorker of [false, true]) {
       })
     })
 
-    test('waits for both upgrades, opens settings on mobile and connects after saving', async ({ page, server }) => {
+    test('waits for both upgrades, opens settings on mobile and connects after saving', { tag: ['@mobile', '@persistence', ...(!sharedWorker ? ['@smoke'] : [])] }, async ({ page, server }) => {
       await page.setViewportSize({ width: 375, height: 667 })
       await page.goto(server.origin)
       const offered = await server.upgrade(0)
@@ -138,7 +138,7 @@ for (const sharedWorker of [false, true]) {
       await expect(dialog(page)).toBeHidden()
     })
 
-    test('cancellation suppresses the prompt on reconnect and reload reevaluates', async ({ page, server }) => {
+    test('cancellation suppresses the prompt on reconnect and reload reevaluates', { tag: '@persistence' }, async ({ page, server }) => {
       await page.goto(server.origin)
       await server.refuse(0)
       await server.refuse(1)
@@ -156,7 +156,7 @@ for (const sharedWorker of [false, true]) {
       await expect(notice(page)).toBeVisible()
     })
 
-    test('a successful fallback and later disconnect, tab restore and reconnect leave settings closed', async ({ page, server }) => {
+    test('a successful fallback and later disconnect, tab restore and reconnect leave settings closed', { tag: '@persistence' }, async ({ page, server }) => {
       await page.goto(server.origin)
       await server.refuse(0)
       const fallback = await server.upgrade(1)
@@ -181,7 +181,7 @@ for (const sharedWorker of [false, true]) {
     })
 
     for (const cancelBeforeFailure of [false, true]) {
-      test(`manual edits take precedence ${cancelBeforeFailure ? 'after cancellation' : 'while settings are open'}`, async ({ page, server }) => {
+      test(`manual edits take precedence ${cancelBeforeFailure ? 'after cancellation' : 'while settings are open'}`, { tag: '@persistence' }, async ({ page, server }) => {
         await page.goto(server.origin)
         await server.refuse(0)
         const fallback = await server.upgrade(1)
@@ -203,7 +203,7 @@ for (const sharedWorker of [false, true]) {
       })
     }
 
-    test('saving the exact default URL counts as configuration', async ({ page, server }) => {
+    test('saving the exact default URL counts as configuration', { tag: '@persistence' }, async ({ page, server }) => {
       await page.goto(server.origin)
       const initial = await server.upgrade(0)
       await initial.accept()

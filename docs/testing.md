@@ -1,0 +1,87 @@
+# Developer testing
+
+The browser suite uses installed Google Chrome with mocked App Server connections. Keep `npm test`, `npm run test:browser`, and `npm run build` for direct runs. They are also the underlying Vitest, unfiltered Playwright and build commands used by the staged workflow.
+
+| Command | Checks |
+| --- | --- |
+| `npm run test:smoke` | Existing cases tagged `@smoke` |
+| `npm run test:impact -- --base <ref>` | Selection and rationale without starting Chrome |
+| `npm run test:affected -- --base <ref>` | Smoke and affected Chrome cases in one run |
+| `npm run test:full` | All Vitest and Python unit tests, then unfiltered Chrome |
+| `npm run verify:partial -- --base <ref>` | Type checking, all Vitest and Python unit tests, then smoke and affected Chrome in one run |
+| `npm run verify:full` | Type checking, all Vitest and Python unit tests, unfiltered Chrome and the production build |
+
+Python unit tests use `python3 -B -m unittest discover -s tests/python`. The verification commands stop on failure and do not install tools. Browser commands accept optional integer `--workers` and `--retries` overrides after `--`. Without overrides, the existing Playwright settings apply.
+
+## Choose a baseline
+
+Record the task's starting commit before editing. Keep using that commit through later commits and repairs so partial checks cover the whole task.
+
+```sh
+START_SHA=$(git rev-parse --verify HEAD)
+npm run test:impact -- --base "$START_SHA"
+npm run verify:partial -- --base "$START_SHA"
+REPORT_PATH=$(mktemp)
+npm --silent run test:affected -- --base "$START_SHA" --json > "$REPORT_PATH"
+```
+
+Save reports outside the worktree, or move them under an ignored output directory after the browser has finished. A new report in the worktree root counts as an unknown path. The selector compares the exact resolved baseline commit to HEAD, not a merge base. It also collects staged, unstaged and nonignored untracked paths separately. This means a staged edit later undone in the working tree still participates. Check the report's resolved commit, current HEAD and local changes before using its evidence.
+
+An empty diff or non-runtime-only changes run smoke and report why. Changed or added browser specs contribute all their discovered cases, regardless of area. Deleted and renamed browser specs trigger full coverage. Shared app code, transport, RPC, protocol, fixtures, dependencies, global configuration and selector files also trigger full coverage. Unknown paths fall back to full, not smoke. The explicit non-runtime rules cover documentation, licensing, `previews/` design assets and inputs used only by unit, Python or native tests. Treat a path as non-runtime only if the app and mocked browser suite cannot consume it.
+
+## Maintain tags and the map
+
+Use Playwright's test details `{ tag: ... }`. Tag a focused group with `test.describe('', { tag: '@history' }, ...)` to avoid changing full titles. Tag meaningful behaviors individually in mixed specs. Each discovered case must have at least one of these functional tags.
+
+| Tag | Behavior |
+| --- | --- |
+| `@connection` | Startup, endpoint configuration, reconnect and diagnostics |
+| `@threads` | Thread lists, search, projects, routes and navigation |
+| `@fork` | Fork actions, destination discovery, retry and recovery |
+| `@history` | Saved and live items, Markdown, timeline, metadata and scroll |
+| `@composer` | Message entry, send and steer, draft lifecycle and send recovery |
+| `@workspace` | Workspace paths and commands, files, images and attachments |
+| `@providers` | Provider routing, models, execution settings and run controls |
+| `@goals-skills` | Thread goals, saved goal text, skills, plugins and apps |
+| `@approvals-subagents` | Approval and question requests, subagent activity and navigation |
+| `@notifications` | Desktop notifications, favicon and visible badge state |
+
+Use `@persistence`, `@mobile` and `@protocol` as additional tags where cases assert storage or restored state, narrow or touch interaction, or wire behavior. Add `@smoke` sparingly. Smoke must stay nonempty, fast and representative of startup, reading an opened thread, sending a message and reconnecting after an uncertain send. Keep parameterized variants and their titles intact. When changing classification alone, capture the unfiltered `--list --reporter=json` before and after, then require exact equality by project, repository-relative spec path and full title path. Ignore line changes, tag lists and listing order in that comparison.
+
+Review [the path map](../scripts/test-impact-map.mjs) when moving or changing code. Enumerate each consumer, including indirect ones. For example, the Markdown renderer affects live and saved items as well as workspace links, and the raw goal-text Python helper is imported by the browser goal editor. Use a full rule when the impact is broad or uncertain. Update the selector regressions for new mapping behavior and check an actual discovery report before relying on a narrow run.
+
+## Record evidence
+
+For machine-readable output, use `npm --silent run <command> -- ... --json` and save standard output. Browser and unit test logs go to standard error in JSON mode. The report identifies the baseline, HEAD, working-tree sources, path statuses, fallback reasons, overlapping group counts and unique identities. The execution check compares project, spec and full title against runner results and guards against unattempted cases. Deliberate Playwright skips and flaky results are separately counted. Failed discovery, empty smoke, invalid tags, or a plan/result mismatch are errors. A passing partial run never substitutes for final validation.
+
+Before final validation, put the measured intermediate evidence in the roadmap and commit all intended changes. Record the final revision with `git rev-parse --verify HEAD`. Use `git diff --exit-code HEAD --` and `git status --short --untracked-files=all` to confirm tracked files match that revision and no untracked files affect validation. Run `npm run verify:full` on those exact committed inputs, then check the SHA and input state again. Use an exact committed snapshot if unrelated edits affect validation inputs. Report command and exit status, test counts and skips or retries, elapsed time when measured and the validated SHA. After any change to that revision, repeat final checks and report the new SHA. Native App Server, authenticated-provider and actual deployment checks are separate. See the [protocol](protocol.md) and [deployment](deployment.md) guides for those environments.
+
+### Measure selection savings
+
+Measure wall time around the complete commands, including discovery and selector overhead. Use the same application bytes, Chrome build, workers and retries for each selected and unfiltered run. Report the number of runs, environment, exact application revision, case counts, time and percentage reduction.
+
+To benchmark selection without changing application bytes, use disposable Git scenarios. Run the following from the real app revision. Run each variant sequentially to avoid competing Chrome processes. The scenario Git commits are selector inputs only and are not the application revision.
+
+```sh
+APP_SHA=$(git rev-parse --verify HEAD)
+SCENARIO=$(mktemp -d)
+git -C "$SCENARIO" init -q
+git -C "$SCENARIO" -c user.name='Impact benchmark' -c user.email='impact@example.invalid' \
+  -c commit.gpgsign=false commit --allow-empty -qm 'Benchmark baseline'
+SCENARIO_SHA=$(git -C "$SCENARIO" rev-parse --verify HEAD)
+
+mkdir -p "$SCENARIO/public" "$SCENARIO/src/ui"
+touch "$SCENARIO/public/favicon-dark-notification.svg"
+time env GIT_DIR="$SCENARIO/.git" GIT_WORK_TREE="$SCENARIO" \
+  npm --silent run test:affected -- --base "$SCENARIO_SHA" --workers=1 --retries=0 --json
+
+rm "$SCENARIO/public/favicon-dark-notification.svg"
+touch "$SCENARIO/src/ui/message-recovery.ts"
+time env GIT_DIR="$SCENARIO/.git" GIT_WORK_TREE="$SCENARIO" \
+  npm --silent run test:affected -- --base "$SCENARIO_SHA" --workers=1 --retries=0 --json
+
+time npm run test:browser -- --workers=1 --retries=0 --reporter=dot
+rm -r "$SCENARIO"
+```
+
+The favicon selects notifications and smoke. Message recovery selects composer, persistence and smoke, with overlapping cases counted once. The unfiltered command uses no discovery or selection wrapper. Compute elapsed savings as `(unfiltered time - selected time) / unfiltered time × 100`. See [the roadmap](roadmap.md) for recorded results.

@@ -55,7 +55,7 @@ async function openActions(page: Page) {
 const terminal = (processId: string) => ({ processId, command: '<b>sleep 10</b>', cwd: '/fixture/alpha',
   itemId: 'private-item', osPid: 90, cpuPercent: 0, rssKb: 4096 })
 
-test('background processes are lazy, paginated and confirmed once, with no replay after disconnect', async ({ page }) => {
+test('background processes are lazy, paginated and confirmed once, with no replay after disconnect', { tag: ['@providers', '@connection', '@protocol'] }, async ({ page }) => {
   let round = 0
   const server = await fixture(page, (frame, reply, fail) => {
     if (frame.method === list) {
@@ -119,7 +119,7 @@ const registration = (environmentId: string | null, fields = {}) => ({
   tools: {}, toolsError: null, resources: [], resourceTemplates: [], ...fields,
 })
 
-test('MCP browses exact registrations and retires inventory on notifications and reload', async ({ page }) => {
+test('MCP browses exact registrations and retires inventory on notifications and reload', { tag: ['@providers', '@persistence', '@protocol'] }, async ({ page }) => {
   let late: Reply | undefined
   let reloads = 0
   const server = await fixture(page, (frame, reply, fail) => {
@@ -212,7 +212,7 @@ const sampleApp = (id: string, isEnabled: boolean, isAccessible: boolean) => ({
   logoUrl: 'https://invalid.test/app.png', installUrl: 'https://invalid.test/install',
 })
 
-test('Skills, Plugins and Apps load independently and scope notifications and stale pages', async ({ page }) => {
+test('Skills, Plugins and Apps load independently and scope notifications and stale pages', { tag: ['@goals-skills', '@providers', '@protocol'] }, async ({ page }) => {
   let lateSkill: Reply | undefined
   let lateApp: Reply | undefined
   let skillsReads = 0
@@ -312,7 +312,7 @@ test('Skills, Plugins and Apps load independently and scope notifications and st
   ])
 })
 
-test('Connection Settings fetches one connection-wide provider capability set on demand', async ({ page }) => {
+test('Connection Settings fetches one connection-wide provider capability set on demand', { tag: ['@providers', '@connection', '@protocol'] }, async ({ page }) => {
   const method = 'modelProvider/capabilities/read'
   let reads = 0
   const server = await fixture(page, (frame, reply, fail) => {
@@ -366,7 +366,7 @@ async function openSkillPicker(page: Page) {
   return page.getByRole('dialog', { name: 'Add skills', exact: true })
 }
 
-test('configures same-name skills by path from Connection Settings before opening a thread', async ({ page }) => {
+test('configures same-name skills by path from Connection Settings before opening a thread', { tag: ['@goals-skills', '@connection', '@protocol'] }, async ({ page }) => {
   let firstEnabled = true
   let secondEnabled = false
   let pending: Reply | undefined
@@ -450,7 +450,7 @@ test('configures same-name skills by path from Connection Settings before openin
   expect(server.frames()).toHaveLength(reads)
 })
 
-test('thread skill settings retire old reads and refresh the composer candidates after a save or notification', async ({ page }) => {
+test('thread skill settings retire old reads and refresh the composer candidates after a save or notification', { tag: ['@goals-skills', '@composer', '@protocol'] }, async ({ page }) => {
   let lateAlpha: Reply | undefined
   let loads = 0
   let betaEnabled = true
@@ -505,7 +505,7 @@ test('thread skill settings retire old reads and refresh the composer candidates
   expect(server.frames().at(-1)?.params).toEqual({ cwds: ['/fixture/beta'], forceReload: true })
 })
 
-test('filters the Add skills picker locally and keeps selections and the active query through refresh', async ({ page }) => {
+test('filters the Add skills picker locally and keeps selections and the active query through refresh', { tag: ['@goals-skills', '@composer'] }, async ({ page }) => {
   const fourthSkill = '/fixture/alpha/.agents/skills/four/SKILL.md'
   const initialSkills = [
     { ...skillRow(secondSkill), description: 'Helps prepare releases' },
@@ -595,7 +595,7 @@ test('filters the Add skills picker locally and keeps selections and the active 
   ])
 })
 
-test('selects, deselects, sends and steers with native skills on a narrow screen using the keyboard', async ({ page }) => {
+test('selects, deselects, sends and steers with native skills on a narrow screen using the keyboard', { tag: ['@goals-skills', '@composer', '@mobile', '@protocol'] }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 760 })
   const nativeTurn = { id: 'live', status: 'inProgress', items: [] }
   const server = await fixture(page, (frame, reply, fail) => {
@@ -692,7 +692,7 @@ test('selects, deselects, sends and steers with native skills on a narrow screen
 })
 
 for (const choice of ['Insert at top', 'Replace current draft'] as const) {
-  test(`recovers an unconfirmed skill draft on reload with ${choice}`, async ({ page }) => {
+  test(`recovers an unconfirmed skill draft on reload with ${choice}`, { tag: ['@goals-skills', '@composer', '@persistence', '@protocol'] }, async ({ page }) => {
     let current = [skillRow(firstSkill), skillRow(secondSkill), skillRow(thirdSkill)]
     const server = await fixture(page, (frame, reply, fail) => {
       if (frame.method === skillList) reply({ data: [{ cwd: '/fixture/alpha', skills: current, errors: [] }] })
@@ -741,7 +741,7 @@ for (const choice of ['Insert at top', 'Replace current draft'] as const) {
   })
 }
 
-test('revalidates skills restored after rejection on the same connection', async ({ page }) => {
+test('revalidates skills restored after rejection on the same connection', { tag: ['@goals-skills', '@composer', '@protocol'] }, async ({ page }) => {
   let refreshed: Reply | undefined
   const server = await fixture(page, (frame, reply, fail) => {
     if (frame.method === skillList) {
@@ -768,7 +768,7 @@ test('revalidates skills restored after rejection on the same connection', async
   expect(server.allFrames.filter(frame => frame.method === 'turn/start')).toHaveLength(1)
 })
 
-test('refreshes skill settings before accepting another write after a disconnect', async ({ page }) => {
+test('refreshes skill settings before accepting another write after a disconnect', { tag: ['@goals-skills', '@connection', '@protocol'] }, async ({ page }) => {
   let enabled = true
   const server = await fixture(page, (frame, reply, fail) => {
     if (frame.method === skillList) reply({ data: [{ cwd: '/fixture/default', errors: [], skills: [skillRow(firstSkill, enabled)] }] })

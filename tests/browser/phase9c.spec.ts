@@ -148,7 +148,7 @@ const notifications = (page: Page) => page.locator('#toggle-browser-notification
 const closeQuestion = (page: Page) => page.locator('#user-input-dialog').getByRole('button', { name: 'Close' }).click()
 const closeApproval = (page: Page) => page.locator('#approval-dialog').getByRole('button', { name: 'Close' }).click()
 
-test('requests permission on enable and delivers only new hidden-page events with fixed text', async ({ page }) => {
+test('requests permission on enable and delivers only new hidden-page events with fixed text', { tag: ['@notifications', '@persistence'] }, async ({ page }) => {
   await mockNotifications(page)
   const server = await fixture(page, true)
   await page.goto(`/#/thread/${thread.id}`)
@@ -211,7 +211,7 @@ test('requests permission on enable and delivers only new hidden-page events wit
   ])
 })
 
-test('delivers all eligible event types only for the hidden tab’s selected thread', async ({ page }) => {
+test('delivers all eligible event types only for the hidden tab’s selected thread', { tag: ['@notifications', '@approvals-subagents', '@threads', '@protocol'] }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   await mockNotifications(page)
   await page.addInitScript(() => localStorage.setItem('codex-webui.v2.browser-notifications', 'enabled'))
@@ -287,7 +287,7 @@ test('delivers all eligible event types only for the hidden tab’s selected thr
   expect(await messages()).toEqual([...expected, ...expected])
 })
 
-test('uses each hidden tab’s selection independently, including when both select the same thread', async ({ page, context }) => {
+test('uses each hidden tab’s selection independently, including when both select the same thread', { tag: ['@notifications', '@threads'] }, async ({ page, context }) => {
   const second = await context.newPage()
   await context.addInitScript(() => localStorage.setItem('codex-webui.v2.browser-notifications', 'enabled'))
   const tabs = [{ page, initial: thread }, { page: second, initial: otherThread }]
@@ -329,7 +329,7 @@ test('uses each hidden tab’s selection independently, including when both sele
   ])
 })
 
-test('ignores late permission results across destination switches and keeps settings per destination', async ({ page }) => {
+test('ignores late permission results across destination switches and keeps settings per destination', { tag: ['@notifications', '@connection', '@persistence'] }, async ({ page }) => {
   await mockNotifications(page)
   const server = await fixture(page)
   await page.goto('/')
@@ -394,7 +394,7 @@ for (const scenario of [
   { name: 'desktop permission denied', enabled: true, permission: 'denied', available: true },
   { name: 'the Notification API unavailable', enabled: true, permission: 'default', available: false },
 ] as const) {
-  test(`lights the favicon for every eligible event with ${scenario.name}`, async ({ page }) => {
+  test(`lights the favicon for every eligible event with ${scenario.name}`, { tag: ['@notifications', '@approvals-subagents'] }, async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'light' })
     await mockNotifications(page, scenario)
     if (scenario.enabled) {
@@ -442,7 +442,7 @@ for (const scenario of [
 }
 
 for (const replay of ['approvals', 'question'] as const) {
-  test(`keeps the hidden favicon clear for history and restored ${replay}`, async ({ page }) => {
+  test(`keeps the hidden favicon clear for history and restored ${replay}`, { tag: ['@notifications', '@approvals-subagents', '@history'] }, async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'light' })
     await mockNotifications(page, { hidden: true })
     const server = await fixture(page, replay === 'question' ? replay : true)
@@ -463,7 +463,7 @@ for (const replay of ['approvals', 'question'] as const) {
   })
 }
 
-test('preserves the lit favicon through theme changes and reconnect and clears it on destination change and reload', async ({ page }) => {
+test('preserves the lit favicon through theme changes and reconnect and clears it on destination change and reload', { tag: ['@notifications', '@connection', '@persistence', '@history'] }, async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' })
   await mockNotifications(page, { hidden: true })
   const server = await fixture(page)
@@ -498,7 +498,7 @@ test('preserves the lit favicon through theme changes and reconnect and clears i
   await expectFavicon(page, 'dark')
 })
 
-test('tracks favicon activity in the tab that receives it', async ({ page, context }) => {
+test('tracks favicon activity in the tab that receives it', { tag: ['@notifications', '@threads'] }, async ({ page, context }) => {
   const second = await context.newPage()
   const servers = await Promise.all([page, second].map(async page => {
     await page.emulateMedia({ colorScheme: 'light' })
@@ -536,7 +536,7 @@ async function openDiagnostics(page: Page) {
   return details
 }
 
-test('opens and copies diagnostics without RPCs, and shares one explicit runtime check', async ({ page }) => {
+test('opens and copies diagnostics without RPCs, and shares one explicit runtime check', { tag: ['@connection', '@workspace', '@protocol'] }, async ({ page }) => {
   const server = await fixture(page)
   await page.addInitScript(() => {
     Object.assign(window, { clipboardWrites: [] })
@@ -606,7 +606,7 @@ test('opens and copies diagnostics without RPCs, and shares one explicit runtime
   expect(history.filter(method => method === 'command/exec')).toHaveLength(1)
 })
 
-test('clears diagnostics on a destination switch during a runtime check and starts a fresh handshake', async ({ page }) => {
+test('clears diagnostics on a destination switch during a runtime check and starts a fresh handshake', { tag: ['@connection', '@workspace', '@protocol'] }, async ({ page }) => {
   const server = await fixture(page)
   await page.goto('/')
   await expect.poll(() => server.sessions[0]?.methods).toEqual(startup)
@@ -638,7 +638,7 @@ declare global {
   interface Window { clipboardWrites: string[] }
 }
 
-test('uses standby as a notification condition and retains the badge on tab return', async ({ page }) => {
+test('uses standby as a notification condition and retains the badge on tab return', { tag: ['@notifications', '@connection', '@history', '@approvals-subagents'] }, async ({ page }) => {
   await mockNotifications(page, { permission: 'granted' })
   const server = await fixture(page)
   await page.goto(`/#/thread/${thread.id}`)

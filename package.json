@@ -10,6 +10,12 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run tests/unit",
     "test:browser": "playwright test",
+    "test:smoke": "node scripts/test-impact.mjs smoke",
+    "test:impact": "node scripts/test-impact.mjs impact",
+    "test:affected": "node scripts/test-impact.mjs affected",
+    "test:full": "node scripts/test-impact.mjs full",
+    "verify:partial": "node scripts/test-impact.mjs partial",
+    "verify:full": "node scripts/test-impact.mjs verify-full",
     "protocol:generate": "node scripts/generate-protocol.mjs"
   },
   "devDependencies": {

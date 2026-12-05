@@ -1,0 +1,336 @@
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, expect, test } from 'vitest'
+import { gitChanges, planSelection, readPlaywrightInventory, runCommand } from '../../scripts/test-impact.mjs'
+
+const favicon = 'public/favicon-dark.svg'
+const recovery = 'src/ui/message-recovery.ts'
+const markdown = 'src/ui/markdown.ts'
+const goalHelper = 'src/goals/goal-texts.py'
+const changedSpec = 'tests/browser/mixed.spec.ts'
+const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')))
+const folders: string[] = []
+afterEach(() => {
+  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
+})
+
+function repo() {
+  const cwd = mkdtempSync(join(tmpdir(), 'codex-impact-git-test-'))
+  folders.push(cwd)
+  function git(...args: string[]) {
+    const result = spawnSync('git', args, { cwd, env: gitEnv, encoding: 'utf8' })
+    if (result.status !== 0) throw new Error(result.stderr || result.error?.message)
+    return result.stdout.trim()
+  }
+  function put(path: string, body = path) {
+    const file = join(cwd, path)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, body)
+  }
+  git('init', '-q')
+  git('config', 'user.name', 'Selector fixture')
+  git('config', 'user.email', 'selector-fixture@example.test')
+  git('config', 'commit.gpgsign', 'false')
+  const files = [favicon, recovery, markdown, goalHelper, changedSpec, 'README.md', '.gitignore']
+  for (const file of files) put(file, file === '.gitignore' ? 'ignored/\n' : file)
+  git('add', '--', ...files)
+  git('commit', '-qm', 'baseline')
+  const base = git('rev-parse', 'HEAD')
+  const edit = (path: string) => put(path, 'changed ' + path)
+  const changes = (ref = base) => gitChanges(cwd, ref, spawnSync, gitEnv)
+  return { cwd, git, put, base, edit, changes }
+}
+
+const cases = [
+  { title: 'starts cleanly', file: 'startup.spec.ts', tags: ['connection', 'smoke'], suite: 'direct' },
+  { title: 'badge event', file: 'mixed.spec.ts', tags: ['notifications'] },
+  { title: 'recovers draft', file: 'mixed.spec.ts', tags: ['composer', 'persistence'] },
+  { title: 'remembers theme', file: 'mixed.spec.ts', tags: ['notifications', 'persistence'] },
+  { title: 'reopens Markdown', file: 'timeline.spec.ts', tags: ['history'], project: 'chrome' },
+  { title: 'reopens Markdown', file: 'timeline.spec.ts', tags: ['history'], project: 'second' },
+  { title: 'links to files', file: 'workspace.spec.ts', tags: ['workspace'] },
+  { title: 'uses saved goal text', file: 'extras.spec.ts', tags: ['goals-skills'] },
+  { title: 'opens a child', file: 'extras.spec.ts', tags: ['approvals-subagents'] },
+]
+
+type FixtureCase = typeof cases[number] & { noAttempt?: boolean, intentionalSkip?: boolean }
+
+function playwrightReport(cwd: string, samples: FixtureCase[], execution = false) {
+  return {
+    config: { rootDir: join(cwd, 'tests/browser'), workers: 1, projects: [{ name: '', retries: 0 }] }, errors: [],
+    suites: samples.map(sample => {
+      const specs = [{
+        title: sample.title, file: sample.file, tags: sample.tags,
+        tests: [{
+          projectName: sample.project ?? '', status: sample.intentionalSkip ? 'skipped' : 'expected',
+          expectedStatus: sample.intentionalSkip ? 'skipped' : 'passed',
+          results: execution && !sample.noAttempt ? [{ workerIndex: 0, status: 'passed' }] : [],
+        }],
+      }]
+      return sample.suite ? { specs: [], suites: [{ title: sample.suite, specs }] } : { specs }
+    }),
+  }
+}
+
+function plan(project: ReturnType<typeof repo>, samples = cases) {
+  return planSelection('impact', project.changes().changedPaths, readPlaywrightInventory(playwrightReport(project.cwd, samples), project.cwd))
+}
+
+const names = (result: ReturnType<typeof plan>) => result.selected.map(item => item.titlePath.at(-1))
+
+test('uses smoke for an explicitly reported empty Git change set or documented non-runtime paths', () => {
+  const project = repo()
+  expect(plan(project)).toMatchObject({ mode: 'smoke', reason: 'no Git changes; smoke only', changedPaths: [] })
+  project.edit('previews/unrelated design.svg')
+  project.edit('docs/notes.md')
+  project.edit('ignored/secret')
+  const result = plan(project)
+  expect(result.mode).toBe('smoke')
+  expect(result.changedPaths.map(x => [x.path, x.inclusion.kind])).toEqual([
+    ['docs/notes.md', 'non-runtime'], ['previews/unrelated design.svg', 'non-runtime'],
+  ])
+  expect(names(result)).toEqual(['starts cleanly'])
+})
+
+test('selects the notification area alone and deduplicates composer/persistence overlap', () => {
+  const project = repo()
+  project.edit(favicon)
+  expect(names(plan(project))).toEqual(['starts cleanly', 'badge event', 'remembers theme'])
+  project.put(favicon)
+  project.edit(recovery)
+  const result = plan(project)
+  expect(result.counts).toEqual({
+    discovered: cases.length, uniquePlanned: 3,
+    groups: { smoke: 1, 'area:composer': 1, 'area:persistence': 2 },
+  })
+  expect(names(result)).toEqual(['starts cleanly', 'recovers draft', 'remembers theme'])
+  expect(result.selected[1].reasons).toEqual(['area:composer', 'area:persistence'])
+})
+
+test('includes both Markdown renderers and workspace consumers and follows the raw Python helper to goals', () => {
+  const project = repo()
+  project.edit(markdown)
+  project.edit(goalHelper)
+  const result = plan(project)
+  expect(result.affectedAreas).toEqual(expect.arrayContaining([
+    { area: 'history', paths: [goalHelper, markdown] },
+    { area: 'workspace', paths: [markdown] },
+    { area: 'goals-skills', paths: [goalHelper] },
+  ]))
+  expect(names(result)).toEqual(['starts cleanly', 'recovers draft', 'reopens Markdown', 'reopens Markdown', 'links to files', 'uses saved goal text'])
+  expect(result.selected.filter(item => item.titlePath[0] === 'reopens Markdown').map(item => item.project))
+    .toEqual(['chrome', 'second'])
+})
+
+test('unions committed, staged, reversed unstaged, and untracked changes with their original statuses', () => {
+  const project = repo()
+  project.edit(favicon)
+  project.git('add', '--', favicon)
+  project.git('commit', '-qm', 'committed favicon')
+  project.edit(recovery)
+  project.git('add', '--', recovery)
+  // The working tree is now identical to HEAD for this path. A single diff would miss it.
+  project.put(recovery)
+  const created = 'tests/browser/new case\tline\nbreak.spec.ts'
+  project.edit(created)
+  const changeSet = project.changes()
+  expect(changeSet).toMatchObject({
+    baseline: project.base, head: project.git('rev-parse', 'HEAD'),
+    workingTree: { included: true, participated: true, staged: 1, unstaged: 1, untracked: 1 },
+    changedPaths: [
+      { path: favicon, statuses: [{ source: 'committed', status: 'M' }] },
+      { path: recovery, statuses: [{ source: 'staged', status: 'M' }, { source: 'unstaged', status: 'M' }] },
+      { path: created, statuses: [{ source: 'untracked', status: '??' }] },
+    ],
+  })
+  expect(names(plan(project, [...cases, { title: 'new case', file: 'new case\tline\nbreak.spec.ts', tags: ['threads'] }]))).toEqual([
+    'starts cleanly', 'badge event', 'recovers draft', 'remembers theme', 'new case',
+  ])
+})
+
+test('compares an exact nonancestor baseline instead of using its merge base', () => {
+  const project = repo()
+  project.edit('README.md')
+  project.git('add', '--', 'README.md')
+  project.git('commit', '-qm', 'target')
+  const target = project.git('rev-parse', 'HEAD')
+  project.put('README.md')
+  project.edit(favicon)
+  project.git('add', '--', 'README.md', favicon)
+  const diverged = project.git('commit-tree', project.git('write-tree'), '-p', project.base, '-m', 'alternate baseline')
+  project.git('restore', '--source', target, '--staged', '--worktree', '--', 'README.md', favicon)
+  expect(project.git('merge-base', diverged, target)).toBe(project.base)
+  expect(project.changes(diverged)).toMatchObject({
+    baseline: diverged, head: target, workingTree: { participated: false },
+    changedPaths: expect.arrayContaining([{ path: favicon, statuses: [{ source: 'committed', status: 'M' }] }]),
+  })
+})
+
+test('unions every case of a modified mixed spec regardless of tags', () => {
+  const project = repo()
+  project.edit(changedSpec)
+  project.edit(favicon)
+  const result = plan(project)
+  expect(names(result)).toEqual(['starts cleanly', 'badge event', 'recovers draft', 'remembers theme'])
+  expect(result.counts.groups).toEqual({ smoke: 1, 'area:notifications': 2, [`spec:${changedSpec}`]: 3 })
+  expect(result.selected[1].reasons).toEqual(['area:notifications', `spec:${changedSpec}`])
+})
+
+test('takes both sides of an actual Git rename into account', () => {
+  const project = repo()
+  project.git('mv', '--', recovery, 'src/ui/favicon.ts')
+  const result = plan(project)
+  expect(names(result)).toEqual(['starts cleanly', 'badge event', 'recovers draft', 'remembers theme'])
+  expect(result.changedPaths).toMatchObject([
+    { path: 'src/ui/favicon.ts', statuses: [{ source: 'staged', status: 'R100', side: 'to', otherPath: recovery }] },
+    { path: recovery, statuses: [{ source: 'staged', status: 'R100', side: 'from', otherPath: 'src/ui/favicon.ts' }] },
+  ])
+})
+
+test.each(['deleted', 'renamed'])('falls back to full for a %s browser spec', mutation => {
+  const project = repo()
+  if (mutation === 'renamed') project.git('mv', '--', changedSpec, 'tests/browser/renamed.spec.ts')
+  else rmSync(join(project.cwd, changedSpec))
+  const result = plan(project, cases.filter(test => test.file !== 'mixed.spec.ts'))
+  expect(result.mode).toBe('full')
+  expect(result.fallbacks).toContainEqual({ path: changedSpec, reason: 'deleted or renamed browser spec' })
+  expect(result.counts.uniquePlanned).toBe(cases.length - 3)
+})
+
+test.each([
+  'src/state/app.ts', 'src/transport/websocket.ts', 'src/rpc/client.ts', 'src/protocol/generated/mvp.ts',
+  'tests/fixtures/browser.ts', 'scripts/test-impact-map.mjs', 'tests/unit/test-impact.test.ts',
+  'package-lock.json', 'playwright.config.ts', 'unknown-directory/example',
+])('falls back visibly and selects the whole inventory for %s', path => {
+  const project = repo()
+  project.edit(path)
+  const result = plan(project)
+  expect(result.mode).toBe('full')
+  expect(result.counts.uniquePlanned).toBe(cases.length)
+  expect(result.fallbacks[0]).toMatchObject({ path, reason: path.startsWith('unknown') ? 'unmapped path' : expect.any(String) })
+  expect(result.selected.every(test => test.reasons.includes('full'))).toBe(true)
+})
+
+function command(project: ReturnType<typeof repo>, args: string[], {
+  discovered = cases as FixtureCase[], executed = cases as FixtureCase[], browserExit = 0, discoveryExit = 0,
+  unitFailure = '', gitFailure = false,
+} = {}) {
+  let output = ''
+  const calls: string[][] = []
+  const run = (executable: string, argv: string[], options: { env: NodeJS.ProcessEnv }) => {
+    if (executable === 'git') {
+      if (gitFailure) return { status: 3, stderr: Buffer.from('fake Git failure') }
+      return spawnSync(executable, argv, { ...options, env: gitEnv })
+    }
+    calls.push([executable, ...argv])
+    if (argv.includes('--list') && discoveryExit) return { status: discoveryExit, stderr: Buffer.from('bad discovery') }
+    const path = options.env.PLAYWRIGHT_JSON_OUTPUT_FILE
+    if (path) {
+      const samples = argv.includes('--list') ? discovered : executed
+      writeFileSync(path, JSON.stringify(playwrightReport(project.cwd, samples, !argv.includes('--list'))))
+    }
+    if (argv.includes('--test-list')) calls.push(['test-list contents', readFileSync(argv.at(-1)!, 'utf8')])
+    return { status: argv.includes('test:browser') ? browserExit : unitFailure && [executable, ...argv].includes(unitFailure) ? 5 : 0 }
+  }
+  const code = runCommand([...args, '--json'], {
+    cwd: project.cwd, env: gitEnv, run, stdout: { write: (line: string) => { output += line } },
+  })
+  return { code, report: JSON.parse(output), calls }
+}
+
+test('rejects omitted and invalid baselines and a Git failure before running discovery', () => {
+  const project = repo()
+  for (const mode of ['impact', 'affected', 'partial']) {
+    const missing = command(project, [mode])
+    expect(missing.code).not.toBe(0)
+    expect(missing.report.error).toContain('--base')
+    expect(missing.calls).toEqual([])
+  }
+  expect(command(project, ['impact', '--base', 'imaginary-ref']).report.error).toContain('imaginary-ref')
+  const failed = command(project, ['impact', '--base', project.base], { gitFailure: true })
+  expect(failed.code).not.toBe(0)
+  expect(failed.report.error).toContain('fake Git failure')
+  expect(failed.calls).toEqual([])
+})
+
+test('discovery-only commands fail on discovery errors, empty inventories, invalid classification and empty smoke', () => {
+  const project = repo()
+  const args = ['impact', '--base', project.base]
+  const valid = command(project, args)
+  expect(valid.calls).toHaveLength(1)
+  expect(valid.calls[0]).toContain('--list')
+  expect(valid.report.selected).toHaveLength(1)
+  const noSmoke = cases.slice(1)
+  const unclassified = [...cases, { title: 'no functional area', file: 'fixture.spec.ts', tags: ['mobile'] }]
+  const failed = command(project, args, { discoveryExit: 12 })
+  expect(failed.code).toBe(12)
+  for (const [inventory, text] of [[[], 'No Playwright tests'], [noSmoke, '@smoke'], [unclassified, 'no functional area']] as const) {
+    const result = command(project, args, { discovered: [...inventory] })
+    expect(result.code).not.toBe(0)
+    expect(result.report.error).toContain(text)
+  }
+})
+
+test('executes the exact list in one browser invocation and verifies identities and outcomes', () => {
+  const project = repo()
+  project.edit(favicon)
+  const outcome = command(project, ['affected', '--base', project.base, '--workers=1', '--retries=0'],
+    { executed: [cases[0], cases[1], cases[3]] })
+  expect(outcome.code).toBe(0)
+  expect(outcome.calls).toHaveLength(3) // Discovery process, browser process, captured list.
+  expect(outcome.calls[1]).toEqual(expect.arrayContaining(['--workers=1', '--retries=0', '--test-list']))
+  expect(outcome.calls[2][1].trim().split('\n')).toEqual([
+    '[] › startup.spec.ts › direct › starts cleanly',
+    '[] › mixed.spec.ts › badge event',
+    '[] › mixed.spec.ts › remembers theme',
+  ])
+  expect(outcome.report.execution).toMatchObject({
+    matchesPlan: true, observedCount: 3, outcomes: { expected: 3, skipped: 0, unexpected: 0, flaky: 0 },
+  })
+  expect(outcome.report.elapsedMs).toBeGreaterThanOrEqual(outcome.report.execution.elapsedMs)
+})
+
+test('detects a same-count substitution, a missing attempt, and an unsuccessful runner exit', () => {
+  const project = repo()
+  project.edit(favicon)
+  const args = ['affected', '--base', project.base]
+  const substitution = command(project, args, { executed: [cases[0], cases[1], cases[2]] })
+  expect(substitution.code).not.toBe(0)
+  expect(substitution.report.execution).toMatchObject({
+    matchesPlan: false, observedCount: 3,
+    missing: [{ titlePath: ['remembers theme'] }], extra: [{ titlePath: ['recovers draft'] }],
+  })
+  const noAttempt = command(project, args, { executed: [cases[0], cases[1], { ...cases[3], noAttempt: true }] })
+  expect(noAttempt.code).not.toBe(0)
+  expect(noAttempt.report.execution.notRun[0].titlePath).toEqual(['remembers theme'])
+  const runnerFailed = command(project, args, { executed: [cases[0], cases[1], cases[3]], browserExit: 7 })
+  expect(runnerFailed.code).toBe(7)
+  expect(runnerFailed.report.execution.exitCode).toBe(7)
+  const deliberateSkip = command(project, args, {
+    executed: [cases[0], cases[1], { ...cases[3], noAttempt: true, intentionalSkip: true }],
+  })
+  expect(deliberateSkip.code).toBe(0)
+  expect(deliberateSkip.report.execution.outcomes).toMatchObject({ expected: 2, skipped: 1 })
+})
+
+test('full fallback is unfiltered and partial and full verification run their stages in order', () => {
+  const project = repo()
+  project.edit('src/state/app.ts')
+  const result = command(project, ['partial', '--base', project.base])
+  expect(result.code).toBe(0)
+  expect(result.report.stages.map((stage: { name: string }) => stage.name)).toEqual(['typecheck', 'vitest', 'python', 'browser'])
+  expect(result.calls.filter(call => call.includes('test:browser'))).toHaveLength(1)
+  expect(result.calls.flat()).not.toContain('--test-list')
+  expect(result.report.execution.matchesPlan).toBe(true)
+  const full = command(project, ['full'])
+  expect(full.code).toBe(0)
+  expect(full.report.stages.map((stage: { name: string }) => stage.name)).toEqual(['vitest', 'python', 'browser'])
+  const verify = command(project, ['verify-full'])
+  expect(verify.code).toBe(0)
+  expect(verify.report.stages.map((stage: { name: string }) => stage.name)).toEqual(['typecheck', 'vitest', 'python', 'browser', 'build'])
+  const failed = command(project, ['partial', '--base', project.base], { unitFailure: 'python3' })
+  expect(failed.code).toBe(5)
+  expect(failed.calls.flat()).not.toContain('test:browser')
+})

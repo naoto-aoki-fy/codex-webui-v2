@@ -237,7 +237,7 @@ async function fixture(page: Page, {
   }
 }
 
-test('opens Phase 9 connection sections on demand and reads only the selected goal alongside history', async ({ page }) => {
+test('opens Phase 9 connection sections on demand and reads only the selected goal alongside history', { tag: ['@connection', '@goals-skills', '@history', '@providers', '@protocol'] }, async ({ page }) => {
   const server = await fixture(page)
   await page.goto('/#/thread/alpha')
   await expect(page.locator('#title')).toHaveText('Alpha')
@@ -286,7 +286,7 @@ test('opens Phase 9 connection sections on demand and reads only the selected go
   for (const value of ['fixture</b>@example.test', 'SECRET_ENV_KEY', 'native-environment']) expect(storage).not.toContain(value)
 })
 
-test('shows configuration and usage and operates on goals, Compact and Review on mobile', async ({ page }) => {
+test('shows configuration and usage and operates on goals, Compact and Review on mobile', { tag: ['@providers', '@goals-skills', '@approvals-subagents', '@mobile', '@protocol'] }, async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 640 })
   const server = await fixture(page, { delayGoalClear: true })
   await page.goto('/#/thread/alpha')
@@ -366,7 +366,7 @@ test('shows configuration and usage and operates on goals, Compact and Review on
   await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
 })
 
-test('opens the selected thread goal from either entry point and saves from the composer', async ({ page }) => {
+test('opens the selected thread goal from either entry point and saves from the composer', { tag: ['@goals-skills', '@composer'] }, async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 })
   const server = await fixture(page)
   server.seedGoal('alpha', 'Alpha objective')
@@ -435,7 +435,7 @@ test('opens the selected thread goal from either entry point and saves from the 
       tokenBudget: 2000, origin: 'user' } }])
 })
 
-test('saves each goal status explicitly and leaves the stored objective and budget intact', async ({ page }) => {
+test('saves each goal status explicitly and leaves the stored objective and budget intact', { tag: ['@goals-skills', '@protocol'] }, async ({ page }) => {
   const server = await fixture(page)
   const stored = '  Stored objective  '
   server.seedGoal('alpha', stored, 'paused')
@@ -471,7 +471,7 @@ test('saves each goal status explicitly and leaves the stored objective and budg
   }
 })
 
-test('allows pausing a writable goal when its provider blocks activation', async ({ page }) => {
+test('allows pausing a writable goal when its provider blocks activation', { tag: ['@goals-skills', '@providers', '@protocol'] }, async ({ page }) => {
   const server = await fixture(page, { providerIssue: true })
   server.seedGoal('alpha', 'Stored objective')
   await page.goto('/#/thread/alpha')
@@ -498,7 +498,7 @@ test('allows pausing a writable goal when its provider blocks activation', async
   ])
 })
 
-test('adopts notified goal fields until they are edited and saves against the current server values', async ({ page }) => {
+test('adopts notified goal fields until they are edited and saves against the current server values', { tag: ['@goals-skills', '@protocol'] }, async ({ page }) => {
   const server = await fixture(page)
   const threadId = 'alpha'
   const seeded = server.seedGoal(threadId, 'Stored objective', 'paused')
@@ -537,7 +537,7 @@ test('adopts notified goal fields until they are edited and saves against the cu
   ])
 })
 
-test('shows the goal after saved messages at 320px, truncates its text and preserves reading position', async ({ page }) => {
+test('shows the goal after saved messages at 320px, truncates its text and preserves reading position', { tag: ['@goals-skills', '@history', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 })
   const server = await fixture(page)
   const threadId = 'alpha'
@@ -590,7 +590,7 @@ test('shows the goal after saved messages at 320px, truncates its text and prese
   expect(await history.evaluate(node => node.scrollTop)).toBe(top)
 })
 
-test('discards an earlier thread goal response and hides a goal when retrieval fails', async ({ page }) => {
+test('discards an earlier thread goal response and hides a goal when retrieval fails', { tag: ['@goals-skills', '@threads'] }, async ({ page }) => {
   const server = await fixture(page)
   server.seedGoal('alpha', 'First goal')
   server.seedGoal('readonly', 'Second goal', 'paused')
@@ -617,7 +617,7 @@ test('discards an earlier thread goal response and hides a goal when retrieval f
   await expect(summary).toBeHidden()
 })
 
-test('retrieves the restored thread goal without holding up reconnect', async ({ page }) => {
+test('retrieves the restored thread goal without holding up reconnect', { tag: ['@goals-skills', '@connection', '@persistence'] }, async ({ page }) => {
   const server = await fixture(page)
   const threadId = 'alpha'
   server.seedGoal(threadId, 'Original goal')
@@ -646,7 +646,7 @@ async function expectGoalActionOrder(buttons: Locator[], wraps: boolean) {
 }
 
 for (const width of [1280, 320]) {
-  test(`saves and closes the goal once and restores focus at ${width}px`, async ({ page }) => {
+  test(`saves and closes the goal once and restores focus at ${width}px`, { tag: ['@goals-skills', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 320 ? 568 : 720 })
     const server = await fixture(page, { delayGoalSave: true })
     server.seedGoal('alpha', 'Stored objective')
@@ -712,7 +712,7 @@ for (const width of [1280, 320]) {
     expect(writes()).toHaveLength(1)
   })
 
-  test(`skips the hidden Clear action and saves with Enter in Token budget at ${width}px`, async ({ page }) => {
+  test(`skips the hidden Clear action and saves with Enter in Token budget at ${width}px`, { tag: ['@goals-skills', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
     await page.setViewportSize({ width, height: width === 320 ? 568 : 720 })
     const server = await fixture(page)
     await page.goto('/#/thread/alpha')
@@ -746,7 +746,7 @@ for (const width of [1280, 320]) {
   })
 }
 
-test('keeps the pause and resume shortcut below the main actions and applies it only on save', async ({ page }) => {
+test('keeps the pause and resume shortcut below the main actions and applies it only on save', { tag: ['@goals-skills', '@protocol'] }, async ({ page }) => {
   const server = await fixture(page)
   server.seedGoal('alpha', 'Stored objective')
   await page.goto('/#/thread/alpha')
@@ -779,7 +779,7 @@ for (const { outcome, feedback } of [
   { outcome: 'malformed', feedback: 'Goal change unconfirmed. Refresh the goal before trying again.' },
   { outcome: 'disconnected', feedback: 'Goal change unconfirmed. Reconnect in Manage saved texts and refresh the goal before trying again.' },
 ] as const) {
-  test(`keeps the goal editor and input after a ${outcome} save-and-close request`, async ({ page }) => {
+  test(`keeps the goal editor and input after a ${outcome} save-and-close request`, { tag: ['@goals-skills', '@protocol', ...(outcome === 'disconnected' ? ['@connection'] : [])] }, async ({ page }) => {
     const server = await fixture(page, { delayGoalSave: true })
     server.seedGoal('alpha', 'Stored objective')
     await page.goto('/#/thread/alpha')
@@ -842,7 +842,7 @@ for (const { outcome, feedback } of [
   })
 }
 
-test('requires Refresh goal before another clear after an unconfirmed response', async ({ page }) => {
+test('requires Refresh goal before another clear after an unconfirmed response', { tag: ['@goals-skills', '@protocol'] }, async ({ page }) => {
   const server = await fixture(page, { delayGoalClear: true })
   server.seedGoal('alpha', 'Stored objective')
   await page.goto('/#/thread/alpha')
@@ -867,7 +867,7 @@ test('requires Refresh goal before another clear after an unconfirmed response',
   expect(methods()).toEqual(['thread/goal/get', 'thread/goal/clear', 'thread/goal/get'])
 })
 
-test('a late save acknowledgment leaves a reopened goal editor open', async ({ page }) => {
+test('a late save acknowledgment leaves a reopened goal editor open', { tag: ['@goals-skills', '@protocol'] }, async ({ page }) => {
   const server = await fixture(page, { delayGoalSave: true })
   await page.goto('/#/thread/alpha')
   await page.getByRole('button', { name: 'Conversation actions' }).click()
@@ -895,7 +895,7 @@ test('a late save acknowledgment leaves a reopened goal editor open', async ({ p
   expect(writes()).toHaveLength(1)
 })
 
-test('keeps the composer goal shortcut available on an unsupported server until disconnect', async ({ page }) => {
+test('keeps the composer goal shortcut available on an unsupported server until disconnect', { tag: ['@goals-skills', '@composer', '@connection'] }, async ({ page }) => {
   const server = await fixture(page, { supportsGoals: false })
   await page.goto('/')
   await expect(page.locator('#status')).toHaveText('Connected')
@@ -925,7 +925,7 @@ test('keeps the composer goal shortcut available on an unsupported server until 
   expect(server.phaseFrames()).toMatchObject([{ method: 'thread/goal/get', params: { threadId: 'alpha' } }])
 })
 
-test('keeps Phase 9 execution controls disabled on archived and read-only threads', async ({ page }) => {
+test('keeps Phase 9 execution controls disabled on archived and read-only threads', { tag: ['@goals-skills', '@providers', '@approvals-subagents', '@threads'] }, async ({ page }) => {
   const server = await fixture(page)
   for (const id of ['readonly', 'archived']) {
     await page.goto(`/#/thread/${id}`)
@@ -943,7 +943,7 @@ test('keeps Phase 9 execution controls disabled on archived and read-only thread
   expect(server.phaseFrames().map(frame => frame.method)).toEqual(['thread/goal/get', 'thread/goal/get'])
 })
 
-test('sends the selected native uncommitted, branch and commit review targets', async ({ page }) => {
+test('sends the selected native uncommitted, branch and commit review targets', { tag: ['@providers', '@approvals-subagents', '@protocol'] }, async ({ page }) => {
   const server = await fixture(page)
   const choices = [
     { target: { type: 'uncommittedChanges' } },
@@ -976,7 +976,7 @@ async function openGoal(page: Page, thread = 'alpha') {
 
 const goalWrites = (frames: Frame[]) => frames.filter(frame => /^thread\/goal\/(set|clear)$/.test(frame.method))
 
-test('accepts free input while the parallel saved-text list is pending and after it fails', async ({ page }) => {
+test('accepts free input while the parallel saved-text list is pending and after it fails', { tag: ['@goals-skills', '@protocol'] }, async ({ page }) => {
   const server = await fixture(page, { goalTexts: true })
   server.holdFile('list')
   server.failList()
@@ -1005,7 +1005,7 @@ test('accepts free input while the parallel saved-text list is pending and after
   await expect(budget).toHaveValue('1000')
 })
 
-test('ignores late saved-text reads after a newer choice, input, reopen or thread switch', async ({ page }) => {
+test('ignores late saved-text reads after a newer choice, input, reopen or thread switch', { tag: ['@goals-skills', '@threads', '@protocol'] }, async ({ page }) => {
   const server = await fixture(page, { goalTexts: true })
   server.storeFile('slow.md', 'Stale text')
   server.storeFile('fast.md', 'Current text')
@@ -1070,7 +1070,7 @@ test('ignores late saved-text reads after a newer choice, input, reopen or threa
   expect(goalWrites(server.frames)).toHaveLength(0)
 })
 
-test('reports oversized or missing saved text beside the picker and keeps both goal fields', async ({ page }) => {
+test('reports oversized or missing saved text beside the picker and keeps both goal fields', { tag: ['@goals-skills', '@composer', '@protocol'] }, async ({ page }) => {
   const server = await fixture(page, { goalTexts: true })
   server.storeFile('oversized.md', '🎯'.repeat(4001))
   server.storeFile('missing.md', 'External deletion')
@@ -1094,7 +1094,7 @@ test('reports oversized or missing saved text beside the picker and keeps both g
   expect(goalWrites(server.frames)).toHaveLength(0)
 })
 
-test('selects, revises and applies a saved goal with the keyboard at 320px from the composer', async ({ page }) => {
+test('selects, revises and applies a saved goal with the keyboard at 320px from the composer', { tag: ['@goals-skills', '@composer', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 })
   const server = await fixture(page, { goalTexts: true })
   server.seedGoal('alpha', 'Existing\r\nobjective')
@@ -1147,7 +1147,7 @@ test('selects, revises and applies a saved goal with the keyboard at 320px from 
   expect(goalWrites(server.frames)[0]?.params).not.toHaveProperty('tokenBudget')
 })
 
-test('edits a reused Objective and manages files independently in the goal dialog', async ({ page }) => {
+test('edits a reused Objective and manages files independently in the goal dialog', { tag: ['@goals-skills', '@protocol'] }, async ({ page }) => {
   const server = await fixture(page, { goalTexts: true })
   const saved = '# 日本語の目標\n\n保存する'
   await page.goto('/#/thread/alpha')
@@ -1256,7 +1256,7 @@ test('edits a reused Objective and manages files independently in the goal dialo
   } }])
 })
 
-test('keeps both drafts through disconnect and verifies an unconfirmed save by reloading', async ({ page }) => {
+test('keeps both drafts through disconnect and verifies an unconfirmed save by reloading', { tag: ['@goals-skills', '@connection', '@persistence', '@protocol'] }, async ({ page }) => {
   const server = await fixture(page, { goalTexts: true })
   server.storeFile('goal.md', 'Original text')
   server.seedGoal('alpha', 'Applied objective')
@@ -1290,7 +1290,7 @@ test('keeps both drafts through disconnect and verifies an unconfirmed save by r
   expect(goalWrites(server.frames)).toHaveLength(0)
 })
 
-test('requires an explicit reload for an unconfirmed file create after reopening', async ({ page }) => {
+test('requires an explicit reload for an unconfirmed file create after reopening', { tag: ['@goals-skills', '@protocol'] }, async ({ page }) => {
   const server = await fixture(page, { goalTexts: true })
   await page.goto('/#/thread/alpha')
   const goal = await openGoal(page)
@@ -1321,7 +1321,7 @@ test('requires an explicit reload for an unconfirmed file create after reopening
   expect(goalWrites(server.frames)).toHaveLength(0)
 })
 
-test('confirms discarding collapsed file edits before any exit or goal write', async ({ page }) => {
+test('confirms discarding collapsed file edits before any exit or goal write', { tag: ['@goals-skills', '@protocol'] }, async ({ page }) => {
   const server = await fixture(page, { goalTexts: true, delayGoalSave: true })
   server.storeFile('goal.md', 'Saved text')
   await page.goto('/#/thread/alpha')
@@ -1366,7 +1366,7 @@ test('confirms discarding collapsed file edits before any exit or goal write', a
   expect(goalWrites(server.frames)).toHaveLength(1)
 })
 
-test('remembers the absolute Goal text directory per connection and uses the server default when blank', async ({ page }) => {
+test('remembers the absolute Goal text directory per connection and uses the server default when blank', { tag: ['@goals-skills', '@persistence', '@protocol'] }, async ({ page }) => {
   const server = await fixture(page, { goalTexts: true })
   await page.goto('/#/thread/alpha')
   const openSettings = () => page.getByRole('button', { name: 'Connection Settings' }).click()
