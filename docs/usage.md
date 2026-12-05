@@ -1,5 +1,13 @@
 # Using Codex WebUI
 
+## Use the sidebar controls
+
+Open **Sidebar options** with the **…** at the upper right of the sidebar. It contains **Search and Filters**, **New thread**, **Standby**, **Connection Status**, **Connection Settings**, and **Reconnect**. **Connection Status** shows whether the WebUI is connected, connecting, or disconnected. It does not start a connection.
+
+Nothing is pinned by default. Use the pin button at the right of any row to add or remove its shortcut without running the action or closing the menu. Pinned controls appear between **Close threads** and **Sidebar options** in menu order and stay available in the menu. On narrow screens, swipe the pinned strip or Tab through it to reach every shortcut. The **…** stays at the right edge. Pins are display preferences saved in this browser. Use Enter or Space to open or close the menu, Tab to reach its actions and pins, and Escape to close it and return focus to **Sidebar options**.
+
+To reload the displayed thread list, choose **Refresh list**, the first item under **Threads → List options (…)**. It is available while connected, including in search results and archived conversations.
+
 ## Find and manage threads
 
 Open **…** in the conversation header or beside a sidebar thread to use the same menu: **Related threads**, **Rename**, **Pin / Unpin**, **Archive / Restore**, **Mark as read / Mark as unread**, then **Properties**. The header targets the displayed thread; a sidebar menu targets its own row without opening that conversation. Unavailable actions are disabled. Rename selects the current name. Archiving and replacing an existing section with a pin require confirmation. **Properties** opens thread details, including **Copy thread link**. If a change cannot be confirmed, the error names the action and thread. Check the refreshed state before retrying; your draft stays available. Failures stay separate for each thread. A successful retry from the menu or **Properties** clears that thread’s warning. **Archived conversations** opens stored history without restoring it. Use **Search threads** to search titles and previews or persisted user and assistant messages on the connected server.

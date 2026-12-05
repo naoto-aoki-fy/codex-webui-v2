@@ -56,7 +56,8 @@ async function verifyTransfers(page, url) {
   assert.equal(await readFile(await downloaded.path(), 'utf8'), 'hello from app server\n')
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
 
-  await page.getByRole('button', { name: 'Connection Settings' }).click()
+  await page.getByRole('button', { name: 'Sidebar options', exact: true }).click()
+  await page.getByRole('button', { name: 'Connection Settings', exact: true }).click()
   await page.getByLabel('Attachment directory on App Server').fill(attachmentDirectory)
   await page.getByRole('button', { name: 'Save and Connect' }).click()
   await expect(page.getByRole('button', { name: 'Attach files' })).toBeEnabled()

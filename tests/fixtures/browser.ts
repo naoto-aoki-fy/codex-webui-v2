@@ -47,3 +47,17 @@ export async function relatedThreadLink(page: Page, name: string) {
   const menu = await openRelatedThreads(page)
   return menu.getByRole('menuitem', { name, exact: true })
 }
+
+export async function openSidebarOptions(page: Page) {
+  const drawer = page.locator('#show-threads[aria-expanded="false"]')
+  if (await drawer.isVisible()) await drawer.click()
+  const toggle = page.getByRole('button', { name: 'Sidebar options', exact: true })
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
+  return page.locator('#sidebar-options')
+}
+
+export async function openListOptions(page: Page) {
+  const options = page.locator('#history-options')
+  if (await options.getAttribute('open') === null) await options.locator('summary').click()
+  return options
+}

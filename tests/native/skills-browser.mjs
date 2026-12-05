@@ -8,7 +8,8 @@ const starts = []
 
 await verifyInChrome(nativeUrl, async (page, origin) => {
   await page.goto(`${origin}/#/new?cwd=${encodeURIComponent(workspace)}`)
-  await page.getByRole('button', { name: 'Connection Settings' }).click()
+  await page.getByRole('button', { name: 'Sidebar options', exact: true }).click()
+  await page.getByRole('button', { name: 'Connection Settings', exact: true }).click()
   const settings = page.locator('#settings-skills')
   await settings.getByText('Skills', { exact: true }).click()
   await expect(settings).toContainText(`Working directory · ${workspace}`)

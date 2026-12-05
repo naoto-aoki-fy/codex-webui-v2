@@ -15,6 +15,7 @@ const featureRules = [
   [/^src\/diagnostics\/(?:response-log|log-file)\.ts$/, 'connection history providers'],
   [/^src\/ui\/model-picker-log\.ts$/, 'connection composer providers'],
   [/^src\/ui\/sidebar-layout\.ts$/, 'threads persistence mobile demo'],
+  [/^src\/ui\/sidebar-options\.ts$/, 'threads connection persistence mobile demo'],
   [/^src\/(?:state\/(?:directory-threads|projects)|ui\/projects)\.ts$/, 'threads workspace persistence'],
   // List state also supplies fork titles, history archive state and provider routing after reconnect.
   [/^src\/state\/thread-lists\.ts$/, 'threads workspace persistence fork history connection providers'],

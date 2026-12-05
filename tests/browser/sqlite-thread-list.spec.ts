@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page, type WebSocketRoute } from '../fixtures/browser.ts'
+import { openSidebarOptions, openListOptions, expect, test, type Locator, type Page, type WebSocketRoute } from '../fixtures/browser.ts'
 import { replySqlite, replyToThreadCandidates, type CandidateRequest, type CandidateRow } from '../fixtures/thread-candidates.ts'
 
 const pin = { id: '01984de2-8f74-7c91-a3b2-5c5e937cf318', name: 'Pinned', appearance: null }
@@ -202,13 +202,13 @@ test.describe('', { tag: ['@threads', '@protocol'] }, () => {
     await expect(pinned).toBeVisible()
     const original = await pinned.elementHandle()
     const before = fixture.requests.length
-    await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
-    await expect(page.locator('#status')).toHaveText('Connected')
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Reconnect', exact: true }).click()
+    await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
     await expect(page.locator('#thread-list-feedback')).toContainText('may have changed')
     expect(fixture.requests).toHaveLength(before)
     expect(fixture.fallback()).toEqual([])
 
-    await page.getByRole('button', { name: 'Refresh list', exact: true }).click()
+    await (await openListOptions(page)).getByRole('button', { name: 'Refresh list', exact: true }).click()
     await expect(page.locator('#thread-list-feedback')).toBeHidden()
     const requests = fixture.requests.slice(before)
     expect(requests.filter(request => request.feature === 'ordinary').map(request => request.cursor))
@@ -226,7 +226,7 @@ test.describe('', { tag: ['@threads', '@protocol'] }, () => {
     await expect(page.locator('[data-thread-id=row-44]')).toBeVisible()
     fixture.delay('directoryThreads')
     const before = fixture.requests.length
-    await page.getByRole('button', { name: 'Connection Settings' }).click()
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
     await page.getByLabel('SQLite history directory on App Server').fill('/alternate/history')
     await page.getByRole('button', { name: 'Save and Connect' }).click()
     await expect.poll(fixture.hasDelayed).toBe(true)
@@ -243,11 +243,11 @@ test.describe('', { tag: ['@threads', '@protocol'] }, () => {
     await startInProjectsView(page)
     await page.goto('/#/thread/selected-thread')
     await expect.poll(fixture.hasDelayed).toBe(true)
-    await expect(page.locator('#status')).toHaveText('Connected')
+    await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
     await expect(page.getByText('Restored conversation')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Loading threads…' })).toBeDisabled()
 
-    await page.getByRole('button', { name: 'Connection Settings' }).click()
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
     await page.getByRole('button', { name: 'Save and Connect' }).click()
     await expect.poll(() => fixture.sockets.length).toBe(2)
     await expect(members(page).first()).toHaveAttribute('data-thread-id', 'row-44')
@@ -262,7 +262,7 @@ test.describe('', { tag: ['@threads', '@protocol'] }, () => {
     const fixture = await installFixture(page)
     await startInProjectsView(page)
     await page.goto('/')
-    await page.getByRole('button', { name: 'Search and filters', exact: true }).click()
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Search and Filters', exact: true }).click()
     const listOptions = page.locator('#history-options summary')
     await listOptions.click()
     await expect(page.getByRole('radio', { name: 'Projects', exact: true })).toBeChecked()
@@ -446,7 +446,7 @@ test.describe('', { tag: ['@threads', '@protocol'] }, () => {
     await expect(dir('/e').getByRole('heading')).toBeVisible()
     expect(requests().at(-1)).toMatchObject({ cwd: '/e', cursor: null })
 
-    await page.getByRole('button', { name: 'Search and filters' }).click()
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Search and Filters', exact: true }).click()
     await page.locator('#history-options summary').click()
     await page.locator('#cwd-order').selectOption('path-desc')
     const beforeSort = requests().length
@@ -460,8 +460,8 @@ test.describe('', { tag: ['@threads', '@protocol'] }, () => {
     await expect(load('/f')).toBeVisible()
 
     const beforeReconnect = requests().length
-    await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
-    await expect(page.locator('#status')).toHaveText('Connected')
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Reconnect', exact: true }).click()
+    await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
     await expect(dir(cwd).getByRole('button', { name: 'Refresh threads' })).toBeVisible()
     expect(requests()).toHaveLength(beforeReconnect)
     fixture.sockets.at(-1)!.send(JSON.stringify({ method: 'thread/started', params: {
@@ -489,7 +489,8 @@ test.describe('', { tag: ['@threads', '@protocol'] }, () => {
     await expect(page.getByText('Restored conversation')).toBeVisible()
     const draft = page.getByRole('textbox', { name: 'Message' })
     await draft.fill('Keep the selected draft')
-    const toggle = page.getByRole('button', { name: 'Search and filters' })
+    const toggle = page.locator('#toggle-thread-search')
+    await openSidebarOptions(page)
     await toggle.click()
     await page.getByLabel('Search scope').selectOption('directories')
     const search = page.getByRole('searchbox', { name: 'Search directories' })
@@ -521,6 +522,7 @@ test.describe('', { tag: ['@threads', '@protocol'] }, () => {
     await expect(group(second).getByRole('button', { name: 'Load threads' })).toBeAttached()
     const before = threadReads().length
 
+    await openSidebarOptions(page)
     await toggle.click()
     await page.locator('.sidebar-scroll').evaluate(node => { node.scrollTop = 0 })
     await expect(group(second).getByRole('heading')).not.toBeInViewport()
@@ -539,6 +541,7 @@ test.describe('', { tag: ['@threads', '@protocol'] }, () => {
     await expect(draft).toHaveValue('Keep the selected draft')
     expect(fixture.resumed).toEqual(['selected-thread'])
 
+    await openSidebarOptions(page)
     await toggle.click()
     await search.fill('api')
     await expect(results.getByRole('button')).toHaveCount(2)
@@ -586,7 +589,7 @@ test.describe('', { tag: ['@threads', '@protocol'] }, () => {
     expect(reads().slice(3).map(request => [request.cwd, request.cursor])).toEqual([[other, null]])
     expect(await order()).toEqual([main, other, archiveOnly])
 
-    await page.getByRole('button', { name: 'Search and filters', exact: true }).click()
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Search and Filters', exact: true }).click()
     await page.locator('#history-options summary').click()
     await page.locator('#thread-order').selectOption('title-asc')
     await expect(ids(main).first()).toHaveAttribute('data-thread-id', 'main-0')
@@ -620,9 +623,9 @@ test.describe('', { tag: ['@threads', '@protocol'] }, () => {
     fixture.delay('directoryThreads')
     await more.click()
     await expect.poll(fixture.hasDelayed).toBe(true)
-    await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Reconnect', exact: true }).click()
     await expect.poll(() => fixture.sockets.length).toBe(2)
-    await expect(page.locator('#status')).toHaveText('Connected')
+    await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
     fixture.release()
     await expect(ids(main)).toHaveCount(5)
     await expect(dir(main).getByRole('button', { name: 'Refresh threads' })).toBeVisible()
@@ -698,12 +701,12 @@ test.describe('', { tag: ['@threads', '@protocol'] }, () => {
       ['project/list', undefined], ['thread/list', project.id],
     ])
     fixture.upgrade()
-    await page.getByRole('button', { name: 'Connection Settings' }).click()
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
     await page.getByRole('button', { name: 'Save and Connect' }).click()
     await expect.poll(() => fixture.sockets.length).toBe(2)
     await expect(page.locator('#thread-list-feedback')).toContainText('may have changed')
     await expect(workspace(page).locator('[data-thread-id=legacy-member]')).toBeVisible()
-    await page.getByRole('button', { name: 'Refresh list', exact: true }).click()
+    await (await openListOptions(page)).getByRole('button', { name: 'Refresh list', exact: true }).click()
     await expect(members(page)).toHaveCount(40)
     expect(fixture.fallback()).toHaveLength(2)
   })
@@ -760,7 +763,7 @@ test.describe('', { tag: ['@threads', '@protocol'] }, () => {
     const fixture = await installFixture(page)
     await startInProjectsView(page)
     await page.goto('/')
-    await expect(page.locator('#status')).toHaveText('Connected')
+    await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
     const actions = page.locator('#thread-actions-dialog')
     const openActions = async (id: string) => {
       await workspace(page).locator(`[data-action-thread=${id}]`).click()

@@ -32,15 +32,11 @@ import { mountPolicies } from './policies.ts'
 export function mount(app: AppState, clearFavicon?: () => void) {
   const demo = app.demo
   const layout = document.querySelector<HTMLElement>('.layout')!
-  const enterStandby = byId<HTMLButtonElement>('enter-standby')
   const standbyScreen = byId('standby-screen')
   const resume = byId<HTMLButtonElement>('resume')
   const openNewTab = byId<HTMLButtonElement>('standby-open-new-tab')
   let standbyPosition: ReadingPosition | undefined
   const mobile = matchMedia('(max-width: 767px)')
-  const create = byId<HTMLAnchorElement>('new-thread')
-  const reconnect = document.querySelectorAll<HTMLButtonElement>('[data-reconnect]')
-  const settings = document.querySelectorAll<HTMLButtonElement>('[data-settings]')
   const connectionDialog = byId<HTMLDialogElement>('connection-dialog')
   const defaultWebSocketFailure = byId('default-websocket-failure')
   let connectionPromptDismissed = false
@@ -81,8 +77,6 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const metadataSummary = byId('history-metadata-summary')
   const metadataStatus = byId('history-metadata-status')
   const metadataRefresh = byId<HTMLButtonElement>('refresh-metadata')
-  const status = byId('status')
-  const statusLabel = byId('connection-status-label')
   const error = byId('error')
   const listError = byId('list-error')
   const heading = byId('title')
@@ -155,6 +149,12 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     () => ({ filesystem: conversationFilesystem, cwd: app.workspaceCwd, signal: fileSession.signal }),
     (id, path) => app.subagentName(id, path))
   const sidebar = mountSidebarLayout(layout, mobile, !app.activeId, demo ? new Preferences(undefined, true) : undefined)
+  const create = document.querySelectorAll<HTMLAnchorElement>('a[data-sidebar-action="new"]')
+  const standbyControls = document.querySelectorAll<HTMLButtonElement>('button[data-sidebar-action="standby"]')
+  const reconnect = document.querySelectorAll<HTMLButtonElement>('[data-reconnect]')
+  const settings = document.querySelectorAll<HTMLButtonElement>('[data-settings]')
+  const statuses = document.querySelectorAll<HTMLElement>('[data-connection-status]')
+  let standbyTrigger: HTMLElement = sidebar.options.trigger
   const composerTools = byId<HTMLDetailsElement>('composer-tools')
   const composerToolsTrigger = composerTools.querySelector('summary')!
   const renderComposerSkills = mountComposerSkills(app, composerTools)
@@ -189,7 +189,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       url.searchParams.delete('demo')
       location.assign(url.href)
     }
-    enterStandby.parentElement!.hidden = create.hidden = composerTools.hidden = composerViewActions.hidden = true
+    sidebar.options.trigger.hidden = composerTools.hidden = composerViewActions.hidden = true
     byId('pick-model').hidden = byId('pick-effort').hidden = true
     draft.readOnly = true
     draft.removeAttribute('placeholder')
@@ -332,21 +332,23 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     goal.render()
     const connectionLabel = { connected: 'Connected', connecting: 'Connecting…', disconnected: 'Disconnected' }[app.connection]
     const connecting = app.connection === 'connecting'
-    if (statusLabel.textContent !== connectionLabel) {
+    for (const status of statuses) {
+      if (status.dataset.state === app.connection) continue
       status.dataset.state = app.connection
       status.title = connectionLabel
-      statusLabel.classList.toggle('visually-hidden', !connecting)
-      statusLabel.textContent = connectionLabel
+      status.querySelector('.connection-state-label')!.textContent = connectionLabel
     }
     for (const button of reconnect) button.disabled = connecting
     const displayed = id ? app.threadLists.displayThread(id) : undefined
     const creationCwd = displayed?.cwd
     const project = displayed?.projectId
     createTarget = creationCwd ? (project ? { cwd: creationCwd, project } : { cwd: creationCwd }) : project ? { project } : null
-    create.setAttribute('href', newThreadHash(createTarget))
     const creationDisabled = !!demo || !connected || app.creating || app.threadStartUnconfirmed
-    create.setAttribute('aria-disabled', String(creationDisabled))
-    create.tabIndex = creationDisabled ? -1 : 0
+    for (const link of create) {
+      link.href = newThreadHash(createTarget)
+      link.setAttribute('aria-disabled', String(creationDisabled))
+      link.tabIndex = creationDisabled ? -1 : 0
+    }
     if (newDraft) renderNewThread()
     policies.renderExisting(newDraft ? undefined : id ?? undefined, collapsed)
     if (connectionDialog.open) {
@@ -894,9 +896,14 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     navigation.openNew(target)
     sidebar.showDrawer(false, heading)
   }
-  onPrimaryLink(create, () => {
-    if (create.getAttribute('aria-disabled') !== 'true') navigateNewThread(createTarget)
-  })
+  for (const link of create) {
+    const preventDisabledLink = (event: MouseEvent) => {
+      if (link.getAttribute('aria-disabled') === 'true') event.preventDefault()
+    }
+    link.addEventListener('click', preventDisabledLink)
+    link.addEventListener('auxclick', preventDisabledLink)
+    onPrimaryLink(link, () => navigateNewThread(createTarget))
+  }
   retryProjects.onclick = () => { void app.loadProjects() }
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || event.defaultPrevented || standby.active || sidebar.drawerOpen
@@ -937,8 +944,9 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   }
   sendNew.onclick = () => { void createFromComposer(true) }
   createEmpty.onclick = () => { void createFromComposer(false) }
-  enterStandby.onclick = () => {
+  for (const button of standbyControls) button.onclick = () => {
     if (standby.active || document.querySelector('dialog[open]')) return
+    standbyTrigger = button.hidden || button.closest('[hidden]') ? sidebar.options.trigger : button
     standbyPosition = timeline.readingPosition(conversationVisible())
     cancelStreamingFrame()
     closePickers()
@@ -988,7 +996,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
     recordResponseDom(undefined, undefined, true)
     standbyPosition = undefined
     clearFavicon?.()
-    const target = enterStandby.getClientRects().length && !enterStandby.closest('[inert]') ? enterStandby : heading
+    const target = standbyTrigger.getClientRects().length && !standbyTrigger.closest('[inert]') ? standbyTrigger : heading
     target.focus({ preventScroll: true })
     scheduleRequestDisplay()
   }

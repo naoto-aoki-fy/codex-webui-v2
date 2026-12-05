@@ -1,4 +1,4 @@
-import { expect, expectFavicon, test, type Page, type WebSocketRoute } from '../fixtures/browser.ts'
+import { openSidebarOptions, expect, expectFavicon, test, type Page, type WebSocketRoute } from '../fixtures/browser.ts'
 
 const remote = 'wss://destination-secret.example/codex/ws?token=url-secret'
 const thread = { id: 'thread-secret', name: 'Fixture thread', cwd: '/path-secret', createdAt: 1, status: { type: 'idle' } }
@@ -142,7 +142,7 @@ async function setHidden(page: Page, hidden: boolean) {
   }, hidden)
 }
 
-const settings = (page: Page) => page.locator('#connection-settings').click()
+const settings = async (page: Page) => (await openSidebarOptions(page)).locator('#connection-settings').click()
 const closeSettings = (page: Page) => page.getByRole('button', { name: 'Cancel', exact: true }).click()
 const notifications = (page: Page) => page.locator('#toggle-browser-notifications')
 const closeQuestion = (page: Page) => page.locator('#user-input-dialog').getByRole('button', { name: 'Close' }).click()
@@ -217,7 +217,7 @@ test('delivers all eligible event types only for the hidden tab’s selected thr
   await page.addInitScript(() => localStorage.setItem('codex-webui.v2.browser-notifications', 'enabled'))
   const server = await fixture(page)
   await page.goto('/')
-  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
   await page.evaluate(() => {
     window.notificationMock.permission = 'granted'
     window.notificationMock.hidden = true
@@ -296,7 +296,7 @@ test('uses each hidden tab’s selection independently, including when both sele
     const server = await fixture(page)
     await page.goto(`/#/thread/${initial.id}`)
     await expect(page.locator('#title')).toHaveText(initial.name)
-    await expect(page.locator('#status')).toHaveText('Connected')
+    await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
     await page.evaluate(() => {
       window.notificationMock.permission = 'granted'
       window.notificationMock.hidden = true
@@ -338,7 +338,7 @@ test('ignores late permission results across destination switches and keeps sett
   await expect.poll(async () => (await page.evaluate(mock)).prompts).toBe(1)
   await page.getByLabel('WebSocket URL').fill(remote)
   await page.getByRole('button', { name: 'Save and Connect' }).click()
-  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
   await page.evaluate(() => window.notificationMock.resolve?.('granted'))
   await settings(page)
   await expect(notifications(page)).toHaveText('Enable browser notifications')
@@ -346,7 +346,7 @@ test('ignores late permission results across destination switches and keeps sett
   await expect(notifications(page)).toHaveText('Disable browser notifications')
   await page.getByLabel('WebSocket URL').fill('')
   await page.getByRole('button', { name: 'Save and Connect' }).click()
-  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
   await settings(page)
   await expect(notifications(page)).toHaveText('Enable browser notifications')
   expect(server.sessions).toHaveLength(3)
@@ -369,7 +369,7 @@ test('ignores late permission results across destination switches and keeps sett
   await settings(page)
   await page.getByLabel('WebSocket URL').fill(remote)
   await page.getByRole('button', { name: 'Save and Connect' }).click()
-  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
   await settings(page)
   await expect(notifications(page)).toHaveText('Disable browser notifications')
   await notifications(page).click()
@@ -479,22 +479,22 @@ test('preserves the lit favicon through theme changes and reconnect and clears i
   await expectFavicon(page, 'dark-notification')
 
   await server.sessions[0].socket.close({ code: 1011 })
-  await expect(page.locator('#status')).toHaveText('Disconnected')
+  await expect(page.locator('#status .connection-state-label')).toHaveText('Disconnected')
   await expectFavicon(page, 'dark-notification')
-  await page.locator('#reconnect').click()
-  await expect(page.locator('#status')).toHaveText('Connected')
+  await (await openSidebarOptions(page)).locator('#reconnect').click()
+  await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
   expect(server.sessions).toHaveLength(2)
   await expectFavicon(page, 'dark-notification')
 
   await settings(page)
   await page.getByLabel('WebSocket URL').fill(remote)
   await page.getByRole('button', { name: 'Save and Connect' }).click()
-  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
   await expectFavicon(page, 'dark')
   server.complete('new-connection')
   await expectFavicon(page, 'dark-notification')
   await page.reload()
-  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
   await expectFavicon(page, 'dark')
 })
 
@@ -505,7 +505,7 @@ test('tracks favicon activity in the tab that receives it', { tag: ['@notificati
     await mockNotifications(page, { hidden: true })
     const server = await fixture(page)
     await page.goto('/')
-    await expect(page.locator('#status')).toHaveText('Connected')
+    await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
     return server
   }))
   // Each tab has no thread selected. Favicon activity follows the events the tab receives.
@@ -646,7 +646,8 @@ test('uses standby as a notification condition and retains the badge on tab retu
   await settings(page)
   await notifications(page).click()
   await closeSettings(page)
-  const standby = page.locator('.sidebar-footer').getByRole('button', { name: 'Standby', exact: true })
+  const standby = page.locator('#enter-standby')
+  await openSidebarOptions(page)
   await standby.click()
   server.complete('standby-other', 'failed', otherThread.id)
   await expectFavicon(page, 'light-notification')
@@ -666,6 +667,7 @@ test('uses standby as a notification condition and retains the badge on tab retu
   await settings(page)
   await notifications(page).click()
   await closeSettings(page)
+  await openSidebarOptions(page)
   await standby.click()
   server.complete('standby-disabled')
   await expectFavicon(page, 'light-notification')

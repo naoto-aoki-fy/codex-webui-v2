@@ -8,7 +8,8 @@ Files in icons/:
   chevron-right.svg, chevrons-down.svg, circle-filled.svg, clock.svg,
   cloud-check.svg, cloud-off.svg, copy.svg, dots.svg, exclamation-circle.svg, gauge.svg,
   git-fork.svg, layout-bottombar.svg, layout-sidebar.svg, maximize.svg,
-  minus.svg, pencil-plus.svg, pencil.svg, player-stop.svg, plus.svg, quote.svg,
+  minus.svg, pencil-plus.svg, pencil.svg, pin-filled.svg, pin.svg,
+  player-stop.svg, plus.svg, quote.svg,
   refresh.svg, search.svg, settings.svg, steering-wheel.svg, trash.svg, x.svg, zzz.svg
 
 icons/loader-2.svg uses loader-2 with a fixed stroke color and added animation.

@@ -1,6 +1,6 @@
 import { createServer, request as httpRequest } from 'node:http'
 import { createRequire } from 'node:module'
-import { expect, test as base, type Page } from '../fixtures/browser.ts'
+import { openSidebarOptions, expect, test as base, type Page } from '../fixtures/browser.ts'
 
 const { wsServer: WebSocketServer } = createRequire(import.meta.url)('playwright-core/lib/utilsBundle')
 const endpointKey = 'codex-webui.v2.endpoint'
@@ -86,7 +86,7 @@ const test = base.extend<{ server: Awaited<ReturnType<typeof loopback>> }>({
 })
 
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'Connection Settings' })
-const status = (page: Page) => page.locator('#status')
+const status = (page: Page) => page.locator('#status .connection-state-label')
 const settings = (page: Page) => page.getByRole('button', { name: 'Connection Settings', exact: true })
 const cancel = (page: Page) => dialog(page).getByRole('button', { name: 'Cancel', exact: true })
 const notice = (page: Page) => dialog(page).getByText(failureText)
@@ -144,7 +144,7 @@ for (const sharedWorker of [false, true]) {
       await server.refuse(1)
       await expect(notice(page)).toBeVisible()
       await cancel(page).click()
-      await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
+      await (await openSidebarOptions(page)).getByRole('button', { name: 'Reconnect', exact: true }).click()
       await server.refuse(2)
       await server.refuse(3)
       await expect(status(page)).toHaveText('Disconnected')
@@ -173,7 +173,7 @@ for (const sharedWorker of [false, true]) {
       await expect(status(page)).toHaveText('Disconnected')
       await expect(dialog(page)).toBeHidden()
 
-      await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
+      await (await openSidebarOptions(page)).getByRole('button', { name: 'Reconnect', exact: true }).click()
       await server.refuse(4)
       await server.refuse(5)
       await expect(status(page)).toHaveText('Disconnected')
@@ -185,6 +185,7 @@ for (const sharedWorker of [false, true]) {
         await page.goto(server.origin)
         await server.refuse(0)
         const fallback = await server.upgrade(1)
+        await openSidebarOptions(page)
         await settings(page).click()
         await url(page).fill(server.recovery)
         await dialog(page).getByLabel('Attachment directory on App Server').fill('/unsaved/attachments')
@@ -193,6 +194,7 @@ for (const sharedWorker of [false, true]) {
         await expect(status(page)).toHaveText('Disconnected')
         if (cancelBeforeFailure) {
           await expect(dialog(page)).toBeHidden()
+          await openSidebarOptions(page)
           await settings(page).click()
           await expect(url(page)).toHaveValue('')
         } else {
@@ -208,6 +210,7 @@ for (const sharedWorker of [false, true]) {
       const initial = await server.upgrade(0)
       await initial.accept()
       await expect(status(page)).toHaveText('Connected')
+      await openSidebarOptions(page)
       await settings(page).click()
       await url(page).fill(server.endpoint)
       await dialog(page).getByRole('button', { name: 'Save and Connect' }).click()
@@ -222,6 +225,7 @@ for (const sharedWorker of [false, true]) {
       await server.refuse(4)
       await expect(status(page)).toHaveText('Disconnected')
       await expect(dialog(page)).toBeHidden()
+      await openSidebarOptions(page)
       await settings(page).click()
       await expect(url(page)).toHaveValue(server.endpoint)
       await expect(notice(page)).toBeHidden()

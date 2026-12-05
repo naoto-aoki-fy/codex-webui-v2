@@ -1,5 +1,6 @@
 import { Preferences } from '../storage/preferences.ts'
 import { byId } from './elements.ts'
+import { mountSidebarOptions } from './sidebar-options.ts'
 import { standby } from './standby.ts'
 
 const widthPreference = 'display.sidebar-width'
@@ -15,6 +16,7 @@ export function mountSidebarLayout(layout: HTMLElement, mobile: MediaQueryList, 
   const opener = byId<HTMLButtonElement>('show-threads')
   const closer = byId<HTMLButtonElement>('close-sidebar')
   const separator = byId('sidebar-resize')
+  const options = mountSidebarOptions(preferences)
   let drawerOpen = initialDrawer
   let desktopOpen = true
   let width: number
@@ -32,6 +34,7 @@ export function mountSidebarLayout(layout: HTMLElement, mobile: MediaQueryList, 
   function update() {
     if (standby.active) return
     const open = mobile.matches ? drawerOpen : desktopOpen
+    if (!open) options.close()
     layout.dataset.sidebar = open ? 'open' : 'closed'
     sidebar.inert = !open
     main.inert = mobile.matches && open
@@ -73,7 +76,7 @@ export function mountSidebarLayout(layout: HTMLElement, mobile: MediaQueryList, 
       close()
     }
     if (event.key !== 'Tab') return
-    const controls = [...sidebar.querySelectorAll<HTMLElement>('button, input, select, a[href], summary')]
+    const controls = [...sidebar.querySelectorAll<HTMLElement>('button, input, select, a[href], summary, [tabindex]')]
       .filter(control => !control.matches(':disabled') && control.getClientRects().length && control.tabIndex >= 0)
     const first = controls[0]
     const last = controls.at(-1)
@@ -115,6 +118,6 @@ export function mountSidebarLayout(layout: HTMLElement, mobile: MediaQueryList, 
 
   return {
     get drawerOpen() { return mobile.matches && drawerOpen },
-    open, showDrawer, update,
+    open, showDrawer, update, options,
   }
 }

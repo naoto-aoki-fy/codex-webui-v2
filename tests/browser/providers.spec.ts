@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '../fixtures/browser.ts'
+import { openSidebarOptions, expect, test, type Page } from '../fixtures/browser.ts'
 import { fastModel, otherModel } from '../fixtures/composer.ts'
 
 type Conversation = {
@@ -327,6 +327,7 @@ test.describe('', { tag: '@providers' }, () => {
     expect(starts()[0]?.params).not.toHaveProperty('config')
 
     const newThread = page.getByRole('link', { name: 'New thread', exact: true }).first()
+    await openSidebarOptions(page)
     await newThread.click()
     await expect(effort).toHaveText('Automatic')
     await effort.click()
@@ -334,6 +335,7 @@ test.describe('', { tag: '@providers' }, () => {
     await firstSend('Choose the catalog default explicitly', 1)
     expect(starts()[1]?.params).toMatchObject({ model: fastModel.model, config: { model_reasoning_effort: 'medium' } })
 
+    await openSidebarOptions(page)
     await newThread.click()
     await expect(effort).toHaveText('medium')
     await chooseProvider(page, 'Same gateway (beta)')
@@ -351,6 +353,7 @@ test.describe('', { tag: '@providers' }, () => {
     const server = await fixture(page)
     await page.goto('/')
     const newThread = page.getByRole('link', { name: 'New thread', exact: true }).first()
+    await openSidebarOptions(page)
     await newThread.click()
     const creation = page.getByRole('form', { name: 'Composer' })
     const provider = page.getByRole('region', { name: 'New thread settings' }).locator('#pick-provider')
@@ -377,6 +380,7 @@ test.describe('', { tag: '@providers' }, () => {
       modelProvider: 'beta', model: fastModel.model, config: { model_reasoning_effort: 'none' },
       cwd: '/team', projectId: 'team',
     })
+    await openSidebarOptions(page)
     await newThread.click()
     await expect(provider).toHaveText('Same gateway (beta)')
     await expect(model).toHaveText('Beta model')
@@ -392,7 +396,7 @@ test.describe('', { tag: '@providers' }, () => {
     await page.getByLabel('Project', { exact: true }).selectOption('team')
     await createEmpty.click()
     await expect(page.locator('#conversation-provider')).toHaveText('Same gateway (alpha)')
-    await page.getByRole('button', { name: 'Search and filters', exact: true }).click()
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Search and Filters', exact: true }).click()
     await filter.selectOption('beta')
     await expect(page.getByText('Beta conversation', { exact: true })).toBeVisible()
     await expect(page.getByText('Alpha conversation', { exact: true })).toBeHidden()
@@ -419,7 +423,7 @@ test.describe('', { tag: '@providers' }, () => {
     await page.getByRole('textbox', { name: 'Message' }).fill('Keep the beta draft')
     await expect(page.locator('#composer-model option:checked')).toContainText('Beta model')
     expect(server.frames.findLast(frame => frame.method === 'thread/resume')?.params).not.toHaveProperty('modelProvider')
-    await page.getByRole('button', { name: /Connection Settings/ }).first().click()
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
     await page.getByLabel('New server default').selectOption('beta')
     await page.getByRole('button', { name: 'Review default change' }).click()
     const preview = page.getByRole('dialog', { name: 'Change App Server default provider' })
@@ -438,6 +442,7 @@ test.describe('', { tag: '@providers' }, () => {
     await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('Keep the beta draft')
     await page.reload()
     await expect(page.locator('#conversation-provider')).toHaveText('Same gateway (beta)')
+    await openSidebarOptions(page)
     await newThread.click()
     await expect(provider).toHaveText('Same gateway (alpha)')
   })
@@ -448,6 +453,7 @@ test.describe('', { tag: '@providers' }, () => {
     server.failProviders(true)
     await page.goto('/')
     const trigger = page.getByRole('link', { name: 'New thread', exact: true }).first()
+    await openSidebarOptions(page)
     await trigger.click()
     const settings = page.getByRole('region', { name: 'New thread settings' })
     const toggle = settings.getByRole('button', { name: 'Thread settings' })
@@ -498,7 +504,7 @@ test.describe('', { tag: '@providers' }, () => {
     await page.goto('/#/new?cwd=%2Fteam')
     const provider = page.locator('#pick-provider')
     await expect(provider).toHaveText('Same gateway (alpha) (default)')
-    await page.getByRole('button', { name: 'Connection Settings', exact: true }).first().click()
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
     server.failProviders(true)
     await page.locator('#refresh-providers').click()
     await expect(page.locator('#server-provider-status')).toContainText('Provider discovery failed.')
@@ -522,7 +528,7 @@ test.describe('', { tag: '@providers' }, () => {
     await page.setViewportSize({ width: 320, height: 640 })
     const server = await fixture(page)
     await page.goto('/')
-    await page.getByRole('button', { name: /Connection Settings/ }).first().click()
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
     await page.getByLabel('New server default').selectOption('beta')
     await page.getByRole('button', { name: 'Review default change' }).click()
     const preview = page.getByRole('dialog', { name: 'Change App Server default provider' })
@@ -545,7 +551,7 @@ test.describe('', { tag: '@providers' }, () => {
     const server = await fixture(page)
     server.removed.add('alpha')
     await page.goto('/')
-    await page.getByRole('button', { name: /Connection Settings/ }).first().click()
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
     const status = page.locator('#server-provider-status')
     const refresh = page.locator('#refresh-providers')
     await expect(status).toContainText('Effective default · alpha')
@@ -566,7 +572,7 @@ test.describe('', { tag: '@providers' }, () => {
       Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
     })
     await page.goto('/')
-    await page.getByRole('button', { name: /Connection Settings/ }).first().click()
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
     const dialog = page.locator('#connection-dialog')
     const providerRows = dialog.locator('#server-provider-list li')
     const account = dialog.locator('details').filter({ has: page.getByText('Account', { exact: true }) })
@@ -613,7 +619,7 @@ test.describe('', { tag: '@providers' }, () => {
     server.failAccount(true)
     await dialog.getByRole('button', { name: 'Save and Connect' }).click()
     await expect(dialog).toBeHidden()
-    await page.getByRole('button', { name: /Connection Settings/ }).first().click()
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
     await account.locator('summary').click()
     await expect(account.getByText('Could not retrieve this information.')).toBeVisible()
     await expect(account).not.toContainText('API key')

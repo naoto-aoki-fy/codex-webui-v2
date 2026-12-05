@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '../fixtures/browser.ts'
+import { openSidebarOptions, expect, test, type Page } from '../fixtures/browser.ts'
 
 const source = 'source'
 const fork = 'fork'
@@ -263,8 +263,8 @@ test.describe('', { tag: ['@history', '@protocol'] }, () => {
     await fixture.disconnect()
     const retry = page.getByRole('button', { name: 'Retry saved items' })
     await expect(retry).toBeAttached()
-    await page.getByRole('button', { name: 'Reconnect', exact: true }).filter({ visible: true }).click()
-    await expect(page.locator('#status')).toHaveText('Connected')
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Reconnect', exact: true }).click()
+    await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
     await expect(retry).toBeVisible()
     expect(fixture.runs('thread/items/list')).toHaveLength(1)
     await retry.click()
@@ -284,7 +284,7 @@ test.describe('', { tag: ['@history', '@protocol'] }, () => {
     fixture.releaseOutput()
     await expect(tool.getByLabel('MCP result', { exact: true })).toContainText(mcpText.slice(0, 100))
     await fixture.disconnect()
-    await page.getByRole('button', { name: 'Reconnect', exact: true }).filter({ visible: true }).click()
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Reconnect', exact: true }).click()
     await expect.poll(() => fixture.pendingItems.has('source:latest')).toBe(true)
     fixture.releaseItems()
     await group.locator(':scope > summary').click()
@@ -380,8 +380,8 @@ test.describe('', { tag: ['@history', '@protocol'] }, () => {
       const outputNode = await output.elementHandle()
       await fixture.disconnect()
       await expect(older).toBeInViewport()
-      await page.getByRole('button', { name: 'Reconnect', exact: true }).filter({ visible: true }).click()
-      await expect(page.locator('#status')).toHaveText('Connected')
+      await (await openSidebarOptions(page)).getByRole('button', { name: 'Reconnect', exact: true }).click()
+      await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
       await expect(older).toBeInViewport()
       expect(await oldNode!.evaluate(node => node.isConnected)).toBe(true)
       expect(await outputNode!.evaluate(node => node.isConnected)).toBe(true)
@@ -405,8 +405,8 @@ test.describe('', { tag: ['@history', '@protocol'] }, () => {
     await expect(page.getByText('Intermediate instruction')).toBeAttached()
     await scroll.evaluate(node => { node.scrollTop = node.scrollHeight })
     await fixture.disconnect()
-    await page.getByRole('button', { name: 'Reconnect', exact: true }).filter({ visible: true }).click()
-    await expect(page.locator('#status')).toHaveText('Connected')
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Reconnect', exact: true }).click()
+    await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
     const reply = page.getByText('Completed while offline', { exact: true })
     await expect(reply).toBeInViewport()
     await expect.poll(() => fixture.pendingItems.has('source:offline')).toBe(true)

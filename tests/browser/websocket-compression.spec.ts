@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { extname } from 'node:path'
 import * as zlib from 'node:zlib'
 import { build } from 'vite'
-import { expect, test as base } from '../fixtures/browser.ts'
+import { openSidebarOptions, expect, test as base } from '../fixtures/browser.ts'
 
 const require = createRequire(import.meta.url)
 // Use the WebSocket server already bundled with the browser test harness.
@@ -197,7 +197,7 @@ test.describe('', { tag: ['@connection', '@protocol'] }, () => {
             const sessionStart = server.sessions.length
             const requestStart = codecRequests.length
             await page.goto(server.origin + productionBase)
-            await expect(page.locator('#status')).toHaveText('Connected')
+            await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
             await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
 
             expect(server.upgrades.slice(upgradeStart)).toEqual(expectedUpgrades)
@@ -230,10 +230,10 @@ test.describe('', { tag: ['@connection', '@protocol'] }, () => {
     await page.goto('/')
     const expectedTypes = { disabled: json, legacy: '', compressed: zstd }
     for (const [mode, protocol] of Object.entries(expectedTypes)) {
-      if (mode !== 'disabled') await page.getByRole('button', { name: 'Connection Settings' }).click()
+      if (mode !== 'disabled') await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
       await page.getByLabel('WebSocket URL').fill(`${endpoint}/${mode}`)
       await page.getByRole('button', { name: 'Save and Connect' }).click()
-      await expect(page.locator('#status')).toHaveText('Connected')
+      await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
       await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
       const session = sessions.at(-1)!
       expect(session.path).toBe('/' + mode)
@@ -241,7 +241,7 @@ test.describe('', { tag: ['@connection', '@protocol'] }, () => {
       expect(session.methods[0]).toBe('initialize')
       expect(session.methods.filter(method => method === 'initialize')).toHaveLength(1)
       expect(session.methods).toContain('thread/list')
-      await page.getByRole('button', { name: 'Connection Settings', exact: true }).click()
+      await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
       const diagnostics = page.locator('#connection-diagnostics')
       if (await diagnostics.getAttribute('open') === null) await diagnostics.locator('summary').click()
       await expect(diagnostics.locator('#diagnostic-status')).toHaveText('Connected')
@@ -279,7 +279,7 @@ test.describe('', { tag: ['@connection', '@protocol'] }, () => {
     const compression = page.getByRole('checkbox', { name: 'Use zstd compression when available' })
     const save = page.getByRole('button', { name: 'Save and Connect' })
     const cancel = page.getByRole('button', { name: 'Cancel', exact: true })
-    const status = page.locator('#status')
+    const status = page.locator('#status .connection-state-label')
     const codecRequests: string[] = []
     const moduleRequests: string[] = []
     page.on('request', request => {
@@ -306,6 +306,7 @@ test.describe('', { tag: ['@connection', '@protocol'] }, () => {
     await expectConnection('/compressed', false)
     expect(upgrades).toEqual([['/compressed', undefined]])
 
+    await openSidebarOptions(page)
     await settings.click()
     await expect(compression).not.toBeChecked()
     await compression.check()
@@ -320,11 +321,12 @@ test.describe('', { tag: ['@connection', '@protocol'] }, () => {
 
     await page.reload()
     await expectConnection('/compressed', false)
-    await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Reconnect', exact: true }).click()
     await expectConnection('/compressed', false)
     expect(codecRequests).toHaveLength(0)
     expect(moduleRequests).toHaveLength(0)
 
+    await openSidebarOptions(page)
     await settings.click()
     await expect(compression).not.toBeChecked()
     await url.fill(`${endpoint}/compressed-other`)
@@ -334,6 +336,7 @@ test.describe('', { tag: ['@connection', '@protocol'] }, () => {
     expect(codecRequests).toHaveLength(1)
     expect(moduleRequests).toHaveLength(1)
 
+    await openSidebarOptions(page)
     await settings.click()
     await url.fill(`  ${endpoint}/compressed  `)
     await expect(compression).not.toBeChecked()
@@ -359,7 +362,7 @@ test.describe('', { tag: ['@connection', '@protocol'] }, () => {
     })
     await page.addInitScript(url => localStorage.setItem('codex-webui.v2.endpoint', url), `${endpoint}/compressed`)
     await page.goto('/')
-    await expect(page.locator('#status')).toHaveText('Connected')
+    await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
     await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
     expect(moduleRequests).toBe(1)
     expect(upgrades).toEqual([['/compressed', offers], ['/compressed', undefined]])
@@ -387,7 +390,7 @@ test.describe('', { tag: ['@connection', '@protocol'] }, () => {
     await page.goto('/')
     await page.getByLabel('WebSocket URL').fill(`${endpoint}/compressed`)
     await page.getByRole('button', { name: 'Save and Connect' }).click()
-    await expect(page.locator('#status')).toHaveText('Connected')
+    await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
     await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
     expect(codecRequests).toBe(1)
     expect(upgrades).toEqual([['/compressed', offers], ['/compressed', undefined]])
@@ -409,6 +412,7 @@ test.describe('', { tag: ['@connection', '@protocol'] }, () => {
       const tabs = [page, other]
       const settings = (tab: typeof page) => tab.getByRole('button', { name: 'Connection Settings', exact: true })
       async function expectMethod(tab: typeof page, method: string) {
+        await openSidebarOptions(tab)
         await settings(tab).click()
         const diagnostics = tab.locator('#connection-diagnostics')
         if (await diagnostics.getAttribute('open') === null) await diagnostics.locator('summary').click()
@@ -417,22 +421,23 @@ test.describe('', { tag: ['@connection', '@protocol'] }, () => {
       }
 
       await Promise.all(tabs.map(tab => tab.goto('/#/thread/alpha')))
-      for (const tab of tabs) await expect(tab.locator('#status')).toHaveText('Connected')
+      for (const tab of tabs) await expect(tab.locator('#status .connection-state-label')).toHaveText('Connected')
       expect(upgrades).toEqual([['/compressed', offers]])
       expect(sessions[0].methods.slice(0, 2)).toEqual(['initialize', 'initialized'])
       expect(sessions[0].types.every(Boolean)).toBe(true)
       await expectMethod(page, zstd)
 
+      await openSidebarOptions(page)
       await settings(page).click()
       await page.getByRole('checkbox', { name: 'Use zstd compression when available' }).uncheck()
       await page.getByRole('button', { name: 'Save and Connect' }).click()
-      await expect(page.locator('#status')).toHaveText('Connected')
+      await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
       expect(upgrades).toHaveLength(1)
       for (const tab of tabs) await expectMethod(tab, zstd)
 
-      await other.locator('#reconnect').click()
+      await (await openSidebarOptions(other)).locator('#reconnect').click()
       await expect.poll(() => sessions.length).toBe(2)
-      for (const tab of tabs) await expect(tab.locator('#status')).toHaveText('Connected')
+      for (const tab of tabs) await expect(tab.locator('#status .connection-state-label')).toHaveText('Connected')
       expect(upgrades).toEqual([['/compressed', offers], ['/compressed', undefined]])
       expect(sessions[1].methods.slice(0, 2)).toEqual(['initialize', 'initialized'])
       expect(sessions[1].types.every(binary => !binary)).toBe(true)

@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '../fixtures/browser.ts'
+import { openSidebarOptions, expect, test, type Locator, type Page } from '../fixtures/browser.ts'
 
 type Frame = { method: string; id: number; params?: Record<string, unknown> }
 type Goal = { threadId: string; objective: string; tokenBudget: number | null; status: string;
@@ -245,7 +245,7 @@ test('opens Phase 9 connection sections on demand and reads only the selected go
   await expect(page.getByText('Stored response', { exact: true })).toBeVisible()
   const methods = () => server.phaseFrames().map(frame => frame.method)
   expect(methods()).toEqual(['thread/goal/get'])
-  await page.getByRole('button', { name: 'Connection Settings' }).first().click()
+  await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Connection Settings' })
   await expect(dialog).toContainText('Editable in App Server user configuration')
   await expect(dialog).toContainText('Environment variable authentication · Status unknown')
@@ -628,9 +628,9 @@ test('retrieves the restored thread goal without holding up reconnect', { tag: [
   await expect(summary).toHaveText('Goal · Active · Original goal')
   server.seedGoal(threadId, 'Restored goal', 'complete')
   server.holdGoal(threadId)
-  await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
+  await (await openSidebarOptions(page)).getByRole('button', { name: 'Reconnect', exact: true }).click()
   await expect.poll(() => server.frames.filter(frame => frame.method === 'thread/goal/get')).toHaveLength(2)
-  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
   await expect(summary).toBeHidden()
   server.releaseGoal(threadId)
   await expect(summary).toHaveText('Goal · Complete · Restored goal')
@@ -903,7 +903,7 @@ test('a late save acknowledgment leaves a reopened goal editor open', { tag: ['@
 test('keeps the composer goal shortcut available on an unsupported server until disconnect', { tag: ['@goals-skills', '@composer', '@connection'] }, async ({ page }) => {
   const server = await fixture(page, { supportsGoals: false })
   await page.goto('/')
-  await expect(page.locator('#status')).toHaveText('Connected')
+  await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
   const tools = page.getByLabel('Attachments', { exact: true })
   const shortcut = page.getByRole('button', { name: 'Thread goal…', exact: true })
   await tools.click()
@@ -924,7 +924,7 @@ test('keeps the composer goal shortcut available on an unsupported server until 
   await tools.click()
   await expect(shortcut).toBeEnabled()
   server.disconnect()
-  await expect(page.locator('#status')).toHaveText('Disconnected')
+  await expect(page.locator('#status .connection-state-label')).toHaveText('Disconnected')
   await expect(shortcut).toBeVisible()
   await expect(shortcut).toBeDisabled()
   expect(server.phaseFrames()).toMatchObject([{ method: 'thread/goal/get', params: { threadId: 'alpha' } }])
@@ -1377,7 +1377,7 @@ test('confirms discarding collapsed file edits before any exit or goal write', {
 test('remembers the absolute Goal text directory per connection and uses the server default when blank', { tag: ['@goals-skills', '@persistence', '@protocol'] }, async ({ page }) => {
   const server = await fixture(page, { goalTexts: true })
   await page.goto('/#/thread/alpha')
-  const openSettings = () => page.getByRole('button', { name: 'Connection Settings' }).click()
+  const openSettings = async () => (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Connection Settings' })
   const directory = settings.getByLabel('Goal text directory on App Server')
   const endpoint = settings.getByLabel('WebSocket URL')

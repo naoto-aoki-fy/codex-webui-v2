@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
-import { expect, expectFavicon, test as base, type Page } from '../fixtures/browser.ts'
+import { openSidebarOptions, expect, expectFavicon, test as base, type Page } from '../fixtures/browser.ts'
 
 // Use the WebSocket server bundled with the existing browser test harness.
 const { wsServer: WebSocketServer } = createRequire(import.meta.url)('playwright-core/lib/utilsBundle')
@@ -99,7 +99,7 @@ const test = base.extend<{ server: Awaited<ReturnType<typeof loopback>> }>({
 })
 test.use({ sharedWorker: true })
 
-const status = (page: Page) => page.locator('#status')
+const status = (page: Page) => page.locator('#status .connection-state-label')
 const draft = (page: Page) => page.getByRole('textbox', { name: 'Message' })
 const reconnect = (page: Page) => page.locator('#reconnect')
 const calls = (session: Session, method: string) => session.frames.filter(frame => frame.method === method)
@@ -145,12 +145,12 @@ test.describe('', { tag: ['@connection', '@protocol'] }, () => {
     expectHandshake(replacement)
     await expect.poll(() => initial.closed).toBe(true)
 
-    await other.getByRole('button', { name: 'Connection Settings', exact: true }).click()
+    await (await openSidebarOptions(other)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
     await other.getByLabel('WebSocket URL').fill(`${server.endpoint}/other/../codex/ws`)
     await other.getByRole('button', { name: 'Save and Connect' }).click()
     await expect(draft(other)).toBeEnabled()
     expect(server.sessions).toHaveLength(2)
-    await other.getByRole('button', { name: 'Connection Settings', exact: true }).click()
+    await (await openSidebarOptions(other)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
     await other.getByLabel('WebSocket URL').fill(`${server.endpoint}/other`)
     await other.getByRole('button', { name: 'Save and Connect' }).click()
     await expect(status(other)).toHaveText('Connected')
@@ -229,6 +229,7 @@ test.describe('', { tag: ['@connection', '@protocol'] }, () => {
       await expect(status(tab)).toHaveText('Disconnected')
       await expect(approval(tab)).toBeHidden()
     }
+    await openSidebarOptions(other)
     await reconnect(other).click()
     await expect(status(page)).toHaveText('Connected')
     await expect(status(other)).toHaveText('Connected')

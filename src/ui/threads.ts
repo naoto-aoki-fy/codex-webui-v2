@@ -102,8 +102,9 @@ export function mountThreadSidebar(
   const projectOrderField = byId('project-order-field')
   const projectOrder = byId<HTMLSelectElement>('project-sort')
   const listOptions = byId<HTMLDetailsElement>('history-options')
-  const searchToggle = byId<HTMLButtonElement>('toggle-thread-search')
-  if (app.demo) searchToggle.hidden = refreshList.hidden = true
+  const searchToggles = document.querySelectorAll<HTMLButtonElement>('button[data-sidebar-action="search"]')
+  const sidebarOptions = byId('sidebar-options-toggle')
+  let searchTrigger: HTMLElement = sidebarOptions
   const searchPanel = byId('history-search')
   const threadOrderField = byId('thread-order-field')
   const threadOrder = byId<HTMLSelectElement>('thread-order')
@@ -248,14 +249,17 @@ export function mountThreadSidebar(
 
   function showSearch(open: boolean) {
     searchPanel.hidden = !open
-    searchToggle.setAttribute('aria-expanded', String(open))
+    for (const button of searchToggles) button.setAttribute('aria-expanded', String(open))
     if (!open && directoryScope) search.value = ''
     renderDirectorySearch()
     if (open) search.focus()
-    else searchToggle.focus()
+    else (searchTrigger.closest('[hidden]') ? sidebarOptions : searchTrigger).focus()
   }
 
-  searchToggle.onclick = () => showSearch(searchPanel.hidden)
+  for (const button of searchToggles) button.onclick = () => {
+    searchTrigger = button.closest('[hidden]') ? sidebarOptions : button
+    showSearch(searchPanel.hidden)
+  }
   searchPanel.onkeydown = event => {
     if (event.key !== 'Escape') return
     event.preventDefault()
@@ -293,7 +297,12 @@ export function mountThreadSidebar(
   cwdOrder.onchange = () => app.setCwdOrder(cwdOrder.value as CwdOrder)
   const mainList = () => app.search.term ? 'search' : app.archivedView ? 'archived' : 'ordinary'
   more.onclick = () => { void app.listThreads(mainList()) }
-  refreshList.onclick = () => { void app.refreshSidebar() }
+  refreshList.onclick = () => {
+    const restoreFocus = document.activeElement === refreshList
+    listOptions.open = false
+    if (restoreFocus) listOptions.querySelector('summary')?.focus()
+    void app.refreshSidebar()
+  }
   const menu = mountThreadMenu(app, mobile, select, (id, source, action) => {
     const section = app.threadLists.sectionId(id)
     if (!action || action === 'rename' || action === 'archive'
@@ -774,7 +783,7 @@ export function mountThreadSidebar(
     filterHelp.textContent = filterHelp.hidden ? '' : 'Message search includes all providers.'
     const view = app.sidebarView
     regularControls.hidden = kind !== 'ordinary'
-    listOptions.hidden = !!app.demo || (kind !== 'ordinary' && byId('new-project').hidden)
+    listOptions.hidden = !!app.demo
     for (const input of views) input.checked = input.value === view
     projectOrderField.hidden = view !== 'projects'
     projectOrder.value = app.projects.sortKey

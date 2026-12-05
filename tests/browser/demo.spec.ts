@@ -1,3 +1,4 @@
+import { openSidebarOptions } from '../fixtures/browser.ts'
 import { createServer } from 'node:http'
 import { extname } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -83,11 +84,11 @@ for (const mobile of [false, true]) {
         }, endpoint)
         const original = new URL('/?source=settings&filter=one%2Ftwo#/thread/normal-thread', page.url())
         await page.goto(original.href)
-        await expect(page.locator('#status')).toHaveText(failed ? 'Disconnected' : 'Connected')
+        await expect(page.locator('#status .connection-state-label')).toHaveText(failed ? 'Disconnected' : 'Connected')
         if (failed) await expect(page.locator('#error')).toContainText('App Server initialization failed.')
         else await expect(page.locator('#title')).toHaveText(thread.name)
         if (mobile) await page.getByRole('button', { name: 'Threads', exact: true }).click()
-        await page.getByRole('button', { name: 'Connection Settings', exact: true }).click()
+        await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
         const dialog = page.getByRole('dialog', { name: 'Connection Settings' })
         const enter = dialog.getByRole('button', { name: 'Try demo', exact: true })
         await expect(enter).toHaveAttribute('type', 'button')
@@ -122,13 +123,13 @@ for (const mobile of [false, true]) {
         failConnection = false
         await exit.click()
         await expect(page).toHaveURL(original.href)
-        await expect(page.locator('#status')).toHaveText('Connected')
+        await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
         await expect(page.locator('#title')).toHaveText(thread.name)
         expect(context.pages()).toEqual([page])
         expect(connections.slice(count)).toEqual([endpoint])
         expect(await page.evaluate(() => ({ ...localStorage }))).toEqual(saved)
         if (mobile) await page.getByRole('button', { name: 'Threads', exact: true }).click()
-        await page.getByRole('button', { name: 'Connection Settings', exact: true }).click()
+        await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
         await expect(dialog.getByLabel('WebSocket URL')).toHaveValue(endpoint)
         await expect(dialog.getByLabel('Use zstd compression when available')).toBeChecked()
       })
@@ -168,7 +169,7 @@ for (const mobile of [false, true]) {
       await expect(message(question)).toHaveCount(0)
       await expect(timeline).toContainText('The filter treats an empty search')
       await expect(timeline).toContainText('The rerun passed all 9 tests')
-      await expect(page.getByRole('button', { name: 'Connection Settings' })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Connection Settings', exact: true })).toHaveCount(0)
       await expect(page.getByRole('link', { name: 'New thread' })).toHaveCount(0)
       await expect(page.getByLabel('Attachments', { exact: true })).toBeHidden()
 
@@ -287,10 +288,10 @@ test('leaves the connection, draft, sidebar width and navigation scope of a norm
 
   expect(await snapshot()).toEqual(before)
   await normal.reload()
-  await expect(normal.locator('#status')).toHaveText('Connected')
+  await expect(normal.locator('#status .connection-state-label')).toHaveText('Connected')
   await expect(draft).toHaveValue('Unsaved normal draft')
   await expect(normal.getByRole('separator', { name: 'Resize sidebar' })).toHaveAttribute('aria-valuenow', '444')
-  await normal.getByRole('button', { name: 'Connection Settings' }).click()
+  await (await openSidebarOptions(normal)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
   await expect(normal.locator('#endpoint')).toHaveValue(endpoint)
 })
 
@@ -335,7 +336,7 @@ test('loads and reloads the lazy demo from a production build at a Pages subpath
       socket.send(JSON.stringify({ id, result }))
     }))
     await normal.goto(url + '?demo=0')
-    await expect(normal.locator('#status')).toHaveText('Connected')
+    await expect(normal.locator('#status .connection-state-label')).toHaveText('Connected')
     expect(requested).not.toContain(base + demoEntry!.fileName)
     await normal.close()
 
@@ -374,7 +375,7 @@ test('loads and reloads the lazy demo from a production build at a Pages subpath
     await assertIsolated()
     await page.getByRole('button', { name: 'Exit demo', exact: true }).click()
     await expect(page).toHaveURL(url + '?source=direct&filter=one%2Ftwo#/thread/normal-thread')
-    await expect(page.locator('#status')).toHaveText('Connected')
+    await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
     await expect(page.locator('#title')).toHaveText('Normal conversation')
     await expect(page.getByRole('region', { name: 'Scripted response demo' })).toBeHidden()
     expect(external).toEqual([])

@@ -1,4 +1,4 @@
-import { openRelatedThreads, relatedThreadLink } from '../fixtures/browser.ts'
+import { openSidebarOptions, openRelatedThreads, relatedThreadLink } from '../fixtures/browser.ts'
 import { expect, test, type WebSocketRoute } from '../fixtures/browser.ts'
 
 const parentId = 'subagent-parent'
@@ -171,7 +171,7 @@ test.describe('', { tag: ['@approvals-subagents', '@history', '@threads', '@prot
       await setPosition()
       if (viewport.width < 768) await page.getByRole('button', { name: 'Threads', exact: true }).click()
       const before = listRequests
-      await page.getByRole('button', { name: 'Reconnect', exact: true }).click()
+      await (await openSidebarOptions(page)).getByRole('button', { name: 'Reconnect', exact: true }).click()
       if (viewport.width < 768) await page.getByRole('button', { name: 'Close threads' }).click()
       await expect.poll(() => connections).toBe(2)
       await openRelatedThreads(page)

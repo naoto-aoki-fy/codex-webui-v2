@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '../fixtures/browser.ts'
+import { openSidebarOptions, expect, test, type Page } from '../fixtures/browser.ts'
 
 type Frame = { id: number; method: string; params?: Record<string, unknown> }
 
@@ -63,7 +63,7 @@ async function mockServer(page: Page) {
 }
 
 async function connected(page: Page) {
-  await expect(page.locator('#connection-status-label')).toHaveText('Connected')
+  await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
 }
 
 async function openPolicies(page: Page) {
@@ -82,7 +82,8 @@ test.describe('', { tag: ['@providers', '@protocol'] }, () => {
     const server = await mockServer(page)
     await page.goto('/#/new?cwd=%2Fwork')
     await connected(page)
-    const open = page.getByRole('button', { name: 'Connection Settings' })
+    const open = page.getByRole('button', { name: 'Connection Settings', exact: true })
+    await openSidebarOptions(page)
     await open.click()
     const dialog = page.getByRole('dialog', { name: 'Connection Settings' })
     const defaultApproval = dialog.getByLabel('Default approval policy')
@@ -104,6 +105,7 @@ test.describe('', { tag: ['@providers', '@protocol'] }, () => {
 
     await page.reload()
     await connected(page)
+    await openSidebarOptions(page)
     await open.click()
     await expect(defaultApproval).toHaveValue('on-request')
     await expect(defaultSandbox).toHaveValue('workspace-write')

@@ -12,12 +12,42 @@
     <div class="layout">
       <div id="sidebar-backdrop" aria-hidden="true"></div>
       <aside id="sidebar" class="sidebar" aria-labelledby="threads-heading">
-        <div class="sidebar-scroll">
+        <div class="sidebar-header">
           <div class="sidebar-title">
             <button id="close-sidebar" class="icon-button" type="button" aria-label="Close threads" title="Close threads"><span class="ui-icon icon-close" aria-hidden="true"></span></button>
-            <button id="toggle-thread-search" class="icon-button" type="button" aria-label="Search and filters" title="Search and filters" aria-controls="history-search" aria-expanded="false"><span class="ui-icon icon-search" aria-hidden="true"></span></button>
-            <a id="new-thread" class="icon-button" href="#/new" aria-label="New thread" title="New thread"><span class="ui-icon icon-compose" aria-hidden="true"></span></a>
+            <div id="sidebar-pins" role="group" aria-label="Pinned sidebar controls" hidden></div>
+            <button id="sidebar-options-toggle" class="icon-button" type="button" aria-label="Sidebar options" title="Sidebar options" aria-controls="sidebar-options" aria-expanded="false"><span class="ui-icon icon-dots" aria-hidden="true"></span></button>
           </div>
+          <div id="sidebar-options" role="group" aria-label="Sidebar options" hidden>
+            <div class="sidebar-option">
+              <button id="toggle-thread-search" type="button" data-sidebar-action="search" aria-controls="history-search" aria-expanded="false"><span class="ui-icon icon-search" aria-hidden="true"></span><span class="sidebar-option-label">Search and Filters</span></button>
+              <button class="icon-button sidebar-pin" type="button" aria-label="Pin Search and Filters" aria-pressed="false"><span class="ui-icon" aria-hidden="true"></span></button>
+            </div>
+            <div class="sidebar-option">
+              <a id="new-thread" href="#/new" data-sidebar-action="new" aria-disabled="true" tabindex="-1"><span class="ui-icon icon-compose" aria-hidden="true"></span><span class="sidebar-option-label">New thread</span></a>
+              <button class="icon-button sidebar-pin" type="button" aria-label="Pin New thread" aria-pressed="false"><span class="ui-icon" aria-hidden="true"></span></button>
+            </div>
+            <div class="sidebar-option">
+              <button id="enter-standby" type="button" data-sidebar-action="standby"><span class="ui-icon icon-zzz" aria-hidden="true"></span><span class="sidebar-option-label">Standby</span></button>
+              <button class="icon-button sidebar-pin" type="button" aria-label="Pin Standby" aria-pressed="false"><span class="ui-icon" aria-hidden="true"></span></button>
+            </div>
+            <div class="sidebar-option">
+              <span id="status" data-sidebar-action="status" data-connection-status data-state="disconnected" role="status" aria-label="Connection Status" title="Disconnected">
+                <span class="ui-icon" aria-hidden="true"></span><span class="sidebar-option-label">Connection Status</span><span class="connection-state-label">Disconnected</span>
+              </span>
+              <button class="icon-button sidebar-pin" type="button" aria-label="Pin Connection Status" aria-pressed="false"><span class="ui-icon" aria-hidden="true"></span></button>
+            </div>
+            <div class="sidebar-option">
+              <button id="connection-settings" type="button" data-sidebar-action="settings" data-settings aria-haspopup="dialog"><span class="ui-icon icon-settings" aria-hidden="true"></span><span class="sidebar-option-label">Connection Settings</span></button>
+              <button class="icon-button sidebar-pin" type="button" aria-label="Pin Connection Settings" aria-pressed="false"><span class="ui-icon" aria-hidden="true"></span></button>
+            </div>
+            <div class="sidebar-option">
+              <button id="reconnect" type="button" data-sidebar-action="reconnect" data-reconnect><span class="ui-icon icon-refresh" aria-hidden="true"></span><span class="sidebar-option-label">Reconnect</span></button>
+              <button class="icon-button sidebar-pin" type="button" aria-label="Pin Reconnect" aria-pressed="false"><span class="ui-icon" aria-hidden="true"></span></button>
+            </div>
+          </div>
+        </div>
+        <div class="sidebar-scroll">
           <div id="history-search" class="history-option-fields" hidden>
             <div class="thread-search">
               <input id="thread-search" type="search" aria-label="Search threads" placeholder="Search threads">
@@ -36,10 +66,10 @@
           </div>
           <div class="history-heading">
             <h2 id="threads-heading" tabindex="-1">Threads</h2>
-            <button id="refresh-thread-list" class="icon-button" type="button" aria-label="Refresh list" title="Refresh list"><span class="ui-icon icon-refresh" aria-hidden="true"></span></button>
             <details id="history-options">
               <summary aria-label="List options" title="List options"><span class="ui-icon icon-dots" aria-hidden="true"></span></summary>
               <div class="history-option-fields">
+                <button id="refresh-thread-list" type="button"><span class="ui-icon icon-refresh" aria-hidden="true"></span>Refresh list</button>
                 <button id="new-project" type="button" aria-haspopup="dialog" hidden>New project</button>
                 <div id="regular-thread-controls">
                   <div class="sidebar-views" role="radiogroup" aria-label="Sidebar view">
@@ -87,21 +117,6 @@
           <nav id="threads" aria-labelledby="threads-heading"></nav>
           <button id="more-threads" type="button" hidden>More threads</button>
         </div>
-        <footer class="sidebar-footer">
-          <button id="enter-standby" class="icon-button" type="button" aria-label="Standby" title="Standby">
-            <span class="ui-icon icon-zzz" aria-hidden="true"></span>
-          </button>
-          <button id="connection-settings" class="icon-button" type="button" data-settings aria-label="Connection Settings" title="Connection Settings">
-            <span class="ui-icon icon-settings" aria-hidden="true"></span>
-          </button>
-          <span id="status" data-connection-status data-state="disconnected" role="status" title="Disconnected">
-            <span class="ui-icon" aria-hidden="true"></span>
-            <span id="connection-status-label" class="visually-hidden">Disconnected</span>
-          </span>
-          <button id="reconnect" class="icon-button" type="button" data-reconnect aria-label="Reconnect" title="Reconnect">
-            <span class="ui-icon icon-refresh" aria-hidden="true"></span>
-          </button>
-        </footer>
       </aside>
       <div id="sidebar-resize" role="separator" tabindex="0" aria-label="Resize sidebar" aria-controls="sidebar"
         aria-orientation="vertical" aria-valuemin="260" aria-valuemax="620" aria-valuenow="320"></div>

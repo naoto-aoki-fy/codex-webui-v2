@@ -5,7 +5,8 @@ const [nativeUrl, workspace, alphaPort, betaPort] = process.argv.slice(2)
 const mutations = []
 await verifyInChrome(nativeUrl, async (page, origin) => {
   await page.goto(origin)
-  await page.getByRole('button', { name: 'Connection Settings' }).first().click()
+  await page.getByRole('button', { name: 'Sidebar options', exact: true }).click()
+  await page.getByRole('button', { name: 'Connection Settings', exact: true }).click()
   const settings = page.getByRole('dialog', { name: 'Connection Settings' })
   const preview = page.getByRole('dialog', { name: 'Change App Server default provider' })
   for (const [provider, port] of [['alpha', alphaPort], ['beta', betaPort]]) {
@@ -25,6 +26,7 @@ await verifyInChrome(nativeUrl, async (page, origin) => {
   const creation = page.getByRole('form', { name: 'Composer' })
   const providerPicker = creation.locator('#pick-provider')
   const providerChoices = creation.getByRole('group', { name: 'Model Provider choices' })
+  await page.getByRole('button', { name: 'Sidebar options', exact: true }).click()
   const newThread = page.getByRole('link', { name: 'New thread', exact: true }).first()
   for (const [provider, effort] of [['alpha', 'low'], ['beta', 'high']]) {
     await newThread.click()

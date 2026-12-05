@@ -1,5 +1,5 @@
 import { replySqlite, replyToThreadCandidates } from '../fixtures/thread-candidates.ts'
-import { expect, test, type Locator } from '../fixtures/browser.ts'
+import { openSidebarOptions, expect, test, type Locator } from '../fixtures/browser.ts'
 import { fastModel, modes, otherModel } from '../fixtures/composer.ts'
 import type { Field } from '../../src/history/metadata.ts'
 
@@ -596,8 +596,8 @@ test.describe('', { tag: '@history' }, () => {
     const post = retained.locator('[data-type=userMessage]')
     const postNode = await post.elementHandle()
     const badge = post.locator('.message-plan-mode')
-    const connected = page.locator('#status')
-    const reconnect = () => page.getByRole('button', { name: 'Reconnect', exact: true }).filter({ visible: true }).click()
+    const connected = page.locator('#status .connection-state-label')
+    const reconnect = async () => (await openSidebarOptions(page)).getByRole('button', { name: 'Reconnect', exact: true }).click()
     await expect(badge).toBeVisible()
     await expectModeNotice(retained)
     const oldRead = { home: '/history-a', path: '/history-a/rollout.jsonl', turns: [turnId] }
@@ -1163,7 +1163,7 @@ test.describe('', { tag: '@history' }, () => {
       })
     })
     await page.goto('/')
-    await page.getByRole('button', { name: 'Connection Settings' }).click()
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
     await page.getByLabel('WebSocket URL').fill(destination)
     await page.getByLabel('SQLite history directory on App Server').fill(sqlite)
     await page.getByRole('button', { name: 'Save and Connect' }).click()
@@ -1175,7 +1175,7 @@ test.describe('', { tag: '@history' }, () => {
     expect(new Set(sqliteHomes)).toEqual(new Set([sqlite]))
     expect(calls).toContain('thread/list')
     expect(calls).not.toContain('config/read')
-    await page.getByRole('button', { name: 'Connection Settings' }).click()
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
     await expect(page.getByLabel('SQLite history directory on App Server')).toHaveValue(sqlite)
     await expect(page.getByLabel('SQLite history directory on App Server')).not.toHaveAttribute('aria-invalid')
   })
