@@ -5562,6 +5562,62 @@ for (const outcome of ['acknowledgment', 'rejection'] as const) {
   })
 }
 
+for (const returnTo of ['the same draft', 'a different draft'] as const) {
+  test(`keeps a late creation rejection with its draft when returning to ${returnTo}`, {
+    tag: ['@threads', '@composer', '@protocol', '@mobile'],
+  }, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 760 })
+    const fixture = await installFixture(page)
+    fixture.deferCreation()
+    const draft = page.getByRole('textbox', { name: 'Message' })
+    const expand = page.locator('#expand-composer')
+    const settings = page.getByRole('region', { name: 'New thread settings' })
+    const directory = settings.getByLabel('Working directory on the App Server host')
+    const error = page.locator('#new-thread-error')
+    const send = page.getByRole('button', { name: 'Send', exact: true })
+    const methods = () => fixture.frames.filter(frame => frame.method === 'thread/start' || frame.method === 'turn/start')
+      .map(frame => frame.method)
+
+    await page.goto('/#/new?cwd=%2Fworkspace%2Fother')
+    await draft.fill('Other draft')
+    await page.goto('/#/new?cwd=%2Fworkspace%2Fnew')
+    await expect(directory).toHaveValue('/workspace/new')
+    await draft.fill('Draft awaiting creation')
+    await expand.click()
+    await send.click()
+    await expect(expand).toHaveAttribute('aria-expanded', 'false')
+    await expect.poll(methods).toEqual(['thread/start'])
+
+    await page.goBack()
+    await expect(draft).toHaveValue('Other draft')
+    if (returnTo === 'the same draft') {
+      await page.goForward()
+      await expect(draft).toHaveValue('Draft awaiting creation')
+    }
+    await expect(draft).toBeDisabled()
+    await expand.click()
+    await expect(expand).toHaveAttribute('aria-expanded', 'true')
+    fixture.rejectCreation()
+    await expect(draft).toBeEditable()
+
+    if (returnTo === 'a different draft') {
+      await expect(expand).toHaveAttribute('aria-expanded', 'true')
+      await expect(draft).toHaveValue('Other draft')
+      await expect(error).toBeHidden()
+      await expand.click()
+      await page.goForward()
+    }
+    await expect(expand).toHaveAttribute('aria-expanded', 'false')
+    await expect(settings).toBeVisible()
+    await expect(directory).toHaveValue('/workspace/new')
+    await expect(error).toBeVisible()
+    await expect(error).toHaveText('App Server rejected thread/start (RPC code -32602).')
+    await expect(draft).toHaveValue('Draft awaiting creation')
+    await expect(send).toBeEnabled()
+    expect(methods()).toEqual(['thread/start'])
+  })
+}
+
 test('keeps the mobile thread drawer reachable after going back from expanded New thread', {
   tag: ['@threads', '@composer', '@mobile'],
 }, async ({ page }) => {
@@ -5618,6 +5674,50 @@ test('keeps expanded New thread controls reachable after resizing with a mobile 
   await expect(main).toHaveJSProperty('inert', true)
   await page.getByRole('button', { name: 'Close threads' }).click()
   await expect(expand).toBeVisible()
+})
+
+test('fits the New thread draft to the reopened desktop sidebar from expanded input', {
+  tag: ['@threads', '@composer'],
+}, async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 760 })
+  await installFixture(page, '**/codex/ws', false, true, true)
+  await page.goto('/#/new')
+  const settings = page.getByRole('region', { name: 'New thread settings' })
+  const project = settings.getByLabel('Project', { exact: true })
+  const directory = settings.getByLabel('Working directory on the App Server host')
+  const closeThreads = page.getByRole('button', { name: 'Close threads' })
+  const composer = page.getByRole('form', { name: 'Composer' })
+  const draft = composer.getByRole('textbox', { name: 'Message' })
+  const expand = composer.locator('#expand-composer')
+  const threads = composer.getByRole('button', { name: 'Threads', exact: true })
+  const text = '画面幅に合わせて入力欄と操作ボタンの間隔を確認します'.repeat(6).slice(0, 150)
+  const measure = () => draft.evaluate(node => ({
+    width: node.clientWidth,
+    height: node.clientHeight,
+    contentHeight: node.scrollHeight,
+  }))
+  await project.selectOption('project-b')
+  await directory.fill('/workspace/new')
+  await closeThreads.click()
+  await draft.fill(text)
+  const wide = await measure()
+  await expand.click()
+  await threads.click()
+  const narrowed = await measure()
+  await test.info().attach('draft dimensions with sidebar closed and reopened', {
+    body: JSON.stringify({ wide, narrowed }),
+    contentType: 'application/json',
+  })
+
+  expect(narrowed.width).toBeLessThan(wide.width)
+  expect(narrowed.contentHeight).toBeGreaterThan(wide.contentHeight)
+  expect(narrowed.height).toBe(narrowed.contentHeight)
+  expect(narrowed.height).toBeLessThan(160)
+  await expect(expand).toHaveAttribute('aria-expanded', 'false')
+  await expect(closeThreads).toBeFocused()
+  await expect(draft).toHaveValue(text)
+  await expect(project).toHaveValue('project-b')
+  await expect(directory).toHaveValue('/workspace/new')
 })
 
 test('saves a late creation draft without sending after leaving the Composer', { tag: ['@threads', '@composer', '@persistence'] }, async ({ page }) => {

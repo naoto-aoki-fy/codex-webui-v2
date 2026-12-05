@@ -236,7 +236,10 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   expandComposer.onclick = () => setComposerView(composerView === 'expanded' ? 'normal' : 'expanded')
   showThreadsFromExpanded.onclick = () => {
     setComposerView('normal', false)
-    sidebar.open()
+    preserveBottom(() => {
+      sidebar.open()
+      resizeComposer()
+    })
   }
   composer.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || event.defaultPrevented) return
@@ -902,8 +905,9 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       },
       failed: message => {
         body.error = message
-        if (send && current() && composerView === 'expanded') setComposerView('normal', false)
-        else if (body === newDraft) renderControls()
+        if (body !== newDraft || cancelingNewThread || app.connectionEndpoint !== endpoint || location.hash !== route?.hash) return
+        if (send && composerView === 'expanded') setComposerView('normal', false)
+        else renderControls()
       },
     })
   }

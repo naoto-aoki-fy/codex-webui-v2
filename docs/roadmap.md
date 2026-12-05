@@ -143,6 +143,10 @@ Independent review of `3f921da` found three transition issues. New thread now re
 
 **Repaired partial verification against `00e8843`.** The same command and environment exited 0 in 403.37 s. Type checking, all 411 Vitest tests, and 71 Python cases with three platform skips completed successfully. The unfiltered fallback matched all 359 mocked Chrome identities in 351.27 s, with no Chrome skips or retries. Final full verification is separate and targets the documentation-inclusive commit.
 
+The follow-up handles rejected creation after Back and Forward. A rejection restores normal view when the user returns to the same draft and leaves a different draft's view and text intact. The draft also refits when Threads reopens the desktop sidebar. At a 900 px viewport, reopening the sidebar reduced the draft width from 697 px to 528 px and increased its height from 92 px to 111 px, matching its scroll height in both states. All 15 focused mocked Chrome cases passed in 17.1 s.
+
+**Follow-up partial verification against `00e8843`.** `npm run verify:partial -- --base 00e8843 --workers=4 --retries=1` exited 0 in 408.73 s with the follow-up staged on `bc136e7`. Type checking and all 411 Vitest tests passed. Python ran 71 cases with three platform skips. The unfiltered fallback matched all 362 mocked Chrome cases in 356.84 s, with no skips or retries.
+
 ### Icon button spacing
 
 Copy, group pagination and icon-only toolbar buttons use 24 × 24 px controls with centered artwork. The history heading reserves 24 px for **Refresh list** and another 24 px when **List options** is visible. The Subagents button expands horizontally when it displays a count.
