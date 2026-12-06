@@ -9438,30 +9438,93 @@ for (const width of [1280, 390]) {
     await page.goto('/#/thread/alpha')
     const header = page.getByRole('button', { name: 'Conversation actions', exact: true })
     const menu = page.locator('#thread-menu')
+    const related = menu.getByRole('menu', { name: 'Related threads', exact: true })
     const item = (name: string) => menu.getByRole('menuitem', { name, exact: true })
     const dialog = page.locator('#thread-actions-dialog')
-    const expected = ['Related threads', 'Rename', 'Pin', 'Archive', 'Mark as unread', 'Properties']
-    const inView = async () => {
-      const box = (await menu.boundingBox())!
-      expect(box.x).toBeGreaterThanOrEqual(0)
-      expect(box.y).toBeGreaterThanOrEqual(0)
-      expect(box.x + box.width).toBeLessThanOrEqual(width)
-      expect(box.y + box.height).toBeLessThanOrEqual(760)
+    const inView = async (panel = menu) => {
+      const box = (await panel.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(8)
+      expect(box.y).toBeGreaterThanOrEqual(8)
+      expect(box.x + box.width).toBeLessThanOrEqual(width - 8)
+      expect(box.y + box.height).toBeLessThanOrEqual(752)
+      return box
+    }
+    const expectMain = async ({ pinned = false, archived = false, unread = false } = {}) => {
+      const expected = [
+        ['Related threads', 'git-fork'], ['Rename', 'pencil'],
+        pinned ? ['Unpin', 'pinned-off'] : ['Pin', 'pin'],
+        archived ? ['Restore', 'archive-off'] : ['Archive', 'archive'],
+        unread ? ['Mark as read', 'mail-opened'] : ['Mark as unread', 'mail'],
+        ['Properties', 'info-circle'],
+      ]
+      const buttons = menu.locator(':scope > [role=menuitem]')
+      await expect(buttons).toHaveText(expected.map(([name]) => name))
+      await Promise.all(expected.map(async ([name, icon]) => {
+        const artwork = item(name).locator(':scope > .ui-icon').first()
+        await expect(artwork).toBeVisible()
+        await expect(artwork).toHaveAttribute('aria-hidden', 'true')
+        await expect(artwork).toHaveCSS('mask-image', new RegExp(`/icons/${icon}\\.svg"\\)$`))
+        await expect(item(name).locator(':scope > .ui-icon')).toHaveCount(name === 'Related threads' ? 2 : 1)
+      }))
+      const arrow = item('Related threads').locator('.icon-menu-forward')
+      await expect(arrow).toHaveAttribute('aria-hidden', 'true')
+      await expect(arrow).toHaveCSS('mask-image', /icons\/chevron-down.svg/)
+      const metrics = await buttons.evaluateAll(nodes => nodes.map(node => {
+        const style = getComputedStyle(node)
+        const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+        const range = document.createRange()
+        range.selectNode([...node.childNodes].find(child => child.nodeType === Node.TEXT_NODE)!)
+        const label = range.getBoundingClientRect()
+        const icons = [...node.querySelectorAll('.ui-icon')].map(icon => icon.getBoundingClientRect())
+        const row = node.getBoundingClientRect()
+        return {
+          width: padding + label.width + icons.reduce((total, icon) => total + icon.width + parseFloat(style.columnGap), 0),
+          labelLeft: label.left, labelRight: label.right, iconRight: icons[0].right,
+          height: row.height, arrowLeft: icons[1]?.left,
+          arrowInset: icons[1] ? row.right - icons[1].right - parseFloat(style.paddingRight) : undefined,
+        }
+      }))
+      for (const row of metrics) {
+        expect(row.labelLeft).toBeCloseTo(metrics[0].labelLeft, 1)
+        expect(row.iconRight).toBeLessThan(row.labelLeft)
+        if (width < 768) expect(row.height).toBeGreaterThanOrEqual(44)
+      }
+      expect(metrics[0].arrowLeft).toBeGreaterThan(metrics[0].labelRight)
+      expect(metrics[0].arrowInset).toBeCloseTo(0, 1)
+      const frame = await menu.evaluate(node => {
+        const style = getComputedStyle(node)
+        return parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+          + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth)
+      })
+      const box = await inView()
+      expect(box.width).toBeCloseTo(Math.max(...metrics.map(row => row.width)) + frame, 1)
+      return box
+    }
+    const expectRelatedWidth = async () => {
+      const box = await inView(width < 768 ? menu : related)
+      const rem = await page.locator('html').evaluate(node => parseFloat(getComputedStyle(node).fontSize))
+      expect(box.width).toBeCloseTo(Math.min(19 * rem, width - 16), 1)
     }
     await header.click()
-    await expect(menu.locator(':scope > [role=menuitem]')).toHaveText(expected)
-    await inView()
-    await expect(item('Rename').locator('.icon-pencil')).toHaveCSS('mask-image', /icons\/pencil.svg/)
-    await expect(item('Related threads').locator('.ui-icon')).toHaveCSS('mask-image', /icons\/chevron-down.svg/)
+    const headerMain = await expectMain()
     await expect(page.locator('#fork-thread, #fork-thread-menu, #show-subagents, #fork-source, #back-to-parent')).toHaveCount(0)
     await item('Related threads').press('ArrowRight')
-    const related = menu.getByRole('menu', { name: 'Related threads', exact: true })
     await expect(related.getByRole('status')).toHaveText('No related threads.')
+    await expectRelatedWidth()
     if (width < 768) {
       await expect(item('Rename')).toBeHidden()
-      await related.getByRole('menuitem', { name: 'Back', exact: true }).click()
-      await expect(item('Rename')).toBeVisible()
+      const back = related.getByRole('menuitem', { name: 'Back', exact: true })
+      await expect(back).toBeFocused()
+      expect((await back.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      await back.click()
+      await expect(item('Related threads')).toBeFocused()
+      expect((await expectMain()).width).toBe(headerMain.width)
       await item('Related threads').press('Enter')
+    } else {
+      await expect(related).toBeFocused()
+      await page.keyboard.press('ArrowLeft')
+      await expect(related).toBeHidden()
+      await expect(item('Related threads')).toBeFocused()
     }
     await page.keyboard.press('Escape')
     await expect(header).toBeFocused()
@@ -9471,18 +9534,20 @@ for (const width of [1280, 390]) {
     await expect(dialog.getByRole('heading')).toHaveText('Alpha')
     await dialog.getByRole('button', { name: 'Close', exact: true }).click()
 
-    await header.evaluate(node => { Object.assign(node.style, { position: 'fixed', right: '8px', bottom: '8px', zIndex: '1000' }) })
+    await header.evaluate(node => { Object.assign(node.style, { position: 'fixed', right: '0', bottom: '0', zIndex: '1000' }) })
     await header.click()
-    await inView()
     const origin = (await header.boundingBox())!
-    const bounds = (await menu.boundingBox())!
+    const bounds = await inView()
+    expect(bounds.x + bounds.width).toBeCloseTo(width - 8, 1)
     expect(bounds.y + bounds.height).toBeLessThanOrEqual(origin.y)
     await item('Related threads').click()
-    const relatedBounds = (await related.boundingBox())!
-    expect(relatedBounds.y).toBeGreaterThanOrEqual(0)
-    expect(relatedBounds.y + relatedBounds.height).toBeLessThanOrEqual(760)
-    expect(relatedBounds.x).toBeGreaterThanOrEqual(0)
-    expect(relatedBounds.x + relatedBounds.width).toBeLessThanOrEqual(width)
+    await expectRelatedWidth()
+    if (width < 768) {
+      await page.keyboard.press('ArrowLeft')
+      await expect(related).toBeHidden()
+      await expect(item('Related threads')).toBeFocused()
+      expect((await expectMain()).width).toBe(headerMain.width)
+    }
     await page.keyboard.press('Escape')
     await expect(header).toBeFocused()
     await header.evaluate(node => node.removeAttribute('style'))
@@ -9492,11 +9557,16 @@ for (const width of [1280, 390]) {
     const row = page.locator('[data-action-thread=beta]')
     const openRow = async () => { await row.click(); await expect(page).toHaveURL(/#\/thread\/alpha$/) }
     const loading = fixture.holdThreadPage(params => params.ancestorThreadId === 'beta')
+    await row.evaluate(node => { Object.assign(node.style, { position: 'fixed', left: '0', top: '0', zIndex: '1000' }) })
     await openRow()
-    await expect(menu.locator(':scope > [role=menuitem]')).toHaveText(expected)
-    await inView()
+    expect((await expectMain()).x).toBeCloseTo(8, 1)
+    await page.keyboard.press('Escape')
+    await expect(row).toBeFocused()
+    await row.evaluate(node => node.removeAttribute('style'))
+    await openRow()
     await item('Related threads').click()
     await expect(related.getByRole('status')).toHaveText('Loading related threads…')
+    await expectRelatedWidth()
     await expect(related.locator('a')).toHaveText(['Back to parent', 'Source conversation'])
     await expect(related.locator('a').first()).toHaveAttribute('href', '#/thread/gamma')
     loading(true)
@@ -9533,7 +9603,7 @@ for (const width of [1280, 390]) {
     await openRow()
     await item('Mark as unread').click()
     await openRow()
-    await expect(item('Mark as read')).toBeVisible()
+    await expectMain({ unread: true })
     await item('Mark as read').click()
     expect(fixture.frames.filter(frame => frame.method === 'thread/readState/update' && frame.params?.threadId === 'beta').map(frame => frame.params?.operation))
       .toEqual([{ type: 'unread' }, { type: 'read' }])
@@ -9548,7 +9618,7 @@ for (const width of [1280, 390]) {
     await dialog.getByRole('button', { name: 'Pin', exact: true }).click()
     await dialog.getByRole('button', { name: 'Close', exact: true }).click()
     await openRow()
-    await expect(item('Unpin')).toBeVisible()
+    await expectMain({ pinned: true })
     await item('Archive').click()
     expect(fixture.frames.filter(frame => frame.method === 'thread/archive')).toHaveLength(0)
     await expect(dialog).toContainText('Their history remains available')
@@ -9559,8 +9629,31 @@ for (const width of [1280, 390]) {
     await (await openSidebarOptions(page)).getByRole('button', { name: 'Search and Filters', exact: true }).click()
     await page.getByRole('button', { name: 'Archived conversations', exact: true }).click()
     await openRow()
+    await expectMain({ pinned: true, archived: true })
     await item('Restore').click()
     expect(fixture.frames.filter(frame => frame.method === 'thread/unarchive').map(frame => frame.params?.threadId)).toEqual(['beta'])
+
+    await page.getByRole('button', { name: 'Back to threads', exact: true }).click()
+    if (width < 768) await page.getByRole('button', { name: 'Close threads', exact: true }).click()
+    await header.click()
+    await item('Mark as unread').click()
+    await header.click()
+    await expectMain({ unread: true })
+    await item('Mark as read').click()
+    await header.click()
+    await item('Pin').click()
+    await header.click()
+    await expectMain({ pinned: true })
+    await item('Unpin').click()
+    await header.click()
+    await item('Archive').click()
+    await dialog.getByRole('button', { name: 'Archive', exact: true }).click()
+    await expect(dialog.getByRole('button', { name: 'Restore', exact: true })).toBeVisible()
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await header.click()
+    await expectMain({ archived: true })
+    await item('Restore').click()
+    await expect(page).toHaveURL(/#\/thread\/alpha$/)
   })
 }
 

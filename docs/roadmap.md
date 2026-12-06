@@ -112,6 +112,12 @@ Related links appear in parent, fork-source and descendant order. Nested descend
 
 The native browser verifier now follows **Conversation actions → Related threads → Back to parent**, and its JavaScript syntax check passed. Native App Server, authenticated-provider and deployment execution were not part of this task’s evidence. Final `verify:full` runs separately against the exact documentation-inclusive commit; its SHA and result are reported with completion.
 
+### Compact thread menu and icons
+
+Both entry points now show decorative Tabler v3.54.0 outline icons before aligned labels, with the Related threads arrow at the far edge. The main menu uses the widest row and stays 8 px from the viewport edge. Related threads keeps its 19 rem width where it fits. On mobile, Back and Left Arrow restore the compact menu and focus its Related threads item. Main menu targets remain at least 44 px tall. The six added outline SVGs match the pinned upstream artwork and are included in the bundled license notice.
+
+**Partial verification.** `npm run verify:partial -- --base 9dcc801 --workers=4 --retries=0 --json` resolved to `9dcc8014cdbcecd9cde18acd2f8cad1b629efb18` and exited 0 in 444.62 s. Type checking and all 416 Vitest tests passed. Python passed 69 of 72 cases with three platform skips. The existing shared-menu, CSS and icon rules selected all 394 mocked Chrome 158.0.8127.36 cases. All passed in 392.18 s with no skips or retries, and execution matched the plan. The 1280 px and 390 px cases measure the menu against its widest row, verify both sets of action icons and their accessible labels, and check edge clamping, the retained submenu width, mobile tap targets and keyboard focus return. This is mocked evidence. Native, authenticated-provider and deployment checks were not run for this change.
+
 ## Browser-only demo verification
 
 **Same-tab entry and exit.** Connection Settings places **Try demo** below the heading and above the mobile category switcher, including when disconnected. The demo banner places **Exit demo** beside **Restart demo** in both samples. Both mode buttons use the current URL and same-tab navigation, preserving the path, unrelated query parameters and the original conversation hash. The existing startup process restores normal mode with saved connection settings; unsaved settings fields are not submitted. No public API or storage format changed. The shared UI impact rules already require full browser coverage; the discovery regression now expects all eight demo cases.

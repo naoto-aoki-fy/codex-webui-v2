@@ -4,11 +4,12 @@ Official source: https://github.com/tabler/tabler-icons/tree/b017fb60d39cdbbbac7
 Official license: https://github.com/tabler/tabler-icons/blob/b017fb60d39cdbbbac76cf318feb8b91cd9452df/LICENSE
 
 Files in icons/:
-  ai-agents.svg, arrow-down.svg, arrow-up.svg, brain-ai.svg, check.svg, chevron-down.svg,
-  chevron-right.svg, chevrons-down.svg, circle-filled.svg, clock.svg,
+  ai-agents.svg, archive-off.svg, archive.svg, arrow-down.svg, arrow-up.svg, brain-ai.svg,
+  check.svg, chevron-down.svg, chevron-right.svg, chevrons-down.svg, circle-filled.svg, clock.svg,
   cloud-check.svg, cloud-off.svg, copy.svg, dots.svg, exclamation-circle.svg, folder-open.svg,
-  gauge.svg, git-fork.svg, layout-bottombar.svg, layout-sidebar.svg, list-check.svg, maximize.svg,
-  minus.svg, paperclip.svg, pencil-plus.svg, pencil.svg, photo.svg, pin-filled.svg, pin.svg,
+  gauge.svg, git-fork.svg, info-circle.svg, layout-bottombar.svg, layout-sidebar.svg, list-check.svg,
+  mail-opened.svg, mail.svg, maximize.svg, minus.svg, paperclip.svg, pencil-plus.svg, pencil.svg,
+  photo.svg, pin-filled.svg, pin.svg, pinned-off.svg,
   player-stop.svg, plus.svg, puzzle.svg, quote.svg, refresh.svg, search.svg, settings.svg,
   shield-check.svg, steering-wheel.svg, target.svg, trash.svg, x.svg, zzz.svg
 

@@ -4,10 +4,15 @@ import { threadHash } from '../state/thread-route.ts'
 import { decorativeIcon, onPrimaryLink, updateChildren } from './elements.ts'
 import { element, setText } from './text-block.ts'
 
-const labels: Partial<Record<ThreadAction, string>> = {
-  rename: 'Rename', pin: 'Pin', unpin: 'Unpin', archive: 'Archive', restore: 'Restore',
-  read: 'Mark as read', unread: 'Mark as unread',
-}
+const menuActions = {
+  rename: { label: 'Rename', icon: 'pencil' },
+  pin: { label: 'Pin', icon: 'pin' },
+  unpin: { label: 'Unpin', icon: 'pinned-off' },
+  archive: { label: 'Archive', icon: 'archive' },
+  restore: { label: 'Restore', icon: 'archive-off' },
+  read: { label: 'Mark as read', icon: 'mail-opened' },
+  unread: { label: 'Mark as unread', icon: 'mail' },
+} satisfies Partial<Record<ThreadAction, { label: string; icon: string }>>
 
 export function mountThreadMenu(app: AppState, mobile: MediaQueryList, select: (id: string) => void,
   act: (id: string, source: HTMLButtonElement, action?: ThreadAction) => void,
@@ -78,7 +83,7 @@ export function mountThreadMenu(app: AppState, mobile: MediaQueryList, select: (
     const height = viewport?.height ?? innerHeight
     menu.style.maxWidth = related.style.maxWidth = `${width - edge * 2}px`
     const key = JSON.stringify([bounds.top, bounds.bottom, bounds.right, left, top, width, height,
-      menu.getBoundingClientRect().width, mobile.matches])
+      menu.getBoundingClientRect().width, mobile.matches, submenu && mobile.matches])
     if (placement?.key !== key) {
       menu.style.maxHeight = `${height - edge * 2}px`
       let rect = menu.getBoundingClientRect()
@@ -220,7 +225,7 @@ export function mountThreadMenu(app: AppState, mobile: MediaQueryList, select: (
       const focused = (document.activeElement as HTMLElement)?.dataset.menuKey
       const nodes: HTMLElement[] = []
       relatedButton = mainButton('related', () => {
-        const node = button('Related threads', showRelated)
+        const node = button('Related threads', showRelated, 'git-fork')
         node.append(decorativeIcon('menu-forward'))
         node.setAttribute('aria-haspopup', 'menu')
         node.setAttribute('aria-controls', related.id)
@@ -230,12 +235,13 @@ export function mountThreadMenu(app: AppState, mobile: MediaQueryList, select: (
       nodes.push(relatedButton)
       for (const action of ['rename', app.threadLists.isPinned(id) ? 'unpin' : 'pin',
         app.threadLists.archiveState(id) ? 'restore' : 'archive',
-        app.threadLists.readState(id)?.firstUnread ? 'read' : 'unread'] as ThreadAction[]) {
-        const node = mainButton(action, () => button(labels[action]!, () => {
+        app.threadLists.readState(id)?.firstUnread ? 'read' : 'unread'] as const) {
+        const { label, icon } = menuActions[action]
+        const node = mainButton(action, () => button(label, () => {
           if (!target || !app.threadActions(id).includes(action)) return
           close(true)
           act(id, source, action)
-        }, action === 'rename' ? 'pencil' : undefined))
+        }, icon))
         node.disabled = pending || !available.includes(action) || (action === 'archive' && unsafe)
         nodes.push(node)
       }
@@ -243,7 +249,7 @@ export function mountThreadMenu(app: AppState, mobile: MediaQueryList, select: (
         if (!target || target.id !== id) return
         close()
         act(id, source)
-      }))
+      }, 'info-circle'))
       nodes.push(properties)
       for (const node of nodes) node.hidden = submenu && mobile.matches
       updateChildren(menu, [...nodes, related])

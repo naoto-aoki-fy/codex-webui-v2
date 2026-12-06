@@ -167,7 +167,7 @@ button:hover:not(:disabled) { background: var(--highlight); }
 .sidebar-option a { color: inherit; text-decoration: none; }
 [data-sidebar-action="new"]:hover:not([aria-disabled="true"]) { background: var(--highlight); }
 [data-sidebar-action="new"][aria-disabled="true"] { opacity: .55; cursor: default; }
-.sidebar-pin { --icon: url('/icons/pin.svg'); }
+.sidebar-pin, .icon-pin { --icon: url('/icons/pin.svg'); }
 .sidebar-pin[aria-pressed="true"] { --icon: url('/icons/pin-filled.svg'); color: var(--accent); }
 #sidebar-backdrop { display: none; }
 #sidebar-resize {
@@ -249,6 +249,12 @@ button:hover:not(:disabled) { background: var(--highlight); }
 .icon-gauge { --icon: url('/icons/gauge.svg'); }
 .icon-check { --icon: url('/icons/check.svg'); }
 .icon-pencil { --icon: url('/icons/pencil.svg'); }
+.icon-pinned-off { --icon: url('/icons/pinned-off.svg'); }
+.icon-archive { --icon: url('/icons/archive.svg'); }
+.icon-archive-off { --icon: url('/icons/archive-off.svg'); }
+.icon-mail { --icon: url('/icons/mail.svg'); }
+.icon-mail-opened { --icon: url('/icons/mail-opened.svg'); }
+.icon-info-circle { --icon: url('/icons/info-circle.svg'); }
 .icon-trash { --icon: url('/icons/trash.svg'); }
 .icon-arrow-down { --icon: url('/icons/arrow-down.svg'); }
 .icon-disclosure { --icon: url('/icons/chevron-right.svg'); }
@@ -1487,7 +1493,6 @@ dialog :is(select, summary):focus-visible {
 /* Both ellipses share one target-bound menu in the browser's top layer. */
 .thread-menu, .related-thread-menu {
   box-sizing: border-box;
-  width: min(19rem, calc(100vw - 16px));
   padding: .3rem;
   border: 1px solid var(--divider);
   border-radius: .5rem;
@@ -1495,8 +1500,15 @@ dialog :is(select, summary):focus-visible {
   color: var(--text);
   box-shadow: 0 4px 18px #0003;
 }
-.thread-menu { position: fixed; inset: auto; margin: 0; overflow: auto; }
-.related-thread-menu { position: fixed; overflow: auto; }
+.thread-menu {
+  --related-menu-width: min(19rem, calc(100vw - 16px));
+  position: fixed;
+  inset: auto;
+  width: max-content;
+  margin: 0;
+  overflow: auto;
+}
+.related-thread-menu { position: fixed; width: var(--related-menu-width); overflow: auto; }
 .thread-menu [role=menuitem] {
   display: flex;
   align-items: center;
@@ -1513,7 +1525,8 @@ dialog :is(select, summary):focus-visible {
 }
 .thread-menu [role=menuitem]:is(:hover, :focus-visible) { background: var(--highlight); }
 .thread-menu [role=menuitem]:disabled { opacity: .5; }
-.thread-menu [aria-haspopup=menu] .ui-icon { margin-inline-start: auto; }
+.thread-menu > [role=menuitem] { overflow-wrap: anywhere; }
+.thread-menu .icon-menu-forward { margin-inline-start: auto; }
 .thread-menu p { padding: .45rem .65rem; }
 .related-thread-menu a[role=menuitem] { display: grid; gap: .2rem; overflow-wrap: anywhere; }
 .related-thread-menu small { color: var(--muted); }
@@ -1521,5 +1534,6 @@ dialog :is(select, summary):focus-visible {
 .icon-menu-back { --icon: url('/icons/chevron-down.svg'); transform: rotate(90deg); }
 @media (max-width: 767px) {
   .thread-menu [role=menuitem] { min-height: 44px; }
+  .thread-menu:has(> .related-thread-menu:not([hidden])) { width: var(--related-menu-width); }
   .related-thread-menu { position: static; width: 100%; max-height: none; padding: 0; border: 0; box-shadow: none; }
 }
