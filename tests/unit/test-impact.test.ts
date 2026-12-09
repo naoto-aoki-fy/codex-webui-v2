@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, expect, test } from 'vitest'
 import { gitChanges, planSelection, readPlaywrightInventory, runCommand } from '../../scripts/test-impact.mjs'
 
-const favicon = 'public/favicon-dark.svg'
+const favicon = 'public/icons/favicon-dark.svg'
 const recovery = 'src/ui/message-recovery.ts'
 const markdown = 'src/ui/markdown.ts'
 const goalHelper = 'src/goals/goal-texts.py'
@@ -207,11 +207,28 @@ test('uses smoke for an explicitly reported empty Git change set or documented n
   expect(names(result)).toEqual(['starts cleanly'])
 })
 
-test('selects the notification area alone and deduplicates composer/persistence overlap', () => {
+test('selects only notifications and smoke for each favicon or touch icon, but not shared icons', () => {
   const project = repo()
-  project.edit(favicon)
-  expect(names(plan(project))).toEqual(['starts cleanly', 'badge event', 'remembers theme'])
-  project.put(favicon)
+  const inventory = readPlaywrightInventory(playwrightReport(project.cwd, cases), project.cwd)
+  const select = (path: string) => planSelection('impact', [{ path, statuses: [{ source: 'unstaged', status: 'M' }] }], inventory)
+  const iconPaths = ['public/icons/apple-touch-icon.png', ...['light', 'dark'].flatMap(theme =>
+    ['', '-notification'].flatMap(suffix => ['png', 'svg'].map(ext => `public/icons/favicon-${theme}${suffix}.${ext}`)),
+  )]
+  for (const path of iconPaths) {
+    const result = select(path)
+    expect(result, path).toMatchObject({ mode: 'affected', fallbacks: [], affectedAreas: [{ area: 'notifications', paths: [path] }] })
+    expect(names(result), path).toEqual(['starts cleanly', 'badge event', 'remembers theme'])
+  }
+
+  const sharedIcon = 'public/icons/pin.svg'
+  expect(select(sharedIcon)).toMatchObject({
+    mode: 'full', fallbacks: [{ path: sharedIcon, reason: 'shared browser fixtures or assets' }],
+    counts: { discovered: cases.length, uniquePlanned: cases.length },
+  })
+})
+
+test('deduplicates composer/persistence overlap', () => {
+  const project = repo()
   project.edit(recovery)
   const result = plan(project)
   expect(result.counts).toEqual({

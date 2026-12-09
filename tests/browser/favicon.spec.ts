@@ -56,7 +56,7 @@ test.describe('', { tag: '@notifications' }, () => {
           const results = []
           for (const size of [16, 32, 192]) {
             const image = new Image(size, size)
-            image.src = `/favicon-${colorScheme}-notification.${format}`
+            image.src = `./icons/favicon-${colorScheme}-notification.${format}`
             await image.decode()
             document.body.append(image)
             const { width, height } = image.getBoundingClientRect()
@@ -104,13 +104,20 @@ test.describe('', { tag: '@notifications' }, () => {
     const pageTimeOrigin = await page.evaluate(() => performance.timeOrigin)
     const touchIcon = page.locator('link[rel="apple-touch-icon"]')
     await expect(touchIcon).toHaveAttribute('sizes', '180x180')
-    await expect(touchIcon).toHaveAttribute('href', './apple-touch-icon.png')
+    await expect(touchIcon).toHaveAttribute('href', './icons/apple-touch-icon.png')
+    const touchIconSize = await touchIcon.evaluate(async (link: HTMLLinkElement) => {
+      const image = new Image()
+      image.src = link.href
+      await image.decode()
+      return [image.naturalWidth, image.naturalHeight]
+    })
+    expect(touchIconSize).toEqual([180, 180])
     await expectFavicon(page, 'light')
 
     for (const colorScheme of ['dark', 'light'] as const) {
       await page.emulateMedia({ colorScheme })
       await expectFavicon(page, colorScheme)
-      await expect(touchIcon).toHaveAttribute('href', './apple-touch-icon.png')
+      await expect(touchIcon).toHaveAttribute('href', './icons/apple-touch-icon.png')
       expect(await page.evaluate(() => performance.timeOrigin)).toBe(pageTimeOrigin)
     }
   })

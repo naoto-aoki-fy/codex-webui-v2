@@ -79,12 +79,12 @@ git -C "$SCENARIO" -c user.name='Impact benchmark' -c user.email='impact@example
   -c commit.gpgsign=false commit --allow-empty -qm 'Benchmark baseline'
 SCENARIO_SHA=$(git -C "$SCENARIO" rev-parse --verify HEAD)
 
-mkdir -p "$SCENARIO/public" "$SCENARIO/src/ui"
-touch "$SCENARIO/public/favicon-dark-notification.svg"
+mkdir -p "$SCENARIO/public/icons" "$SCENARIO/src/ui"
+touch "$SCENARIO/public/icons/favicon-dark-notification.svg"
 time env GIT_DIR="$SCENARIO/.git" GIT_WORK_TREE="$SCENARIO" \
   npm --silent run test:affected -- --base "$SCENARIO_SHA" --workers=1 --retries=0 --json
 
-rm "$SCENARIO/public/favicon-dark-notification.svg"
+rm "$SCENARIO/public/icons/favicon-dark-notification.svg"
 touch "$SCENARIO/src/ui/message-recovery.ts"
 time env GIT_DIR="$SCENARIO/.git" GIT_WORK_TREE="$SCENARIO" \
   npm --silent run test:affected -- --base "$SCENARIO_SHA" --workers=1 --retries=0 --json
@@ -93,7 +93,7 @@ time npm run test:browser -- --workers=1 --retries=0 --reporter=dot
 rm -r "$SCENARIO"
 ```
 
-The favicon selects notifications and smoke. Message recovery selects composer, persistence and smoke, with overlapping cases counted once. To reproduce the recorded benchmark, use the roadmap's application revision and task baseline. Commit each scenario's sentinel before editing it, then run each selected command with `--workers=4 --retries=1`. For the unfiltered arm, time `npm --silent run verify:partial -- --base "$TASK_BASE" --workers=4 --retries=1 --json` against the actual project Git metadata and the same application inputs. Subtract the JSON stage times for `typecheck`, `vitest` and `python` from total wall time to leave the browser and selector costs. The standalone unfiltered command in the example omits the selector cost.
+The favicon selects notifications and smoke. Message recovery selects composer, persistence and smoke, with overlapping cases counted once. To reproduce the recorded benchmark, use the roadmap's application revision, task baseline and sentinel paths. Commit each scenario's sentinel before editing it, then run each selected command with `--workers=4 --retries=1`. For the unfiltered arm, time `npm --silent run verify:partial -- --base "$TASK_BASE" --workers=4 --retries=1 --json` against the actual project Git metadata and the same application inputs. Subtract the JSON stage times for `typecheck`, `vitest` and `python` from total wall time to leave the browser and selector costs. The standalone unfiltered command in the example omits the selector cost.
 
 Compute elapsed savings as `(unfiltered time - selected time) / unfiltered time × 100`. See [the roadmap](roadmap.md#impact-based-test-selection) for recorded results.
 

@@ -5,9 +5,10 @@ export const functionalAreas = [
 export const areas = [...functionalAreas, 'persistence', 'mobile', 'protocol']
 
 // Keep these rules tied to consumers, not folder names. Anything not listed falls back to full.
+// Favicons are the narrow exception to the shared public icons rule.
+const faviconAssets = /^public\/icons\/(?:favicon-(?:light|dark)(?:-notification)?\.(?:png|svg)|apple-touch-icon\.png)$/
 const featureRules = [
   [/^src\/demo\//, 'demo'],
-  [/^public\/(?:favicon-(?:light|dark)(?:-notification)?\.(?:png|svg)|apple-touch-icon\.png)$/, 'notifications'],
   [/^src\/ui\/(?:browser-notifications|favicon)\.ts$/, 'notifications'],
   [/^src\/ui\/page-title\.ts$/, 'threads notifications'],
   [/^src\/(?:state|ui)\/connection-details\.ts$/, 'connection providers'],
@@ -75,6 +76,7 @@ const nonRuntimeRules = [
 export const isBrowserSpec = path => /^tests\/browser\/.+\.(?:spec|test)\.[cm]?[jt]sx?$/s.test(path)
 
 export function classifyPath(path) {
+  if (faviconAssets.test(path)) return { kind: 'areas', areas: ['notifications'], reason: 'reviewed feature consumers' }
   const full = fullRules.find(([pattern]) => pattern.test(path))
   if (full) return { kind: 'full', reason: full[1] }
   const feature = featureRules.find(([pattern]) => pattern.test(path))

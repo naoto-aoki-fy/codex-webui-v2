@@ -365,6 +365,12 @@ Type checking, 649 unit tests, 322 mocked Chrome tests and the production build 
 
 The browser now gets a transparent 192 × 192 PNG link followed by a scalable SVG link. Both follow the active theme and notification state. A separate 180 × 180 Apple Touch Icon uses the regular light artwork and an opaque `#fcfcfc` background. Mocked Chrome verified startup, theme changes without reload, badge activation and dismissal, reconnect, Standby, destination changes and cross-tab independence for both links. A local Nginx smoke test served the production build at `/` and `/codex-webui-v2/` and verified all nine icons, relative link resolution, MIME types, decoded PNG dimensions, transparency, the dot color and the distribution notice. On-device checks are pending for the affected iPhone Chrome screen, Safari and a newly added Home Screen shortcut. [Architecture](architecture.md#browser-notifications-and-connection-diagnostics)
 
+### Consolidated favicon paths
+
+Vite copies the nine unchanged files from `public/icons/` to `dist/icons/` with no compatibility copies. Partial verification against baseline `381121afdf3e074cfc577ac971720e172f16aef1` compared every built image byte for byte with the baseline. Local production Chrome checked the initial and theme-updated relative links, MIME types and all nine assets at `/` and `/codex-webui-v2/` with mocked App Server responses. All nine old URLs returned 404 at both prefixes. A disposable favicon-only Git scenario selected 23 of the 394 browser cases (19 notifications and four smoke), while the selector regression covers all nine paths and confirms other shared icons still require unfiltered coverage. Hosted deployment and device checks were not run.
+
+`verify:partial` against the same baseline with six workers and one retry allowed exited 0 in 449.20 s. Type checking, 417 Vitest tests and 69 Python tests passed, with three Python platform skips. Shared inputs selected all 394 mocked Chrome cases, and all passed without retries or skips in 395.10 s. Final verification is separate and runs against the documentation-inclusive commit.
+
 ## Tabler operation icons
 
 The sidebar, project actions, composer, Copy controls, Markdown quote headers and command summaries use Tabler Icons v3.54.0. The 10 existing icon paths matched the pinned upstream reference. The Tabler icons carry their source references and the complete MIT license, also distributed in `THIRD-PARTY-NOTICES.txt`.

@@ -5,7 +5,7 @@ export { expect, type BrowserContext, type Locator, type Page, type WebSocketRou
 
 export async function expectFavicon(page: Page, variant: string) {
   for (const format of ['png', 'svg']) {
-    await expect(page.locator(`#favicon-${format}`)).toHaveAttribute('href', `./favicon-${variant}.${format}`)
+    await expect(page.locator(`#favicon-${format}`)).toHaveAttribute('href', `./icons/favicon-${variant}.${format}`)
   }
 }
 

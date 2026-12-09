@@ -475,7 +475,7 @@ test('preserves the lit favicon through theme changes and reconnect and clears i
   await expectFavicon(page, 'dark-notification')
   server.send(question('coalesced'))
   await expect(page.locator('#user-input-summary')).toHaveText('1 pending question request')
-  await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute('href', './apple-touch-icon.png')
+  await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute('href', './icons/apple-touch-icon.png')
   await expectFavicon(page, 'dark-notification')
 
   await server.sessions[0].socket.close({ code: 1011 })

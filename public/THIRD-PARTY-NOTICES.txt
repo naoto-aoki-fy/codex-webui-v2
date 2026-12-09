@@ -42,10 +42,10 @@ Badge: https://github.com/lucide-icons/lucide/blob/63ca41480af7e4a76d8d3484b9f61
 Terminal: https://github.com/lucide-icons/lucide/blob/63ca41480af7e4a76d8d3484b9f61fcf96d90f9a/icons/terminal.svg
 Official license: https://github.com/lucide-icons/lucide/blob/63ca41480af7e4a76d8d3484b9f61fcf96d90f9a/LICENSE
 
-Files: favicon-light.svg, favicon-dark.svg, favicon-light-notification.svg,
-favicon-dark-notification.svg, favicon-light.png, favicon-dark.png,
-favicon-light-notification.png, favicon-dark-notification.png, and
-apple-touch-icon.png.
+Files: icons/favicon-light.svg, icons/favicon-dark.svg,
+icons/favicon-light-notification.svg, icons/favicon-dark-notification.svg,
+icons/favicon-light.png, icons/favicon-dark.png, icons/favicon-light-notification.png,
+icons/favicon-dark-notification.png, and icons/apple-touch-icon.png.
 
 ISC License
 
