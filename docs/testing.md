@@ -4,6 +4,7 @@ The browser suite uses installed Google Chrome with mocked App Server connection
 
 | Command | Checks |
 | --- | --- |
+| `npm run test:select -- <options>` | Only the explicitly selected stages, browser tags and cases |
 | `npm run test:smoke` | Existing cases tagged `@smoke` |
 | `npm run test:impact -- --base <ref>` | Selection and rationale without starting Chrome |
 | `npm run test:affected -- --base <ref>` | Smoke and affected Chrome cases in one run |
@@ -11,7 +12,27 @@ The browser suite uses installed Google Chrome with mocked App Server connection
 | `npm run verify:partial -- --base <ref>` | Type checking, all Vitest and Python unit tests, then smoke and affected Chrome in one run |
 | `npm run verify:full` | Type checking, all Vitest and Python unit tests, unfiltered Chrome and the production build |
 
-Python unit tests use `python3 -B -m unittest discover -s tests/python`. The verification commands stop on failure and do not install tools. Browser commands accept optional integer `--workers` and `--retries` overrides after `--`. Without overrides, the existing Playwright settings apply.
+Python unit tests use `python3 -B -m unittest discover -s tests/python`. The staged impact and full commands stop on failure. The verification commands do not install tools. The impact, smoke and full commands accept optional integer `--workers` and `--retries` overrides after `--`. Without overrides, the existing Playwright settings apply.
+
+## Select checks directly
+
+Use the scope requested by the user during development and on the final commit. When none is specified, select the stages, browser tags and cases directly related to the changes. Run `verify:full` to verify every stage and case.
+
+| To | Run |
+| --- | --- |
+| See stages and browser tags | `npm run test:select -- --list` |
+| Find browser cases with "history" in the name | `npm run test:select -- --list browser --search history` |
+| List TypeScript unit cases | `npm run test:select -- --list vitest` |
+| List Python unit cases | `npm run test:select -- --list python` |
+| Run one case | `npm run test:select -- --case <ID>` |
+| Run type checking and notification browser tests | `npm run test:select -- --stage typecheck --tag notifications` |
+| Run all checks | `npm run verify:full` |
+
+With no arguments, the command prints usage. Listing a runner loads test definitions but does not run test bodies or start Chrome. Use `--search` with a runner listing for a case-insensitive substring of the full case name. Copy IDs from the listing for the current worktree. Expanded Vitest and Playwright variants have their own IDs. In Python, a unittest method is the selectable case, including any subtests it calls.
+
+Repeat `--stage`, `--tag` or `--case` to take their union. `--stage vitest`, `--stage python` and `--stage browser` select an entire runner. The `typecheck` and `build` stages do not collect tests. The existing production build includes type checking, so naming both runs it only once. Tags select browser cases and accept an optional `@` prefix. They do not automatically include smoke. Duplicate or overlapping requests run once. Only the requested runners are collected. All IDs and tags are validated before execution. If Playwright cannot represent a filtered selection exactly, the command errors instead of adding cases or falling back to the full suite.
+
+The summary reports scope, passed, failed, skipped and unattempted cases, and elapsed time. A selected failure, unresolved runner error or plan mismatch returns nonzero. A valid selection runs each requested stage even if another stage fails. Use `npm --silent run test:select -- ... --json` for exact planned IDs and timings, with runner diagnostics on standard error.
 
 ## Choose a baseline
 
@@ -61,9 +82,9 @@ Review [the path map](../scripts/test-impact-map.mjs) when moving or changing co
 
 ## Record evidence
 
-For machine-readable output, use `npm --silent run <command> -- ... --json` and save standard output. Browser and unit test logs go to standard error in JSON mode. The report identifies the baseline, HEAD, working-tree sources, path statuses, fallback reasons, overlapping group counts and unique identities. The execution check compares project, spec and full title against runner results and guards against unattempted cases. Deliberate Playwright skips and flaky results are separately counted. Failed discovery, empty smoke, invalid tags, or a plan/result mismatch are errors. A passing partial run never substitutes for final validation.
+For machine-readable impact reports, use `npm --silent run <command> -- ... --json` and save standard output. Browser and unit test logs go to standard error in JSON mode. The report identifies the baseline, HEAD, working-tree sources, path statuses, fallback reasons, overlapping group counts and unique identities. The execution check compares project, spec and full title against runner results and guards against unattempted cases. Deliberate Playwright skips and flaky results are separately counted. Failed discovery, empty smoke, invalid tags or a plan/result mismatch are errors.
 
-Before final validation, put the measured intermediate evidence in the roadmap and commit all intended changes. Record the final revision with `git rev-parse --verify HEAD`. Use `git diff --exit-code HEAD --` and `git status --short --untracked-files=all` to confirm tracked files match that revision and no untracked files affect validation. Run `npm run verify:full` on those exact committed inputs, then check the SHA and input state again. Use an exact committed snapshot if unrelated edits affect validation inputs. Report command and exit status, test counts and skips or retries, elapsed time when measured and the validated SHA. After any change to that revision, repeat final checks and report the new SHA. Native App Server, authenticated-provider and actual deployment checks are separate. See the [protocol](protocol.md) and [deployment](deployment.md) guides for those environments.
+Before final verification, put the measured intermediate evidence in the roadmap and commit all intended changes. Record the final revision with `git rev-parse --verify HEAD`. Use `git diff --exit-code HEAD --` and `git status --short --untracked-files=all` to confirm tracked files match that revision and no untracked files affect verification. Run the chosen scope on those exact committed inputs, then check the SHA and input state again. Use an exact committed snapshot if unrelated edits affect verification inputs. Report "selected verification" or "full verification" with the validated SHA, command or scope, exit status, counts including skips or retries, and elapsed time when measured. After any change to that revision, repeat final checks and report the new SHA. Native App Server, authenticated-provider and actual deployment checks are separate. See the [protocol](protocol.md) and [deployment](deployment.md) guides for those environments.
 
 ### Measure selection savings
 

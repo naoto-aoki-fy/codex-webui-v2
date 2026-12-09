@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run tests/unit",
     "test:browser": "playwright test",
+    "test:select": "node scripts/test-select.mjs",
     "test:smoke": "node scripts/test-impact.mjs smoke",
     "test:impact": "node scripts/test-impact.mjs impact",
     "test:affected": "node scripts/test-impact.mjs affected",

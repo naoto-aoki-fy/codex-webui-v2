@@ -186,6 +186,17 @@ function testListFallback(candidates) {
   }
 }
 
+export function browserSelectionIssue(selected, inventory, projects) {
+  const selectedProjects = new Set(selected.map(test => test.project))
+  const projectSetup = projects.filter(({ name, dependencies, teardown }) =>
+    (dependencies.length || teardown) && [name, ...dependencies, teardown].some(project => selectedProjects.has(project)))
+  if (projectSetup.length) {
+    return { reason: 'selected Playwright projects share setup or teardown coverage', projects: projectSetup }
+  }
+  const keys = new Set(selected.map(identityKey))
+  return testListFallback(inventory.map(test => ({ test, reasons: keys.has(identityKey(test)) ? ['selected'] : [] })))
+}
+
 export function planSelection(command, changedPaths, inventory, projects = []) {
   if (!inventory.length) throw new Error('No Playwright tests were discovered.')
   const unclassified = inventory.filter(test => !test.tags.some(tag => functionalAreas.includes(tag)))
@@ -227,13 +238,12 @@ export function planSelection(command, changedPaths, inventory, projects = []) {
     return { test, reasons }
   })
   const explicitFull = command === 'full' || command === 'verify-full'
-  const selectedProjects = new Set(candidates.filter(({ reasons }) => reasons.length).map(({ test }) => test.project))
-  const projectSetup = projects.filter(({ name, dependencies, teardown }) =>
-    (dependencies.length || teardown) && [name, ...dependencies, teardown].some(project => selectedProjects.has(project)))
-  const projectFallback = command !== 'smoke' && !explicitFull && !fallbacks.length && projectSetup.length
-    ? { reason: 'selected Playwright projects share setup or teardown coverage', projects: projectSetup } : undefined
+  const issue = !explicitFull && !fallbacks.length && (command === 'smoke'
+    ? testListFallback(candidates)
+    : browserSelectionIssue(candidates.filter(({ reasons }) => reasons.length).map(({ test }) => test), inventory, projects))
+  const projectFallback = issue?.projects ? issue : undefined
+  const listIssue = projectFallback ? undefined : issue
   if (projectFallback) fallbacks.push(projectFallback)
-  const listIssue = !explicitFull && !fallbacks.length && testListFallback(candidates)
   const smokeIdentityFilter = command === 'smoke' && listIssue
   if (listIssue && !smokeIdentityFilter) fallbacks.push(listIssue)
   const mode = explicitFull || fallbacks.length ? 'full' : affected.size || specPaths.size ? 'affected' : 'smoke'
@@ -263,6 +273,32 @@ export function planSelection(command, changedPaths, inventory, projects = []) {
     counts: { discovered: inventory.length, groups: Object.fromEntries(groups), uniquePlanned: chosen.length },
     selected: chosen,
   }
+}
+
+export function discoverBrowser(cwd, env, run, folder) {
+  const discoveryFile = join(folder, 'discovery.json')
+  const projectFile = join(folder, 'discovery-projects.json')
+  const discoveryReporter = fileURLToPath(new URL('./test-impact-discovery-reporter.mjs', import.meta.url))
+  const discovery = run(process.execPath, [
+    require.resolve('@playwright/test/cli'), 'test', '--list', '--forbid-only', '--reporter=json', '--add-reporter', discoveryReporter,
+  ], {
+    cwd, env: { ...env, PLAYWRIGHT_JSON_OUTPUT_FILE: discoveryFile, CODEX_IMPACT_DISCOVERY_PROJECTS: projectFile },
+    maxBuffer: 16 * 1024 * 1024,
+  })
+  if (discovery.status !== 0) {
+    const detail = String(discovery.error?.message ?? discovery.stderr ?? '').trim() || String(discovery.stdout ?? '').trim()
+    throw Object.assign(new Error(`Playwright discovery failed${detail ? `: ${detail}` : '.'}`), { exitCode: discovery.status ?? 1 })
+  }
+  const discoveryReport = JSON.parse(readFileSync(discoveryFile, 'utf8'))
+  const inventory = readPlaywrightInventory(discoveryReport, cwd)
+  if (discoveryReport.errors.length) throw new Error('Playwright discovery reported errors.')
+  const projects = JSON.parse(readFileSync(projectFile, 'utf8'))
+  if (!Array.isArray(projects) || projects.some(project => typeof project?.name !== 'string'
+    || !Array.isArray(project.dependencies) || project.dependencies.some(name => typeof name !== 'string')
+    || (project.teardown !== null && typeof project.teardown !== 'string'))) {
+    throw new Error('Invalid Playwright discovery project metadata.')
+  }
+  return { inventory, projects }
 }
 
 export function makeTestList(selected, inventory) {
@@ -340,29 +376,7 @@ export function runCommand(args, {
     const options = parseArgs(args)
     Object.assign(report, gitChanges(cwd, options.base, run, env))
     folder = mkdtempSync(join(tmpdir(), 'codex-test-impact-'))
-    const discoveryFile = join(folder, 'discovery.json')
-    const projectFile = join(folder, 'discovery-projects.json')
-    const discoveryReporter = fileURLToPath(new URL('./test-impact-discovery-reporter.mjs', import.meta.url))
-    const discovery = run(process.execPath, [
-      require.resolve('@playwright/test/cli'), 'test', '--list', '--forbid-only', '--reporter=json', '--add-reporter', discoveryReporter,
-    ], {
-      cwd, env: { ...env, PLAYWRIGHT_JSON_OUTPUT_FILE: discoveryFile, CODEX_IMPACT_DISCOVERY_PROJECTS: projectFile },
-      maxBuffer: 16 * 1024 * 1024,
-    })
-    if (discovery.status !== 0) {
-      stageExit = discovery.status ?? 1
-      const detail = String(discovery.error?.message ?? discovery.stderr ?? '').trim() || String(discovery.stdout ?? '').trim()
-      throw new Error(`Playwright discovery failed${detail ? `: ${detail}` : '.'}`)
-    }
-    const discoveryReport = JSON.parse(readFileSync(discoveryFile, 'utf8'))
-    const inventory = readPlaywrightInventory(discoveryReport, cwd)
-    if (discoveryReport.errors.length) throw new Error('Playwright discovery reported errors.')
-    const projects = JSON.parse(readFileSync(projectFile, 'utf8'))
-    if (!Array.isArray(projects) || projects.some(project => typeof project?.name !== 'string'
-      || !Array.isArray(project.dependencies) || project.dependencies.some(name => typeof name !== 'string')
-      || (project.teardown !== null && typeof project.teardown !== 'string'))) {
-      throw new Error('Invalid Playwright discovery project metadata.')
-    }
+    const { inventory, projects } = discoverBrowser(cwd, env, run, folder)
     Object.assign(report, planSelection(options.command, report.changedPaths, inventory, projects))
     if (!asJson) showPlan(log, report)
 
@@ -400,7 +414,7 @@ export function runCommand(args, {
         const selectionFile = join(folder, 'smoke-selection.json')
         writeFileSync(selectionFile, JSON.stringify(report.selected.map(identityKey)))
         runnerEnv.CODEX_IMPACT_SMOKE_SELECTION = selectionFile
-        argv.push('--add-reporter', fileURLToPath(new URL('./test-impact-smoke-reporter.mjs', import.meta.url)))
+        argv.push('--add-reporter', fileURLToPath(new URL('./test-impact-exact-reporter.mjs', import.meta.url)))
       }
       if (report.mode !== 'full' && !report.smokeIdentityFilter) {
         const list = join(folder, 'selected.txt')
@@ -429,6 +443,7 @@ export function runCommand(args, {
     }
     if (options.command === 'verify-full' && npm('build', 'build').exitCode) throw new Error('Production build failed.')
   } catch (failure) {
+    stageExit ||= failure.exitCode ?? 0
     error = failure.message
   } finally {
     if (folder) rmSync(folder, { recursive: true, force: true })

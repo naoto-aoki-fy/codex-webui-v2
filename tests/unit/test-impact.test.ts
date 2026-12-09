@@ -355,6 +355,7 @@ test.each(['deleted', 'renamed'])('falls back to full for a %s browser spec', mu
 test.each([
   'src/state/app.ts', 'src/transport/websocket.ts', 'src/rpc/client.ts', 'src/protocol/generated/mvp.ts',
   'tests/fixtures/browser.ts', 'scripts/test-impact-map.mjs', 'tests/unit/test-impact.test.ts',
+  'scripts/test-select.mjs', 'scripts/test-select-python.py', 'tests/unit/test-select.test.ts',
   'package-lock.json', 'playwright.config.ts', 'unknown-directory/example',
 ])('falls back visibly and selects the whole inventory for %s', path => {
   const project = repo()

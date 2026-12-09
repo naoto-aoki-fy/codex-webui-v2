@@ -457,6 +457,20 @@ App Server 0.171.0 with a credential-free local Responses fixture generated two 
 
 The earlier supplemental **Back to parent** row has moved into **Related threads**. On mobile, related links use the shared menu’s 44 px minimum target height and a Back action returns to the main menu.
 
+## Manual test selection
+
+`npm run test:select` lists registered Vitest, unittest and Playwright cases and runs the union of requested stages, browser tags and case IDs. It does not add smoke cases or switch an imprecise browser filter to the full suite. Type checking and builds do not collect unrelated test runners. See the [developer testing guide](testing.md#select-checks-directly).
+
+**Intermediate selected verification** from baseline `d85afd93096b10e022e1802bf42dd96ba7c82709` ran each listed case below individually. Times are selector-reported wall time including discovery, selection and execution.
+
+| Runner and listed case | Planned | Passed | Failed | Skipped | Elapsed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vitest `vitest:dc538f64417992d883ff`, empty completion in notification and state order | 1 | 1 | 0 | 0 | 3.251 s |
+| Python `python:c813ee8ac113b0989c06`, goal-text CRUD and external changes | 1 | 1 | 0 | 0 | 1.215 s |
+| Playwright `browser:ff6f1a60dbe491efd3a4`, dark notification favicon at three sizes | 1 | 1 | 0 | 0 | 6.656 s |
+
+The light favicon variant also passed in a separate one-case run on mocked Chrome 158.0.8127.36. Type checking passed without discovery, and the production build passed including type checking. The two selector regression files passed all 57 cases with no skips in 35.852 s, including discovery. They cover expanded variants, duplicate test names, overlapping tags and IDs, mixed valid and invalid IDs, listing without execution, imprecise Playwright filters and nonzero exits from all three runners. Native App Server, authenticated provider and hosted deployment checks were not run.
+
 ## Impact-based test selection
 
 **Partial verification on `cbe56b61627ce31f9da520ce32d0755faa854a71`.** Classification preserved all 351 discovered identities across 16 specs by project, relative spec path and full title. Smoke contains four existing cases covering startup, opening saved history, sending and recovering an uncertain send. Real discovery with disposable Git scenarios planned 4 for an empty diff, 23 for a favicon change, 140 for overlapping composer and persistence groups, and all 351 for shared app state. The selector change itself triggered unfiltered fallback.

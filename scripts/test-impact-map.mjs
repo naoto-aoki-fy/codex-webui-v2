@@ -63,7 +63,7 @@ const fullRules = [
   [/^src\/ui\/(?:threads|thread-menu)\.ts$/, 'shared thread sidebar and conversation actions'],
   [/^src\/(?:transport|rpc|protocol)\//, 'shared transport, RPC or protocol'],
   [/^(?:tests\/(?:browser|fixtures)\/|icons\/)/, 'shared browser fixtures or assets'],
-  [/^(?:scripts\/test-impact[^/]*\.mjs|tests\/unit\/test-impact\.test\.ts|AGENTS\.md)$/, 'test-selection infrastructure'],
+  [/^(?:scripts\/test-(?:impact|select)[^/]*\.(?:mjs|py)|tests\/unit\/test-(?:impact|select)\.test\.ts|AGENTS\.md)$/, 'test-selection infrastructure'],
   [/^(?:package(?:-lock)?\.json|(?:playwright|vite|vitest)\.config\.[^/]+|tsconfig[^/]*\.json|\.gitignore|\.npmrc|src\/vite-env\.d\.ts|scripts\/generate-protocol\.mjs)$|^(?:\.github|deploy)\//, 'dependencies or global configuration'],
 ]
 
