@@ -198,11 +198,12 @@ test('uses smoke for an explicitly reported empty Git change set or documented n
   expect(plan(project)).toMatchObject({ mode: 'smoke', reason: 'no Git changes; smoke only', changedPaths: [] })
   project.edit('previews/unrelated design.svg')
   project.edit('docs/notes.md')
+  project.edit('public/_headers')
   project.edit('ignored/secret')
   const result = plan(project)
   expect(result.mode).toBe('smoke')
   expect(result.changedPaths.map(x => [x.path, x.inclusion.kind])).toEqual([
-    ['docs/notes.md', 'non-runtime'], ['previews/unrelated design.svg', 'non-runtime'],
+    ['docs/notes.md', 'non-runtime'], ['previews/unrelated design.svg', 'non-runtime'], ['public/_headers', 'non-runtime'],
   ])
   expect(names(result)).toEqual(['starts cleanly'])
 })

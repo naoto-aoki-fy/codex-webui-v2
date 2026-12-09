@@ -1,14 +1,30 @@
-import { readdir, readFile } from 'node:fs/promises'
-import { extname } from 'node:path'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { extname, join, relative } from 'node:path'
 import { build } from 'vite'
 import { expect, test } from 'vitest'
 
-test('the production build serves every icon at a referenced, content-hashed path', async () => {
+test('the production build caches only hashed asset and icon paths on Cloudflare Pages', async ({ onTestFinished }) => {
   const icons = new URL('../../icons/', import.meta.url)
   const names = (await readdir(icons)).filter(name => /\.(svg|png)$/.test(name))
   expect(names.length).toBeGreaterThan(0)
 
-  const result = await build({ logLevel: 'silent', build: { write: false } })
+  const outDir = await mkdtemp(join(tmpdir(), 'codex-webui-build-'))
+  onTestFinished(() => rm(outDir, { recursive: true, force: true }))
+  const result = await build({ logLevel: 'silent', build: { outDir, emptyOutDir: true } })
+  expect(await readFile(join(outDir, '_headers'), 'utf8')).toBe(
+    '/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n\n' +
+    '/icons/*\n  Cache-Control: public, max-age=31536000, immutable\n',
+  )
+  for (const directory of ['assets', 'icons']) {
+    const entries = await readdir(join(outDir, directory), { recursive: true, withFileTypes: true })
+    const files = entries.filter(entry => !entry.isDirectory())
+    expect(files.length, directory).toBeGreaterThan(0)
+    const unhashed = files.filter(file => !/^.+-[\w-]{8}(?:\.[^.]+)+$/.test(file.name))
+      .map(file => relative(outDir, join(file.parentPath, file.name)))
+    expect(unhashed).toEqual([])
+  }
+
   if (!('output' in result)) throw new Error('Expected one production build output.')
   const output = result.output.filter(file => file.type === 'asset' && file.fileName.startsWith('icons/'))
   expect(output).toHaveLength(names.length)

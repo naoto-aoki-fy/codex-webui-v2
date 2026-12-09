@@ -69,6 +69,7 @@ const fullRules = [
 
 const nonRuntimeRules = [
   [/^(?:README\.md|LICENSE|public\/THIRD-PARTY-NOTICES\.txt)$|^docs\//, 'documentation or licensing only'],
+  [/^public\/_headers$/, 'Cloudflare Pages delivery only'],
   [/^previews\//, 'design previews outside the served application'],
   [/^tests\/(?:unit|python|native)\//, 'separate unit, Python or native test inputs'],
 ]

@@ -154,6 +154,12 @@ Access to the App Server exposes the conversation history and workspace actions 
 
 Follow the [published WebUI connection steps](#connect-a-published-webui-with-nginx) with the deployed page URL.
 
+## Verify Cloudflare Pages caching
+
+Serve `dist/` at the domain root. Vite copies `public/_headers` into the build, and Cloudflare Pages applies its one-year immutable browser cache policy only to `/assets/*` and `/icons/*`. Keep fixed-name files out of both directories. [Cloudflare Pages custom headers](https://developers.cloudflare.com/pages/configuration/headers/)
+
+On the deployed preview, check the response headers for one existing JavaScript file from `assets/`, one icon from `icons/`, `/`, and `/THIRD-PARTY-NOTICES.txt`. Only the JavaScript and icon should have `Cache-Control: public, max-age=31536000, immutable`. The page and notices should have an `ETag` and use Pages' default revalidation. Send each `ETag` back in an `If-None-Match` request and expect `304 Not Modified`. [Cloudflare Pages caching behavior](https://developers.cloudflare.com/pages/configuration/serving-pages/)
+
 ## Tailscale access
 
 Add the host's Tailscale IP to the Nginx listeners only when connecting directly over HTTP from the tailnet. With Tailscale Serve, use the default `listen 127.0.0.1:5901;` regardless of which port Serve exposes to the tailnet.

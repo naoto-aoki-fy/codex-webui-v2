@@ -390,6 +390,12 @@ Focused partial verification against baseline `493b9df2f6e44edddecc277b9e3b682ce
 
 Mocked Chrome verified the project actions' accessible names, disabled move control, keyboard activation and focus, and disclosure chevrons in light and dark mode at 390 × 760. It also checked the running, completed and failed command icons, the Copy mask, and the Plan mode check against `aria-pressed`. Type checking, all 284 unit tests and the production build passed. The local build served all 29 SVGs and the notices file with the complete upstream license under `/codex-webui/`. Production Chrome loaded the sidebar masks from that subpath in both themes at 390 × 760. Hosted deployment verification is pending.
 
+### Cloudflare Pages asset caching
+
+For root deployments, Vite copies the Cloudflare Pages rules to `dist/_headers`. Only `/assets/*` and `/icons/*` receive one year of immutable browser caching. The top page and `THIRD-PARTY-NOTICES.txt` retain Pages' default revalidation.
+
+**Intermediate selected verification** from `06acb1115e5b0cb794785614b390fdcb4b1084bb` ran `npm run test:select -- --stage build --case vitest:bf5b1725b6b17cf35aee --case vitest:5f5cee01fd2980b81a62`. The production build, including type checking, and both focused Vitest cases passed with no skips or retries, exiting 0 in 7.835 s. The build copied `_headers` as configured and emitted 5 hashed files under `assets/` and 58 under `icons/`. The regression checks both output directories recursively for fixed-name files and preserves the icon byte and reference checks. The selector regression confirms `_headers` is deployment-only for browser impact selection. No browser, native or authenticated-provider tests ran. Live header and revalidation checks are pending on a [Cloudflare Pages preview](deployment.md#verify-cloudflare-pages-caching).
+
 ### Sidebar thread pagination
 
 Project and folder paging use right-aligned single chevrons, including the initial **Load threads** button for unopened folder thread lists. Regular thread paging uses a centered double chevron. The icon buttons have matching tooltips and accessible names for their current state. Search and archive paging still display button text.
