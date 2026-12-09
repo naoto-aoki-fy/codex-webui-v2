@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises'
 import { expect, test as base, type Locator, type Page } from '@playwright/test'
 
 export { expect, type BrowserContext, type Locator, type Page, type WebSocketRoute } from '@playwright/test'
@@ -22,27 +21,15 @@ export async function expectFavicon(page: Page, variant: string) {
   }
 }
 
-export const markedUrl = 'https://cdn.jsdelivr.net/npm/marked@18.3.0/lib/marked.umd.js'
-export const markedHeaders = { 'content-type': 'application/javascript', 'access-control-allow-origin': '*' }
+export const markedUrl = /\/assets\/marked-[\w-]{8}\.js$/
 
-let browserBuild: Promise<Buffer> | undefined
-export function markedBrowserBuild() {
-  return browserBuild ??= readFile(new URL('./marked.umd.js', import.meta.resolve('marked')))
-}
-
-export const test = base.extend<{ mockMarked: void; sharedWorker: boolean; configureConnection: void }>({
+export const test = base.extend<{ sharedWorker: boolean; configureConnection: void }>({
   sharedWorker: [false, { option: true }],
   configureConnection: [async ({ context, sharedWorker }, use) => {
     // Playwright page WebSocket routes cover the direct connection. Shared
     // connection tests opt in and serve a real loopback WebSocket instead.
     if (!sharedWorker) await context.addInitScript(() => {
       Object.defineProperty(window, 'SharedWorker', { configurable: true, value: undefined })
-    })
-    await use()
-  }, { auto: true }],
-  mockMarked: [async ({ context }, use) => {
-    await context.route(markedUrl, async route => {
-      await route.fulfill({ headers: markedHeaders, body: await markedBrowserBuild() })
     })
     await use()
   }, { auto: true }],

@@ -1,4 +1,4 @@
-import { openSidebarOptions } from '../fixtures/browser.ts'
+import { markedUrl, openSidebarOptions } from '../fixtures/browser.ts'
 import { createServer } from 'node:http'
 import { extname } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -338,6 +338,7 @@ test('loads and reloads the lazy demo from a production build at a Pages subpath
     await normal.goto(url + '?demo=0')
     await expect(normal.locator('#status .connection-state-label')).toHaveText('Connected')
     expect(requested).not.toContain(base + demoEntry!.fileName)
+    expect(requested.filter(path => markedUrl.test(path))).toEqual([])
     await normal.close()
 
     await page.addInitScript(() => {
@@ -365,6 +366,7 @@ test('loads and reloads the lazy demo from a production build at a Pages subpath
     await expect(page.locator('#demo-status')).toHaveText(done)
     await page.getByRole('link', { name: /Drafting Release Notes/ }).click()
     await expect(page.getByRole('heading', { name: 'Trail Notes 0.4' })).toBeVisible()
+    expect(requested.filter(path => markedUrl.test(path))).toHaveLength(1)
     await assertIsolated()
 
     await page.reload()

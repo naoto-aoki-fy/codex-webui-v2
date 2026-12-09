@@ -1,4 +1,5 @@
-const bindingUrl = 'https://cdn.jsdelivr.net/npm/zstd-codec@0.1.5/lib/zstd-codec-binding-wasm.js'
+import bindingUrl from 'vendor-script:zstd-binding'
+
 const bindingIntegrity = 'sha384-psnnocI3lVcGJFT86nU/5SPKrPUaGFq1IX5tRxiZE9/z/WrAe/0sZwf88GTqL5ij'
 const downloadTimeoutMs = 4_000
 

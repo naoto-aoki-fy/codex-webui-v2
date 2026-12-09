@@ -242,13 +242,13 @@ With SharedWorker support, **Save and Connect** first tests a different-origin U
 
 If the test fails or reaches its 60-second deadline, the dialog keeps the entered values. Check the WebSocket URL, whether App Server is running, and the WebUI site's browser permissions. Select **Save and Connect** again to retry, even if the URL was already saved. **Cancel**, Escape, or leaving the page closes an in-flight test without saving. An existing connection and draft are left alone while another destination is tested.
 
-Publish the entire `dist/` directory, including the worker JavaScript in `assets/` and the content-hashed images in `icons/`. Deploy the HTML and these directories from the same build. The worker URL resolves under the same deployment subpath as the page. Serve the worker with the JavaScript MIME type. If a Content Security Policy restricts workers, allow the page origin in `worker-src`. If the page has a restrictive `connect-src`, allow the App Server URL there so the tab test can open it. If the worker response has its own CSP, allow the App Server URL and the codec CDN in its `connect-src` as applicable. Both sockets use the same native WebSocket URL and browser Origin, so the existing proxy Origin and authentication settings apply.
+Publish the entire `dist/` directory, including the worker and vendor JavaScript in `assets/` and the content-hashed images in `icons/`. Deploy the HTML and these directories from the same build. The worker and vendor URLs resolve under the same deployment subpath as the page. Serve them with the JavaScript MIME type. If a Content Security Policy restricts workers, allow the page origin in `worker-src`. Allow the App Server WebSocket URL in the page's `connect-src` for the tab test or a direct connection, and in the worker's `connect-src` for shared connections if its response has its own CSP. Both sockets use the same native WebSocket URL and browser Origin, so the existing proxy Origin and authentication settings apply.
 
 ## WebSocket compression
 
 **Use zstd compression when available** is enabled by default in **Connection Settings**. To use text from the first connection attempt, clear the checkbox below **WebSocket URL** and select **Save and Connect**. The next physical connection opens without a subprotocol offer and skips loading the codec. When another tab is using the existing socket, saving keeps that socket active with its current protocol. **Connection diagnostics** reports the negotiated protocol. The preference is saved separately for each URL, including the default same-origin connection. Select **Cancel** to discard edits. To restore automatic negotiation and text fallback, select the checkbox and save.
 
-When App Server selects compression, the browser needs HTTPS access to `cdn.jsdelivr.net` to load the integrity-pinned codec. A deployment that restricts outgoing requests through CSP needs that origin in `connect-src` for compression. Browser policies that block the download or codec startup cause a text retry. Building the static site requires only the npm dependencies from the lockfile.
+When App Server selects compression, the page or SharedWorker fetches the same SHA-384-pinned binding from the deployment's `assets/` directory. For a restrictive CSP, allow `'self'` in `connect-src` for that fetch in either context that opens a socket. No CDN access is needed. The binding also generates JavaScript at runtime. A policy with `script-src 'self' 'wasm-unsafe-eval'` allows WebAssembly but blocks the JavaScript generation. Under a restrictive `script-src`, zstd needs `'unsafe-eval'` in the context that initializes it. Keep a stricter policy if required and use the automatic text retry or turn compression off. A failed download, integrity check or runtime startup also causes a text retry.
 
 1. Start or restart App Server 0.171.0 with compression enabled.
 
@@ -284,13 +284,13 @@ server {
 
 ## Conversation Markdown
 
-The first non-empty conversation Markdown body loads the integrity-pinned browser build of Marked from jsDelivr. For a deployment with a restrictive CSP, add the SHA-384 source expression to its existing `script-src` directive. For example, an Nginx policy that allows the app and the pinned script can use this header.
+The first non-empty conversation Markdown body loads the SHA-384-pinned Marked browser script from the deployment's `assets/` directory. A restrictive CSP can allow it with the same `'self'` source as the app in `script-src` (or `script-src-elem` if specified). No CDN source or CSP hash expression is needed. For example, Nginx can use this header.
 
 ```nginx
-add_header Content-Security-Policy "script-src 'self' 'sha384-hH4NOxDIQY57RnVrD2fqqLH/RL4DK2iPPnw/nHh2KuepyxA6z62hUUPNnuXf6AMX'" always;
+add_header Content-Security-Policy "script-src 'self'" always;
 ```
 
-Keep any other existing CSP directives and sources required by the deployment. If the browser cannot load or verify the script, messages remain readable and copyable as plain text. When upgrading Marked, verify the new CDN file against the npm distribution and update the integrity pin and CSP together. [Pinned Marked browser build](https://cdn.jsdelivr.net/npm/marked@18.3.0/lib/marked.umd.js)
+Keep any other existing CSP directives and sources required by the deployment. If the browser cannot load or verify the script, messages remain readable and copyable as plain text. Vite serves the original npm files for both Marked and zstd in development and emits the same bytes for production. When upgrading Marked, revalidate the emitted bytes and update the integrity pin and third-party notices.
 
 ## Troubleshooting
 

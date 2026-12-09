@@ -1,15 +1,11 @@
 import type { lexer } from 'marked'
+import src from 'vendor-script:marked'
 
 export type MarkdownLexer = typeof lexer
 
-const src = 'https://cdn.jsdelivr.net/npm/marked@18.3.0/lib/marked.umd.js'
 // SHA-384 of lib/marked.umd.js in the pinned npm distribution.
 const integrity = 'sha384-hH4NOxDIQY57RnVrD2fqqLH/RL4DK2iPPnw/nHh2KuepyxA6z62hUUPNnuXf6AMX'
 let attempt: Promise<MarkdownLexer | undefined> | undefined
-
-export function useLocalMarkdown(lexer: MarkdownLexer) {
-  attempt = Promise.resolve(lexer)
-}
 
 export function loadMarkdown() {
   attempt ??= new Promise(resolve => {

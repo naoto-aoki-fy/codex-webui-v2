@@ -1,4 +1,6 @@
-import { afterEach, expect, test, vi } from 'vitest'
+import { readFile } from 'node:fs/promises'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import bindingUrl from 'vendor-script:zstd-binding'
 import { TransportError, WebSocketOpenError, WebSocketTransport } from '../../src/transport/websocket.ts'
 import { createZstdStreams } from '../../src/transport/zstd.ts'
 
@@ -32,6 +34,17 @@ function connect(timeout?: number) {
   const ready = transport.connect(events)
   return { transport, events, ready, socket: Socket.instances.at(-1)! }
 }
+
+const fetchAsset = globalThis.fetch
+const bindingBytes = await readFile(new URL('./lib/zstd-codec-binding-wasm.js', import.meta.resolve('zstd-codec')))
+const bindingFixture = `data:text/javascript;base64,${bindingBytes.toString('base64')}`
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', (url: string, options: RequestInit) => {
+    expect(url).toBe(bindingUrl)
+    return fetchAsset(bindingFixture, options)
+  })
+})
 
 afterEach(() => {
   Socket.instances = []

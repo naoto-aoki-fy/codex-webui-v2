@@ -24,6 +24,7 @@
     "marked": "18.3.0",
     "typescript": "5.9.3",
     "vite": "8.4.0",
-    "vitest": "5.1.2"
+    "vitest": "5.1.2",
+    "zstd-codec": "0.1.5"
   }
 }

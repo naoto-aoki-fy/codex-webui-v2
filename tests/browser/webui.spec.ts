@@ -1,12 +1,11 @@
 import { iconPath, openSidebarOptions, openListOptions, relatedThreadLink } from '../fixtures/browser.ts'
-import { createHash } from 'node:crypto'
 import { workspaceBasename } from '../../src/codex/workspace-path.ts'
 import { animatedWebp } from '../fixtures/preview-images.ts'
 import { replySqlite, replyToThreadCandidates, type CandidateRequest } from '../fixtures/thread-candidates.ts'
 import { readFile } from 'node:fs/promises'
 import { mockWorkspaceCommands } from '../fixtures/workspace-commands.ts'
 import {
-  expect, expectFavicon, markedBrowserBuild, markedHeaders, markedUrl, maskIconUrl, test,
+  expect, expectFavicon, markedUrl, maskIconUrl, test,
   type BrowserContext, type Locator, type Page, type WebSocketRoute,
 } from '../fixtures/browser.ts'
 
@@ -2336,32 +2335,30 @@ test('loads Marked once on first Markdown and upgrades the latest visible bodies
   const fixture = await installFixture(page)
   const source = 'Earlier **history**\n\n' + 'A history paragraph.\n\n'.repeat(60)
   fixture.setRecentItems([agent(source), { id: 'anchor', type: 'agentMessage', text: '**Reading anchor**' }])
-  const responseBody = await markedBrowserBuild()
   const response = Promise.withResolvers<void>()
   let requests = 0
-  const hash = createHash('sha384').update(responseBody).digest('base64')
   await page.route('**/', async route => {
     const response = await route.fetch()
     await route.fulfill({ response, headers: {
-      ...response.headers(), 'content-security-policy': `script-src 'self' 'sha384-${hash}'`,
+      ...response.headers(), 'content-security-policy': "script-src 'self'",
     } })
   })
   await page.route(markedUrl, async route => {
     requests++
     expect(route.request().headers().referer).toBeUndefined()
     await response.promise
-    await route.fulfill({ headers: markedHeaders, body: responseBody })
+    await route.continue()
   })
   await page.goto('/')
   const alpha = page.locator('#threads [data-thread-id=alpha]')
   await expect(alpha).toBeVisible()
-  await expect(page.locator('script[src*="marked@"]')).toHaveCount(0)
+  const script = page.locator('script[src*="/assets/marked-"]')
+  await expect(script).toHaveCount(0)
   expect(requests).toBe(0)
   await alpha.click()
 
   const anchor = page.locator('[data-turn-id=recent] [data-type=agentMessage] > .markdown').last()
   await expect(anchor).toHaveText('**Reading anchor**')
-  const script = page.locator('script[src*="marked@"]')
   await expect(script).toHaveAttribute('integrity', /^sha384-/)
   await expect(script).toHaveAttribute('crossorigin', 'anonymous')
   await expect(script).toHaveAttribute('referrerpolicy', 'no-referrer')
@@ -2395,7 +2392,7 @@ test('upgrades the selected thread after switching while Marked loads', { tag: [
   await page.route(markedUrl, async route => {
     requests++
     await response.promise
-    await route.fulfill({ headers: markedHeaders, body: await markedBrowserBuild() })
+    await route.continue()
   })
   await page.goto('/')
   await page.locator('#threads [data-thread-id=alpha]').click()
@@ -2414,7 +2411,7 @@ test('upgrades the selected thread after switching while Marked loads', { tag: [
   expect(requests).toBe(1)
 })
 
-for (const failure of ['network failure', 'CSP rejection', 'tampered response'] as const) {
+for (const failure of ['network failure', 'tampered response'] as const) {
   test('preserves plain text and copy during loading and after ' + failure, { tag: '@history' }, async ({ page, context }) => {
     const fixture = await installFixture(page)
     const userSource = '  **Question**  \n\n\tA detail'
@@ -2426,31 +2423,23 @@ for (const failure of ['network failure', 'CSP rejection', 'tampered response'] 
     await context.grantPermissions(['clipboard-read', 'clipboard-write'])
     await page.addInitScript(() => {
       document.addEventListener('error', event => {
-        if (event.target instanceof HTMLScriptElement && event.target.src.includes('/marked@')) {
+        if (event.target instanceof HTMLScriptElement && event.target.src.includes('/assets/marked-')) {
           document.documentElement.dataset.markedError = 'true'
         }
       }, true)
     })
-    if (failure === 'CSP rejection') {
-      await page.route('**/', async route => {
-        const response = await route.fetch()
-        await route.fulfill({ response, headers: {
-          ...response.headers(), 'content-security-policy': "script-src 'self'",
-        } })
-      })
-    }
     const release = Promise.withResolvers<void>()
     let requests = 0
     let recover = false
     await page.route(markedUrl, async route => {
       requests++
       await release.promise
-      if (recover) await route.fulfill({ headers: markedHeaders, body: await markedBrowserBuild() })
+      if (recover) await route.continue()
       else if (failure === 'network failure') await route.abort('failed')
-      else await route.fulfill({
-        headers: markedHeaders,
-        body: Buffer.concat([await markedBrowserBuild(), Buffer.from('\n/* tampered */')]),
-      })
+      else {
+        const response = await route.fetch()
+        await route.fulfill({ response, body: Buffer.concat([await response.body(), Buffer.from('\n/* tampered */')]) })
+      }
     })
     await page.goto('/')
     await page.locator('#threads [data-thread-id=alpha]').click()
@@ -2481,17 +2470,15 @@ for (const failure of ['network failure', 'CSP rejection', 'tampered response'] 
       }
     }
 
-    if (failure !== 'CSP rejection') {
-      await expect.poll(() => requests).toBe(1)
-      await expectPlainCopy()
-    }
+    await expect.poll(() => requests).toBe(1)
+    await expectPlainCopy()
     release.resolve()
     await expect(page.locator('html')).toHaveAttribute('data-marked-error', 'true')
     await expectPlainCopy()
     await page.locator('#threads [data-thread-id=beta]').click()
     await page.locator('#threads [data-thread-id=alpha]').click()
     await expect(reply).toHaveClass(/markdown-plain/)
-    expect(requests).toBe(failure === 'CSP rejection' ? 0 : 1)
+    expect(requests).toBe(1)
     if (failure === 'network failure') {
       recover = true
       await page.reload()
@@ -9376,7 +9363,7 @@ test('defers a Markdown upgrade that finishes during standby', { tag: '@history'
   const release = Promise.withResolvers<void>()
   await page.route(markedUrl, async route => {
     await release.promise
-    await route.fulfill({ headers: markedHeaders, body: await markedBrowserBuild() })
+    await route.continue()
   })
   await page.goto('/#/thread/alpha')
   const message = page.locator('#timeline .markdown')

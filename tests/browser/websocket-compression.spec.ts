@@ -1,9 +1,10 @@
+import { readFile } from 'node:fs/promises'
 import { createServer, type RequestListener } from 'node:http'
 import { createRequire } from 'node:module'
 import { extname } from 'node:path'
 import * as zlib from 'node:zlib'
 import { build } from 'vite'
-import { openSidebarOptions, expect, test as base } from '../fixtures/browser.ts'
+import { markedUrl, openSidebarOptions, expect, test as base } from '../fixtures/browser.ts'
 
 const require = createRequire(import.meta.url)
 // Use the WebSocket server already bundled with the browser test harness.
@@ -12,10 +13,10 @@ const { wsServer: WebSocketServer } = require('playwright-core/lib/utilsBundle')
 const zstd = 'codex-zstd-stream-v1'
 const json = 'codex-json'
 const offers = `${json}, ${zstd}`
-const codecUrl = 'https://cdn.jsdelivr.net/npm/zstd-codec@0.1.5/lib/zstd-codec-binding-wasm.js'
-const codecModule = /\/(?:src\/transport\/zstd\.ts|assets\/zstd-[\w-]+\.js)(?:\?.*)?$/
+const codecUrl = /\/assets\/zstd-binding-[\w-]{8}\.js$/
+const codecModule = /\/src\/transport\/zstd\.ts(?:\?.*)?$/
 const productionBase = '/codex-webui-v2/'
-const productionCodec = /(?:^|\/)assets\/zstd-[\w-]+\.js$/
+const productionCodec = /(?:^|\/)assets\/zstd-[\w-]{8}\.js$/
 const relativeCodecImport = /\bimport\s*\(\s*(['"`])(\.\.?\/[^'"`]*zstd-[\w-]+\.js)\1\s*\)/g
 type Rpc = { id?: number; method: string; params?: { name: string } }
 type Session = { path: string; protocol: string; methods: string[]; types: boolean[]; window?: number }
@@ -119,7 +120,13 @@ async function startCompressionServer(serve?: RequestListener) {
             case 'project/list':
             case 'thread/loaded/list': result = { data: [], nextCursor: null }; break
             case 'thread/read': result = { thread }; break
-            case 'thread/resume': result = { thread, initialTurnsPage: { data: [], nextCursor: null } }; break
+            case 'thread/resume': result = {
+              thread,
+              initialTurnsPage: { data: [{
+                id: 'history', status: 'completed', error: null,
+                items: [{ id: 'reply', type: 'agentMessage', text: '**Bundled Markdown**' }],
+              }], nextCursor: null },
+            }; break
             case 'thread/name/set': thread = { ...thread, name: frame.params!.name }; result = {}; break
           }
           const response = JSON.stringify(result === undefined
@@ -146,10 +153,29 @@ async function startCompressionServer(serve?: RequestListener) {
 }
 
 test.describe('', { tag: ['@connection', '@protocol'] }, () => {
-  test('production emits one zstd module and both dynamic imports resolve to it', ({ productionFiles }) => {
+  test('production emits both original vendor scripts separately and shares one zstd module', async ({ productionFiles }) => {
     const files = [...productionFiles.keys()]
     const codecs = files.filter(file => productionCodec.test(file))
     expect(codecs).toHaveLength(1)
+    for (const [pattern, original, signature] of [
+      [markedUrl, new URL('./marked.umd.js', import.meta.resolve('marked')), /passThroughHooksRespectAsync/],
+      [codecUrl, new URL('./lib/zstd-codec-binding-wasm.js', import.meta.resolve('zstd-codec')),
+        /data:application\/octet-stream;base64,[\w+/=]{128}/],
+    ] as const) {
+      const assets = files.filter(file => pattern.test('/' + file))
+      expect(assets).toHaveLength(1)
+      const [asset] = assets
+      expect(Buffer.from(productionFiles.get(asset)!).equals(await readFile(original)), asset).toBe(true)
+      expect(String(productionFiles.get(asset))).toMatch(signature)
+      for (const file of files.filter(file => file.endsWith('.js') && file !== asset)) {
+        expect(signature.test(String(productionFiles.get(file))), file).toBe(false)
+      }
+      const consumer = pattern === markedUrl ? files.find(file => file.startsWith('assets/index-') && file.endsWith('.js'))! : codecs[0]
+      expect(String(productionFiles.get(consumer))).toContain('./' + asset.split('/').at(-1))
+    }
+    for (const file of files.filter(file => file.endsWith('.js'))) {
+      expect(String(productionFiles.get(file)), file).not.toContain('cdn.jsdelivr.net')
+    }
     for (const name of ['index', 'shared-worker']) {
       const entries = files.filter(file => file.startsWith(`assets/${name}-`) && file.endsWith('.js'))
       expect(entries).toHaveLength(1)
@@ -160,30 +186,45 @@ test.describe('', { tag: ['@connection', '@protocol'] }, () => {
     }
   })
 
-  for (const { name, path, protocol, offered, failCodec } of [
+  for (const { name, path, protocol, offered, failure } of [
     { name: 'zstd selected', path: '/compressed', protocol: zstd, offered: offers },
     { name: 'JSON selected', path: '/disabled', protocol: json, offered: offers },
     { name: 'compression disabled', path: '/compressed', protocol: '', offered: undefined },
-    { name: 'shared module missing', path: '/compressed', protocol: '', offered: offers, failCodec: true },
+    { name: 'shared module missing', path: '/compressed', protocol: '', offered: offers, failure: 'missing' },
+    { name: 'vendor integrity failure', path: '/compressed', protocol: '', offered: offers, failure: 'integrity' },
+    { name: 'runtime code generation blocked', path: '/compressed', protocol: '', offered: offers, failure: 'csp' },
   ]) {
     test(`production page and SharedWorker with ${name}`, async ({ browser, productionFiles }) => {
-      const codecRequests: string[] = []
+      const assetRequests: string[] = []
       const mimeTypes: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }
       const server = await startCompressionServer((request, response) => {
         const pathname = new URL(request.url!, 'http://localhost').pathname
         const isCodec = productionCodec.test(pathname)
-        if (isCodec) codecRequests.push(pathname)
+        const isVendor = codecUrl.test(pathname) || markedUrl.test(pathname)
+        if (isCodec || isVendor) assetRequests.push(pathname)
         const file = pathname.slice(productionBase.length) || 'index.html'
-        const source = pathname.startsWith(productionBase) && !(isCodec && failCodec) && productionFiles.get(file)
+        const source = pathname.startsWith(productionBase) && !(isCodec && failure === 'missing') && productionFiles.get(file)
         if (!source) return response.writeHead(404).end()
-        response.writeHead(200, { 'Content-Type': mimeTypes[extname(file)] ?? 'application/octet-stream' }).end(source)
+        const evalPolicy = failure === 'csp' ? "'wasm-unsafe-eval'" : "'unsafe-eval'"
+        response.writeHead(200, {
+          'Content-Type': mimeTypes[extname(file)] ?? 'application/octet-stream',
+          'Content-Security-Policy': `script-src 'self' ${evalPolicy}; connect-src 'self' ${server.endpoint}`,
+        }).end(isVendor && failure === 'integrity'
+          ? Buffer.concat([Buffer.from(source), Buffer.from('\n/* tampered */')])
+          : source)
       })
       const codecFile = [...productionFiles.keys()].find(file => productionCodec.test(file))
-      const expectedUpgrades = failCodec ? [[path, offers], [path, undefined]] : [[path, offered]]
+      const bindingFile = [...productionFiles.keys()].find(file => codecUrl.test('/' + file))
+      const markedFile = [...productionFiles.keys()].find(file => markedUrl.test('/' + file))
+      const expectedUpgrades = failure ? [[path, offers], [path, undefined]] : [[path, offered]]
       try {
         for (const shared of [false, true]) {
           const context = await browser.newContext()
           try {
+            const externalRequests: string[] = []
+            context.on('request', request => {
+              if (new URL(request.url()).origin !== server.origin) externalRequests.push(request.url())
+            })
             // Make the test fail if the SharedWorker silently uses a direct socket.
             await context.addInitScript(({ endpoint, shared, disabled }) => {
               Object.defineProperty(window, shared ? 'WebSocket' : 'SharedWorker', { value: undefined })
@@ -191,24 +232,42 @@ test.describe('', { tag: ['@connection', '@protocol'] }, () => {
               if (disabled) {
                 localStorage.setItem(`codex-webui.v2.endpoint:${encodeURIComponent(endpoint)}:websocket-compression`, 'disabled')
               }
+              document.addEventListener('error', event => {
+                if (event.target instanceof HTMLScriptElement && event.target.src.includes('/assets/marked-')) {
+                  document.documentElement.dataset.markedError = 'true'
+                }
+              }, true)
             }, { endpoint: server.endpoint + path, shared, disabled: offered === undefined })
             const page = await context.newPage()
             const upgradeStart = server.upgrades.length
             const sessionStart = server.sessions.length
-            const requestStart = codecRequests.length
+            const requestStart = assetRequests.length
             await page.goto(server.origin + productionBase)
             await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
-            await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
+            const thread = page.locator('#threads [data-thread-id=alpha]')
+            await expect(thread).toBeVisible()
 
             expect(server.upgrades.slice(upgradeStart)).toEqual(expectedUpgrades)
-            expect(codecRequests.slice(requestStart)).toEqual(protocol === zstd || failCodec ? [productionBase + codecFile] : [])
+            const expectedAssets = protocol === zstd || failure ? [productionBase + codecFile] : []
+            if (protocol === zstd || failure === 'integrity' || failure === 'csp') expectedAssets.push(productionBase + bindingFile)
+            expect(assetRequests.slice(requestStart)).toEqual(expectedAssets)
             const sessions = server.sessions.slice(sessionStart)
-            expect(sessions.map(session => session.protocol)).toEqual(failCodec ? [zstd, ''] : [protocol])
-            if (failCodec) expect(sessions[0].methods).toEqual([])
+            expect(sessions.map(session => session.protocol)).toEqual(failure ? [zstd, ''] : [protocol])
+            if (failure) expect(sessions[0].methods).toEqual([])
             const connected = sessions.at(-1)!
             expect(connected.methods.slice(0, 2)).toEqual(['initialize', 'initialized'])
             expect(connected.methods).toContain('thread/list')
             expect(connected.types.every(binary => binary === (protocol === zstd))).toBe(true)
+            await thread.click()
+            const body = page.locator('#timeline .markdown')
+            if (failure === 'integrity') {
+              await expect(page.locator('html')).toHaveAttribute('data-marked-error', 'true')
+              await expect(body).toHaveText('**Bundled Markdown**')
+            } else {
+              await expect(body.locator('strong')).toHaveText('Bundled Markdown')
+            }
+            expect(assetRequests.slice(requestStart)).toEqual([...expectedAssets, productionBase + markedFile])
+            expect(externalRequests).toEqual([])
           } finally {
             await context.close()
           }
@@ -283,7 +342,7 @@ test.describe('', { tag: ['@connection', '@protocol'] }, () => {
     const codecRequests: string[] = []
     const moduleRequests: string[] = []
     page.on('request', request => {
-      if (request.url() === codecUrl) codecRequests.push(request.url())
+      if (codecUrl.test(request.url())) codecRequests.push(request.url())
       if (codecModule.test(request.url())) moduleRequests.push(request.url())
     })
     async function expectConnection(path: string, compressed: boolean) {
@@ -368,34 +427,6 @@ test.describe('', { tag: ['@connection', '@protocol'] }, () => {
     expect(upgrades).toEqual([['/compressed', offers], ['/compressed', undefined]])
     expect(sessions[0].methods).toEqual([])
     expect(sessions[1].methods.filter(method => method === 'initialize')).toEqual(['initialize'])
-    expect(sessions[1].types.every(binary => !binary)).toBe(true)
-    expect(failures).toEqual([])
-  })
-
-  test('falls back to text before RPC when the CDN codec fails integrity verification', async ({ page, compressionServer }) => {
-    const { endpoint, upgrades, sessions, failures } = compressionServer
-    let codecRequests = 0
-    await page.routeWebSocket('**/codex/ws', socket => socket.close())
-    await page.route(codecUrl, async route => {
-      codecRequests += 1
-      const response = await route.fetch()
-      expect(response.ok()).toBe(true)
-      // Change the hash while leaving the binding able to initialize.
-      await route.fulfill({
-        contentType: 'text/javascript',
-        headers: { 'Access-Control-Allow-Origin': '*' },
-        body: `${await response.text()}\n// Modified CDN response.`,
-      })
-    })
-    await page.goto('/')
-    await page.getByLabel('WebSocket URL').fill(`${endpoint}/compressed`)
-    await page.getByRole('button', { name: 'Save and Connect' }).click()
-    await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
-    await expect(page.locator('#threads [data-thread-id=alpha]')).toBeVisible()
-    expect(codecRequests).toBe(1)
-    expect(upgrades).toEqual([['/compressed', offers], ['/compressed', undefined]])
-    expect(sessions.map(session => session.methods.filter(method => method === 'initialize'))).toEqual([[], ['initialize']])
-    expect(sessions[0].methods).toEqual([])
     expect(sessions[1].types.every(binary => !binary)).toBe(true)
     expect(failures).toEqual([])
   })
