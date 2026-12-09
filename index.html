@@ -383,15 +383,44 @@
         <p id="thread-goal-status" role="status"></p>
         <p id="thread-goal-feedback" role="status" hidden></p>
         <button id="refresh-thread-goal" type="button">Refresh goal</button>
-        <div class="goal-text-picker">
+        <div id="goal-text-picker" class="goal-text-section">
           <label for="choose-goal-text">Saved Goal text (optional)</label>
-          <select id="choose-goal-text" aria-describedby="choose-goal-text-status" disabled>
-            <option value="">Choose a saved text…</option>
-          </select>
+          <div class="goal-text-actions goal-text-selection">
+            <select id="choose-goal-text" aria-describedby="choose-goal-text-status" disabled>
+              <option value="">Choose a saved text…</option>
+            </select>
+            <button id="use-goal-text" type="button">Use text</button>
+            <button id="edit-goal-text" type="button" aria-controls="goal-text-editor" aria-expanded="false">Edit file</button>
+          </div>
+          <div id="goal-text-editor" class="goal-text-section" hidden>
+            <label id="goal-text-edit-label" for="goal-text-edit">File body</label>
+            <textarea id="goal-text-edit" rows="5"></textarea>
+            <div class="goal-text-actions">
+              <button id="update-goal-text" type="button">Save file</button>
+              <button id="delete-goal-text" type="button">Delete file…</button>
+            </div>
+            <div id="goal-text-review" class="goal-text-section" hidden>
+              <label for="goal-text-server">Latest server text</label>
+              <textarea id="goal-text-server" rows="4" readonly></textarea>
+            </div>
+          </div>
+          <div class="goal-text-actions">
+            <button id="reload-goal-texts" type="button">Reload saved texts</button>
+            <button id="reconnect-goal-texts" type="button" hidden>Reconnect</button>
+          </div>
           <p id="choose-goal-text-status" role="status" hidden></p>
         </div>
         <label for="goal-objective">Objective</label>
         <textarea id="goal-objective" rows="4"></textarea>
+        <div id="goal-text-new" class="goal-text-section">
+          <button id="show-create-goal-text" type="button" aria-controls="goal-text-create" aria-expanded="false">Save objective as new file…</button>
+          <div id="goal-text-create" class="goal-text-section" hidden>
+            <label for="new-goal-text-name">New Markdown file name</label>
+            <input id="new-goal-text-name" autocomplete="off" spellcheck="false" placeholder="goal.md" aria-describedby="goal-text-name-help">
+            <p id="goal-text-name-help">Use a file name without a path and an Objective of up to 4,000 characters.</p>
+            <button id="create-goal-text" type="button">Create file</button>
+          </div>
+        </div>
         <div class="thread-goal-fields">
           <div>
             <label for="goal-budget">Token budget (optional)</label>
@@ -411,38 +440,12 @@
         </div>
         <div class="thread-goal-actions">
           <button id="save-close-thread-goal" class="primary" type="button">Set goal &amp; Close</button>
-          <button id="save-thread-goal" class="primary" type="submit">Set goal</button>
+          <button id="save-thread-goal" class="primary" type="button">Set goal</button>
           <button id="clear-thread-goal" type="button" hidden>Clear goal</button>
           <button id="close-thread-goal" type="button">Close</button>
         </div>
         <button id="toggle-thread-goal" type="button" hidden>Pause goal</button>
       </form>
-      <details id="manage-goal-texts">
-        <summary>Manage saved texts</summary>
-        <p id="goal-texts-status" role="status"></p>
-        <div class="goal-text-actions">
-          <button id="reload-goal-texts" type="button">Reload saved texts</button>
-          <button id="reconnect-goal-texts" type="button" hidden>Reconnect</button>
-        </div>
-        <label for="goal-text-name">Saved text</label>
-        <select id="goal-text-name"></select>
-        <label for="goal-text-edit">Edit saved text</label>
-        <textarea id="goal-text-edit" rows="5"></textarea>
-        <div id="goal-text-review" hidden>
-          <label for="goal-text-server">Latest server text</label>
-          <textarea id="goal-text-server" rows="4" readonly></textarea>
-        </div>
-        <div class="goal-text-actions">
-          <button id="update-goal-text" type="button">Save text changes</button>
-          <button id="delete-goal-text" type="button">Delete text…</button>
-        </div>
-        <label for="new-goal-text-name">New Markdown file name</label>
-        <input id="new-goal-text-name" autocomplete="off" spellcheck="false" placeholder="goal.md" aria-describedby="goal-text-name-help">
-        <p id="goal-text-name-help">Use a file name without a path and an Objective of up to 4,000 characters.</p>
-        <div class="goal-text-actions">
-          <button id="create-goal-text" type="button">Save Objective as new text</button>
-        </div>
-      </details>
     </dialog>
     <dialog id="code-review-dialog" aria-labelledby="code-review-heading">
       <form id="code-review-form">

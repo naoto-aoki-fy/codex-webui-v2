@@ -36,9 +36,17 @@ The conversation timeline renders Codex replies as Markdown with copyable code b
 
 Historical messages show recorded item times and, where available, the recorded model and reasoning effort. Select a timestamp to inspect its full local date and time with milliseconds and the time zone. The WebUI can recover additional metadata using fixed read-only Python scripts on the App Server host. [Historical response metadata, host requirements and configuration](historical-response-metadata.md)
 
-## Clear a thread goal
+## Edit a thread goal or its saved Markdown
 
-Open **Thread goal** from the Goal summary, **Conversation actions → Properties** or the composer's **+** menu. Select **Clear goal** once to remove the current goal and its usage totals. After App Server confirms the clear, the dialog stays open, shows **No goal saved.** and hides **Clear goal**. If the change is unconfirmed, use **Refresh goal** to check the saved state before trying again.
+Open **Thread goal** from the Goal summary, **Conversation actions → Properties** or the composer's **+** menu. The saved-text picker sits above **Objective**. Selecting a file leaves the Objective as it is.
+
+- To fix a saved file, select it, choose **Edit file**, make the change, and choose **Save file**. Once the dialog confirms the save, choose **Close**. This does not apply any changes to the thread Goal.
+- To reuse a saved file, select it and choose **Use text**. Confirm if it would replace a different unsaved Objective. The budget and status stay as they are. If the file has unsaved edits, save it before using its text.
+- To keep the current Objective in a new Markdown file, choose **Save objective as new file…**, enter a filename and choose **Create file**. You can then choose **Close** without applying the Objective to the thread.
+
+The file and Objective drafts stay separate while the dialog is open. Switching files or closing asks before discarding unsaved file edits. Use **Reload saved texts** to compare with the server version after a conflict. If a file write is unconfirmed, use **Reconnect** if needed, then **Reload saved texts** before trying another write.
+
+Choose **Set goal** or **Set goal & Close** to apply the Objective, budget and status to the thread. Choose **Clear goal** to remove the current goal and its usage totals. After App Server confirms the clear, the dialog stays open, shows **No goal saved.** and hides **Clear goal**. If a Goal change is unconfirmed, use **Refresh goal** to check the server state before trying again. [Saved-text storage and protocol](protocol.md#saved-goal-texts)
 
 ## Open a subagent conversation
 

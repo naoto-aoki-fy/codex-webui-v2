@@ -23,7 +23,6 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
   const saveClose = byId<HTMLButtonElement>('save-close-thread-goal')
   const toggle = byId<HTMLButtonElement>('toggle-thread-goal')
   const clear = byId<HTMLButtonElement>('clear-thread-goal')
-  const management = byId<HTMLDetailsElement>('manage-goal-texts')
   const close = byId<HTMLButtonElement>('close-thread-goal')
   let opening: { id: string; endpoint: string; directory: string; fromSummary: boolean } | undefined
   let signature = ''
@@ -61,7 +60,6 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
     if (threadId !== app.activeId || app.connection !== 'connected') return
     opening = { id: threadId, endpoint: app.connectionEndpoint, directory: app.goalTextDirectory, fromSummary }
     signature = ''
-    management.inert = false
     dialog.showModal()
     library.open()
     render()
@@ -105,7 +103,7 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
         status: goal?.status ?? 'active',
       }
       if (!edited.has('objective')) {
-        if (objective.value !== baseline.objective) library.resetChoice()
+        if (objective.value !== baseline.objective) library.cancelCopy()
         objective.setCustomValidity('')
       }
       for (const field of ['objective', 'budget', 'status'] as const) {
@@ -123,7 +121,7 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
     const feedback = byId('thread-goal-feedback')
     const activationIssue = selectedStatus() === 'active' ? app.goalActivationIssue : ''
     const message = state?.mutation && !connected
-      ? 'Goal change unconfirmed. Reconnect in Manage saved texts and refresh the goal before trying again.'
+      ? 'Goal change unconfirmed. Reconnect and refresh the goal before trying again.'
       : state?.mutation === 'pending' ? 'Saving goal change…'
         : state?.feedback || (editable ? activationIssue : '')
     feedback.hidden = !message
@@ -147,7 +145,7 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
 
   objective.oninput = () => {
     objective.setCustomValidity('')
-    library.resetChoice()
+    library.cancelCopy()
     edit('objective')
   }
   budget.oninput = () => edit('budget')
@@ -172,21 +170,25 @@ export function mountThreadGoal(app: AppState, scroll: HTMLElement, preserveBott
       return
     }
     if (closeAfterSave && !library.checkClose()) return
-    management.inert = closeAfterSave
+    library.setClosing(closeAfterSave)
     library.cancelCopy()
     const saved = await app.changeGoal(id, change)
     if (opening !== submitted || !dialog.open) return
-    management.inert = false
+    library.setClosing(false)
     if (saved && closeAfterSave) dialog.close()
     else if (saved) {
       signature = ''
       render()
     }
   }
-  form.onsubmit = event => {
+  // Only the budget field keeps the Goal shortcut. File controls never submit a Goal.
+  form.onsubmit = event => event.preventDefault()
+  budget.onkeydown = event => {
+    if (event.key !== 'Enter' || event.isComposing) return
     event.preventDefault()
     void saveGoal(false)
   }
+  save.onclick = () => { void saveGoal(false) }
   saveClose.onclick = () => { void saveGoal(true) }
   clear.onclick = () => {
     const submitted = opening

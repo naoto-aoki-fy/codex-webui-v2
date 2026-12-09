@@ -1479,16 +1479,14 @@ dialog :is(select, summary):focus-visible {
   .thread-goal-actions button { padding-inline: .3rem; }
 }
 
-.goal-text-picker, #manage-goal-texts > :not(summary) { min-width: 0; }
-.goal-text-picker { display: grid; gap: .3rem; }
-.goal-text-picker p, #goal-texts-status { color: var(--muted); }
-#manage-goal-texts { border-top: 1px solid var(--line); margin-top: .65rem; padding-top: .55rem; }
-#manage-goal-texts summary { cursor: pointer; }
-#manage-goal-texts > :not(summary) { margin-block-start: .45rem; }
-#manage-goal-texts :is(label, textarea, select, input) { display: block; width: 100%; }
+.goal-text-section { display: grid; gap: .3rem; min-width: 0; }
+.goal-text-section p { color: var(--muted); }
+.goal-text-section :is(p, label) { overflow-wrap: anywhere; }
+#goal-text-new button { justify-self: start; }
 #thread-goal-dialog :is(select, textarea, input) { min-width: 0; max-width: 100%; }
 #thread-goal-dialog [hidden] { display: none; }
 .goal-text-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.goal-text-selection select { flex: 1 1 10rem; }
 
 .mcp-server > p { margin: .25rem .6rem; }
 
