@@ -45,7 +45,8 @@ export function mountFavicon(app: AppState) {
       destination = app.notificationDestinationRevision
       lit = false
       render()
-    } else if (change.type === 'notification' && (document.hidden || standby.active) && !lit) {
+    } else if (change.type === 'notification' && change.threadId === app.activeId
+      && (document.hidden || standby.active) && !lit) {
       lit = true
       render()
     }

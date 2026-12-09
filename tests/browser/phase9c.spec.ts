@@ -29,6 +29,8 @@ const question = (id: string, threadId = thread.id) => ({
 async function fixture(page: Page, restore: boolean | 'question' = false) {
   const sessions: { socket: WebSocketRoute; methods: string[] }[] = []
   const send = (socket: WebSocketRoute, value: object) => socket.send(JSON.stringify(value))
+  const barriers = new Set<string>()
+  let nextBarrier = 0
   let holdInitialize = false
   let releaseInitialize: (() => void) | undefined
   let holdRuntime = false
@@ -39,7 +41,8 @@ async function fixture(page: Page, restore: boolean | 'question' = false) {
     let pendingProbe: (() => void) | undefined
     sessions.push({ socket, methods })
     socket.onMessage(raw => {
-      const { id, method, params } = JSON.parse(String(raw))
+      const { id, method, params, error } = JSON.parse(String(raw))
+      if (!method && error?.code === -32601 && typeof id === 'string' && id.startsWith('fixture-barrier-')) barriers.add(id)
       if (!method) return
       methods.push(method)
       const reply = (result: unknown) => send(socket, { id, result })
@@ -95,6 +98,13 @@ async function fixture(page: Page, restore: boolean | 'question' = false) {
     send: (value: object) => send(sessions.at(-1)!.socket, value),
     complete(id: string, status?: string, threadId = thread.id) {
       this.send({ method: 'turn/completed', params: { threadId, turn: turn(id, status) } })
+    },
+    async waitForEvents() {
+      // The reply comes after earlier frames on the same socket, even when Standby pauses rendering.
+      const id = `fixture-barrier-${++nextBarrier}`
+      this.send({ id, method: 'fixture/barrier', params: {} })
+      await expect.poll(() => barriers.has(id)).toBe(true)
+      barriers.delete(id)
     },
   }
 }
@@ -213,6 +223,7 @@ test('requests permission on enable and delivers only new hidden-page events wit
 
 test('delivers all eligible event types only for the hidden tab’s selected thread', { tag: ['@notifications', '@approvals-subagents', '@threads', '@protocol'] }, async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 })
+  await page.emulateMedia({ colorScheme: 'light' })
   await mockNotifications(page)
   await page.addInitScript(() => localStorage.setItem('codex-webui.v2.browser-notifications', 'enabled'))
   const server = await fixture(page)
@@ -247,14 +258,20 @@ test('delivers all eligible event types only for the hidden tab’s selected thr
   ]
 
   receiveEvents(thread.id, 'no-selection')
+  await server.waitForEvents()
+  await expectFavicon(page, 'light')
   await expect(approvals.getByRole('article')).toHaveCount(2)
   await expect(pending).toBeHidden()
   expect(await messages()).toEqual([])
 
   await select(thread)
+  await expectFavicon(page, 'light')
   // Replayed events received with no selection stay silent after selecting their thread.
   receiveEvents(thread.id, 'no-selection')
+  await server.waitForEvents()
+  await expectFavicon(page, 'light')
   receiveEvents(thread.id, 'selected-first')
+  await expectFavicon(page, 'light-notification')
   const otherRow = page.locator(`#threads [data-thread-id="${otherThread.id}"]`)
   server.send({ method: 'turn/started', params: {
     threadId: otherThread.id, turn: turn('unselected-running', 'inProgress'),
@@ -270,6 +287,7 @@ test('delivers all eligible event types only for the hidden tab’s selected thr
   for (let index = 0; index < 2; index++) await closeQuestion(page)
   for (let index = 0; index < 4; index++) await closeApproval(page)
   await select(otherThread)
+  await expectFavicon(page, 'light-notification')
   const dialog = page.getByRole('dialog', { name: 'Pending questions' })
   await expect(dialog.getByRole('heading', { name: `${otherThread.name} · Waiting for answers` })).toBeVisible()
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
@@ -413,16 +431,19 @@ for (const scenario of [
     await expect(page.locator('#user-input-summary')).toHaveText('1 pending question request')
     await expectFavicon(page, normal)
 
-    for (const deliver of [
-      () => server.complete('live-completed'),
-      () => server.complete('live-failed', 'failed'),
-      () => server.complete('live-interrupted', 'interrupted'),
-      () => server.send(approval('live-command')),
-      () => server.send(fileApproval('live-file', thread.id)),
-      () => server.send(question('live-question')),
-    ]) {
+    for (const [event, deliver] of [
+      ['completed', (id, threadId) => server.complete(id, 'completed', threadId)],
+      ['failed', (id, threadId) => server.complete(id, 'failed', threadId)],
+      ['interrupted', (id, threadId) => server.complete(id, 'interrupted', threadId)],
+      ['command', (id, threadId) => server.send(approval(id, threadId))],
+      ['file', (id, threadId) => server.send(fileApproval(id, threadId))],
+      ['question', (id, threadId) => server.send(question(id, threadId))],
+    ] satisfies [string, (id: string, threadId: string) => void][]) {
       await setHidden(page, true)
-      deliver()
+      deliver(`other-${event}`, otherThread.id)
+      await server.waitForEvents()
+      await expectFavicon(page, normal)
+      deliver(`live-${event}`, thread.id)
       await expectFavicon(page, lit)
       await setHidden(page, false)
       await expectFavicon(page, normal)
@@ -491,6 +512,8 @@ test('preserves the lit favicon through theme changes and reconnect and clears i
   await page.getByRole('button', { name: 'Save and Connect' }).click()
   await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
   await expectFavicon(page, 'dark')
+  await page.locator(`#threads [data-thread-id="${thread.id}"]`).click()
+  await expect(page.locator('#timeline')).toContainText('conversation-secret')
   server.complete('new-connection')
   await expectFavicon(page, 'dark-notification')
   await page.reload()
@@ -498,24 +521,28 @@ test('preserves the lit favicon through theme changes and reconnect and clears i
   await expectFavicon(page, 'dark')
 })
 
-test('tracks favicon activity in the tab that receives it', { tag: ['@notifications', '@threads'] }, async ({ page, context }) => {
+test('lights only the hidden tab with the matching selection when both receive the same event', { tag: ['@notifications', '@threads', '@approvals-subagents'] }, async ({ page, context }) => {
   const second = await context.newPage()
-  const servers = await Promise.all([page, second].map(async page => {
+  const tabs = [{ page, selected: thread }, { page: second, selected: otherThread }]
+  const servers = await Promise.all(tabs.map(async ({ page, selected }) => {
     await page.emulateMedia({ colorScheme: 'light' })
     await mockNotifications(page, { hidden: true })
     const server = await fixture(page)
-    await page.goto('/')
-    await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
+    await page.goto(`/#/thread/${selected.id}`)
+    await expect(page.locator('#title')).toHaveText(selected.name)
+    await expect(page.locator('#timeline')).toContainText('conversation-secret')
     return server
   }))
-  // Each tab has no thread selected. Favicon activity follows the events the tab receives.
-  servers[0].complete('only-first-tab')
+  for (const server of servers) server.complete('first-thread-completion')
+  await servers[1].waitForEvents()
   await expectFavicon(page, 'light-notification')
   await expectFavicon(second, 'light')
 
   await setHidden(page, false)
   await expectFavicon(page, 'light')
-  servers[1].send(question('only-second-tab', otherThread.id))
+  await setHidden(page, true)
+  for (const server of servers) server.send(question('second-thread-question', otherThread.id))
+  await servers[0].waitForEvents()
   await expectFavicon(second, 'light-notification')
   await expectFavicon(page, 'light')
 })
@@ -650,7 +677,8 @@ test('uses standby as a notification condition and retains the badge on tab retu
   await openSidebarOptions(page)
   await standby.click()
   server.complete('standby-other', 'failed', otherThread.id)
-  await expectFavicon(page, 'light-notification')
+  await server.waitForEvents()
+  await expectFavicon(page, 'light')
   expect((await page.evaluate(mock)).messages).toEqual([])
   server.complete('standby-selected')
   await setHidden(page, true)
@@ -672,4 +700,33 @@ test('uses standby as a notification condition and retains the badge on tab retu
   server.complete('standby-disabled')
   await expectFavicon(page, 'light-notification')
   expect((await page.evaluate(mock)).messages).toHaveLength(2)
+})
+
+test('lights the Standby favicon only for live events from the selected thread', { tag: ['@notifications', '@threads', '@approvals-subagents'] }, async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' })
+  await mockNotifications(page)
+  const server = await fixture(page)
+  await page.goto(`/#/thread/${thread.id}`)
+  await expect(page.locator('#timeline')).toContainText('conversation-secret')
+
+  const events = [
+    { kind: 'completion', send: (id: string, target: string) => server.complete(id, 'completed', target) },
+    { kind: 'approval', send: (id: string, target: string) => server.send(approval(id, target)), close: closeApproval },
+    { kind: 'question', send: (id: string, target: string) => server.send(question(id, target)), close: closeQuestion },
+  ]
+  for (const { kind, send, close } of events) {
+    await test.step(kind, async () => {
+      await (await openSidebarOptions(page)).locator('#enter-standby').click()
+      const resume = page.getByRole('button', { name: 'Resume', exact: true })
+      await expect(resume).toBeVisible()
+      send(`other-${kind}`, otherThread.id)
+      await server.waitForEvents()
+      await expectFavicon(page, 'light')
+      send(`selected-${kind}`, thread.id)
+      await expectFavicon(page, 'light-notification')
+      await resume.click()
+      await expectFavicon(page, 'light')
+      await close?.(page)
+    })
+  }
 })

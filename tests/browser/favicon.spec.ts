@@ -7,23 +7,29 @@ const faviconUrl = (page: Page, format: string) =>
 
 async function openFaviconPage(page: Page, colorScheme: 'light' | 'dark') {
   await page.emulateMedia({ colorScheme })
+  const thread = { id: 'favicon-thread', name: 'Favicon thread', cwd: '/fixture', createdAt: 1, status: { type: 'idle' } }
   let session: WebSocketRoute
   await page.routeWebSocket('**/codex/ws', socket => {
     session = socket
     socket.onMessage(raw => {
       const { id, method } = JSON.parse(String(raw))
       if (id === undefined) return
-      const result = method === 'initialize' ? { userAgent: 'fixture' } : { data: [], nextCursor: null }
+      const emptyPage = { data: [], nextCursor: null }
+      const result = method === 'initialize' ? { userAgent: 'fixture' }
+        : method === 'thread/list' ? { ...emptyPage, data: [thread] }
+        : method === 'thread/read' ? { thread }
+        : method === 'thread/resume' ? { thread, initialTurnsPage: emptyPage } : emptyPage
       socket.send(JSON.stringify({ id, result }))
     })
   })
-  await page.goto('/')
+  await page.goto(`/#/thread/${thread.id}`)
   await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
+  await expect(page.locator('#title')).toHaveText(thread.name)
   return async () => {
     await page.evaluate(() => Object.defineProperty(document, 'hidden', { value: true }))
     session.send(JSON.stringify({
       method: 'turn/completed',
-      params: { threadId: 'favicon-thread', turn: { id: 'favicon-turn', status: 'completed', error: null, items: [] } },
+      params: { threadId: thread.id, turn: { id: 'favicon-turn', status: 'completed', error: null, items: [] } },
     }))
     await expectFavicon(page, `${colorScheme}-notification`)
   }

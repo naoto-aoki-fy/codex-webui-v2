@@ -378,6 +378,12 @@ The initial consolidation copied nine unchanged files from `public/icons/` to `d
 
 `verify:partial` against the same baseline with six workers and one retry allowed exited 0 in 449.20 s. Type checking, 417 Vitest tests and 69 Python tests passed, with three Python platform skips. Shared inputs selected all 394 mocked Chrome cases, and all passed without retries or skips in 395.10 s. Final verification is separate and runs against the documentation-inclusive commit.
 
+### Selected-thread favicon notifications
+
+In each hidden or Standby tab, only a new live event for the thread selected at receipt can light the favicon. Changing selection does not light or clear the dot. Desktop notification preferences and permissions, state updates for other threads, request registration, deduplication and existing clearing rules are unchanged. See the [browser notification specification](architecture.md#browser-notifications-and-connection-diagnostics).
+
+**Intermediate selected verification** against starting commit `0090677d7127fa9255e286c6126d1be49309b7cb` ran `npm run test:select` with type checking and 12 exact mocked Chrome cases. All passed without skips or retries, exiting 0 in 19.215 s. The cases cover terminal turns, approvals and questions for selected and other threads in hidden tabs and Standby, no selection or replay on opening a thread, and a shared event reaching tabs with different selections. They also cover permission independence, the PNG and SVG variants, reconnect and the existing clearing rules. The full suite, native App Server, authenticated providers and hosted deployment were not tested.
+
 ## Tabler operation icons
 
 The sidebar, project actions, composer, Copy controls, Markdown quote headers and command summaries use Tabler Icons v3.54.0. The 10 existing icon paths matched the pinned upstream reference. The Tabler icons carry their source references and the complete MIT license, also distributed in `THIRD-PARTY-NOTICES.txt`.
