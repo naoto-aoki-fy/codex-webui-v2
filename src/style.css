@@ -681,6 +681,8 @@ dialog h2 { font-size: 1rem; font-weight: 600; }
 .user-input-header form { flex: none; }
 .connection-endpoint { overflow-wrap: anywhere; }
 #endpoint-error:empty { display: none; }
+#connection-test-guidance { padding: 0 1rem .5rem; }
+#connection-test-guidance:empty { padding: 0; }
 #connection-dialog {
   width: min(42rem, calc(100vw - 1.5rem));
   overflow: hidden;

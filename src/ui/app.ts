@@ -3,6 +3,7 @@ import { mountConnectionDetails } from './connection-details.ts'
 import { mountProviderControls } from './providers.ts'
 import type { AppState } from '../state/app.ts'
 import { Preferences } from '../storage/preferences.ts'
+import { defaultWebSocketEndpoint, testWebSocket } from '../transport/websocket.ts'
 import { NewThreadDraft } from '../state/new-thread.ts'
 import { isAbsoluteWorkspace } from '../codex/workspace-path.ts'
 import { mountApprovals } from './approvals.ts'
@@ -29,7 +30,7 @@ import { mountRequestAutoDisplay } from './request-auto-display.ts'
 import { mountComposerSkills, mountSkillSettings } from './skills.ts'
 import { mountPolicies } from './policies.ts'
 
-export function mount(app: AppState, clearFavicon?: () => void) {
+export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWorker?: () => boolean) {
   const demo = app.demo
   const layout = document.querySelector<HTMLElement>('.layout')!
   const standbyScreen = byId('standby-screen')
@@ -43,6 +44,7 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   window.addEventListener('pagehide', () => { connectionPromptDismissed = true }, { once: true })
   const connectionForm = byId<HTMLFormElement>('connection-form')
   byId('try-demo').onclick = () => {
+    cancelConnectionTest()
     const url = new URL(location.href)
     url.searchParams.set('demo', '1')
     location.assign(url.href)
@@ -72,6 +74,11 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   const attachmentDirectory = byId<HTMLInputElement>('attachment-directory')
   const goalTextDirectory = byId<HTMLInputElement>('goal-text-directory')
   const endpointError = byId('endpoint-error')
+  const testGuidance = byId('connection-test-guidance')
+  const saveConnection = byId<HTMLButtonElement>('save-connection')
+  const defaultPolicies = byId<HTMLFieldSetElement>('default-thread-policies')
+  let pendingConnectionTest: AbortController | undefined
+  const pageSocketOrigin = new URL(defaultWebSocketEndpoint(location)).origin
   const historyDirectory = byId<HTMLInputElement>('history-directory')
   const metadataControls = byId<HTMLDetailsElement>('history-metadata-controls')
   const metadataSummary = byId('history-metadata-summary')
@@ -761,7 +768,31 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   }
   for (const button of settings) button.onclick = () => openConnectionSettings()
   for (const id of ['close-connection', 'cancel-connection']) {
-    byId(id).onclick = () => connectionDialog.close()
+    byId(id).onclick = () => {
+      cancelConnectionTest()
+      connectionDialog.close()
+    }
+  }
+  connectionDialog.addEventListener('cancel', cancelConnectionTest)
+  connectionDialog.addEventListener('close', () => {
+    if (!connectionDialog.open) cancelConnectionTest()
+  })
+  window.addEventListener('pagehide', () => {
+    if (!pendingConnectionTest) return
+    cancelConnectionTest()
+    connectionDialog.close()
+  })
+  function setConnectionTestWaiting(waiting: boolean) {
+    testGuidance.textContent = waiting ? 'Please allow access to the local network when your browser prompts you' : ''
+    for (const field of [endpoint, attachmentDirectory, historyDirectory, goalTextDirectory, useCompression, defaultPolicies, saveConnection]) {
+      field.disabled = waiting
+    }
+  }
+  function cancelConnectionTest() {
+    if (!pendingConnectionTest) return
+    pendingConnectionTest.abort()
+    pendingConnectionTest = undefined
+    setConnectionTestWaiting(false)
   }
   endpoint.oninput = () => {
     clearEndpointError()
@@ -773,12 +804,15 @@ export function mount(app: AppState, clearFavicon?: () => void) {
   }
   attachmentDirectory.oninput = historyDirectory.oninput = clearEndpointError
   goalTextDirectory.oninput = clearEndpointError
-  connectionForm.onsubmit = event => {
+  connectionForm.onsubmit = async event => {
     event.preventDefault()
+    if (pendingConnectionTest || !connectionDialog.open) return
+    clearEndpointError()
+    const compression = useCompression.checked
+    let prepared: ReturnType<AppState['prepareEndpoint']>
     try {
-      void app.saveEndpoint(endpoint.value, attachmentDirectory.value, historyDirectory.value,
-        useCompression.checked, goalTextDirectory.value, policies.connectionChoice())
-      connectionDialog.close()
+      prepared = app.prepareEndpoint(endpoint.value, attachmentDirectory.value, historyDirectory.value,
+        compression, goalTextDirectory.value, policies.connectionChoice())
     } catch (error) {
       endpointError.textContent = error instanceof Error ? error.message : String(error)
       const field = endpointError.textContent.includes('SQLite history directory') ? historyDirectory
@@ -787,7 +821,25 @@ export function mount(app: AppState, clearFavicon?: () => void) {
       if (mobile.matches) showSettingsCategory(field === endpoint ? 'connection' : 'history')
       field.setAttribute('aria-invalid', 'true')
       field.focus()
+      return
     }
+    if (canUseSharedWorker?.() && new URL(prepared.target).origin !== pageSocketOrigin &&
+        !(app.connection === 'connected' && new URL(app.connectionEndpoint).href === prepared.target)) {
+      const test = pendingConnectionTest = new AbortController()
+      setConnectionTestWaiting(true)
+      const result = await testWebSocket(prepared.target, compression, test.signal)
+      if (pendingConnectionTest !== test || !connectionDialog.open) return
+      pendingConnectionTest = undefined
+      setConnectionTestWaiting(false)
+      if (result !== 'opened') {
+        const reason = result === 'timeout' ? 'The WebSocket test timed out after 60 seconds.' : 'The WebSocket test could not connect.'
+        endpointError.textContent = `${reason} Check the WebSocket URL, that App Server is running, and your browser's site permissions.`
+        return
+      }
+    }
+    prepared.save()
+    connectionDialog.close()
+    if (!demo) void app.connect('settings')
   }
   metadataRefresh.onclick = () => app.refreshHistoricalMetadata(true)
   older.onclick = () => { void app.loadOlder() }

@@ -33,6 +33,8 @@ A custom endpoint scopes selection, composer preferences, drafts and unconfirmed
 
 The socket transport distinguishes failed upgrades and opening timeouts after fallback from errors after a socket opens. The SharedWorker forwards the opening failure reason with the tab's binding token. The tab discards messages for retired bindings. Only the active page-load attempt with a blank WebSocket URL can prompt the tab to open Connection Settings. Opening Settings manually or leaving the page suppresses that prompt for the current document.
 
+After the settings form validates a cross-origin target, **Save and Connect** uses a short-lived page WebSocket when the SharedWorker path is available and the tab is not already connected to that target. This lets the browser request local network access in the submitting tab. The page socket shares the protocol offers and opening fallback, but closes on `open` without loading a codec or sending any RPC. It has one 60-second deadline across attempts. Failure or cancellation leaves settings and the current session unchanged. Success saves the prepared settings and starts the normal connection path, which owns codec startup and App Server initialization. The browser owns permission state and the WebUI does not persist it.
+
 ## Browser-only demo
 
 `?demo=1` lazily loads the sample histories and a page-local transport in `src/demo/`. The demo uses the same RPC client, native Thread → Turn → Item reconciliation and renderer as a normal tab. It uses full saved history for its small fixtures. A single scripted turn emits the normal item deltas and completion events and retains the completed turn in its history snapshot. Switching conversations leaves this transport running in the same page.

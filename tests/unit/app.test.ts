@@ -39,7 +39,8 @@ function setup(preferences?: Preferences) {
     endpoint?: string; resumed?: object; deferCatalog?: boolean; deferModes?: boolean; deferProjects?: boolean; loaded?: string[];
     demandCatalog?: boolean; listed?: object[]; nextCursor?: string | null; sqlite?: boolean
   } = {}) {
-    const connecting = endpoint === undefined ? app.connect() : app.saveEndpoint(endpoint)
+    if (endpoint !== undefined) app.prepareEndpoint(endpoint).save()
+    const connecting = app.connect(endpoint === undefined ? 'join' : 'settings')
     const socket = sockets.at(-1)!
     await tick()
     await tick()
@@ -521,10 +522,18 @@ test('isolates new thread defaults by normalized connection and ignores invalid 
   expect(app.newThreadPolicies).toEqual({})
   const one = 'wss://one.example.test'
   const two = 'wss://two.example.test/'
-  const first = app.saveEndpoint(one, undefined, undefined, undefined, undefined, { approval: 'on-request' })
+  const prepared = app.prepareEndpoint(one, undefined, undefined, undefined, undefined, { approval: 'on-request' })
+  expect(prepared.target).toBe(one + '/')
+  expect(app.customEndpoint).toBe('')
+  expect(app.newThreadPolicies).toEqual({})
+  prepared.save()
+  expect(app.newThreadPolicies).toEqual({ approval: 'on-request' })
+  expect(sockets).toHaveLength(0)
+  const first = app.connect('settings')
   sockets[0]!.disconnect()
   await first
-  const second = app.saveEndpoint(two, undefined, undefined, undefined, undefined, { sandbox: 'read-only' })
+  app.prepareEndpoint(two, undefined, undefined, undefined, undefined, { sandbox: 'read-only' }).save()
+  const second = app.connect('settings')
   sockets[1]!.disconnect()
   await second
   expect(setup().app.newThreadPolicies).toEqual({ sandbox: 'read-only' })

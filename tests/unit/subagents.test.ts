@@ -40,7 +40,8 @@ function fixture() {
   const lists = (socket: MockTransport) => socket.sent.filter(frame =>
     frame.method === 'thread/list' && !!(frame.params as { ancestorThreadId?: string }).ancestorThreadId)
   async function connect(selected = parent, endpoint?: string) {
-    const connected = endpoint ? app.saveEndpoint(endpoint) : app.connect()
+    if (endpoint) app.prepareEndpoint(endpoint).save()
+    const connected = app.connect(endpoint ? 'settings' : 'join')
     const socket = sockets.at(-1)!
     await vi.waitFor(() => expect(socket.sent.some(frame => frame.method === 'initialize')).toBe(true))
     socket.reply('initialize', { userAgent: 'fixture' })

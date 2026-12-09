@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { WebSocketOpenError, WebSocketTransport } from '../../src/transport/websocket.ts'
+import { testWebSocket, WebSocketOpenError, WebSocketTransport } from '../../src/transport/websocket.ts'
 import type { createZstdStreams } from '../../src/transport/zstd.ts'
 
 type Streams = Awaited<ReturnType<typeof createZstdStreams>>
@@ -59,6 +59,38 @@ afterEach(() => {
   vi.doUnmock('../../src/transport/zstd.ts')
   vi.unstubAllGlobals()
   vi.useRealTimers()
+})
+
+test('the tab test closes on a compression upgrade without loading the codec or sending data', async () => {
+  const sockets = installMockSocket()
+  const module = mockCodecModule()
+  const tested = testWebSocket('ws://fixture.example/codex/ws', true, new AbortController().signal)
+  const first = sockets[0]!
+  expect(first.protocols).toEqual(['codex-json', 'codex-zstd-stream-v1'])
+  await openCompressed(first)
+  await expect(tested).resolves.toBe('opened')
+  await vi.dynamicImportSettled()
+  expect(first.close).toHaveBeenCalledTimes(1)
+  expect(first.send).not.toHaveBeenCalled()
+  expect(module.load).not.toHaveBeenCalled()
+})
+
+test('aborting the tab test closes the fallback socket and ignores a stale event', async () => {
+  const sockets = installMockSocket()
+  const controller = new AbortController()
+  const tested = testWebSocket('ws://fixture.example/codex/ws', true, controller.signal)
+  sockets[0]!.onclose?.({ code: 1006 })
+  const fallback = sockets[1]!
+  expect(fallback.protocols).toBeUndefined()
+  const late = fallback.onopen
+  controller.abort()
+  await late()
+  await expect(tested).resolves.toBe('canceled')
+  expect(sockets).toHaveLength(2)
+  for (const socket of sockets) {
+    expect(socket.close).toHaveBeenCalledTimes(1)
+    expect(socket.send).not.toHaveBeenCalled()
+  }
 })
 
 test.each([false, true])('starts a text socket without importing the codec with compression preference %s', async enabled => {

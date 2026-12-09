@@ -52,6 +52,61 @@ export function parseWebSocketEndpoint(input: string): string {
   return url.href
 }
 
+function openWebSocket(endpoint: string, offerProtocols: boolean): WebSocket {
+  return offerProtocols ? new WebSocket(endpoint, [jsonProtocol, zstdProtocol]) : new WebSocket(endpoint)
+}
+
+// A page can trigger the browser's network permission prompt. Stop at the
+// upgrade, without loading a codec or giving this socket to an RPC client.
+export function testWebSocket(endpoint: string, useCompression: boolean, signal: AbortSignal):
+  Promise<'opened' | 'failed' | 'timeout' | 'canceled'> {
+  return new Promise(resolve => {
+    if (signal.aborted) return resolve('canceled')
+    let socket: WebSocket | undefined
+    const timeoutMs = 60_000
+    const deadline = performance.now() + timeoutMs
+    const detach = () => {
+      const previous = socket
+      socket = undefined
+      if (!previous) return
+      previous.onopen = previous.onerror = previous.onclose = null
+      previous.close()
+    }
+    const finish = (result: 'opened' | 'failed' | 'timeout' | 'canceled') => {
+      clearTimeout(timeout)
+      signal.removeEventListener('abort', cancel)
+      detach()
+      resolve(result)
+    }
+    const cancel = () => finish('canceled')
+    const timeout = setTimeout(() => finish('timeout'), timeoutMs)
+    signal.addEventListener('abort', cancel, { once: true })
+
+    const attempt = (offerProtocols: boolean) => {
+      let current: WebSocket
+      try {
+        current = openWebSocket(endpoint, offerProtocols)
+      } catch {
+        finish('failed')
+        return
+      }
+      socket = current
+      current.onopen = () => {
+        if (socket === current) finish(performance.now() < deadline ? 'opened' : 'timeout')
+      }
+      current.onerror = current.onclose = () => {
+        if (socket !== current) return
+        if (performance.now() >= deadline) finish('timeout')
+        else if (offerProtocols) {
+          detach()
+          attempt(false)
+        } else finish('failed')
+      }
+    }
+    attempt(useCompression)
+  })
+}
+
 export class WebSocketTransport implements Transport {
   private socket?: WebSocket
   private retire?: (error: Error) => void
@@ -102,9 +157,7 @@ export class WebSocketTransport implements Transport {
         opened = false
         let socket: WebSocket
         try {
-          socket = offerProtocols
-            ? new WebSocket(this.endpoint, [jsonProtocol, zstdProtocol])
-            : new WebSocket(this.endpoint)
+          socket = openWebSocket(this.endpoint, offerProtocols)
         } catch {
           retire(new WebSocketOpenError('failed', 'The browser could not open this WebSocket URL. Check the address and HTTPS settings.'))
           return

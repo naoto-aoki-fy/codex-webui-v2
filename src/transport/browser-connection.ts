@@ -135,7 +135,7 @@ export function browserConnection(reconnect: () => void) {
     previous?.close()
   }
   window.addEventListener('pagehide', leave)
-  return (endpoint: string, compression: boolean, intent: ConnectionIntent): Transport => {
+  function transport(endpoint: string, compression: boolean, intent: ConnectionIntent): Transport {
     if (shared?.endpoint !== endpoint) leave()
     const direct = () => new WebSocketTransport(endpoint, undefined, compression)
     if (!available) return direct()
@@ -155,4 +155,5 @@ export function browserConnection(reconnect: () => void) {
       return direct()
     }
   }
+  return { transport, canUseSharedWorker: () => available }
 }

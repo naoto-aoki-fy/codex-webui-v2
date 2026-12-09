@@ -44,9 +44,9 @@ Allowlisting an Origin trusts all content served with that scheme, host and port
 
 ### Verify the published WebUI connection
 
-1. Connect an approved client device to Tailscale, then open the published WebUI URL in its browser.
-2. In **Connection Settings**, enter the Serve URL in **WebSocket URL**, for example `wss://pc.example-tailnet.ts.net/codex/ws`. Select **Save and Connect**. If the browser requests local network access for this site, allow it.
-3. Confirm **Connected** and that **Threads** shows the App Server's conversations. Inspect the successful WSS upgrade in the browser's Network panel and reload to confirm the saved connection is used.
+1. Connect an approved client device to Tailscale. To verify the permission prompt, open the published HTTPS WebUI URL in a fresh browser profile with no permission already saved for the site.
+2. Open **Connection Settings** and enter the Serve URL in **WebSocket URL**, such as `wss://pc.example-tailnet.ts.net/codex/ws`. Select **Save and Connect**. When the tab shows **Please allow access to the local network when your browser prompts you**, allow access if the browser prompts. The browser controls whether a prompt is needed.
+3. Confirm that Settings closes, **Connected** appears after App Server initializes, and **Threads** shows the App Server's conversations. In the submitting tab's **Network → WS** panel, verify that the test reaches HTTP 101, closes immediately and sends no messages. Inspect the SharedWorker separately for the actual `initialize` request. Reload and open a second tab in the same profile to verify that the saved connection works without another test socket and that the tabs share the worker connection.
 4. From an approved device, request an upgrade with a different Origin and verify HTTP 403. Replace the hostname in this command with your Serve hostname.
 
    ```sh
@@ -232,7 +232,11 @@ If a local Vite config overrides the HMR address, remove that override to let th
 
 Tabs on the same WebUI build and in the same browser sharing context use a SharedWorker to share a WebSocket for each normalized App Server URL. **Reconnect** replaces the connection for the tabs on that URL. Reloading or switching destinations affects that tab's participation. The last tab leaving a destination closes its socket. A blocked or unsupported SharedWorker uses a WebSocket from each tab.
 
-Publish the entire `dist/` directory, including the worker JavaScript in `assets/` and the content-hashed images in `icons/`. Deploy the HTML and these directories from the same build. The worker URL resolves under the same deployment subpath as the page. Serve the worker with the JavaScript MIME type. If a Content Security Policy restricts workers, allow the page origin in `worker-src`. If the worker response has its own CSP, allow the App Server URL and the codec CDN in its `connect-src` as applicable. The worker uses the same native WebSocket URL and browser Origin as the page connection, so the existing proxy Origin and authentication settings apply.
+With SharedWorker support, **Save and Connect** first tests a different-origin URL from the submitting tab unless it is already connected to that destination. The test uses the selected compression preference and retries without subprotocols if the older server rejects the upgrade. It closes on `open` without sending RPCs. The worker then starts or joins the real connection. Startup, reload, tab return, **Reconnect**, and same-origin settings saves do not use the tab test.
+
+If the test fails or reaches its 60-second deadline, the dialog keeps the entered values. Check the WebSocket URL, whether App Server is running, and the WebUI site's browser permissions. Select **Save and Connect** again to retry, even if the URL was already saved. **Cancel**, Escape, or leaving the page closes an in-flight test without saving. An existing connection and draft are left alone while another destination is tested.
+
+Publish the entire `dist/` directory, including the worker JavaScript in `assets/` and the content-hashed images in `icons/`. Deploy the HTML and these directories from the same build. The worker URL resolves under the same deployment subpath as the page. Serve the worker with the JavaScript MIME type. If a Content Security Policy restricts workers, allow the page origin in `worker-src`. If the page has a restrictive `connect-src`, allow the App Server URL there so the tab test can open it. If the worker response has its own CSP, allow the App Server URL and the codec CDN in its `connect-src` as applicable. Both sockets use the same native WebSocket URL and browser Origin, so the existing proxy Origin and authentication settings apply.
 
 ## WebSocket compression
 

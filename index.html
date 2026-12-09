@@ -594,7 +594,7 @@
               aria-describedby="endpoint-help endpoint-error">
             <label for="websocket-compression"><input id="websocket-compression" type="checkbox" checked> Use zstd compression when available</label>
             <p id="endpoint-help">Leave blank to use the default same-origin connection.</p>
-            <fieldset class="provider-settings">
+            <fieldset id="default-thread-policies" class="provider-settings">
               <legend>New thread policy defaults</legend>
               <div class="policy-fields">
                 <div>
@@ -678,10 +678,11 @@
           </section>
           <section id="settings-skills" class="settings-section connection-details" data-settings-category="skills" aria-label="Skills"></section>
         </div>
+        <p id="connection-test-guidance" role="status"></p>
         <p id="endpoint-error" class="error" role="alert"></p>
         <div class="dialog-actions">
           <button id="cancel-connection" type="button">Cancel</button>
-          <button type="submit" class="primary">Save and Connect</button>
+          <button id="save-connection" type="submit" class="primary">Save and Connect</button>
         </div>
       </form>
     </dialog>

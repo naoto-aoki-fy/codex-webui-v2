@@ -265,10 +265,9 @@ export class AppState {
     } catch { return {} }
   }
 
-  saveEndpoint(input: string, directory?: string, historyDirectory?: string, useCompression?: boolean, goalTextDirectory?: string,
+  prepareEndpoint(input: string, directory?: string, historyDirectory?: string, useCompression?: boolean, goalTextDirectory?: string,
     policies?: PolicySelection,
   ) {
-    if (this.demo) return
     const endpoint = parseWebSocketEndpoint(input)
     if (directory && !absoluteCommandPath(directory)) throw new Error('Use a normalized absolute Linux path for the attachment directory.')
     if (historyDirectory && !historyPath(historyDirectory, 'linux') && !historyPath(historyDirectory, 'windows')) {
@@ -277,6 +276,16 @@ export class AppState {
     if (goalTextDirectory !== undefined && !validGoalDirectory(goalTextDirectory)) {
       throw new Error('Use an absolute Linux path for the Goal text directory.')
     }
+    return {
+      target: endpoint || this.defaultEndpoint,
+      save: () => this.saveEndpoint(endpoint, directory, historyDirectory, useCompression, goalTextDirectory, policies),
+    }
+  }
+
+  private saveEndpoint(endpoint: string, directory?: string, historyDirectory?: string, useCompression?: boolean,
+    goalTextDirectory?: string, policies?: PolicySelection,
+  ) {
+    if (this.demo) return
     if (endpoint !== this.endpoint) {
       if ((endpoint || this.defaultEndpoint) !== this.connectionEndpoint) this.destinationRevision++
       this.endpoint = endpoint
@@ -294,7 +303,6 @@ export class AppState {
     }
     if (policies !== undefined) this.preferences.setShared(this.preferenceKey('new-thread-policies'),
       JSON.stringify(readPolicySelection(policies)))
-    return this.connect('settings')
   }
 
   private savedSelection() {
