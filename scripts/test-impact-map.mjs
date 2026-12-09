@@ -5,8 +5,8 @@ export const functionalAreas = [
 export const areas = [...functionalAreas, 'persistence', 'mobile', 'protocol']
 
 // Keep these rules tied to consumers, not folder names. Anything not listed falls back to full.
-// Favicons are the narrow exception to the shared public icons rule.
-const faviconAssets = /^public\/icons\/(?:favicon-(?:light|dark)(?:-notification)?\.(?:png|svg)|apple-touch-icon\.png)$/
+// Favicons are the narrow exception to the shared icons rule.
+const faviconAssets = /^icons\/(?:favicon-(?:light|dark)(?:-notification)?\.(?:png|svg)|apple-touch-icon\.png)$/
 const featureRules = [
   [/^src\/demo\//, 'demo'],
   [/^src\/ui\/(?:browser-notifications|favicon)\.ts$/, 'notifications'],
@@ -62,7 +62,7 @@ const fullRules = [
   [/^(?:src\/(?:main|page-connection|state\/app|ui\/(?:app|elements|standby|text-block)|storage\/preferences|codex\/(?:client|initialize|wire))\.ts|src\/style\.css|index\.html)$/, 'shared application infrastructure'],
   [/^src\/ui\/(?:threads|thread-menu)\.ts$/, 'shared thread sidebar and conversation actions'],
   [/^src\/(?:transport|rpc|protocol)\//, 'shared transport, RPC or protocol'],
-  [/^(?:tests\/(?:browser|fixtures)\/|public\/icons\/)/, 'shared browser fixtures or assets'],
+  [/^(?:tests\/(?:browser|fixtures)\/|icons\/)/, 'shared browser fixtures or assets'],
   [/^(?:scripts\/test-impact[^/]*\.mjs|tests\/unit\/test-impact\.test\.ts|AGENTS\.md)$/, 'test-selection infrastructure'],
   [/^(?:package(?:-lock)?\.json|(?:playwright|vite|vitest)\.config\.[^/]+|tsconfig[^/]*\.json|\.gitignore|\.npmrc|src\/vite-env\.d\.ts|scripts\/generate-protocol\.mjs)$|^(?:\.github|deploy)\//, 'dependencies or global configuration'],
 ]

@@ -367,13 +367,19 @@ The browser now gets a transparent 192 × 192 PNG link followed by a scalable SV
 
 ### Consolidated favicon paths
 
-Vite copies the nine unchanged files from `public/icons/` to `dist/icons/` with no compatibility copies. Partial verification against baseline `381121afdf3e074cfc577ac971720e172f16aef1` compared every built image byte for byte with the baseline. Local production Chrome checked the initial and theme-updated relative links, MIME types and all nine assets at `/` and `/codex-webui-v2/` with mocked App Server responses. All nine old URLs returned 404 at both prefixes. A disposable favicon-only Git scenario selected 23 of the 394 browser cases (19 notifications and four smoke), while the selector regression covers all nine paths and confirms other shared icons still require unfiltered coverage. Hosted deployment and device checks were not run.
+The initial consolidation copied nine unchanged files from `public/icons/` to `dist/icons/` with no compatibility copies. Partial verification against baseline `381121afdf3e074cfc577ac971720e172f16aef1` compared every built image byte for byte with the baseline. Local production Chrome checked the initial and theme-updated relative links, MIME types and all nine assets at `/` and `/codex-webui-v2/` with mocked App Server responses. All nine old URLs returned 404 at both prefixes. A disposable favicon-only Git scenario selected 23 of the 394 browser cases (19 notifications and four smoke), while the selector regression covered all nine paths and confirmed other shared icons still required unfiltered coverage. Hosted deployment and device checks were not run.
 
 `verify:partial` against the same baseline with six workers and one retry allowed exited 0 in 449.20 s. Type checking, 417 Vitest tests and 69 Python tests passed, with three Python platform skips. Shared inputs selected all 394 mocked Chrome cases, and all passed without retries or skips in 395.10 s. Final verification is separate and runs against the documentation-inclusive commit.
 
 ## Tabler operation icons
 
 The sidebar, project actions, composer, Copy controls, Markdown quote headers and command summaries use Tabler Icons v3.54.0. The 10 existing icon paths matched the pinned upstream reference. The Tabler icons carry their source references and the complete MIT license, also distributed in `THIRD-PARTY-NOTICES.txt`.
+
+### Content-hashed icon URLs
+
+Vite now bundles all 58 SVG and PNG sources from `icons/` as separate, content-hashed files in `dist/icons/`. The HTML, CSS and TypeScript reference the emitted URLs. There are no fixed-name compatibility files.
+
+Focused partial verification against baseline `493b9df2f6e44edddecc277b9e3b682ce8680fcf` passed the production build, 48 build and impact-selector checks, and 16 mocked Chrome cases covering favicons, CSS masks and thread status icons, including the reduced-motion loader URL. The build regression matched all 58 files byte for byte. Editing one SVG changed only its own URL. Local production Chrome with mocked App Server responses verified favicon and CSS icon URLs, MIME types and sampled fixed-name 404s at `/` and `/codex-webui-v2/`. The unfiltered suite, native App Server, authenticated providers and hosted deployments were not tested.
 
 Mocked Chrome verified the project actions' accessible names, disabled move control, keyboard activation and focus, and disclosure chevrons in light and dark mode at 390 × 760. It also checked the running, completed and failed command icons, the Copy mask, and the Plan mode check against `aria-pressed`. Type checking, all 284 unit tests and the production build passed. The local build served all 29 SVGs and the notices file with the complete upstream license under `/codex-webui/`. Production Chrome loaded the sidebar masks from that subpath in both themes at 390 × 760. Hosted deployment verification is pending.
 

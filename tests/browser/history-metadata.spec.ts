@@ -1,5 +1,5 @@
 import { replySqlite, replyToThreadCandidates } from '../fixtures/thread-candidates.ts'
-import { openSidebarOptions, expect, test, type Locator } from '../fixtures/browser.ts'
+import { iconPath, openSidebarOptions, expect, test, type Locator } from '../fixtures/browser.ts'
 import { fastModel, modes, otherModel } from '../fixtures/composer.ts'
 import type { Field } from '../../src/history/metadata.ts'
 
@@ -246,7 +246,7 @@ test.describe('', { tag: '@history' }, () => {
     for (const [index, icon] of ['brain-ai', 'gauge'].entries()) {
       const marker = fields.nth(index).locator('.ui-icon[aria-hidden=true]')
       await expect(marker).toHaveAttribute('title', index ? 'Effort' : 'Model')
-      await expect(marker).toHaveCSS('mask-image', new RegExp('/icons/' + icon + '\\.svg"\\)$'))
+      await expect(marker).toHaveCSS('mask-image', iconPath(icon))
       await expect(fields.nth(index).locator('.visually-hidden')).toHaveText(index ? 'Effort:' : 'Turn model:')
     }
     await expect(footer).toContainText('Inherited')

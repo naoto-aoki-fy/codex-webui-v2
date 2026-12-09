@@ -1,3 +1,6 @@
+import unreadIcon from '../../icons/circle-filled.svg'
+import waitingIcon from '../../icons/exclamation-circle.svg'
+import runningIcon from '../../icons/loader-2.svg'
 import { workspaceBasename } from '../codex/workspace-path.ts'
 import { mountThreadInspections } from './thread-inspections.ts'
 import { mountCodeReview } from './code-review.ts'
@@ -19,17 +22,17 @@ const actions: Record<ThreadAction, string> = {
 }
 
 const statusIcons = {
-  Unread: 'circle-filled',
-  Running: 'loader-2',
-  'Waiting for input': 'exclamation-circle',
-  'Waiting for approval': 'exclamation-circle',
+  Unread: unreadIcon,
+  Running: runningIcon,
+  'Waiting for input': waitingIcon,
+  'Waiting for approval': waitingIcon,
 }
 
 function statusIcon(status: keyof typeof statusIcons) {
   const icon = element('img')
   icon.alt = status
   icon.title = status
-  const src = `${import.meta.env.BASE_URL}icons/${statusIcons[status]}.svg`
+  const src = statusIcons[status]
   icon.src = src
   if (status !== 'Running') {
     icon.className = 'thread-status-icon'

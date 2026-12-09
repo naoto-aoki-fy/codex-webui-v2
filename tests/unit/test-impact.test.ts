@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, expect, test } from 'vitest'
 import { gitChanges, planSelection, readPlaywrightInventory, runCommand } from '../../scripts/test-impact.mjs'
 
-const favicon = 'public/icons/favicon-dark.svg'
+const favicon = 'icons/favicon-dark.svg'
 const recovery = 'src/ui/message-recovery.ts'
 const markdown = 'src/ui/markdown.ts'
 const goalHelper = 'src/goals/goal-texts.py'
@@ -211,8 +211,8 @@ test('selects only notifications and smoke for each favicon or touch icon, but n
   const project = repo()
   const inventory = readPlaywrightInventory(playwrightReport(project.cwd, cases), project.cwd)
   const select = (path: string) => planSelection('impact', [{ path, statuses: [{ source: 'unstaged', status: 'M' }] }], inventory)
-  const iconPaths = ['public/icons/apple-touch-icon.png', ...['light', 'dark'].flatMap(theme =>
-    ['', '-notification'].flatMap(suffix => ['png', 'svg'].map(ext => `public/icons/favicon-${theme}${suffix}.${ext}`)),
+  const iconPaths = ['icons/apple-touch-icon.png', ...['light', 'dark'].flatMap(theme =>
+    ['', '-notification'].flatMap(suffix => ['png', 'svg'].map(ext => `icons/favicon-${theme}${suffix}.${ext}`)),
   )]
   for (const path of iconPaths) {
     const result = select(path)
@@ -220,7 +220,7 @@ test('selects only notifications and smoke for each favicon or touch icon, but n
     expect(names(result), path).toEqual(['starts cleanly', 'badge event', 'remembers theme'])
   }
 
-  const sharedIcon = 'public/icons/pin.svg'
+  const sharedIcon = 'icons/pin.svg'
   expect(select(sharedIcon)).toMatchObject({
     mode: 'full', fallbacks: [{ path: sharedIcon, reason: 'shared browser fixtures or assets' }],
     counts: { discovered: cases.length, uniquePlanned: cases.length },

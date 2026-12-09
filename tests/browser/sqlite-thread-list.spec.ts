@@ -1,4 +1,4 @@
-import { openSidebarOptions, openListOptions, expect, test, type Locator, type Page, type WebSocketRoute } from '../fixtures/browser.ts'
+import { iconPath, openSidebarOptions, openListOptions, expect, test, type Locator, type Page, type WebSocketRoute } from '../fixtures/browser.ts'
 import { replySqlite, replyToThreadCandidates, type CandidateRequest, type CandidateRow } from '../fixtures/thread-candidates.ts'
 
 const pin = { id: '01984de2-8f74-7c91-a3b2-5c5e937cf318', name: 'Pinned', appearance: null }
@@ -425,7 +425,7 @@ test.describe('', { tag: ['@threads', '@protocol'] }, () => {
     await expect(loadThreads).toHaveCSS('justify-self', 'end')
     const chevron = loadThreads.locator('.ui-icon')
     await expect(chevron).toBeVisible()
-    await expect(chevron).toHaveCSS('mask-image', /\/icons\/chevron-down\.svg"\)$/)
+    await expect(chevron).toHaveCSS('mask-image', iconPath('chevron-down'))
 
     fixture.failDirectory(cwd)
     await loadThreads.press('Enter')

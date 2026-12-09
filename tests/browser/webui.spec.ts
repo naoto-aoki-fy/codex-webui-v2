@@ -1,4 +1,4 @@
-import { openSidebarOptions, openListOptions, relatedThreadLink } from '../fixtures/browser.ts'
+import { iconPath, openSidebarOptions, openListOptions, relatedThreadLink } from '../fixtures/browser.ts'
 import { createHash } from 'node:crypto'
 import { workspaceBasename } from '../../src/codex/workspace-path.ts'
 import { animatedWebp } from '../fixtures/preview-images.ts'
@@ -6,7 +6,7 @@ import { replySqlite, replyToThreadCandidates, type CandidateRequest } from '../
 import { readFile } from 'node:fs/promises'
 import { mockWorkspaceCommands } from '../fixtures/workspace-commands.ts'
 import {
-  expect, expectFavicon, markedBrowserBuild, markedHeaders, markedUrl, test,
+  expect, expectFavicon, markedBrowserBuild, markedHeaders, markedUrl, maskIconUrl, test,
   type BrowserContext, type Locator, type Page, type WebSocketRoute,
 } from '../fixtures/browser.ts'
 
@@ -41,7 +41,7 @@ async function selectProjectsView(page: Page) {
 async function expectTablerIcon(control: Locator, name: string) {
   const icon = control.locator(':scope > .ui-icon[aria-hidden=true]')
   await expect(icon).toBeVisible()
-  await expect(icon).toHaveCSS('mask-image', new RegExp('/icons/' + name + '\\.svg"\\)$'))
+  await expect(icon).toHaveCSS('mask-image', iconPath(name))
   await expect(icon).toHaveCSS('background-color', await icon.evaluate(node => getComputedStyle(node).color))
 }
 
@@ -743,7 +743,7 @@ test('pins each sidebar control independently and restores them in menu order at
   for (const [index, name] of [...names].reverse().entries()) {
     await pin(name).press('Space')
     await expect(pin(name)).toHaveAttribute('aria-pressed', 'true')
-    await expect(pin(name).locator('.ui-icon')).toHaveCSS('mask-image', /pin-filled\.svg/)
+    await expect(pin(name).locator('.ui-icon')).toHaveCSS('mask-image', iconPath('pin-filled'))
     await expect(pin(name)).toBeFocused()
     await expect(menu).toBeVisible()
     expect(await pinnedNames()).toEqual(names.slice(names.length - index - 1))
@@ -803,7 +803,7 @@ test('keeps menu and pinned sidebar controls synchronized through reconnect and 
       await expect(status).toHaveAttribute('data-state', state)
       await expect(status).toHaveAttribute('title', label)
       await expect(status.locator('.connection-state-label')).toHaveText(label)
-      await expect(status.locator('.ui-icon')).toHaveCSS('mask-image', new RegExp(icon + '\\.svg'))
+      await expect(status.locator('.ui-icon')).toHaveCSS('mask-image', iconPath(icon))
     }
     for (const action of newThread) await expect(action).toHaveAttribute('aria-disabled', String(state !== 'connected'))
     for (const action of reconnect) {
@@ -997,10 +997,10 @@ test('creates, streams, handles both approvals, interrupts and restores the thre
   const summary = details.locator('summary')
   await expect(details).not.toHaveAttribute('open')
   await expectTablerIcon(summary.locator('.execution-status'), 'clock')
-  await expect(summary.locator('.icon-disclosure')).toHaveCSS('mask-image', /\/icons\/chevron-right\.svg/)
+  await expect(summary.locator('.icon-disclosure')).toHaveCSS('mask-image', iconPath('chevron-right'))
   await summary.press('Enter')
   await expect(details).toHaveAttribute('open')
-  await expect(summary.locator('.icon-disclosure')).toHaveCSS('mask-image', /\/icons\/chevron-down\.svg/)
+  await expect(summary.locator('.icon-disclosure')).toHaveCSS('mask-image', iconPath('chevron-down'))
   await expect(execution.getByLabel('Command output', { exact: true })).toHaveText('fixture output')
   fixture.notify('item/completed', {
     ...base, item: { ...command, status: 'completed', aggregatedOutput: 'fixture output', exitCode: 0 },
@@ -1972,8 +1972,8 @@ test('recovers a failed initial connection from the list and keeps it open on re
   await expect(reconnect).toBeInViewport({ ratio: 1 })
   const settingsIcon = settings.locator('.ui-icon[aria-hidden=true]')
   const reconnectIcon = reconnect.locator('.ui-icon')
-  await expect(settingsIcon).toHaveCSS('mask-image', /icons\/settings\.svg/)
-  await expect(reconnectIcon).toHaveCSS('mask-image', /icons\/refresh\.svg/)
+  await expect(settingsIcon).toHaveCSS('mask-image', iconPath('settings'))
+  await expect(reconnectIcon).toHaveCSS('mask-image', iconPath('refresh'))
   for (const property of ['width', 'height', 'background-color']) {
     await expect(settingsIcon).toHaveCSS(property,
       await reconnectIcon.evaluate((icon, property) => getComputedStyle(icon).getPropertyValue(property), property))
@@ -1982,7 +1982,7 @@ test('recovers a failed initial connection from the list and keeps it open on re
   await expect(status).toHaveAttribute('title', 'Disconnected')
   await expect(statusLabel).toHaveText('Disconnected')
   await expect(statusIcon).toBeVisible()
-  await expect(statusIcon).toHaveCSS('mask-image', /icons\/cloud-off\.svg/)
+  await expect(statusIcon).toHaveCSS('mask-image', iconPath('cloud-off'))
   await settings.press('Enter')
   await expect(dialog.getByRole('heading', { name: 'Connection Settings' })).toBeFocused()
   await dialog.getByLabel('WebSocket URL').fill(remoteEndpoint)
@@ -1995,13 +1995,13 @@ test('recovers a failed initial connection from the list and keeps it open on re
   await openSidebarOptions(page)
   await expect(status).toBeVisible()
   await expect(status).toHaveAttribute('title', 'Connected')
-  await expect(statusIcon).toHaveCSS('mask-image', /icons\/cloud-check\.svg/)
+  await expect(statusIcon).toHaveCSS('mask-image', iconPath('cloud-check'))
   await settings.click()
   await expect(dialog.getByLabel('WebSocket URL')).toHaveValue(remoteEndpoint)
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await fixture.sockets.at(-1)!.close({ code: 1011 })
   await expect(status).toHaveAttribute('title', 'Disconnected')
-  await expect(statusIcon).toHaveCSS('mask-image', /icons\/cloud-off\.svg/)
+  await expect(statusIcon).toHaveCSS('mask-image', iconPath('cloud-off'))
   const initialize = Promise.withResolvers<void>()
   fixture.delayNextInitialize(initialize.promise)
   await openSidebarOptions(page)
@@ -2009,13 +2009,13 @@ test('recovers a failed initial connection from the list and keeps it open on re
   await openSidebarOptions(page)
   await expect(status).toHaveAttribute('title', 'Connecting…')
   await expect(statusLabel).toHaveText('Connecting…')
-  await expect(statusIcon).toHaveCSS('mask-image', /icons\/clock\.svg/)
+  await expect(statusIcon).toHaveCSS('mask-image', iconPath('clock'))
   await expect(reconnect).toBeDisabled()
   initialize.resolve()
   await expect(status).toHaveAttribute('title', 'Connected')
   await expect(statusLabel).toHaveText('Connected')
   await expect(statusIcon).toBeVisible()
-  await expect(statusIcon).toHaveCSS('mask-image', /icons\/cloud-check\.svg/)
+  await expect(statusIcon).toHaveCSS('mask-image', iconPath('cloud-check'))
   await expect(reconnect).toBeEnabled()
   await expect(page.locator('main')).toHaveAttribute('inert', '')
   await reconnect.press('Escape')
@@ -2649,10 +2649,10 @@ test('crossfades only the copied button after clipboard success and restarts on 
     await expect(button).toHaveAttribute('aria-label', label)
     await expect(button).toHaveText('')
     await expect(button).toHaveCSS('border-top-width', '0px')
-    await expect(button.locator('.icon-copy[aria-hidden=true]')).toHaveCSS('mask-image', /\/icons\/copy\.svg/)
-    await expect(button.locator('.icon-check[aria-hidden=true]')).toHaveCSS('mask-image', /\/icons\/check\.svg/)
+    await expect(button.locator('.icon-copy[aria-hidden=true]')).toHaveCSS('mask-image', iconPath('copy'))
+    await expect(button.locator('.icon-check[aria-hidden=true]')).toHaveCSS('mask-image', iconPath('check'))
   }
-  expect(await page.request.get('/icons/check.svg')).toBeOK()
+  expect(await page.request.get(await maskIconUrl(response.locator('.icon-check')))).toBeOK()
 
   await code.focus()
   await page.keyboard.press('Tab')
@@ -3788,7 +3788,7 @@ test('toggles Plan mode from the composer menu and sends the selected per-conver
   await tools.click()
   await expect(plan).toHaveAttribute('aria-pressed', 'true')
   await expect(plan.locator('.icon-check')).toBeVisible()
-  await expect(plan.locator('.icon-check')).toHaveCSS('mask-image', /icons\/check\.svg/)
+  await expect(plan.locator('.icon-check')).toHaveCSS('mask-image', iconPath('check'))
   await settings.click()
   await expect(mode).toHaveValue('plan')
   await mode.selectOption('')
@@ -3875,7 +3875,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
       await expect(button).toHaveAccessibleName(name!)
       await expect(button).toBeEnabled()
       await expect(icon).toHaveAttribute('aria-hidden', 'true')
-      await expect(icon).toHaveCSS('mask-image', new RegExp('/icons/' + asset + '\\.svg'))
+      await expect(icon).toHaveCSS('mask-image', iconPath(asset))
       await expect(icon).toHaveCSS('background-color', await button.evaluate(node => getComputedStyle(node).color))
       await page.keyboard.press('Tab')
       await expect(button).toBeFocused()
@@ -3901,7 +3901,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(plan.locator('.icon-list-check')).toBeVisible()
     await expect(check).toBeVisible()
     await expect(check).toHaveAttribute('aria-hidden', 'true')
-    await expect(check).toHaveCSS('mask-image', /\/icons\/check\.svg/)
+    await expect(check).toHaveCSS('mask-image', iconPath('check'))
     expect((await check.boundingBox())!.x).toBeGreaterThan((await plan.getByText('Plan mode').boundingBox())!.x)
     await page.keyboard.press('Escape')
     await expect(menu).toBeHidden()
@@ -5075,7 +5075,7 @@ test('keeps the conversation actions button borderless and shows keyboard focus 
 test('centers Tabler menu icons in both themes and opens the corresponding actions', { tag: ['@threads', '@fork', '@providers', '@goals-skills'] }, async ({ page }) => {
   await installFixture(page, '**/codex/ws', false, true)
   await page.setViewportSize({ width: 1440, height: 900 })
-  const svg = page.waitForResponse(response => new URL(response.url()).pathname === '/icons/dots.svg')
+  const svg = page.waitForResponse(response => iconPath('dots').test(new URL(response.url()).pathname))
   await page.goto('/#/thread/alpha')
   expect((await svg).ok()).toBe(true)
   const listOptions = page.getByLabel('List options', { exact: true })
@@ -5093,7 +5093,7 @@ test('centers Tabler menu icons in both themes and opens the corresponding actio
     for (const trigger of [listOptions, ...actions.map(({ trigger }) => trigger)]) {
       const icon = trigger.locator('.ui-icon.icon-dots[aria-hidden=true]')
       await expect(icon).toBeVisible()
-      await expect(icon).toHaveCSS('mask-image', /icons\/dots\.svg/)
+      await expect(icon).toHaveCSS('mask-image', iconPath('dots'))
       await expect(icon).toHaveCSS('width', '16px')
       await expect(icon).toHaveCSS('height', '16px')
       const layout = await icon.evaluate(node => {
@@ -6481,7 +6481,7 @@ test('shows sidebar status icons in order and updates them as execution and read
     threadId: 'alpha', status: { type: 'active', activeFlags },
   })
   await expect(unread).toBeVisible()
-  await expect(unread).toHaveAttribute('src', /\/circle-filled\.svg$/)
+  await expect(unread).toHaveAttribute('src', iconPath('circle-filled'))
   expect(await unread.evaluate(async (image: HTMLImageElement) => {
     await image.decode()
     const canvas = document.createElement('canvas')
@@ -6497,6 +6497,7 @@ test('shows sidebar status icons in order and updates them as execution and read
   fixture.notify('thread/name/updated', { threadId: 'alpha', threadName: 'A long thread title '.repeat(12).trim() })
   updateStatus([])
   await expect(running).toBeVisible()
+  await expect(running).toHaveAttribute('src', iconPath('loader-2'))
   await expect.poll(() => running.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
   const unreadBox = (await unread.boundingBox())!
   const runningBox = (await running.boundingBox())!
@@ -6516,9 +6517,10 @@ test('shows sidebar status icons in order and updates them as execution and read
 
   const firstFrame = await running.screenshot()
   await expect.poll(async () => (await running.screenshot()).equals(firstFrame)).toBe(false)
+  const runningUrl = await running.evaluate((image: HTMLImageElement) => image.src)
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await expect.poll(() => running.evaluate((image: HTMLImageElement) => image.currentSrc))
-    .toContain('?motion=reduce')
+    .toBe(`${runningUrl}?motion=reduce#still`)
   const stillFrame = await running.screenshot()
   // Compare frames far enough apart for the spinner to have moved under normal motion settings.
   await page.waitForTimeout(300)
@@ -6531,7 +6533,7 @@ test('shows sidebar status icons in order and updates them as execution and read
     const waiting = row.getByAltText(label, { exact: true })
     await expect(waiting).toBeVisible()
     await expect(waiting).toHaveAttribute('title', label)
-    await expect(waiting).toHaveAttribute('src', /\/exclamation-circle\.svg$/)
+    await expect(waiting).toHaveAttribute('src', iconPath('exclamation-circle'))
     await expect(running).toHaveCount(0)
     await expect(unread).toBeVisible()
   }
@@ -6844,8 +6846,6 @@ test('creates forks directly from the latest and earlier turn icons by keyboard'
   await page.goto('/#/thread/alpha')
   const latest = page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true })
   const turn = page.locator('[data-turn-id=middle]').getByRole('button', { name: 'Fork', exact: true })
-  expect(await page.request.get('/icons/git-fork.svg')).toBeOK()
-
   for (const [button, key, destination] of [[latest, 'Enter', 'fork-1'], [turn, 'Space', 'fork-2']] as const) {
     await expect(button).toBeVisible()
     await expect(button).toHaveText('')
@@ -6854,7 +6854,8 @@ test('creates forks directly from the latest and earlier turn icons by keyboard'
     await expect(button).not.toHaveAttribute('aria-haspopup', 'dialog')
     const icon = button.locator('.ui-icon[aria-hidden=true]')
     await expect(icon).toBeVisible()
-    await expect(icon).toHaveCSS('mask-image', /\/icons\/git-fork\.svg/)
+    await expect(icon).toHaveCSS('mask-image', iconPath('git-fork'))
+    expect(await page.request.get(await maskIconUrl(icon))).toBeOK()
     await button.press(key)
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(page).toHaveURL(new RegExp(`#/thread/${destination}$`))
@@ -9078,8 +9079,8 @@ for (const width of [1280, 390]) {
     await expect(standby).toBeVisible()
     await expect(standby).toHaveAccessibleName('Standby')
     await expect(icon).toHaveAttribute('aria-hidden', 'true')
-    await expect(icon).toHaveCSS('mask-image', /\/icons\/zzz\.svg/)
-    const svg = await page.request.get('/icons/zzz.svg')
+    await expect(icon).toHaveCSS('mask-image', iconPath('zzz'))
+    const svg = await page.request.get(await maskIconUrl(icon))
     expect(svg.ok()).toBe(true)
     expect(await svg.text()).toContain('<path d="M4 12h6l-6 8h6" />')
 
@@ -9463,12 +9464,12 @@ for (const width of [1280, 390]) {
         const artwork = item(name).locator(':scope > .ui-icon').first()
         await expect(artwork).toBeVisible()
         await expect(artwork).toHaveAttribute('aria-hidden', 'true')
-        await expect(artwork).toHaveCSS('mask-image', new RegExp(`/icons/${icon}\\.svg"\\)$`))
+        await expect(artwork).toHaveCSS('mask-image', iconPath(icon))
         await expect(item(name).locator(':scope > .ui-icon')).toHaveCount(name === 'Related threads' ? 2 : 1)
       }))
       const arrow = item('Related threads').locator('.icon-menu-forward')
       await expect(arrow).toHaveAttribute('aria-hidden', 'true')
-      await expect(arrow).toHaveCSS('mask-image', /icons\/chevron-down.svg/)
+      await expect(arrow).toHaveCSS('mask-image', iconPath('chevron-down'))
       const metrics = await buttons.evaluateAll(nodes => nodes.map(node => {
         const style = getComputedStyle(node)
         const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)

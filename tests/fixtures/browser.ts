@@ -1,11 +1,24 @@
 import { readFile } from 'node:fs/promises'
-import { expect, test as base, type Page } from '@playwright/test'
+import { expect, test as base, type Locator, type Page } from '@playwright/test'
 
 export { expect, type BrowserContext, type Locator, type Page, type WebSocketRoute } from '@playwright/test'
 
+// Vite serves source names in dev and adds a content hash in production.
+export function iconPath(name: string, format = 'svg') {
+  return new RegExp(`/icons/${name}(?:-[\\w-]{8})?\\.${format}(?=$|["?#])`)
+}
+
+export function maskIconUrl(icon: Locator) {
+  return icon.evaluate(node => {
+    const match = /^url\("(.*)"\)$/.exec(getComputedStyle(node).maskImage)
+    if (!match) throw new Error('Expected an external mask image URL.')
+    return match[1]
+  })
+}
+
 export async function expectFavicon(page: Page, variant: string) {
   for (const format of ['png', 'svg']) {
-    await expect(page.locator(`#favicon-${format}`)).toHaveAttribute('href', `./icons/favicon-${variant}.${format}`)
+    await expect(page.locator(`#favicon-${format}`)).toHaveAttribute('href', iconPath(`favicon-${variant}`, format))
   }
 }
 

@@ -67,7 +67,7 @@ Nginx serves the WebUI files and forwards the same-origin `/codex/ws` upgrade to
 
 ### Prepare the WebUI and start App Server
 
-- **Release.** Download `codex-webui.zip` or `codex-webui.tar.gz` from GitHub Releases. Extract its contents into `dist/` in your setup directory. Confirm that `dist/index.html` and `dist/assets/` exist, alongside the other files in the archive. In a release-only setup directory, save the linked Nginx template under `deploy/` using its original filename if you follow the rootless commands below.
+- **Release.** Download `codex-webui.zip` or `codex-webui.tar.gz` from GitHub Releases. Extract its contents into `dist/` in your setup directory. Confirm that `dist/index.html`, `dist/assets/` and `dist/icons/` exist, alongside the other files in the archive. In a release-only setup directory, save the linked Nginx template under `deploy/` using its original filename if you follow the rootless commands below.
 - **Source.** From the repository root, run the following commands with a [supported Node.js version](#automated-checks). The build creates the same `dist/` layout.
 
   ```sh
@@ -232,7 +232,7 @@ If a local Vite config overrides the HMR address, remove that override to let th
 
 Tabs on the same WebUI build and in the same browser sharing context use a SharedWorker to share a WebSocket for each normalized App Server URL. **Reconnect** replaces the connection for the tabs on that URL. Reloading or switching destinations affects that tab's participation. The last tab leaving a destination closes its socket. A blocked or unsupported SharedWorker uses a WebSocket from each tab.
 
-Publish the entire `dist/` directory, including its worker JavaScript in `assets/`. The worker URL resolves under the same deployment subpath as the page. Serve the worker with the JavaScript MIME type. If a Content Security Policy restricts workers, allow the page origin in `worker-src`. If the worker response has its own CSP, allow the App Server URL and the codec CDN in its `connect-src` as applicable. The worker uses the same native WebSocket URL and browser Origin as the page connection, so the existing proxy Origin and authentication settings apply.
+Publish the entire `dist/` directory, including the worker JavaScript in `assets/` and the content-hashed images in `icons/`. Deploy the HTML and these directories from the same build. The worker URL resolves under the same deployment subpath as the page. Serve the worker with the JavaScript MIME type. If a Content Security Policy restricts workers, allow the page origin in `worker-src`. If the worker response has its own CSP, allow the App Server URL and the codec CDN in its `connect-src` as applicable. The worker uses the same native WebSocket URL and browser Origin as the page connection, so the existing proxy Origin and authentication settings apply.
 
 ## WebSocket compression
 
@@ -289,7 +289,7 @@ Keep any other existing CSP directives and sources required by the deployment. I
 | Configuration error | Run the documented `nginx -t` command. Use the file and line number it reports. For development, put `map` in `http` and both locations inside `server`. |
 | Permission denied for PID, log, or temporary files | For rootless or Pages Nginx, check that the prefix is the documented runtime directory and that your user can write its files and subdirectories. Check parent directory traversal permissions and launch with `-e stderr` to direct startup diagnostics to the terminal. |
 | Port already in use | On Linux, inspect listeners with `ss -ltn`. Stop the conflicting instance that you own or choose a free Nginx port and update the browser URL and Serve target accordingly. In Vite mode, `--strictPort` reports a conflict on `5173`. |
-| Static files missing or wrong MIME type | Run `npm run build`, check `dist/index.html` and `dist/assets/`, then inspect the failing asset URL and response `Content-Type` in the browser. JavaScript must have a JavaScript MIME type and CSS must be `text/css`. |
+| Static files missing or wrong MIME type | Run `npm run build`, check `dist/index.html`, `dist/assets/` and `dist/icons/`, then inspect the failing asset URL and response `Content-Type` in the browser. JavaScript must have a JavaScript MIME type and CSS must be `text/css`. |
 | HTTP 400 on the WebSocket request | Verify the request uses a WebSocket upgrade. A plain HTTP request to `/codex/ws` can return 400. Check that any proxy in front of Nginx supports WebSocket upgrades. |
 | HTTP 403 | For a WebSocket upgrade through the production or Pages proxy, check the request's exact Origin against the allowlist. For static files, check permissions and directory indexes. In Vite mode, check the hostname allowlist. |
 | HTTP 404 | Check the requested path and the build output. The WebSocket location matches exactly `/codex/ws`, and the trailing slash in `proxy_pass http://127.0.0.1:4500/;` sends it to upstream `/`. |

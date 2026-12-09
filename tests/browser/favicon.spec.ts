@@ -1,6 +1,33 @@
-import { expect, expectFavicon, test } from '../fixtures/browser.ts'
+import { expect, expectFavicon, iconPath, test, type Page, type WebSocketRoute } from '../fixtures/browser.ts'
 
 const badgePath = 'M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76'
+
+const faviconUrl = (page: Page, format: string) =>
+  page.locator(`#favicon-${format}`).evaluate((link: HTMLLinkElement) => link.href)
+
+async function openFaviconPage(page: Page, colorScheme: 'light' | 'dark') {
+  await page.emulateMedia({ colorScheme })
+  let session: WebSocketRoute
+  await page.routeWebSocket('**/codex/ws', socket => {
+    session = socket
+    socket.onMessage(raw => {
+      const { id, method } = JSON.parse(String(raw))
+      if (id === undefined) return
+      const result = method === 'initialize' ? { userAgent: 'fixture' } : { data: [], nextCursor: null }
+      socket.send(JSON.stringify({ id, result }))
+    })
+  })
+  await page.goto('/')
+  await expect(page.locator('#status .connection-state-label')).toHaveText('Connected')
+  return async () => {
+    await page.evaluate(() => Object.defineProperty(document, 'hidden', { value: true }))
+    session.send(JSON.stringify({
+      method: 'turn/completed',
+      params: { threadId: 'favicon-thread', turn: { id: 'favicon-turn', status: 'completed', error: null, items: [] } },
+    }))
+    await expectFavicon(page, `${colorScheme}-notification`)
+  }
+}
 
 test.describe('', { tag: '@notifications' }, () => {
   for (const [colorScheme, color, ink] of [
@@ -8,8 +35,7 @@ test.describe('', { tag: '@notifications' }, () => {
     ['dark', '#ededed', 237],
   ] as const) {
     test(`uses the ${colorScheme} favicons at startup and serves both states`, async ({ page }) => {
-      await page.emulateMedia({ colorScheme })
-      await page.goto('/')
+      const lightBadge = await openFaviconPage(page, colorScheme)
 
       const icons = page.locator('link[rel="icon"]')
       await expect(icons).toHaveCount(2)
@@ -21,13 +47,12 @@ test.describe('', { tag: '@notifications' }, () => {
       await expect(icons.nth(1)).toHaveAttribute('sizes', 'any')
       await expectFavicon(page, colorScheme)
 
-      const href = await page.locator('#favicon-svg').evaluate((link: HTMLLinkElement) => link.href)
       for (const notification of [false, true]) {
-        const stem = `favicon-${colorScheme}${notification ? '-notification' : ''}`
-        const png = await page.request.get(new URL(`${stem}.png`, href).href)
+        if (notification) await lightBadge()
+        const png = await page.request.get(await faviconUrl(page, 'png'))
         expect(png.ok()).toBeTruthy()
         expect(png.headers()['content-type']).toContain('image/png')
-        const response = await page.request.get(new URL(`${stem}.svg`, href).href)
+        const response = await page.request.get(await faviconUrl(page, 'svg'))
         expect(response.ok()).toBeTruthy()
         expect(response.headers()['content-type']).toContain('image/svg+xml')
         const svg = await response.text()
@@ -47,16 +72,14 @@ test.describe('', { tag: '@notifications' }, () => {
     })
 
     test(`renders the ${colorScheme} notification SVG and PNG at 16, 32, and 192 px`, async ({ page }) => {
-      await page.route('**/favicon-preview', route => route.fulfill({
-        contentType: 'text/html', body: '<!doctype html><title>Favicon preview</title>',
-      }))
-      await page.goto('/favicon-preview')
+      const lightBadge = await openFaviconPage(page, colorScheme)
+      await lightBadge()
       for (const [format, intrinsicSize] of [['svg', 24], ['png', 192]] as const) {
-        const rendered = await page.evaluate(async ({ format, colorScheme }) => {
+        const rendered = await page.evaluate(async url => {
           const results = []
           for (const size of [16, 32, 192]) {
             const image = new Image(size, size)
-            image.src = `./icons/favicon-${colorScheme}-notification.${format}`
+            image.src = url
             await image.decode()
             document.body.append(image)
             const { width, height } = image.getBoundingClientRect()
@@ -75,7 +98,7 @@ test.describe('', { tag: '@notifications' }, () => {
             })
           }
           return results
-        }, { format, colorScheme })
+        }, await faviconUrl(page, format))
         for (const sample of rendered) {
           expect(sample.dimensions).toEqual([intrinsicSize, intrinsicSize])
           expect(sample.displaySize).toEqual([sample.size, sample.size])
@@ -104,7 +127,8 @@ test.describe('', { tag: '@notifications' }, () => {
     const pageTimeOrigin = await page.evaluate(() => performance.timeOrigin)
     const touchIcon = page.locator('link[rel="apple-touch-icon"]')
     await expect(touchIcon).toHaveAttribute('sizes', '180x180')
-    await expect(touchIcon).toHaveAttribute('href', './icons/apple-touch-icon.png')
+    await expect(touchIcon).toHaveAttribute('href', iconPath('apple-touch-icon', 'png'))
+    const touchHref = await touchIcon.getAttribute('href')
     const touchIconSize = await touchIcon.evaluate(async (link: HTMLLinkElement) => {
       const image = new Image()
       image.src = link.href
@@ -117,7 +141,7 @@ test.describe('', { tag: '@notifications' }, () => {
     for (const colorScheme of ['dark', 'light'] as const) {
       await page.emulateMedia({ colorScheme })
       await expectFavicon(page, colorScheme)
-      await expect(touchIcon).toHaveAttribute('href', './icons/apple-touch-icon.png')
+      await expect(touchIcon).toHaveAttribute('href', touchHref!)
       expect(await page.evaluate(() => performance.timeOrigin)).toBe(pageTimeOrigin)
     }
   })

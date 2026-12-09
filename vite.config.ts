@@ -3,13 +3,27 @@ import { fileURLToPath } from 'node:url'
 import { build, defineConfig, normalizePath, type Plugin, type UserConfig } from 'vite'
 
 const assetsDir = 'assets'
+const iconsDir = 'icons'
+const iconsRoot = normalizePath(fileURLToPath(new URL('./icons', import.meta.url)))
 const websocket = normalizePath(fileURLToPath(new URL('./src/transport/websocket.ts', import.meta.url)))
 const codec = fileURLToPath(new URL('./src/transport/zstd.ts', import.meta.url))
 
 export default defineConfig(async ({ command, mode }) => {
   const config = {
     base: './',
-    build: { assetsDir, reportCompressedSize: false },
+    build: {
+      assetsDir,
+      reportCompressedSize: false,
+      assetsInlineLimit: file => posix.dirname(normalizePath(file)) === iconsRoot ? false : undefined,
+      rolldownOptions: {
+        output: {
+          assetFileNames: ({ originalFileNames }) => {
+            const directory = originalFileNames.some(file => posix.dirname(file) === iconsDir) ? iconsDir : assetsDir
+            return `${directory}/[name]-[hash].[ext]`
+          },
+        },
+      },
+    },
     worker: { format: 'es' },
   } satisfies UserConfig
   if (command !== 'build') return config

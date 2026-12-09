@@ -1,3 +1,6 @@
+The source icon paths below are relative to the project root. Vite emits
+them as icons/<name>-<content-hash>.<extension> in the distribution.
+
 Tabler Icons v3.54.0
 
 Official source: https://github.com/tabler/tabler-icons/tree/b017fb60d39cdbbbac76cf318feb8b91cd9452df/icons

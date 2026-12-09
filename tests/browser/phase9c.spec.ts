@@ -1,4 +1,4 @@
-import { openSidebarOptions, expect, expectFavicon, test, type Page, type WebSocketRoute } from '../fixtures/browser.ts'
+import { iconPath, openSidebarOptions, expect, expectFavicon, test, type Page, type WebSocketRoute } from '../fixtures/browser.ts'
 
 const remote = 'wss://destination-secret.example/codex/ws?token=url-secret'
 const thread = { id: 'thread-secret', name: 'Fixture thread', cwd: '/path-secret', createdAt: 1, status: { type: 'idle' } }
@@ -475,7 +475,7 @@ test('preserves the lit favicon through theme changes and reconnect and clears i
   await expectFavicon(page, 'dark-notification')
   server.send(question('coalesced'))
   await expect(page.locator('#user-input-summary')).toHaveText('1 pending question request')
-  await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute('href', './icons/apple-touch-icon.png')
+  await expect(page.locator('link[rel="apple-touch-icon"]')).toHaveAttribute('href', iconPath('apple-touch-icon', 'png'))
   await expectFavicon(page, 'dark-notification')
 
   await server.sessions[0].socket.close({ code: 1011 })
