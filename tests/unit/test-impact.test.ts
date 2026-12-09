@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, expect, test } from 'vitest'
 import { gitChanges, planSelection, readPlaywrightInventory, runCommand } from '../../scripts/test-impact.mjs'
 
-const favicon = 'public/favicon-dark.svg'
+const favicon = 'public/icons/favicon/favicon-dark.svg'
 const recovery = 'src/ui/message-recovery.ts'
 const markdown = 'src/ui/markdown.ts'
 const goalHelper = 'src/goals/goal-texts.py'
@@ -314,6 +314,20 @@ test('unions every case of a modified mixed spec regardless of tags', () => {
   expect(result.selected[1].reasons).toEqual(['area:notifications', `spec:${changedSpec}`])
 })
 
+test('selects only notifications and smoke for each favicon and the Apple Touch Icon', () => {
+  const paths = ['light', 'dark'].flatMap(theme => ['', '-notification'].flatMap(state =>
+    ['png', 'svg'].map(format => `public/icons/favicon/favicon-${theme}${state}.${format}`)))
+  const cwd = fileURLToPath(new URL('../../', import.meta.url))
+  const inventory = readPlaywrightInventory(playwrightReport(cwd, cases), cwd)
+  for (const path of [...paths, 'public/apple-touch-icon.png']) {
+    const result = planSelection('impact', [{ path, statuses: [{ source: 'unstaged', status: 'M' }] }], inventory)
+    expect(result.mode, path).toBe('affected')
+    expect(result.fallbacks).toEqual([])
+    expect(result.counts.groups).toEqual({ smoke: 1, 'area:notifications': 2 })
+    expect(names(result)).toEqual(['starts cleanly', 'badge event', 'remembers theme'])
+  }
+})
+
 test('takes both sides of an actual Git rename into account', () => {
   const project = repo()
   project.git('mv', '--', recovery, 'src/ui/favicon.ts')
@@ -338,7 +352,7 @@ test.each(['deleted', 'renamed'])('falls back to full for a %s browser spec', mu
 test.each([
   'src/state/app.ts', 'src/transport/websocket.ts', 'src/rpc/client.ts', 'src/protocol/generated/mvp.ts',
   'tests/fixtures/browser.ts', 'scripts/test-impact-map.mjs', 'tests/unit/test-impact.test.ts',
-  'package-lock.json', 'playwright.config.ts', 'unknown-directory/example',
+  'package-lock.json', 'playwright.config.ts', 'public/icons/x.svg', 'unknown-directory/example',
 ])('falls back visibly and selects the whole inventory for %s', path => {
   const project = repo()
   project.edit(path)

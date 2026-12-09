@@ -12,7 +12,7 @@ export function mountFavicon(app: AppState) {
 
   const render = () => {
     const theme = darkTheme.matches ? 'dark' : 'light'
-    const stem = `./favicon-${theme}${lit ? '-notification' : ''}`
+    const stem = `./icons/favicon/favicon-${theme}${lit ? '-notification' : ''}`
     for (const { format, link } of icons) {
       const href = `${stem}.${format}`
       if (link && link.getAttribute('href') !== href) link.setAttribute('href', href)

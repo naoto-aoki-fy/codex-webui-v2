@@ -365,6 +365,14 @@ Type checking, 649 unit tests, 322 mocked Chrome tests and the production build 
 
 The browser now gets a transparent 192 × 192 PNG link followed by a scalable SVG link. Both follow the active theme and notification state. A separate 180 × 180 Apple Touch Icon uses the regular light artwork and an opaque `#fcfcfc` background. Mocked Chrome verified startup, theme changes without reload, badge activation and dismissal, reconnect, Standby, destination changes and cross-tab independence for both links. A local Nginx smoke test served the production build at `/` and `/codex-webui-v2/` and verified all nine icons, relative link resolution, MIME types, decoded PNG dimensions, transparency, the dot color and the distribution notice. On-device checks are pending for the affected iPhone Chrome screen, Safari and a newly added Home Screen shortcut. [Architecture](architecture.md#browser-notifications-and-connection-diagnostics)
 
+## Favicon asset paths
+
+The eight unchanged favicon files now live in `public/icons/favicon/` and are emitted to `dist/icons/favicon/`. Initial HTML and live theme and notification updates use the same relative `./icons/favicon/` URLs. The Apple Touch Icon and operation icons keep their existing paths. A favicon-only impact scenario selected 23 of 394 Chrome cases, covering notifications and smoke.
+
+**Partial verification.** `npm run verify:partial -- --base 381121afdf3e074cfc577ac971720e172f16aef1` exited 0 in 447.11 s wall time. Type checking and all 418 Vitest tests passed. Python passed 69 of 72 cases with three platform skips. Shared HTML and test infrastructure changes triggered unfiltered coverage. All 394 mocked Chrome 158.0.8127.36 cases matched the plan and passed in 393.60 s with four workers, no skips and no retries, including theme switching and notification dot display and clearing.
+
+A separate local Nginx check served the production build at `/` and `/codex-webui-v2/`. At both mounts, the initial HTML's PNG, SVG and Apple Touch Icon links resolved. All eight favicons had the expected `image/png` or `image/svg+xml` MIME type and matched the baseline bytes. All eight old URLs returned 404 at both mounts. This is local production-build and mocked browser evidence, not native App Server, authenticated-provider or hosted deployment verification.
+
 ## Tabler operation icons
 
 The sidebar, project actions, composer, Copy controls, Markdown quote headers and command summaries use Tabler Icons v3.54.0. The 10 existing icon paths matched the pinned upstream reference. The Tabler icons carry their source references and the complete MIT license, also distributed in `THIRD-PARTY-NOTICES.txt`.

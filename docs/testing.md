@@ -79,12 +79,12 @@ git -C "$SCENARIO" -c user.name='Impact benchmark' -c user.email='impact@example
   -c commit.gpgsign=false commit --allow-empty -qm 'Benchmark baseline'
 SCENARIO_SHA=$(git -C "$SCENARIO" rev-parse --verify HEAD)
 
-mkdir -p "$SCENARIO/public" "$SCENARIO/src/ui"
-touch "$SCENARIO/public/favicon-dark-notification.svg"
+mkdir -p "$SCENARIO/public/icons/favicon" "$SCENARIO/src/ui"
+touch "$SCENARIO/public/icons/favicon/favicon-dark-notification.svg"
 time env GIT_DIR="$SCENARIO/.git" GIT_WORK_TREE="$SCENARIO" \
   npm --silent run test:affected -- --base "$SCENARIO_SHA" --workers=1 --retries=0 --json
 
-rm "$SCENARIO/public/favicon-dark-notification.svg"
+rm "$SCENARIO/public/icons/favicon/favicon-dark-notification.svg"
 touch "$SCENARIO/src/ui/message-recovery.ts"
 time env GIT_DIR="$SCENARIO/.git" GIT_WORK_TREE="$SCENARIO" \
   npm --silent run test:affected -- --base "$SCENARIO_SHA" --workers=1 --retries=0 --json

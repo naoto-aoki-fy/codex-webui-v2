@@ -56,7 +56,7 @@ test.describe('', { tag: '@notifications' }, () => {
           const results = []
           for (const size of [16, 32, 192]) {
             const image = new Image(size, size)
-            image.src = `/favicon-${colorScheme}-notification.${format}`
+            image.src = `./icons/favicon/favicon-${colorScheme}-notification.${format}`
             await image.decode()
             document.body.append(image)
             const { width, height } = image.getBoundingClientRect()
