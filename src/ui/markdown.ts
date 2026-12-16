@@ -3,9 +3,11 @@ import { loadMarkdown, type MarkdownLexer } from './markdown-loader.ts'
 import { copyAction, copyableBlock, element, scrollableText, setText } from './text-block.ts'
 import { localFileReference } from '../workspace/file-reference.ts'
 import { conversationFile, type ConversationFiles } from './conversation-file.ts'
+import { formulaInput, mathExtensions, type MathToken } from './markdown-math.ts'
+import { formulaSource, MathFormulas, type Formula } from './math-formulas.ts'
 
 export function parseMarkdown(source: string, lexer: MarkdownLexer) {
-  return lexer(source, { gfm: true, breaks: true })
+  return lexer(source, { gfm: true, breaks: true, extensions: mathExtensions })
 }
 
 export function safeLink(href: string, base: string) {
@@ -62,20 +64,23 @@ function codeBlock(language: string, signal: AbortSignal) {
 }
 
 type FileLinks = { files: ConversationFiles; panels: HTMLElement[] }
+type MarkdownToken = MarkedToken | MathToken
+type RenderMath = (token: MathToken) => HTMLElement
 
-function appendTokens(parent: ParentNode, tokens: readonly MarkedToken[], signal: AbortSignal, depth: number, files?: FileLinks) {
+function appendTokens(parent: ParentNode, tokens: readonly MarkdownToken[], signal: AbortSignal, depth: number,
+  files?: FileLinks, math?: RenderMath) {
   for (const token of tokens) {
-    const node = renderToken(token, signal, depth, files)
+    const node = renderToken(token, signal, depth, files, math)
     if (node) parent.append(node)
   }
 }
 
-function renderToken(token: MarkedToken, signal: AbortSignal, depth: number, files?: FileLinks): Node | null {
+function renderToken(token: MarkdownToken, signal: AbortSignal, depth: number, files?: FileLinks, math?: RenderMath): Node | null {
   if (depth >= 100) return document.createTextNode(token.raw)
   function container(tag: keyof HTMLElementTagNameMap, children = 'tokens' in token ? token.tokens : undefined,
     links: FileLinks | null | undefined = files) {
     const node = element(tag)
-    appendTokens(node, (children ?? []) as MarkedToken[], signal, depth + 1, links ?? undefined)
+    appendTokens(node, (children ?? []) as MarkdownToken[], signal, depth + 1, links ?? undefined, math)
     return node
   }
 
@@ -93,6 +98,7 @@ function renderToken(token: MarkedToken, signal: AbortSignal, depth: number, fil
   }
 
   switch (token.type) {
+    case 'math': return math ? math(token) : formulaSource(token)
     case 'space':
     case 'def': return null
     case 'heading': {
@@ -113,7 +119,7 @@ function renderToken(token: MarkedToken, signal: AbortSignal, depth: number, fil
     case 'list': {
       const list = token.ordered ? element('ol') : element('ul')
       if (list instanceof HTMLOListElement && typeof token.start === 'number') list.start = token.start
-      appendTokens(list, token.items, signal, depth + 1, files)
+      appendTokens(list, token.items, signal, depth + 1, files, math)
       return list
     }
     case 'list_item': return block('li', undefined, true)
@@ -182,7 +188,7 @@ function renderToken(token: MarkedToken, signal: AbortSignal, depth: number, fil
     case 'text':
       if (token.tokens) {
         const fragment = document.createDocumentFragment()
-        appendTokens(fragment, token.tokens as MarkedToken[], signal, depth + 1, files)
+        appendTokens(fragment, token.tokens as MarkdownToken[], signal, depth + 1, files, math)
         return fragment
       }
       return document.createTextNode(token.escaped ? token.text : decodeReferences(token.text))
@@ -190,15 +196,24 @@ function renderToken(token: MarkedToken, signal: AbortSignal, depth: number, fil
   }
 }
 
-type Block = { type: MarkedToken['type']; raw: string; node: Node; code?: ReturnType<typeof codeBlock>; files?: AbortController }
+type Block = {
+  type: MarkdownToken['type']
+  raw: string
+  node: Node
+  code?: ReturnType<typeof codeBlock>
+  files?: AbortController
+  formulas?: Formula[]
+}
 
-export function createMarkdownView(timeline: HTMLElement, upgrade: (render: () => void) => void) {
+export function createMarkdownView(timeline: HTMLElement, upgrade: (render: () => void) => void,
+  updateMath: (render: () => void) => void) {
   let lexer: MarkdownLexer | undefined
   let requested = false
   const pending = new WeakMap<HTMLElement, () => void>()
+  const formulas = new MathFormulas(timeline, updateMath)
 
   function renderBody(root: HTMLElement, signal: AbortSignal, files?: ConversationFiles) {
-    const render = markdownRenderer(root, signal, files)
+    const render = markdownRenderer(root, signal, formulas, files)
     let latest = ''
     return (source: string) => {
       latest = source
@@ -222,18 +237,27 @@ export function createMarkdownView(timeline: HTMLElement, upgrade: (render: () =
     }
   }
 
-  return { renderBody, lexer: () => lexer }
+  return { renderBody, lexer: () => lexer, formulas }
 }
 
 export type MarkdownView = ReturnType<typeof createMarkdownView>
 
-function markdownRenderer(root: HTMLElement, signal: AbortSignal, files?: ConversationFiles) {
+function markdownRenderer(root: HTMLElement, signal: AbortSignal, formulas: MathFormulas, files?: ConversationFiles) {
   let previousSource: string | undefined
   let previousLinks = ''
   let blocks: Block[] = []
   let previousLexer: MarkdownLexer | undefined
+  function retire(block: Block, retained?: ReadonlySet<Formula>) {
+    block.files?.abort()
+    for (const entry of block.formulas ?? []) if (!retained?.has(entry)) formulas.dispose(entry)
+  }
+  signal.addEventListener('abort', () => {
+    for (const block of blocks) retire(block)
+    blocks = []
+  }, { once: true })
+
   function showPlain(source: string) {
-    for (const block of blocks) block.files?.abort()
+    for (const block of blocks) retire(block)
     root.classList.toggle('markdown-plain', !!source)
     root.textContent = source
     blocks = []
@@ -241,7 +265,7 @@ function markdownRenderer(root: HTMLElement, signal: AbortSignal, files?: Conver
   }
 
   return (source: string, lexer: MarkdownLexer | undefined) => {
-    if (source === previousSource && lexer === previousLexer) return
+    if (signal.aborted || (source === previousSource && lexer === previousLexer)) return
     previousSource = source
     previousLexer = lexer
     if (!lexer) {
@@ -261,7 +285,7 @@ function markdownRenderer(root: HTMLElement, signal: AbortSignal, files?: Conver
     const next: Block[] = []
     // A new reference definition can change links in previously settled blocks.
     let prefixUnchanged = links === previousLinks
-    for (const token of tokens as MarkedToken[]) {
+    for (const token of tokens as MarkdownToken[]) {
       if (token.type === 'space' || token.type === 'def') continue
       const old = blocks[next.length]
       if (prefixUnchanged && old?.type === token.type && old.raw === token.raw) {
@@ -278,14 +302,30 @@ function markdownRenderer(root: HTMLElement, signal: AbortSignal, files?: Conver
         const fragment = element('div')
         const controller = files ? new AbortController() : undefined
         const panels: HTMLElement[] = []
+        // The streaming tail can change a paragraph while leaving its math intact.
+        const reuse = new Map<string, Formula[]>()
+        for (const entry of old?.formulas?.slice().reverse() ?? []) {
+          const key = entry.input[0] + entry.source.textContent
+          let matches = reuse.get(key)
+          if (!matches) reuse.set(key, matches = [])
+          matches.push(entry)
+        }
+        const rendered: Formula[] = []
         appendTokens(fragment, [token], controller ? AbortSignal.any([signal, controller.signal]) : signal, 0,
-          files && { files, panels })
+          files && { files, panels }, token => {
+            const input = formulaInput(token)
+            if (!input) return formulaSource(token)
+            const entry = reuse.get(input[0] + token.source)?.pop() ?? formulas.create(token, input)
+            rendered.push(entry)
+            return entry.node
+          })
         fragment.append(...panels)
-        next.push({ type: token.type, raw: token.raw, node: fragment, files: controller })
+        next.push({ type: token.type, raw: token.raw, node: fragment, files: controller, formulas: rendered })
       }
     }
     const retained = new Set(next.map(block => block.node))
-    for (const block of blocks) if (!retained.has(block.node)) block.files?.abort()
+    const retainedMath = new Set(next.flatMap(block => block.formulas ?? []))
+    for (const block of blocks) if (!retained.has(block.node)) retire(block, retainedMath)
     for (const node of Array.from(root.childNodes)) if (!retained.has(node)) root.removeChild(node)
     let cursor = root.firstChild
     for (const { node } of next) {

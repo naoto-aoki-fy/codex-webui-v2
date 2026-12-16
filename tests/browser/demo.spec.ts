@@ -307,7 +307,7 @@ test('loads and reloads the lazy demo from a production build at a Pages subpath
   const requested: string[] = []
   const served = new Map(result.output.map(file => [base + file.fileName, file.type === 'chunk' ? file.code : file.source]))
   served.set(base, served.get(base + 'index.html')!)
-  const mime: Record<string, string> = { '': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }
+  const mime: Record<string, string> = { '': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' }
   const server = createServer((request, response) => {
     const { pathname } = new URL(request.url!, 'http://localhost')
     requested.push(pathname)
@@ -363,8 +363,14 @@ test('loads and reloads the lazy demo from a production build at a Pages subpath
     expect(requested).toContain(base + demoEntry!.fileName)
     await page.getByRole('button', { name: 'Send', exact: true }).click()
     await expect(page.locator('#demo-status')).toHaveText(done)
+    const mathBase = base + 'mathjax-4.1.3/'
+    expect(requested.filter(path => path.startsWith(mathBase))).toEqual([])
     await page.getByRole('link', { name: /Drafting Release Notes/ }).click()
     await expect(page.getByRole('heading', { name: 'Trail Notes 0.4' })).toBeVisible()
+    await expect(page.locator('#timeline mjx-container[jax="CHTML"]')).toBeVisible()
+    await page.evaluate(() => document.fonts.ready.then(() => undefined))
+    expect(requested.filter(path => path === mathBase + 'startup.js')).toHaveLength(1)
+    expect(requested.some(path => path.startsWith(mathBase) && path.endsWith('.woff2'))).toBe(true)
     await assertIsolated()
 
     await page.reload()

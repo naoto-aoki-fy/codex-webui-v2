@@ -346,7 +346,7 @@ export class Timeline {
   ) {
     this.markdown = createMarkdownView(root, render => {
       standby.render(() => this.preserveReadingPosition(render, true, '.markdown'))
-    })
+    }, render => this.preserveReadingPosition(render, true))
     this.observer = new IntersectionObserver(entries => {
       if (standby.active) return
       for (const entry of entries) {
@@ -358,6 +358,10 @@ export class Timeline {
         .filter(node => this.visible.has(node)).map(node => (node as HTMLElement).dataset.turnId!))
     }, { root: scroll, threshold: [0, 0.00001] })
   }
+
+  setMathActive(active: boolean) { this.markdown.formulas.setActive(active) }
+
+  setMathEnabled(enabled: boolean) { this.markdown.formulas.setEnabled(enabled) }
 
   metadata(conversation: Conversation | undefined, snapshot?: Snapshot, modeTurns?: ReadonlySet<string>) {
     const previous = this.snapshot

@@ -14,6 +14,10 @@ import { fastModel, model, modes, otherModel } from '../fixtures/composer.ts'
 
 type Frame = { id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown }
 type ForkOutcome = 'saved' | 'rejected' | 'uncertain'
+type MathJaxWindow = Window & { MathJax: {
+  typesetPromise(elements: HTMLElement[]): Promise<void>
+  startup: { document: { getMathItemsWithin(elements: Element[]): unknown[] } }
+} }
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQMgkDAAD4AJ3MaiF4AAAAAElFTkSuQmCC', 'base64')
 const imageUrl = `data:image/png;base64,${png.toString('base64')}`
@@ -3022,6 +3026,265 @@ test('renders historical Markdown with safe links and without active HTML or emb
   const user = page.locator('[data-type=userMessage] .markdown')
   await expect(user.getByRole('heading', { name: 'Original' })).toBeVisible()
   await expect(user.locator('strong')).toHaveText('literal')
+})
+
+test('preserves incomplete formulas and skips code and currency in saved messages', { tag: ['@history', '@persistence'] }, async ({ page }) => {
+  const fixture = await installFixture(page)
+  const partial = String.raw`\(\frac{\{x\}}{2}`
+  const source = ['The price is $5 and $10.', '', '`$inline$`', '', '```tex', '$$fenced$$', '```', '', partial].join('\n')
+  fixture.setRecentItems([agent(source),
+    { id: 'result', type: 'commandExecution', command: 'fixture', status: 'completed', aggregatedOutput: '$result$' },
+    { id: 'change', type: 'fileChange', status: 'completed', changes: [{ path: 'file.txt', kind: { type: 'add' }, diff: '+$diff$' }] },
+  ])
+  const mathRequests: string[] = []
+  page.on('request', request => { if (request.url().includes('/mathjax')) mathRequests.push(request.url()) })
+  await page.goto('/#/thread/alpha')
+  const body = page.locator('[data-turn-id=recent] [data-type=agentMessage] .markdown')
+  await expect(body.locator('.markdown-math')).toHaveText(partial)
+  await expect(body.locator('code')).toHaveText(['$inline$', '$$fenced$$'])
+  await expect(body.getByText('The price is $5 and $10.', { exact: true })).toBeVisible()
+  await expect(page.locator('[data-type=commandExecution]')).toContainText('$result$')
+  await expect(page.locator('[data-type=fileChange]')).toContainText('$diff$')
+  expect(mathRequests).toEqual([])
+})
+
+test('renders sent and streaming formulas once and copies the original Markdown after reload', {
+  tag: ['@history', '@composer', '@persistence'],
+}, async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => {
+      Reflect.set(window, 'lastMathCopy', text)
+    } } })
+  })
+  const source = String.raw`**Calculate** $\int_0^1 t\,dt$.`
+  const copy = () => page.evaluate(() => Reflect.get(window, 'lastMathCopy'))
+  const loads: string[] = []
+  page.on('request', request => { if (request.url().endsWith('/mathjax-4.1.3/startup.js')) loads.push(request.url()) })
+  await page.goto('/#/thread/alpha')
+  await expect(page.getByText('Recent history')).toBeVisible()
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  await draft.fill(source)
+  await expect(draft).toHaveValue(source)
+  expect(loads).toEqual([])
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+
+  const live = page.locator('[data-turn-id=live]')
+  const user = live.locator('[data-type=userMessage]')
+  const answer = live.locator('[data-type=agentMessage]')
+  await expect(user.locator('mjx-container')).toBeVisible()
+  const sent = fixture.frames.find(frame => frame.method === 'turn/start')?.params?.input
+  expect(sent).toMatchObject([{ type: 'text', text: source }])
+  await user.getByRole('button', { name: 'Copy message text' }).click()
+  expect(await copy()).toBe(source)
+
+  const base = { threadId: 'alpha', turnId: 'live', itemId: 'response' }
+  const delta = (text: string) => fixture.notify('item/agentMessage/delta', { ...base, delta: text })
+  const partial = String.raw`\(\frac{1}{2}`
+  delta(partial)
+  await expect(answer.locator('.markdown-math')).toHaveText(partial)
+  await expect(answer.locator('mjx-container')).toHaveCount(0)
+  delta(String.raw`\)`)
+  const inline = answer.locator('mjx-container').first()
+  await expect(inline).toBeVisible()
+  await inline.evaluate(node => node.setAttribute('data-retained', 'yes'))
+  const display = '\n\n$$\n' + String.raw`\begin{pmatrix} 1 & 2 \\ 3 & \sum_i x_i \end{pmatrix}` + '\n$$'
+  delta(' with more explanation.' + display)
+  await expect(answer.locator('mjx-container')).toHaveCount(2)
+  await expect(inline).toHaveAttribute('data-retained', 'yes')
+  expect(loads).toHaveLength(1)
+  const reply = 'Streamed ' + partial + String.raw`\)` + ' with more explanation.' + display
+  await answer.getByRole('button', { name: 'Copy response' }).click()
+  expect(await copy()).toBe(reply)
+
+  fixture.setRecentItems([{ id: 'prompt', type: 'userMessage', content: sent }, agent(reply)])
+  await page.reload()
+  const saved = page.locator('[data-turn-id=recent]')
+  await expect(saved.locator('[data-type=userMessage] mjx-container')).toHaveCount(1)
+  await expect(saved.locator('[data-type=agentMessage] mjx-container')).toHaveCount(2)
+  await saved.getByRole('button', { name: 'Copy response' }).click()
+  expect(await copy()).toBe(reply)
+})
+
+test('renders both plans and the reasoning summary and forgets retired plan formulas', { tag: '@history' }, async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.goto('/#/thread/alpha')
+  await expect(page.getByText('Recent history')).toBeVisible()
+  const base = { threadId: 'alpha', turnId: 'math-plans' }
+  fixture.notify('item/completed', { ...base, item: { id: 'proposal', type: 'plan', text: 'Use $x^2$.' } })
+  fixture.notify('item/completed', { ...base, item: { id: 'reasoning', type: 'reasoning', summary: ['Derive $2x$.'], content: [] } })
+  fixture.notify('turn/plan/updated', { ...base, explanation: 'Prepare $y$.', plan: [
+    { step: 'Read $x$', status: 'inProgress' }, { step: 'Compare $z$', status: 'pending' },
+  ] })
+  const live = page.locator('[data-turn-id=math-plans]')
+  await expect(live.locator('[data-type=plan] mjx-container')).toBeVisible()
+  await expect(live.locator('[data-type=reasoning] mjx-container')).toBeAttached()
+  const execution = live.locator('.execution-plan')
+  await expect(execution.locator('mjx-container')).toHaveCount(3)
+  const output = await execution.locator('li').last().locator('[role=math]').elementHandle()
+  const registered = () => output!.evaluate(node => (window as MathJaxWindow).MathJax.startup.document.getMathItemsWithin([node]).length)
+  expect(await registered()).toBe(1)
+  fixture.notify('turn/plan/updated', { ...base, explanation: null, plan: [{ step: 'Read $x$', status: 'inProgress' }] })
+  await expect(execution.locator('mjx-container')).toHaveCount(1)
+  expect(await registered()).toBe(0)
+})
+
+test('falls back to source if loading MathJax fails', { tag: '@history' }, async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.setRecentItems([agent(String.raw`Original $\frac{1}{2}$.`)])
+  let requests = 0
+  await page.route('**/mathjax-4.1.3/startup.js', async route => {
+    requests++
+    await route.fulfill({ status: 404, body: 'Not found' })
+  })
+  await page.goto('/#/thread/alpha')
+  await expect.poll(() => requests).toBe(1)
+  await expect(page.locator('#timeline .markdown-math')).toHaveText(String.raw`$\frac{1}{2}$`)
+  fixture.notify('item/agentMessage/delta', { threadId: 'alpha', turnId: 'fallback', itemId: 'response', delta: '$x$' })
+  await expect(page.locator('[data-turn-id=fallback] .markdown-math')).toHaveText('$x$')
+  await expect(page.locator('#timeline mjx-container')).toHaveCount(0)
+  expect(requests).toBe(1)
+})
+
+test('restores LaTeX when the local CHTML font fails to load', { tag: '@history' }, async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.setRecentItems([agent('$x^2$')])
+  let failures = 0
+  await page.route('**/mathjax-4.1.3/**/*.woff2', async route => {
+    failures++
+    await route.fulfill({ status: 404, body: 'Not found' })
+  })
+  await page.goto('/#/thread/alpha')
+  await expect.poll(() => failures).toBeGreaterThan(0)
+  await expect(page.getByText('$x^2$', { exact: true })).toBeVisible()
+  await expect(page.locator('#timeline mjx-container')).toHaveCount(0)
+})
+
+test('keeps unsupported, invalid and oversized TeX as source with no active attributes or requests', { tag: '@history' }, async ({ page }) => {
+  const fixture = await installFixture(page)
+  const blocked = [String.raw`\href{https://math.invalid/remote}{x}`, String.raw`\style{background:url(https://math.invalid/remote)}{x}`,
+    String.raw`\class{untrusted-class}{x}`, String.raw`\cssId{untrusted-id}{x}`, String.raw`\require{html}`,
+    String.raw`\texhtml{<img src="https://math.invalid/remote">}`, String.raw`\unknownMathCommand{x}`, String.raw`\frac{1}`,
+    String.raw`\mmlToken{mi}[href="https://math.invalid/remote"]{x}`, String.raw`\pmod{x}`.repeat(501), 'x'.repeat(5121)]
+  fixture.setRecentItems([agent([...blocked.map(tex => `$${tex}$`), '$\\sqrt{2}$'].join('\n\n'))])
+  const requests: string[] = []
+  const logged: string[] = []
+  page.on('request', request => requests.push(request.url()))
+  page.on('console', message => logged.push(message.text()))
+  await page.goto('/#/thread/alpha')
+  const body = page.locator('[data-turn-id=recent] .markdown')
+  await expect(body.locator('mjx-container')).toHaveCount(1)
+  await expect(body.locator('.markdown-math:not(.math-rendered)')).toHaveText(blocked.map(tex => `$${tex}$`))
+  await expect(body.locator('a, img, iframe, .untrusted-class, #untrusted-id, [style*="math.invalid"]')).toHaveCount(0)
+  expect(requests.filter(url => new URL(url).host !== new URL(page.url()).host && url !== markedUrl)).toEqual([])
+  expect(logged.join('\n')).not.toMatch(/math\.invalid|unknownMathCommand|untrusted-id/)
+})
+
+test('scrolls long formulas inside the conversation at 320px and persists the display setting', {
+  tag: ['@history', '@mobile', '@persistence'],
+}, async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 })
+  await page.emulateMedia({ colorScheme: 'light' })
+  const fixture = await installFixture(page)
+  const source = '$$' + 'x + '.repeat(50) + 'y$$'
+  fixture.setRecentItems([agent(source)])
+  const requested: string[] = []
+  page.on('request', request => { if (request.url().includes('/mathjax-4.1.3/')) requested.push(request.url()) })
+  await page.goto('/#/thread/alpha')
+  const rendered = page.locator('#timeline .markdown-math.math-rendered')
+  await expect(rendered).toBeVisible()
+  const sizing = await rendered.evaluate(node => [node.scrollWidth, node.clientWidth, document.documentElement.scrollWidth])
+  expect(sizing[0]).toBeGreaterThan(sizing[1])
+  expect(sizing[2]).toBe(320)
+  const color = () => rendered.locator('mjx-math').evaluate(node => getComputedStyle(node).color)
+  const light = await color()
+  await page.emulateMedia({ colorScheme: 'dark' })
+  expect(await color()).not.toBe(light)
+
+  await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'History & Attachments', exact: true }).click()
+  const toggle = page.getByRole('checkbox', { name: 'Render math formulas in conversations' })
+  await expect(toggle).toBeChecked()
+  await toggle.uncheck()
+  await page.getByRole('button', { name: 'Close settings', exact: true }).click()
+  await expect(page.locator('#timeline .markdown-math')).toHaveText(source)
+  await expect(rendered).toHaveCount(0)
+  const firstLoad = requested.length
+  await page.reload()
+  await expect(page.locator('#timeline .markdown-math')).toHaveText(source)
+  await expect(rendered).toHaveCount(0)
+  expect(requested).toHaveLength(firstLoad)
+})
+
+for (const transition of ['thread switch', 'disconnect', 'Standby'] as const) {
+  test(`discards asynchronous formula results during ${transition}`, { tag: ['@history', '@connection'] }, async ({ page }) => {
+    const fixture = await installFixture(page)
+    fixture.setRecentItems([agent('Saved $x$.')])
+    await page.goto('/#/thread/alpha')
+    await expect(page.locator('[data-turn-id=recent] mjx-container')).toBeVisible()
+    const delayed = await page.evaluateHandle(() => {
+      const api = (window as MathJaxWindow).MathJax
+      const typeset = api.typesetPromise.bind(api)
+      const state: { output?: HTMLElement; release?: () => void; count(): number } = {
+        count: () => state.output ? api.startup.document.getMathItemsWithin([state.output]).length : 0,
+      }
+      api.typesetPromise = async (nodes: HTMLElement[]) => {
+        await typeset(nodes)
+        api.typesetPromise = typeset
+        state.output = nodes[0]
+        await new Promise<void>(resolve => { state.release = resolve })
+      }
+      return state
+    })
+    const pending = page.locator('[data-turn-id=late-math] .markdown-math')
+    fixture.notify('item/agentMessage/delta', { threadId: 'alpha', turnId: 'late-math', itemId: 'reply', delta: '$y$' })
+    await expect(pending).toHaveText('$y$')
+    await expect.poll(() => delayed.evaluate(state => state.count())).toBe(1)
+    const original = await pending.elementHandle()
+    if (transition === 'Standby') await enterStandbyFromSidebar(page)
+    else if (transition === 'disconnect') {
+      await fixture.sockets.at(-1)!.close({ code: 1011 })
+      await expect(page.locator('#status')).toHaveAttribute('data-state', 'disconnected')
+    } else {
+      await page.getByRole('link', { name: /Beta/ }).click()
+      await expect(pending).toHaveCount(0)
+    }
+    await delayed.evaluate(state => state.release!())
+    await expect.poll(() => delayed.evaluate(state => state.count())).toBe(0)
+    expect(await original!.evaluate(node => !!node.querySelector('mjx-container'))).toBe(false)
+    if (transition === 'Standby') {
+      await page.locator('#resume').click()
+      await expect(pending.locator('mjx-container')).toBeVisible()
+    }
+  })
+}
+
+test('preserves the reading position and follows the bottom as formulas change message height', { tag: '@history' }, async ({ page }) => {
+  const fixture = await installFixture(page)
+  const matrix = '$$\\begin{matrix}' + new Array(16).fill('x').join('\\\\') + '\\end{matrix}$$'
+  fixture.setRecentItems([agent(matrix + '\n\n**Reading anchor**\n\n' + 'Extra history line.\n\n'.repeat(85))])
+  const release = Promise.withResolvers<void>()
+  await page.route('**/mathjax-4.1.3/startup.js', async route => {
+    await release.promise
+    await route.continue()
+  })
+  await page.goto('/#/thread/alpha')
+  const anchor = page.locator('#timeline strong').getByText('Reading anchor', { exact: true })
+  await expect(anchor).toBeAttached()
+  const top = await anchor.evaluate(node => {
+    const scroll = node.closest('#scroll')!
+    scroll.scrollTop += node.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 8
+    return node.getBoundingClientRect().top
+  })
+  release.resolve()
+  await expect(page.locator('#timeline mjx-container')).toBeAttached()
+  expect(Math.abs(await anchor.evaluate(node => node.getBoundingClientRect().top) - top)).toBeLessThanOrEqual(1)
+
+  const scroll = page.locator('#scroll')
+  await scroll.evaluate(node => { node.scrollTop = node.scrollHeight })
+  fixture.notify('item/agentMessage/delta', { threadId: 'alpha', turnId: 'bottom-math', itemId: 'reply', delta: matrix })
+  await expect(page.locator('[data-turn-id=bottom-math] mjx-container')).toBeVisible()
+  await expect.poll(() => scroll.evaluate(node => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThanOrEqual(1)
 })
 
 test('streams incomplete Markdown, reuses stable blocks and copies fenced code', { tag: '@history' }, async ({ page }) => {

@@ -72,7 +72,9 @@ const testHistory = [
 const releaseHistory = [
   turn('demo-release', createdAt - 600, [
     user('demo-release-prompt', 'Draft short release notes for the Trail Notes map update.'),
-    agent('demo-release-answer', '## Trail Notes 0.4\n\n- Saved maps now open on the last trail you viewed.\n- Trail cards show distance and elevation gain together.\n- Offline maps display when they were last updated.'),
+    agent('demo-release-answer', '## Trail Notes 0.4\n\n- Saved maps now open on the last trail you viewed.\n'
+      + '- Trail cards show distance and elevation gain together, using \\(1\\,\\mathrm{km} = 1{,}000\\,\\mathrm{m}\\) for distance conversion.\n'
+      + '- Offline maps display when they were last updated.'),
   ]),
 ]
 

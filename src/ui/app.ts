@@ -155,6 +155,14 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
     (turnId, itemId) => { void app.readHistoryOutput(turnId, itemId) },
     () => ({ filesystem: conversationFilesystem, cwd: app.workspaceCwd, signal: fileSession.signal }),
     (id, path) => app.subagentName(id, path))
+  const presentation = new Preferences(undefined, !!demo)
+  const renderMath = byId<HTMLInputElement>('render-math')
+  renderMath.checked = presentation.get('render-math') !== 'off'
+  timeline.setMathEnabled(renderMath.checked)
+  renderMath.onchange = () => {
+    presentation.set('render-math', renderMath.checked ? '' : 'off')
+    timeline.setMathEnabled(renderMath.checked)
+  }
   const sidebar = mountSidebarLayout(layout, mobile, !app.activeId, demo ? new Preferences(undefined, true) : undefined)
   const create = document.querySelectorAll<HTMLAnchorElement>('a[data-sidebar-action="new"]')
   const standbyControls = document.querySelectorAll<HTMLButtonElement>('button[data-sidebar-action="standby"]')
@@ -508,6 +516,7 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
   }
 
   app.subscribe(change => {
+    timeline.setMathActive(app.connection === 'connected' && !standby.active)
     if (app.connection === 'disconnected' && lastConnection !== 'disconnected') {
       followAfterDisconnect = standbyPosition?.follow ?? (conversationVisible() && timeline.nearBottom())
     }
@@ -1003,6 +1012,7 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
     cancelStreamingFrame()
     closePickers()
     standby.enter()
+    timeline.setMathActive(false)
     layout.hidden = true
     standbyScreen.hidden = false
     resume.focus()
@@ -1044,6 +1054,7 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
       updateViewport()
       standby.flush()
     })
+    timeline.setMathActive(app.connection === 'connected')
     restoreHistoryPosition()
     recordResponseDom(undefined, undefined, true)
     standbyPosition = undefined

@@ -342,9 +342,10 @@ export function executionPlan(node: HTMLElement, signal: AbortSignal, markdown: 
     const row = element('li')
     const body = element('div', 'markdown')
     const status = element('span', 'plan-status')
+    const lifetime = new AbortController()
     row.append(body, ' ', status)
     steps.append(row)
-    return { row, render: markdown.renderBody(body, signal), status }
+    return { row, render: markdown.renderBody(body, AbortSignal.any([signal, lifetime.signal])), status, lifetime }
   }
 
   return (update: TurnPlanUpdatedNotification) => {
@@ -359,7 +360,10 @@ export function executionPlan(node: HTMLElement, signal: AbortSignal, markdown: 
       view.status.dataset.status = status
       setText(view.status, planStatuses[status])
     }
-    for (const { row } of rows.splice(plan.length)) row.remove()
+    for (const { row, lifetime } of rows.splice(plan.length)) {
+      lifetime.abort()
+      row.remove()
+    }
   }
 }
 

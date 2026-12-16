@@ -10,6 +10,7 @@ import { gitChanges, planSelection, readPlaywrightInventory, runCommand } from '
 const favicon = 'icons/favicon-dark.svg'
 const recovery = 'src/ui/message-recovery.ts'
 const markdown = 'src/ui/markdown.ts'
+const markdownMath = 'src/ui/markdown-math.ts'
 const goalHelper = 'src/goals/goal-texts.py'
 const changedSpec = 'tests/browser/mixed.spec.ts'
 const sharedThreads = 'src/ui/threads.ts'
@@ -243,11 +244,13 @@ test('deduplicates composer/persistence overlap', () => {
 test('includes both Markdown renderers and workspace consumers and follows the raw Python helper to goals', () => {
   const project = repo()
   project.edit(markdown)
+  project.edit(markdownMath)
   project.edit(goalHelper)
   const result = plan(project)
   expect(result.affectedAreas).toEqual(expect.arrayContaining([
-    { area: 'history', paths: [goalHelper, markdown] },
-    { area: 'workspace', paths: [markdown] },
+    { area: 'history', paths: [goalHelper, markdownMath, markdown] },
+    { area: 'workspace', paths: [markdownMath, markdown] },
+    { area: 'demo', paths: [markdownMath, markdown] },
     { area: 'goals-skills', paths: [goalHelper] },
   ]))
   expect(names(result)).toEqual(['starts cleanly', 'recovers draft', 'reopens Markdown', 'reopens Markdown', 'links to files', 'uses saved goal text'])

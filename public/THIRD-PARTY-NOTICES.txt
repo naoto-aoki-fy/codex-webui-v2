@@ -2,7 +2,7 @@ MathJax 4.1.3 and the MathJax New Computer Modern font package 4.1.3
 
 Sources: https://github.com/mathjax/MathJax and https://github.com/mathjax/MathJax-fonts
 License: Apache License, Version 2.0. The copy distributed with the assets is
-assets/mathjax-4.1.3/LICENSE.
+mathjax-4.1.3/LICENSE.
 
 The source icon paths below are relative to the project root. Vite emits
 them as icons/<name>-<content-hash>.<extension> in the distribution.
