@@ -1,6 +1,6 @@
 import { lexer, type Tokens } from 'marked'
 import { expect, test } from 'vitest'
-import { codeContent, parseMarkdown as lexMarkdown, quoteContent, safeLink } from '../../src/ui/markdown.ts'
+import { codeContent, hasClosingFence, parseMarkdown as lexMarkdown, quoteContent, safeLink } from '../../src/ui/markdown.ts'
 
 const parseMarkdown = (source: string) => lexMarkdown(source, lexer)
 
@@ -33,6 +33,21 @@ test('preserves code indentation, whitespace and final line boundaries', () => {
   expect(read('```js\n  partial\n').text).toBe('  partial\n')
   expect(read('```js\n  partial\n```').text).toBe('  partial\n')
   expect(read('```js\n     ```').text).toBe('     ```')
+})
+
+test('detects complete Markdown fences with matching characters and length', () => {
+  const closed = (source: string) => hasClosingFence(parseMarkdown(source)[0] as Tokens.Code)
+  for (const source of ['```svg\n<svg/>\n```', '~~~mermaid\n~~~\t  ', '````svg\n  <svg/>\n `````\n\n']) {
+    expect(closed(source), source).toBe(true)
+  }
+  for (const source of ['```svg', '```svg\n', '```svg\n<svg/>\n``', '````svg\n<svg/>\n```',
+    '~~~svg\n<svg/>\n```', '```svg\n<svg/>\n``` extra', '```svg\n<svg/>\n    ```', '    ```svg\n    ```']) {
+    expect(closed(source), source).toBe(false)
+  }
+  const quote = parseMarkdown('> ```svg\n> <svg/>\n> ```')[0] as Tokens.Blockquote
+  const list = parseMarkdown('- ```mermaid\n  graph TD\n  ```')[0] as Tokens.List
+  expect(hasClosingFence(quote.tokens[0] as Tokens.Code)).toBe(true)
+  expect(hasClosingFence(list.items[0].tokens[0] as Tokens.Code)).toBe(true)
 })
 
 test('accepts incomplete links, emphasis and tables as readable tokens', () => {

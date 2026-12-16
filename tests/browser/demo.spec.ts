@@ -1,4 +1,4 @@
-import { openSidebarOptions } from '../fixtures/browser.ts'
+import { markedBrowserBuild, markedHeaders, markedUrl, openSidebarOptions } from '../fixtures/browser.ts'
 import { createServer } from 'node:http'
 import { extname } from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
@@ -305,15 +305,24 @@ test('loads and reloads the lazy demo from a production build at a Pages subpath
   expect(result.output.flatMap(file => file.type === 'chunk' ? file.moduleIds : []).join('\n')).not.toContain('playwright')
   const base = '/codex-webui-v2/'
   const requested: string[] = []
-  const served = new Map(result.output.map(file => [base + file.fileName, file.type === 'chunk' ? file.code : file.source]))
-  served.set(base, served.get(base + 'index.html')!)
-  const mime: Record<string, string> = { '': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' }
+  const served = new Map<string, string | Uint8Array>()
+  for (const prefix of ['/', base]) {
+    for (const file of result.output) served.set(prefix + file.fileName, file.type === 'chunk' ? file.code : file.source)
+    served.set(prefix, served.get(prefix + 'index.html')!)
+  }
+  const rendererPath = 'mermaid-12.4.1/renderer.html'
+  const license = served.get('/mermaid-12.4.1/LICENSE')
+  expect(String(license && Buffer.from(license).toString())).toContain('MIT License')
+  const mime: Record<string, string> = { '': 'text/html', '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' }
   const server = createServer((request, response) => {
     const { pathname } = new URL(request.url!, 'http://localhost')
     requested.push(pathname)
     const content = served.get(pathname)
     if (!content) return response.writeHead(404).end()
-    response.writeHead(200, { 'Content-Type': mime[extname(pathname)] ?? 'application/octet-stream' }).end(content)
+    const policy = "script-src 'self' 'sha384-hH4NOxDIQY57RnVrD2fqqLH/RL4DK2iPPnw/nHh2KuepyxA6z62hUUPNnuXf6AMX'; frame-src 'self'; img-src 'self' blob:"
+    const headers: Record<string, string> = { 'Content-Type': mime[extname(pathname)] ?? 'application/octet-stream' }
+    if (pathname === '/' || pathname === base) headers['Content-Security-Policy'] = policy
+    response.writeHead(200, headers).end(content)
   })
   await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
   const address = server.address()
@@ -328,16 +337,43 @@ test('loads and reloads the lazy demo from a production build at a Pages subpath
   })
   try {
     const normal = await context.newPage()
+    await normal.route(markedUrl, async route => route.fulfill({ headers: markedHeaders, body: await markedBrowserBuild() }))
     await normal.addInitScript(() => { Object.defineProperty(window, 'SharedWorker', { value: undefined }) })
     await normal.routeWebSocket('**/codex/ws', socket => socket.onMessage(raw => {
       const { id, method } = JSON.parse(String(raw))
       if (id === undefined) return
-      const result = method === 'initialize' ? { userAgent: 'fixture' } : { data: [], nextCursor: null }
+      const thread = { id: 'normal-thread', name: 'Normal conversation', status: { type: 'idle' } }
+      const turns = { data: [{ id: 'diagram-turn', status: 'completed', error: null, items: [{
+        id: 'diagram', type: 'agentMessage', text: '```mermaid\nflowchart LR\n  A[配信] --> B[完了]\n```',
+      }] }], nextCursor: null }
+      const result = method === 'initialize' ? { userAgent: 'fixture' }
+        : method === 'thread/resume' ? { thread, initialTurnsPage: turns }
+          : { data: [], nextCursor: null }
       socket.send(JSON.stringify({ id, result }))
     }))
     await normal.goto(url + '?demo=0')
     await expect(normal.locator('#status .connection-state-label')).toHaveText('Connected')
     expect(requested).not.toContain(base + demoEntry!.fileName)
+    expect(requested.some(path => path.includes('/mermaid-12.4.1/'))).toBe(false)
+    for (const prefix of ['/', base]) {
+      await normal.goto(origin + prefix + '?demo=0#/thread/normal-thread')
+      const image = normal.locator('[data-turn-id=diagram-turn] .diagram-preview img')
+      await expect(image).toBeVisible()
+      await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0)
+      expect(requested.filter(path => path === prefix + rendererPath)).toHaveLength(1)
+      const frame = normal.frames().find(frame => frame.url() === origin + prefix + rendererPath)!
+      expect(await frame.evaluate(async target => ({
+        opaque: self.origin === 'null',
+        fetchBlocked: await fetch(target).then(() => false, () => true),
+        inlineBlocked: (() => {
+          const script = document.createElement('script')
+          script.textContent = 'document.body.dataset.inlineRan = "yes"'
+          document.body.append(script)
+          return document.body.dataset.inlineRan === undefined
+        })(),
+      }), origin + '/csp-probe')).toEqual({ opaque: true, fetchBlocked: true, inlineBlocked: true })
+      expect(requested).not.toContain('/csp-probe')
+    }
     await normal.close()
 
     await page.addInitScript(() => {

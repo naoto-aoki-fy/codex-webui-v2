@@ -294,6 +294,12 @@ Keep any other existing CSP directives and sources required by the deployment. I
 
 Publish the `mathjax-4.1.3/` directory with the rest of `dist/`. The lazy loader resolves it relative to the WebUI page, including under a GitHub Pages repository path. Serve the scripts as JavaScript and the fonts as `font/woff2`. MathJax requests scripts and fonts from the page's origin. If your deployment restricts fonts or styles, allow same-origin fonts and the inline style rules that CommonHTML generates. The script policy can keep the same `script-src` sources. [MathJax self-hosting](https://docs.mathjax.org/en/latest/web/hosting.html)
 
+### Conversation diagrams
+
+Publish `mermaid-12.4.1/` with the rest of `dist/`. It contains the renderer HTML and license. Vite embeds the fixed official Mermaid browser build in that HTML, which the WebUI fetches relative to the page only when a complete Mermaid fence reaches the rendering queue. Serve `renderer.html` as `text/html` and preserve its generated CSP and script bytes. The same static files work at the site root and under the GitHub Pages repository path.
+
+On deployments with a restrictive application CSP, allow the local renderer document in `frame-src` and `blob:` in `img-src`. The renderer document has its own hash-based CSP. If the host also sets a CSP header on the renderer response, its `script-src` must allow the two generated hashes and its style policy must allow Mermaid's inline styles. Apply the app's script policy to the app document. The standard Nginx static locations serve the renderer under the existing site access policy. The GitHub Pages WebSocket proxy continues to serve only WebSocket traffic.
+
 ## Troubleshooting
 
 | Symptom | Check |

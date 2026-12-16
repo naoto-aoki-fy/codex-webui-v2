@@ -5,6 +5,7 @@ import { localFileReference } from '../workspace/file-reference.ts'
 import { conversationFile, type ConversationFiles } from './conversation-file.ts'
 import { formulaInput, mathExtensions, type MathToken } from './markdown-math.ts'
 import { formulaSource, MathFormulas, type Formula } from './math-formulas.ts'
+import { ConversationDiagrams, type DiagramBlock } from './conversation-diagrams.ts'
 
 export function parseMarkdown(source: string, lexer: MarkdownLexer) {
   return lexer(source, { gfm: true, breaks: true, extensions: mathExtensions })
@@ -31,13 +32,19 @@ export function codeContent(token: Tokens.Code) {
   const fence = /^ {0,3}(`{3,}|~{3,})[^\n]*\n/.exec(token.raw)?.[1]
   if (fence && text && !text.endsWith('\n')) {
     // The lexer excludes the final content newline before a closing fence or EOF.
-    const closingLine = /\n {0,3}(`{3,}|~{3,})$/.exec(token.raw.trimEnd())?.[1]
-    if (token.raw.endsWith('\n')
-      || closingLine?.startsWith(fence)) {
+    if (token.raw.endsWith('\n') || hasClosingFence(token)) {
       text += '\n'
     }
   }
   return { language, text }
+}
+
+export function hasClosingFence(token: Tokens.Code) {
+  if (token.codeBlockStyle === 'indented') return false
+  const opening = /^ {0,3}(`{3,}|~{3,})[^\n]*\n/.exec(token.raw)
+  if (!opening) return false
+  const closing = /(?:^|\n) {0,3}(`{3,}|~{3,})[ \t]*(?:\n[ \t]*)*$/.exec(token.raw.slice(opening[0].length))?.[1]
+  return closing?.startsWith(opening[1]) ?? false
 }
 
 export function quoteContent(raw: string) {
@@ -56,6 +63,7 @@ function codeBlock(language: string, signal: AbortSignal) {
   return {
     node,
     language,
+    pre,
     update(text: string) {
       value = text
       setText(code, text)
@@ -66,21 +74,23 @@ function codeBlock(language: string, signal: AbortSignal) {
 type FileLinks = { files: ConversationFiles; panels: HTMLElement[] }
 type MarkdownToken = MarkedToken | MathToken
 type RenderMath = (token: MathToken) => HTMLElement
+type RenderCode = (token: Tokens.Code) => HTMLElement
 
 function appendTokens(parent: ParentNode, tokens: readonly MarkdownToken[], signal: AbortSignal, depth: number,
-  files?: FileLinks, math?: RenderMath) {
+  files?: FileLinks, math?: RenderMath, code?: RenderCode) {
   for (const token of tokens) {
-    const node = renderToken(token, signal, depth, files, math)
+    const node = renderToken(token, signal, depth, files, math, code)
     if (node) parent.append(node)
   }
 }
 
-function renderToken(token: MarkdownToken, signal: AbortSignal, depth: number, files?: FileLinks, math?: RenderMath): Node | null {
+function renderToken(token: MarkdownToken, signal: AbortSignal, depth: number, files?: FileLinks, math?: RenderMath,
+  code?: RenderCode): Node | null {
   if (depth >= 100) return document.createTextNode(token.raw)
   function container(tag: keyof HTMLElementTagNameMap, children = 'tokens' in token ? token.tokens : undefined,
     links: FileLinks | null | undefined = files) {
     const node = element(tag)
-    appendTokens(node, (children ?? []) as MarkdownToken[], signal, depth + 1, links ?? undefined, math)
+    appendTokens(node, (children ?? []) as MarkdownToken[], signal, depth + 1, links ?? undefined, math, code)
     return node
   }
 
@@ -119,7 +129,7 @@ function renderToken(token: MarkdownToken, signal: AbortSignal, depth: number, f
     case 'list': {
       const list = token.ordered ? element('ol') : element('ul')
       if (list instanceof HTMLOListElement && typeof token.start === 'number') list.start = token.start
-      appendTokens(list, token.items, signal, depth + 1, files, math)
+      appendTokens(list, token.items, signal, depth + 1, files, math, code)
       return list
     }
     case 'list_item': return block('li', undefined, true)
@@ -135,6 +145,7 @@ function renderToken(token: MarkdownToken, signal: AbortSignal, depth: number, f
       return code
     }
     case 'code': {
+      if (code) return code(token)
       const { language, text } = codeContent(token)
       const block = codeBlock(language, signal)
       block.update(text)
@@ -188,7 +199,7 @@ function renderToken(token: MarkdownToken, signal: AbortSignal, depth: number, f
     case 'text':
       if (token.tokens) {
         const fragment = document.createDocumentFragment()
-        appendTokens(fragment, token.tokens as MarkdownToken[], signal, depth + 1, files, math)
+        appendTokens(fragment, token.tokens as MarkdownToken[], signal, depth + 1, files, math, code)
         return fragment
       }
       return document.createTextNode(token.escaped ? token.text : decodeReferences(token.text))
@@ -203,17 +214,19 @@ type Block = {
   code?: ReturnType<typeof codeBlock>
   files?: AbortController
   formulas?: Formula[]
+  diagrams?: DiagramBlock[]
 }
 
-export function createMarkdownView(timeline: HTMLElement, upgrade: (render: () => void) => void,
-  updateMath: (render: () => void) => void) {
+export function createMarkdownView(timeline: HTMLElement, scroll: HTMLElement, upgrade: (render: () => void) => void,
+  updateLayout: (render: () => void) => void) {
   let lexer: MarkdownLexer | undefined
   let requested = false
   const pending = new WeakMap<HTMLElement, () => void>()
-  const formulas = new MathFormulas(timeline, updateMath)
+  const formulas = new MathFormulas(timeline, updateLayout)
+  const diagrams = new ConversationDiagrams(scroll, updateLayout)
 
-  function renderBody(root: HTMLElement, signal: AbortSignal, files?: ConversationFiles) {
-    const render = markdownRenderer(root, signal, formulas, files)
+  function renderBody(root: HTMLElement, signal: AbortSignal, files?: ConversationFiles, options?: { diagramOwner: string }) {
+    const render = markdownRenderer(root, signal, formulas, diagrams, files, options)
     let latest = ''
     return (source: string) => {
       latest = source
@@ -237,19 +250,21 @@ export function createMarkdownView(timeline: HTMLElement, upgrade: (render: () =
     }
   }
 
-  return { renderBody, lexer: () => lexer, formulas }
+  return { renderBody, lexer: () => lexer, formulas, diagrams }
 }
 
 export type MarkdownView = ReturnType<typeof createMarkdownView>
 
-function markdownRenderer(root: HTMLElement, signal: AbortSignal, formulas: MathFormulas, files?: ConversationFiles) {
+function markdownRenderer(root: HTMLElement, signal: AbortSignal, formulas: MathFormulas, diagrams: ConversationDiagrams,
+  files?: ConversationFiles, options?: { diagramOwner: string }) {
   let previousSource: string | undefined
   let previousLinks = ''
   let blocks: Block[] = []
   let previousLexer: MarkdownLexer | undefined
-  function retire(block: Block, retained?: ReadonlySet<Formula>) {
+  function retire(block: Block, retained?: ReadonlySet<Formula>, retainedDiagrams?: ReadonlySet<DiagramBlock>) {
     block.files?.abort()
     for (const entry of block.formulas ?? []) if (!retained?.has(entry)) formulas.dispose(entry)
+    for (const entry of block.diagrams ?? []) if (!retainedDiagrams?.has(entry)) diagrams.dispose(entry)
   }
   signal.addEventListener('abort', () => {
     for (const block of blocks) retire(block)
@@ -281,6 +296,7 @@ function markdownRenderer(root: HTMLElement, signal: AbortSignal, formulas: Math
       return
     }
     root.classList.remove('markdown-plain')
+    const focused = document.activeElement
     const links = JSON.stringify(tokens.links)
     const next: Block[] = []
     // A new reference definition can change links in previously settled blocks.
@@ -293,11 +309,32 @@ function markdownRenderer(root: HTMLElement, signal: AbortSignal, formulas: Math
         continue
       }
       prefixUnchanged = false
-      if (token.type === 'code') {
+      const renderedDiagrams: DiagramBlock[] = []
+      let code: Block['code']
+      let diagramIndex = 0
+      function renderCode(token: Tokens.Code) {
         const { language, text } = codeContent(token)
-        const code = old?.code?.language === language ? old.code : codeBlock(language, signal)
-        code.update(text)
-        next.push({ type: token.type, raw: token.raw, node: code.node, code })
+        const kind = language.toLowerCase()
+        if (options && (kind === 'mermaid' || kind === 'svg') && hasClosingFence(token)) {
+          const index = diagramIndex++
+          let entry = old?.diagrams?.[index]
+          if (!entry || entry.language !== kind || entry.input !== text) {
+            const block = token === topLevel && old?.code?.language === language ? old.code : codeBlock(language, signal)
+            block.update(text)
+            entry = diagrams.create(block.node, block.pre, kind, text, options.diagramOwner, `${next.length}:${index}`)
+          }
+          renderedDiagrams.push(entry)
+          return entry.node
+        }
+        const block = token === topLevel && old?.code?.language === language ? old.code : codeBlock(language, signal)
+        block.update(text)
+        if (token === topLevel) code = block
+        return block.node
+      }
+      const topLevel = token
+      if (token.type === 'code') {
+        const node = renderCode(token)
+        next.push({ type: token.type, raw: token.raw, node, code, diagrams: renderedDiagrams })
       } else {
         const fragment = element('div')
         const controller = files ? new AbortController() : undefined
@@ -318,20 +355,24 @@ function markdownRenderer(root: HTMLElement, signal: AbortSignal, formulas: Math
             const entry = reuse.get(input[0] + token.source)?.pop() ?? formulas.create(token, input)
             rendered.push(entry)
             return entry.node
-          })
+          }, renderCode)
         fragment.append(...panels)
-        next.push({ type: token.type, raw: token.raw, node: fragment, files: controller, formulas: rendered })
+        next.push({ type: token.type, raw: token.raw, node: fragment, files: controller, formulas: rendered,
+          diagrams: renderedDiagrams })
       }
     }
     const retained = new Set(next.map(block => block.node))
     const retainedMath = new Set(next.flatMap(block => block.formulas ?? []))
-    for (const block of blocks) if (!retained.has(block.node)) retire(block, retainedMath)
+    const retainedDiagrams = new Set(next.flatMap(block => block.diagrams ?? []))
+    for (const block of blocks) if (!retained.has(block.node)) retire(block, retainedMath, retainedDiagrams)
     for (const node of Array.from(root.childNodes)) if (!retained.has(node)) root.removeChild(node)
     let cursor = root.firstChild
     for (const { node } of next) {
       if (node === cursor) cursor = cursor.nextSibling
       else root.insertBefore(node, cursor)
     }
+    if (focused instanceof HTMLElement && focused !== document.activeElement
+      && focused.closest('.diagram-block') && root.contains(focused)) focused.focus({ preventScroll: true })
     blocks = next
     previousLinks = links
   }

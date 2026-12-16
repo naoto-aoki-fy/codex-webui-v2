@@ -516,7 +516,7 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
   }
 
   app.subscribe(change => {
-    timeline.setMathActive(app.connection === 'connected' && !standby.active)
+    timeline.setRenderersActive(app.connection === 'connected' && !standby.active)
     if (app.connection === 'disconnected' && lastConnection !== 'disconnected') {
       followAfterDisconnect = standbyPosition?.follow ?? (conversationVisible() && timeline.nearBottom())
     }
@@ -551,7 +551,7 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
         renderedThread = nextThread
         const position = switched && renderedThread ? historyPositions.get(renderedThread) : undefined
         restoreTop = position?.top
-        timeline.reset(position?.operations)
+        timeline.reset(position?.operations, nextThread)
         timeline.history(app.active)
         recordResponseDom()
         renderThreads()
@@ -1012,7 +1012,7 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
     cancelStreamingFrame()
     closePickers()
     standby.enter()
-    timeline.setMathActive(false)
+    timeline.setRenderersActive(false)
     layout.hidden = true
     standbyScreen.hidden = false
     resume.focus()
@@ -1037,7 +1037,7 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
       restoreTop = position?.top
       standbyPosition = undefined
       metadataControls.open = false
-      timeline.reset(position?.operations)
+      timeline.reset(position?.operations, thread)
     }
     const { id, message, newThread } = displayedRoute
     renderRoute(id, message, newThread, false)
@@ -1054,7 +1054,7 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
       updateViewport()
       standby.flush()
     })
-    timeline.setMathActive(app.connection === 'connected')
+    timeline.setRenderersActive(app.connection === 'connected')
     restoreHistoryPosition()
     recordResponseDom(undefined, undefined, true)
     standbyPosition = undefined

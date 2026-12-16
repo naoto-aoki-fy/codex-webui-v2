@@ -127,6 +127,14 @@ test('includes the exact cross-feature consumers from installed Playwright disco
       titles: ['searches Workspace files and inserts a quoted path over selected draft text'],
     },
     {
+      path: 'src/ui/diagram-svg.ts', area: 'mobile', spec: 'webui.spec.ts',
+      titles: ['shows and enlarges diagrams with keyboard controls at 320px'],
+    },
+    {
+      path: 'src/ui/mermaid-frame.mjs', area: 'demo', spec: 'demo.spec.ts',
+      titles: ['loads and reloads the lazy demo from a production build at a Pages subpath'],
+    },
+    {
       path: 'src/state/thread-lists.ts', area: 'fork', spec: 'webui.spec.ts',
       titles: forkTitleCases,
     },

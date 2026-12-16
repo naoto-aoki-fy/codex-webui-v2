@@ -577,6 +577,32 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .text-block-heading > .text-block-bar { display: contents; }
 .text-block-heading .copy-action { grid-column: 2; grid-row: 1; }
 .text-block-heading .text-block-bar > [role="status"] { grid-column: 1 / -1; grid-row: 2; }
+.markdown .diagram-block .text-block-heading:has(.diagram-controls:not([hidden])) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto;
+}
+.diagram-block .text-block-heading:has(.diagram-controls:not([hidden])) .copy-action { grid-column: 3; }
+.diagram-controls {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: .2rem;
+  max-width: 100%;
+}
+.diagram-controls button:not(.icon-button) { font-size: inherit; padding: .25rem .35rem; }
+.diagram-controls button[aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
+.diagram-preview { padding: .65rem; min-width: 0; }
+.diagram-preview img { display: block; margin-inline: auto; max-width: 100%; height: auto; }
+.mermaid-renderer-frame {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+}
 .text-block-bar {
   display: flex;
   flex-wrap: wrap;
@@ -693,6 +719,34 @@ dialog {
 dialog::backdrop { background: var(--scrim); }
 dialog form { display: grid; gap: .65rem; min-width: 0; }
 dialog h2 { font-size: 1rem; font-weight: 600; }
+dialog.diagram-dialog {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+.diagram-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+.diagram-dialog-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .5rem;
+  padding: max(.5rem, env(safe-area-inset-top)) max(.75rem, env(safe-area-inset-right)) .5rem max(.75rem, env(safe-area-inset-left));
+  border-block-end: 1px solid var(--line);
+}
+.diagram-dialog-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: .75rem max(.75rem, env(safe-area-inset-right)) max(.75rem, env(safe-area-inset-bottom)) max(.75rem, env(safe-area-inset-left));
+}
+.diagram-dialog-scroll img { display: block; max-width: none; height: auto; margin: 0 auto; }
 .dialog-actions { justify-content: flex-end; flex-wrap: wrap; margin-block-start: .25rem; }
 #restore-message-body { white-space: pre-wrap; }
 #restore-message-attachments { padding-inline-start: 1.25rem; }

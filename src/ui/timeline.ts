@@ -182,7 +182,7 @@ class TurnElement {
       }
       const previousType = view.node.dataset.type
       const wasHidden = view.node.hidden
-      view.update(item, this.metadata)
+      view.update(item, this.metadata, turn.id)
       arrange ||= previousType !== view.node.dataset.type || wasHidden !== view.node.hidden
     }
     if (arrange) {
@@ -344,7 +344,7 @@ export class Timeline {
     private readonly files: ConversationFiles,
     private readonly agentName: (id: string, path?: string) => string,
   ) {
-    this.markdown = createMarkdownView(root, render => {
+    this.markdown = createMarkdownView(root, scroll, render => {
       standby.render(() => this.preserveReadingPosition(render, true, '.markdown'))
     }, render => this.preserveReadingPosition(render, true))
     this.observer = new IntersectionObserver(entries => {
@@ -359,7 +359,10 @@ export class Timeline {
     }, { root: scroll, threshold: [0, 0.00001] })
   }
 
-  setMathActive(active: boolean) { this.markdown.formulas.setActive(active) }
+  setRenderersActive(active: boolean) {
+    this.markdown.formulas.setActive(active)
+    this.markdown.diagrams.setActive(active)
+  }
 
   setMathEnabled(enabled: boolean) { this.markdown.formulas.setEnabled(enabled) }
 
@@ -396,8 +399,9 @@ export class Timeline {
     return result
   }
 
-  reset(openOperations?: ReadonlyMap<string, ReadonlySet<string>>) {
+  reset(openOperations?: ReadonlyMap<string, ReadonlySet<string>>, diagramScope?: string) {
     for (const turn of this.turns.values()) turn.dispose()
+    this.markdown.diagrams.reset(diagramScope)
     this.observer.disconnect()
     this.visible.clear()
     this.root.replaceChildren()

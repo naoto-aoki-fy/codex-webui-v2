@@ -34,6 +34,10 @@ Open or resume a thread to send prompts, follow output, interrupt turns and resp
 
 The conversation timeline renders Codex replies as Markdown with copyable code blocks. It shows reasoning summaries, plans, command details and file diffs when App Server provides them.
 
+Complete `mermaid` and `svg` fences in Codex replies render as diagrams, including in saved history, lists, and quotes. While the fence is open or if rendering fails, the block shows its source. Choose **Source** or **Diagram** in the block header to switch views. **Enlarge diagram** opens a full-screen view that can scroll. Press Escape or use **Close enlarged diagram** to return. Copy in the header copies the original code, and **Copy response** copies the original Markdown.
+
+Mermaid diagrams follow the system color scheme. SVGs keep their supplied colors. Switching an animated SVG to **Source** stops playback. When your OS requests reduced motion, an animated SVG starts as a still diagram. Choose **Play animation** to start it.
+
 Use `\(x\)` or `$x$` for inline formulas and `\[x\]` or `$$x$$` for display formulas. User messages, replies, reasoning summaries, proposed plans and execution plans render formulas as their closing delimiters arrive. Incomplete or unsupported formulas stay readable as LaTeX. The Copy buttons preserve the original Markdown and LaTeX, and wide formulas scroll horizontally within the message. Code, command output and diffs stay literal.
 
 Formula rendering is on by default. To view LaTeX source in conversations, clear **Render math formulas in conversations** under **Connection Settings → History & Attachments**. The browser remembers this display preference.

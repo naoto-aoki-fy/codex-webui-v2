@@ -214,13 +214,14 @@ function userMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal
   }
 }
 
-function agentMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal, markdown: MarkdownView, files?: ConversationFiles): Renderer {
+function agentMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal, markdown: MarkdownView,
+  diagramOwner: string, files?: ConversationFiles): Renderer {
   titled(node, 'Codex')
   const body = element('div', 'markdown')
   let source = ''
   footer.append(copyAction('Copy response', () => source, signal))
   node.append(body, footer)
-  const render = markdown.renderBody(body, signal, files)
+  const render = markdown.renderBody(body, signal, files, { diagramOwner })
   return ({ item, delta }) => {
     source = (item?.type === 'agentMessage' ? item.text : '') + delta
     render(source)
@@ -591,7 +592,7 @@ export class ItemElement {
     this.refreshAgentLinks()
   }
 
-  update(view: ItemView, turn?: TurnMetadata) {
+  update(view: ItemView, turn?: TurnMetadata, turnId?: string) {
     const type = view.item?.type ?? view.stream ?? 'unknown'
     if (!this.renderer || type !== this.node.dataset.type) {
       this.dispose()
@@ -610,7 +611,7 @@ export class ItemElement {
         case 'agentMessage': {
           this.renderer = type === 'userMessage'
             ? userMessage(this.node, footer, signal, this.markdown, this.inspectFile, this.files)
-            : agentMessage(this.node, footer, signal, this.markdown, this.files)
+            : agentMessage(this.node, footer, signal, this.markdown, JSON.stringify([turnId, view.id]), this.files)
           break
         }
         case 'contextCompaction':

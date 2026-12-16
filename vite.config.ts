@@ -1,14 +1,51 @@
 import { readFileSync, readdirSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, defineConfig, normalizePath, type Plugin, type UserConfig } from 'vite'
 import { mathJaxPath } from './src/ui/mathjax-loader.ts'
+import { mermaidMaxEdges, mermaidMaxResult, mermaidMaxSource, mermaidPath } from './src/ui/mermaid-config.ts'
 
 const assetsDir = 'assets'
 const iconsDir = 'icons'
 const iconsRoot = normalizePath(fileURLToPath(new URL('./icons', import.meta.url)))
 const websocket = normalizePath(fileURLToPath(new URL('./src/transport/websocket.ts', import.meta.url)))
 const codec = fileURLToPath(new URL('./src/transport/zstd.ts', import.meta.url))
+
+function mermaidAssets(): Plugin {
+  const root = new URL('./node_modules/mermaid/', import.meta.url)
+  const script = readFileSync(new URL('dist/mermaid.min.js', root), 'utf8').replace(/\r\n?/g, '\n')
+  const limits = { maxTextSize: mermaidMaxSource, maxEdges: mermaidMaxEdges, maxResult: mermaidMaxResult }
+  const bootstrap = `globalThis.diagramLimits = ${JSON.stringify(limits)};\n`
+    + readFileSync(new URL('./src/ui/mermaid-frame.mjs', import.meta.url), 'utf8').replace(/\r\n?/g, '\n')
+  if ([script, bootstrap].some(source => /<\/?script/i.test(source))) {
+    throw new Error('The Mermaid renderer scripts must be safe to embed in HTML.')
+  }
+  const hashes = [script, bootstrap].map(source => `'sha256-${createHash('sha256').update(source).digest('base64')}'`)
+  const csp = `default-src 'none'; script-src ${hashes.join(' ')}; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'`
+  const renderer = Buffer.from('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+    + `<meta http-equiv="Content-Security-Policy" content="${csp}"><title>Mermaid renderer</title>`
+    + `</head><body><script>${script}</script><script>${bootstrap}</script></body></html>`)
+  const assets = new Map([
+    [mermaidPath + 'renderer.html', { body: renderer, type: 'text/html; charset=utf-8' }],
+    [mermaidPath + 'LICENSE', { body: readFileSync(new URL('LICENSE', root)), type: 'text/plain; charset=utf-8' }],
+  ])
+
+  return {
+    name: 'local-mermaid-assets',
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        const asset = assets.get(request.url?.split('?', 1)[0].slice(1) ?? '')
+        if (!asset) return next()
+        response.setHeader('Content-Type', asset.type)
+        response.end(asset.body)
+      })
+    },
+    generateBundle() {
+      for (const [fileName, asset] of assets) this.emitFile({ type: 'asset', fileName, source: asset.body })
+    },
+  }
+}
 
 function mathJaxAssets(): Plugin {
   const packageRoot = new URL('./node_modules/mathjax/', import.meta.url)
@@ -62,7 +99,7 @@ export default defineConfig(async ({ command, mode }) => {
     },
     worker: { format: 'es' },
   } satisfies UserConfig
-  if (command !== 'build') return { ...config, plugins: [mathJaxAssets()] }
+  if (command !== 'build') return { ...config, plugins: [mathJaxAssets(), mermaidAssets()] }
 
   const result = await build({
     configFile: false,
@@ -98,7 +135,7 @@ export default defineConfig(async ({ command, mode }) => {
 
   return {
     ...config,
-    plugins: [mathJaxAssets(), externalCodec(), {
+    plugins: [mathJaxAssets(), mermaidAssets(), externalCodec(), {
       name: 'emit-shared-zstd',
       generateBundle() {
         this.emitFile({ type: 'asset', fileName, source: code })

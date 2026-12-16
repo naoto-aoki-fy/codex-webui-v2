@@ -3363,6 +3363,286 @@ test('preserves the reading position and follows the bottom as formulas change m
   await expect.poll(() => scroll.evaluate(node => node.scrollHeight - node.scrollTop - node.clientHeight)).toBeLessThanOrEqual(1)
 })
 
+const diagramFence = (language: string, code: string) => '\x60\x60\x60' + language + '\n' + code + '\n\x60\x60\x60'
+const rendererRoute = '**/mermaid-12.4.1/renderer.html'
+const flowchart = 'flowchart LR\n  A[開始] --> B[完了]'
+const sequence = 'sequenceDiagram\n  participant A as 利用者\n  participant B as サーバー\n  A->>B: こんにちは'
+const svgDiagram = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800"><title>Colored shapes</title>'
+  + '<defs><linearGradient id="palette"><stop stop-color="#127dbc"/></linearGradient>'
+  + '<marker id="tip" markerWidth="10" markerHeight="10" refX="5" refY="5"><path d="M0 0L10 5L0 10Z"/></marker>'
+  + '<circle id="dot" cx="12" cy="12" r="8"/></defs>'
+  + '<rect width="1200" height="800" fill="url(#palette)"/><path d="M20 20H100" marker-end="url(#tip)"/>'
+  + '<use href="#dot"/><text x="35" y="55">Color</text></svg>'
+const animatedDiagram = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 150 60">'
+  + '<style>@keyframes tint { to { fill: blue; } } circle { animation: tint 1s infinite; }</style>'
+  + '<path id="track" d="M10 5 L100 5"/><circle cx="10" cy="15" r="5">'
+  + '<animate attributeName="cx" values="10;30;10" dur="1s" repeatCount="indefinite"/>'
+  + '<animateTransform attributeName="transform" type="translate" values="0 0;10 0" dur="1s"/>'
+  + '<animateMotion dur="1s"><mpath xlink:href="#track"/></animateMotion></circle></svg>'
+
+async function diagramSvg(image: Locator) {
+  await image.scrollIntoViewIfNeeded()
+  await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0)
+  return image.evaluate(async (node: HTMLImageElement) => (await fetch(node.src)).text())
+}
+
+test('renders closed Codex diagram fences as they stream and copies the original source', {
+  tag: ['@history', '@connection', '@persistence'],
+}, async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.addInitScript(() => {
+    const copied: string[] = []
+    Reflect.set(window, 'diagramCopies', copied)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { copied.push(text) } } })
+  })
+  const loads: string[] = []
+  page.on('request', request => { if (request.url().endsWith('/mermaid-12.4.1/renderer.html')) loads.push(request.url()) })
+  fixture.setRecentItems([
+    { id: 'prompt', type: 'userMessage', content: [{ type: 'text', text: diagramFence('mermaid', flowchart), text_elements: [] }] },
+    { id: 'proposal', type: 'plan', text: diagramFence('svg', svgDiagram) },
+    { id: 'reasoning', type: 'reasoning', summary: [diagramFence('mermaid', flowchart)], content: [] },
+  ])
+  await page.goto('/#/thread/alpha')
+  await expect(page.locator('[data-turn-id=recent] code')).toHaveCount(3)
+  expect(loads).toEqual([])
+  const live = { threadId: 'alpha', turnId: 'diagrams', itemId: 'response' }
+  const delta = (text: string) => fixture.notify('item/agentMessage/delta', { ...live, delta: text })
+  const answer = page.locator('[data-turn-id=diagrams] [data-type=agentMessage]')
+  const opening = diagramFence('mermaid', flowchart).slice(0, -3)
+  delta(opening + '`')
+  await expect(answer.locator('code')).toContainText('開始')
+  await expect(answer.locator('img')).toHaveCount(0)
+  expect(loads).toEqual([])
+  delta('``')
+  const flow = answer.locator('.diagram-preview img').first()
+  await expect(flow).toBeVisible()
+  expect(await diagramSvg(flow)).toContain('開始')
+  const frame = page.locator('iframe.mermaid-renderer-frame')
+  await expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
+  expect(await page.evaluate(() => document.querySelector<HTMLIFrameElement>('.mermaid-renderer-frame')?.contentDocument === null)).toBe(true)
+  await answer.getByRole('button', { name: 'Copy code (mermaid)' }).click()
+  await answer.getByRole('button', { name: 'Source', exact: true }).click()
+  await expect(flow).toHaveCount(0)
+  await expect(answer.locator('code')).toBeVisible()
+
+  const extra = '\n\n' + diagramFence('mermaid', sequence).split('\n').map(line => '> ' + line).join('\n')
+    + '\n\n' + diagramFence('svg', svgDiagram).split('\n').map((line, i) => (i ? '  ' : '- ') + line).join('\n')
+    + '\n\n' + diagramFence('js', 'let ordinary = true')
+  delta(extra)
+  const quoted = answer.locator('blockquote .diagram-block')
+  await expect(quoted.locator('img')).toBeAttached()
+  expect(await diagramSvg(quoted.locator('img'))).toContain('こんにちは')
+  await expect(answer.locator('li .diagram-block img')).toBeAttached()
+  await expect(answer.locator('code').last()).toHaveText('let ordinary = true')
+  await expect(answer.getByRole('button', { name: 'Source', exact: true }).first()).toHaveAttribute('aria-pressed', 'true')
+  const reply = diagramFence('mermaid', flowchart) + extra
+  await answer.getByRole('button', { name: 'Copy response' }).click()
+  expect(await page.evaluate(() => Reflect.get(window, 'diagramCopies'))).toEqual([flowchart + '\n', reply])
+  expect(loads).toHaveLength(1)
+
+  fixture.setRecentItems([agent(reply)])
+  await page.reload()
+  await expect(page.locator('[data-turn-id=recent] .diagram-block img').first()).toBeAttached()
+  await expect(page.locator('[data-turn-id=recent] svg')).toHaveCount(0)
+})
+
+test('falls back for malformed or unsafe diagrams without loading response resources', { tag: '@history' }, async ({ page }) => {
+  const fixture = await installFixture(page)
+  const rejectedMermaid = [
+    'flowchart LR\n  A -->',
+    '---\nconfig:\n  securityLevel: loose\n---\nflowchart LR\n  A --> B',
+    'flowchart LR\n  ' + 'A --> B\n  '.repeat(301),
+    'flowchart LR\n  %% ' + 'x'.repeat(32_768),
+  ]
+  const rejectedSvg = [
+    '<svg><rect></svg>', '<svg width="9000" height="10"/>',
+    '<svg>' + '<circle/>'.repeat(3000) + '</svg>',
+    '<svg>' + 'x'.repeat(131_072) + '</svg>',
+    '<svg><script/></svg>', '<svg onload="void(0)"/>', '<svg><foreignObject/></svg>',
+    '<svg><image href="https://diagram-resource.invalid/image.svg"/></svg>',
+    '<svg><use href="https://diagram-resource.invalid/external.svg#dot"/></svg>',
+    '<svg><style>@import "https://diagram-resource.invalid/styles.css";</style></svg>',
+    '<svg><rect fill="url(https://diagram-resource.invalid/paint.svg)"/></svg>',
+    '<svg><use id="loop" href="#loop"/></svg>',
+    '<svg><use href="#dot"><set attributeName="href" to="https://diagram-resource.invalid/file"/></use></svg>',
+    '<svg><path><animate attributeName="style" to="display:none"/></path></svg>',
+  ]
+  const requests: string[] = []
+  page.on('request', request => { if (request.url().includes('diagram-resource.invalid')) requests.push(request.url()) })
+  const validSvg = '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="4"/></svg>'
+  fixture.setRecentItems([agent([...rejectedMermaid.map(code => diagramFence('mermaid', code)),
+    ...[...rejectedSvg, validSvg].map(code => diagramFence('svg', code))].join('\n\n'))])
+  await page.goto('/#/thread/alpha')
+  const blocks = page.locator('[data-turn-id=recent] .diagram-block')
+  await expect(blocks).toHaveCount(rejectedMermaid.length + rejectedSvg.length + 1)
+  for (const block of await blocks.all()) await block.scrollIntoViewIfNeeded()
+  const last = blocks.last().locator('img')
+  await expect(last).toBeVisible()
+  expect(await diagramSvg(last)).toContain('http://www.w3.org/2000/svg')
+  await expect(blocks.locator('img')).toHaveCount(1)
+  expect(await blocks.locator('pre:not([hidden]) code').allTextContents()).toEqual([...rejectedMermaid, ...rejectedSvg].map(code => code + '\n'))
+  expect(requests).toEqual([])
+})
+
+test('keeps Mermaid source when the local renderer cannot load', { tag: '@history' }, async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.setRecentItems([agent(diagramFence('mermaid', flowchart) + '\n\n' + diagramFence('svg', animatedDiagram))])
+  await page.route(rendererRoute, route => route.abort())
+  await page.goto('/#/thread/alpha')
+  await expect(page.locator('.mermaid-renderer-frame')).toBeAttached()
+  await expect(page.locator('.mermaid-renderer-frame')).toHaveCount(0, { timeout: 15_000 })
+  const answer = page.locator('[data-turn-id=recent]')
+  await expect(answer.locator('.diagram-block pre:not([hidden])')).toHaveText(flowchart)
+  await expect(answer.locator('.diagram-block img')).toHaveCount(1)
+})
+
+for (const width of [1280, 320, 390]) {
+  test(`shows and enlarges diagrams with keyboard controls at ${width}px`, {
+    tag: ['@history', ...(width < 768 ? ['@mobile'] : [])],
+  }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 })
+    await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' })
+    const fixture = await installFixture(page)
+    fixture.setRecentItems([agent(diagramFence('svg', svgDiagram) + '\n\n' + diagramFence('svg', animatedDiagram))])
+    await page.goto('/#/thread/alpha')
+    const blocks = page.locator('[data-turn-id=recent] .diagram-block')
+    const staticImage = blocks.first().getByRole('img', { name: 'Colored shapes' })
+    const original = await diagramSvg(staticImage)
+    expect(original).toContain('#127dbc')
+    expect(original).toContain('url(#tip)')
+    expect(await staticImage.evaluate(node => node.getBoundingClientRect().width
+      <= node.closest('.diagram-block')!.getBoundingClientRect().width)).toBe(true)
+    const enlarge = blocks.first().getByRole('button', { name: 'Enlarge diagram' })
+    await enlarge.focus()
+    await page.keyboard.press('Enter')
+    const modal = page.getByRole('dialog', { name: 'Enlarged diagram' })
+    const close = modal.getByRole('button', { name: 'Close enlarged diagram' })
+    await expect(close).toBeFocused()
+    expect((await modal.boundingBox())?.width).toBe(width)
+    expect((await modal.boundingBox())?.height).toBe(720)
+    const region = modal.getByRole('region', { name: 'Diagram image' })
+    expect(await region.evaluate(node => node.scrollHeight > node.clientHeight)).toBe(true)
+    if (width < 768) expect(await region.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true)
+    await page.keyboard.press('Escape')
+    await expect(modal).toHaveCount(0)
+    await expect(enlarge).toBeFocused()
+    await enlarge.click()
+    await close.click()
+    await expect(enlarge).toBeFocused()
+
+    const animation = blocks.last()
+    const image = animation.getByRole('img')
+    const still = await diagramSvg(image)
+    expect(still).not.toContain('<animate')
+    expect(still).not.toContain('@keyframes')
+    const beforePlayback = width === 390 ? await image.screenshot() : undefined
+    await animation.getByRole('button', { name: 'Play animation' }).click()
+    const playing = await diagramSvg(image)
+    expect(playing).toContain('<animate attributeName="cx"')
+    expect(playing).toContain('<animateTransform')
+    expect(playing).toContain('<animateMotion')
+    if (beforePlayback) await expect.poll(async () => (await image.screenshot()).equals(beforePlayback)).toBe(false)
+    const url = await image.getAttribute('src')
+    await animation.getByRole('button', { name: 'Source', exact: true }).click()
+    await expect(animation.locator('pre')).toBeVisible()
+    await expect(image).toHaveCount(0)
+    expect(await page.evaluate(async url => fetch(url!).then(() => true, () => false), url)).toBe(false)
+    await animation.getByRole('button', { name: 'Diagram', exact: true }).click()
+    expect(await diagramSvg(image)).not.toContain('<animate')
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' })
+    expect(await diagramSvg(staticImage)).toBe(original)
+    expect(await diagramSvg(image)).toContain('<animate')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+  })
+}
+
+test('updates Mermaid for the theme and preserves source selection across history navigation', { tag: '@history' }, async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.setRecentItems([agent(diagramFence('mermaid', flowchart))])
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.goto('/#/thread/alpha')
+  const block = page.locator('[data-turn-id=recent] .diagram-block')
+  const image = block.locator('img')
+  const light = await diagramSvg(image)
+  const lightUrl = await image.getAttribute('src')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(image).not.toHaveAttribute('src', lightUrl!)
+  const dark = await diagramSvg(image)
+  expect(dark).not.toBe(light)
+  const source = block.getByRole('button', { name: 'Source', exact: true })
+  await source.click()
+  await page.getByRole('link', { name: /Beta/ }).click()
+  await expect(page.locator('.mermaid-renderer-frame')).toHaveCount(0)
+  await page.getByRole('link', { name: /Alpha/ }).click()
+  await expect(source).toHaveAttribute('aria-pressed', 'true')
+  await block.getByRole('button', { name: 'Diagram', exact: true }).click()
+  await expect(image).toBeVisible()
+})
+
+for (const transition of ['thread switch', 'disconnect', 'Standby', 'response replacement'] as const) {
+  test(`retires pending diagrams on ${transition}`, { tag: ['@history', '@connection'] }, async ({ page }) => {
+    const fixture = await installFixture(page)
+    const release = Promise.withResolvers<void>()
+    const requested = Promise.withResolvers<void>()
+    let loads = 0
+    await page.route(rendererRoute, async route => {
+      if (++loads === 1) {
+        requested.resolve()
+        await release.promise
+      }
+      await route.continue().catch(() => {})
+    })
+    await page.goto('/#/thread/alpha')
+    await expect(page.getByText('Recent history')).toBeVisible()
+    const live = { threadId: 'alpha', turnId: 'pending-diagram', itemId: 'response' }
+    fixture.notify('item/agentMessage/delta', { ...live, delta: diagramFence('mermaid', flowchart) })
+    const item = page.locator('[data-turn-id=pending-diagram] [data-type=agentMessage]')
+    await expect(item.locator('code')).toBeVisible()
+    await requested.promise
+    const frame = page.locator('iframe.mermaid-renderer-frame')
+    await expect(frame).toBeAttached()
+    const original = await item.locator('.diagram-block').elementHandle()
+    try {
+      if (transition === 'Standby') await enterStandbyFromSidebar(page)
+      else if (transition === 'disconnect') await fixture.sockets.at(-1)!.close({ code: 1011 })
+      else if (transition === 'thread switch') await page.getByRole('link', { name: /Beta/ }).click()
+      else fixture.notify('item/completed', { ...live, item: agent('Authoritative replacement') })
+      await expect(frame).toHaveCount(0)
+    } finally {
+      release.resolve()
+    }
+    expect(await original!.evaluate(node => node.querySelector('img'))).toBeNull()
+    if (transition === 'Standby') {
+      await page.locator('#resume').click()
+      await expect(item.locator('img')).toBeVisible()
+      expect(loads).toBe(2)
+    }
+    if (transition === 'response replacement') await expect(item).toContainText('Authoritative replacement')
+  })
+}
+
+test('keeps the reading anchor when a delayed diagram changes response height', { tag: '@history' }, async ({ page }) => {
+  const fixture = await installFixture(page)
+  const release = Promise.withResolvers<void>()
+  await page.route(rendererRoute, async route => {
+    await release.promise
+    await route.continue()
+  })
+  fixture.setRecentItems([agent(diagramFence('mermaid', flowchart)
+    + '\n\n**Diagram reading anchor**\n\n' + 'Extra history line.\n\n'.repeat(85))])
+  await page.goto('/#/thread/alpha')
+  const anchor = page.getByText('Diagram reading anchor', { exact: true })
+  await expect(anchor).toBeAttached()
+  const top = await anchor.evaluate(node => {
+    const scroll = node.closest('#scroll')!
+    scroll.scrollTop += node.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 8
+    return node.getBoundingClientRect().top
+  })
+  release.resolve()
+  await expect(page.locator('[data-turn-id=recent] .diagram-block img')).toBeAttached()
+  expect(Math.abs(await anchor.evaluate(node => node.getBoundingClientRect().top) - top)).toBeLessThanOrEqual(1)
+})
+
 test('streams incomplete Markdown, reuses stable blocks and copies fenced code', { tag: '@history' }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.addInitScript(() => {
