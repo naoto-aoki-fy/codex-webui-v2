@@ -3083,15 +3083,25 @@ test('renders sent and streaming formulas once and copies the original Markdown 
   const partial = String.raw`\(\frac{1}{2}`
   delta(partial)
   await expect(answer.locator('.markdown-math')).toHaveText(partial)
+  await expect(answer.locator('.markdown-math')).toHaveCSS('overflow-y', 'visible')
   await expect(answer.locator('mjx-container')).toHaveCount(0)
   delta(String.raw`\)`)
-  const inline = answer.locator('mjx-container').first()
+  const inline = answer.locator('.markdown-math.math-rendered:not(.math-display)')
   await expect(inline).toBeVisible()
-  await inline.evaluate(node => node.setAttribute('data-retained', 'yes'))
+  await expect(inline).toHaveCSS('overflow-y', 'hidden')
+  const output = inline.locator('mjx-container')
+  await output.evaluate(node => node.setAttribute('data-retained', 'yes'))
   const display = '\n\n$$\n' + String.raw`\begin{pmatrix} 1 & 2 \\ 3 & \sum_i x_i \end{pmatrix}` + '\n$$'
   delta(' with more explanation.' + display)
   await expect(answer.locator('mjx-container')).toHaveCount(2)
-  await expect(inline).toHaveAttribute('data-retained', 'yes')
+  await expect(output).toHaveAttribute('data-retained', 'yes')
+  const inlineSize = (formula: Locator) => formula.evaluate(async node => {
+    await document.fonts.ready
+    const { width, height } = node.getBoundingClientRect()
+    return { width, height, verticalOverflow: node.scrollHeight - node.clientHeight }
+  })
+  const streamedSize = await inlineSize(inline)
+  expect(streamedSize.verticalOverflow).toBe(0)
   expect(loads).toHaveLength(1)
   const reply = 'Streamed ' + partial + String.raw`\)` + ' with more explanation.' + display
   await answer.getByRole('button', { name: 'Copy response' }).click()
@@ -3102,6 +3112,9 @@ test('renders sent and streaming formulas once and copies the original Markdown 
   const saved = page.locator('[data-turn-id=recent]')
   await expect(saved.locator('[data-type=userMessage] mjx-container')).toHaveCount(1)
   await expect(saved.locator('[data-type=agentMessage] mjx-container')).toHaveCount(2)
+  const savedInline = saved.locator('[data-type=agentMessage] .markdown-math.math-rendered:not(.math-display)')
+  await expect(savedInline).toHaveCSS('overflow-y', 'hidden')
+  expect(await inlineSize(savedInline)).toEqual(streamedSize)
   await saved.getByRole('button', { name: 'Copy response' }).click()
   expect(await copy()).toBe(reply)
 })
@@ -3180,23 +3193,86 @@ test('keeps unsupported, invalid and oversized TeX as source with no active attr
   expect(logged.join('\n')).not.toMatch(/math\.invalid|unknownMathCommand|untrusted-id/)
 })
 
+test('renders inline formulas without vertical scroll, clipping or overlapping lines', { tag: '@history' }, async ({ page }) => {
+  const fixture = await installFixture(page)
+  const formulas = [
+    'x + y', 'x_i', 'x^2',
+    String.raw`\frac{a}{b}`, String.raw`\int_0^1 f(x)\,dx`,
+    String.raw`\sum_{i=0}^{n} x_i`, String.raw`\sqrt{1 + x^2}`,
+  ]
+  const paragraph = (content: string) => `**Above gyp**  \nBefore ${content} after.  \nBefore ${content} after.  \n**Below bdf**`
+  fixture.setRecentItems([agent([paragraph('x'), ...formulas.map(tex => paragraph(`$${tex}$`))].join('\n\n'))])
+  await page.goto('/#/thread/alpha')
+  const paragraphs = page.locator('[data-turn-id=recent] .markdown p')
+  const rendered = paragraphs.locator('.markdown-math.math-rendered')
+  await expect(rendered).toHaveCount(formulas.length * 2)
+  await page.evaluate(() => document.fonts.ready.then(() => undefined))
+  const lineSpans = await paragraphs.evaluateAll(nodes => nodes.map(node => {
+    const [above, below] = Array.from(node.querySelectorAll('strong'), marker => marker.getBoundingClientRect())
+    return below.top - above.top
+  }))
+
+  for (const [index, tex] of formulas.entries()) {
+    const sample = paragraphs.nth(index + 1)
+    const inline = sample.locator('.markdown-math.math-rendered')
+    for (const formula of await inline.all()) {
+      await expect(formula, tex).toHaveCSS('overflow-y', 'hidden')
+      const geometry = await formula.evaluate(node => {
+        const wrapper = node.getBoundingClientRect()
+        const math = node.querySelector('mjx-math')!.getBoundingClientRect()
+        return {
+          horizontalOverflow: node.scrollWidth - node.clientWidth,
+          verticalOverflow: node.scrollHeight - node.clientHeight,
+          clearance: Math.min(math.left - wrapper.left, wrapper.right - math.right,
+            math.top - wrapper.top, wrapper.bottom - math.bottom),
+        }
+      })
+      expect(geometry.horizontalOverflow, tex).toBe(0)
+      expect(geometry.verticalOverflow, tex).toBe(0)
+      expect(geometry.clearance, tex).toBeGreaterThan(0)
+    }
+    const gaps = await sample.evaluate(node => {
+      const boxes = Array.from(node.querySelectorAll('strong, mjx-math'), line => line.getBoundingClientRect())
+      return boxes.slice(1).map((box, line) => box.top - boxes[line].bottom)
+    })
+    expect(Math.min(...gaps), tex).toBeGreaterThanOrEqual(0)
+    expect(Math.abs(lineSpans[index + 1] - lineSpans[0]), tex).toBeLessThanOrEqual(1)
+  }
+})
+
 test('scrolls long formulas inside the conversation at 320px and persists the display setting', {
   tag: ['@history', '@mobile', '@persistence'],
 }, async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 })
   await page.emulateMedia({ colorScheme: 'light' })
   const fixture = await installFixture(page)
-  const source = '$$' + 'x + '.repeat(50) + 'y$$'
-  fixture.setRecentItems([agent(source)])
+  const tex = 'x + '.repeat(50) + 'y'
+  const inlineSource = `$${tex}$`
+  const displaySource = `$$${tex}$$`
+  fixture.setRecentItems([agent(`Before ${inlineSource} after.\n\n${displaySource}`)])
   const requested: string[] = []
   page.on('request', request => { if (request.url().includes('/mathjax-4.1.3/')) requested.push(request.url()) })
   await page.goto('/#/thread/alpha')
   const rendered = page.locator('#timeline .markdown-math.math-rendered')
-  await expect(rendered).toBeVisible()
-  const sizing = await rendered.evaluate(node => [node.scrollWidth, node.clientWidth, document.documentElement.scrollWidth])
-  expect(sizing[0]).toBeGreaterThan(sizing[1])
-  expect(sizing[2]).toBe(320)
-  const color = () => rendered.locator('mjx-math').evaluate(node => getComputedStyle(node).color)
+  const inline = rendered.and(page.locator(':not(.math-display)'))
+  const display = rendered.and(page.locator('.math-display'))
+  await expect(inline).toBeVisible()
+  await expect(inline).toHaveCSS('overflow-y', 'hidden')
+  await expect(display).toBeVisible()
+  await expect(display).toHaveCSS('display', 'block')
+  await expect(display).toHaveCSS('overflow-y', 'auto')
+  for (const formula of [inline, display]) {
+    await expect(formula).toHaveCSS('overflow-x', 'auto')
+    expect(await formula.evaluate(node => {
+      node.scrollLeft = node.scrollWidth
+      return node.scrollLeft
+    })).toBeGreaterThan(0)
+  }
+  for (const container of [page.locator('#scroll'), page.locator('html')]) {
+    expect(await container.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0)
+  }
+  expect(await page.locator('html').evaluate(node => node.scrollWidth)).toBe(320)
+  const color = () => display.locator('mjx-math').evaluate(node => getComputedStyle(node).color)
   const light = await color()
   await page.emulateMedia({ colorScheme: 'dark' })
   expect(await color()).not.toBe(light)
@@ -3207,11 +3283,11 @@ test('scrolls long formulas inside the conversation at 320px and persists the di
   await expect(toggle).toBeChecked()
   await toggle.uncheck()
   await page.getByRole('button', { name: 'Close settings', exact: true }).click()
-  await expect(page.locator('#timeline .markdown-math')).toHaveText(source)
+  await expect(page.locator('#timeline .markdown-math')).toHaveText([inlineSource, displaySource])
   await expect(rendered).toHaveCount(0)
   const firstLoad = requested.length
   await page.reload()
-  await expect(page.locator('#timeline .markdown-math')).toHaveText(source)
+  await expect(page.locator('#timeline .markdown-math')).toHaveText([inlineSource, displaySource])
   await expect(rendered).toHaveCount(0)
   expect(requested).toHaveLength(firstLoad)
 })

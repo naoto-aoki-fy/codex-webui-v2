@@ -493,6 +493,12 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
   vertical-align: middle;
   white-space: nowrap;
 }
+.markdown-math.math-rendered:not(.math-display) {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: .5em 2px;
+  margin-block: -.5em;
+}
 .markdown-math.math-display.math-rendered { display: block; }
 .math-display mjx-container[display="true"] { min-inline-size: 100%; inline-size: max-content; margin-block: .35em; }
 .markdown p { font-size: inherit; }

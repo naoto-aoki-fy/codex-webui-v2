@@ -447,6 +447,12 @@ The MathJax distribution directory accounts for 2,772,375 bytes. A cold browser 
 
 Chrome rendered the production build at `/` and `/codex-webui-v2/` through local Nginx 1.20.1. Both runs transferred the expected local scripts and WOFF2 fonts with zero external requests. A production Playwright fixture also exercised the Pages-style repository path and demo isolation. Hosted GitHub Pages, authenticated providers, and native App Server were outside these checks.
 
+### Inline math scroll controls
+
+Before the CSS fix, all three changed Playwright cases failed because rendered inline math used `overflow-y: auto`. After the fix, selected verification via `npm run test:select` passed type checking and all 12 focused Chrome 158.0.8127.36 cases in 20.11 seconds, with zero skips or retries and a mocked App Server. The cases cover formula clearance, adjacent lines, horizontal scroll inside long inline and display math at 320 px, and matching geometry after streaming and history reload.
+
+Headed Chrome screenshots at 1280 × 1100 showed full glyphs and clear separation between the sampled lines. The span between the first and last text lines was 65.38 px with each of the seven inline formulas and 65.06 px with plain text. At 320 × 720 both long formulas scrolled horizontally inside their own wrappers, and the conversation and page had zero horizontal overflow.
+
 ## Turn attribution icons
 
 The turn footer pairs the Tabler brain and gauge icons with the model and effort in that order. The pairs wrap on narrow screens and preserve the screen-reader labels. Mocked Chrome verified the icon order, live and historical values, fallback labels, and pair layout at 320 px. The production and GitHub Pages builds include both SVGs and their license notices.
