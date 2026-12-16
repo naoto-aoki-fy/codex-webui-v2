@@ -27,6 +27,11 @@ http {
         ~^zstd-stream-v1:zstd-stream-v1$ codex-zstd-stream-v1;
     }
 
+    map $uri $codex_vendor_cache_control {
+        default "";
+        "~^/assets/(?:mermaid|mathjax)-[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{16}/" "private, max-age=31536000, immutable";
+    }
+
     access_log logs/access.log;
 
     client_body_temp_path tmp/client_body;
@@ -55,6 +60,9 @@ http {
         listen 127.0.0.1:5901;
         root ../dist;
         index index.html;
+
+        # Omit "always" so errors do not receive the immutable policy.
+        add_header Cache-Control $codex_vendor_cache_control;
 
         location / {
             try_files $uri $uri/ =404;

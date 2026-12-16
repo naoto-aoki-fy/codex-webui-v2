@@ -1,4 +1,3 @@
-export const mermaidPath = 'mermaid-12.4.1/'
 export const mermaidMaxSource = 32_768
 export const mermaidMaxEdges = 300
 export const mermaidMaxResult = 524_288

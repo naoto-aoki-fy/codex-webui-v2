@@ -1,7 +1,5 @@
 import { mathDelimiters, maxTexLength } from './markdown-math.ts'
 
-export const mathJaxPath = 'mathjax-4.1.3/'
-
 export interface MathJax {
   typesetPromise(elements: HTMLElement[]): Promise<void>
   typesetClear(elements: HTMLElement[]): void
@@ -13,7 +11,7 @@ let attempt: Promise<MathJax | undefined> | undefined
 export function loadMathJax() {
   attempt ??= new Promise<MathJax | undefined>(resolve => {
     const host = window as Window & { MathJax?: MathJaxGlobal | Record<string, unknown> }
-    const root = new URL(`./${mathJaxPath}`, document.baseURI).href
+    const root = new URL(__MATHJAX_ASSET_PATH__, document.baseURI).href
     host.MathJax = {
       loader: {
         load: ['input/tex-base', '[tex]/ams', 'output/chtml', 'ui/safe'],

@@ -411,6 +411,14 @@ For root deployments, Vite copies the Cloudflare Pages rules to `dist/_headers`.
 
 **Intermediate selected verification** from `06acb1115e5b0cb794785614b390fdcb4b1084bb` ran `npm run test:select -- --stage build --case vitest:bf5b1725b6b17cf35aee --case vitest:5f5cee01fd2980b81a62`. The production build, including type checking, and both focused Vitest cases passed with no skips or retries, exiting 0 in 7.835 s. The build copied `_headers` as configured and emitted 5 hashed files under `assets/` and 58 under `icons/`. The regression checks both output directories recursively for fixed-name files and preserves the icon byte and reference checks. The selector regression confirms `_headers` is deployment-only for browser impact selection. No browser, native or authenticated-provider tests ran. Live header and revalidation checks are pending on a [Cloudflare Pages preview](deployment.md#verify-cloudflare-pages-caching).
 
+### Mermaid and MathJax directory caching
+
+Vite emits independently hashed Mermaid and MathJax directories in `assets/`. Two clean production builds emitted byte-identical files and the same directory hashes, `5a3d951f29d6ecfa` for Mermaid and `22684561f8612b35` for MathJax. In isolated builds, changing the Mermaid license affected only the Mermaid hash, and changing one MathJax font affected only the MathJax hash.
+
+Selected verification from baseline `4120f379f4ed82bcf051e0686b8c1c2e031f548d` passed two Vitest build cases, 23 mocked Chrome cases, and the production build with type checking in 62.76 seconds. Chrome exercised lazy loading, fallback and delivery from the production build at both the site root and `/codex-webui-v2/`. The impact plan selected all 445 browser cases because the Vite and Nginx configuration changes affect global delivery.
+
+Local Nginx 1.20.1 passed syntax checks for both templates. Responses for the renderer, startup script, a WOFF2 font and both licenses carried `private, max-age=31536000, immutable` on 200 and 304. Missing library files returned 404 without the immutable policy. The production fixture enforced HTTP Basic authentication and rejected a disallowed WebSocket Origin. Chrome 158 rendered a diagram and formula with mocked App Server responses through rootless HTTP and production HTTPS. Each cold visit made 11 library requests. Revisiting in the same browser context made zero library requests to Nginx. Hosted Pages and remote Nginx delivery remain to be verified. [Deployment checks](deployment.md#verify-library-caching)
+
 ### Sidebar thread pagination
 
 Project and folder paging use right-aligned single chevrons, including the initial **Load threads** button for unopened folder thread lists. Regular thread paging uses a centered double chevron. The icon buttons have matching tooltips and accessible names for their current state. Search and archive paging still display button text.

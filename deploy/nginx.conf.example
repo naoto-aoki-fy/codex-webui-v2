@@ -22,6 +22,11 @@ map $http_origin $codex_origin_allowed {
     "https://codex.example.com"   1;
 }
 
+map $uri $codex_vendor_cache_control {
+    default "";
+    "~^/assets/(?:mermaid|mathjax)-[0-9]+\.[0-9]+\.[0-9]+-[0-9a-f]{16}/" "private, max-age=31536000, immutable";
+}
+
 server {
     listen 443 ssl;
     server_name codex.example.com;
@@ -33,6 +38,9 @@ server {
 
     auth_basic "Codex WebUI";
     auth_basic_user_file /etc/nginx/codex-webui.htpasswd;
+
+    # Omit "always" so errors do not receive the immutable policy.
+    add_header Cache-Control $codex_vendor_cache_control;
 
     location / {
         try_files $uri $uri/ =404;

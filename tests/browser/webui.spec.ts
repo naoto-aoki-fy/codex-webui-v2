@@ -19,6 +19,11 @@ type MathJaxWindow = Window & { MathJax: {
   startup: { document: { getMathItemsWithin(elements: Element[]): unknown[] } }
 } }
 
+const mathJaxDirectory = /\/assets\/mathjax-4\.1\.3-[0-9a-f]{16}\//
+const mathJaxStartup = /\/assets\/mathjax-4\.1\.3-[0-9a-f]{16}\/startup\.js$/
+const mathJaxFont = /\/assets\/mathjax-4\.1\.3-[0-9a-f]{16}\/mathjax-newcm\/chtml\/woff2\/[^/]+\.woff2$/
+const mermaidRenderer = /\/assets\/mermaid-12\.4\.1-[0-9a-f]{16}\/renderer\.html$/
+
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQMgkDAAD4AJ3MaiF4AAAAAElFTkSuQmCC', 'base64')
 const imageUrl = `data:image/png;base64,${png.toString('base64')}`
 const agent = (text: string) => ({ id: 'response', type: 'agentMessage', text })
@@ -3037,7 +3042,7 @@ test('preserves incomplete formulas and skips code and currency in saved message
     { id: 'change', type: 'fileChange', status: 'completed', changes: [{ path: 'file.txt', kind: { type: 'add' }, diff: '+$diff$' }] },
   ])
   const mathRequests: string[] = []
-  page.on('request', request => { if (request.url().includes('/mathjax')) mathRequests.push(request.url()) })
+  page.on('request', request => { if (mathJaxDirectory.test(request.url())) mathRequests.push(request.url()) })
   await page.goto('/#/thread/alpha')
   const body = page.locator('[data-turn-id=recent] [data-type=agentMessage] .markdown')
   await expect(body.locator('.markdown-math')).toHaveText(partial)
@@ -3060,7 +3065,7 @@ test('renders sent and streaming formulas once and copies the original Markdown 
   const source = String.raw`**Calculate** $\int_0^1 t\,dt$.`
   const copy = () => page.evaluate(() => Reflect.get(window, 'lastMathCopy'))
   const loads: string[] = []
-  page.on('request', request => { if (request.url().endsWith('/mathjax-4.1.3/startup.js')) loads.push(request.url()) })
+  page.on('request', request => { if (mathJaxStartup.test(request.url())) loads.push(request.url()) })
   await page.goto('/#/thread/alpha')
   await expect(page.getByText('Recent history')).toBeVisible()
   const draft = page.getByRole('textbox', { name: 'Message' })
@@ -3146,7 +3151,7 @@ test('falls back to source if loading MathJax fails', { tag: '@history' }, async
   const fixture = await installFixture(page)
   fixture.setRecentItems([agent(String.raw`Original $\frac{1}{2}$.`)])
   let requests = 0
-  await page.route('**/mathjax-4.1.3/startup.js', async route => {
+  await page.route(mathJaxStartup, async route => {
     requests++
     await route.fulfill({ status: 404, body: 'Not found' })
   })
@@ -3163,7 +3168,7 @@ test('restores LaTeX when the local CHTML font fails to load', { tag: '@history'
   const fixture = await installFixture(page)
   fixture.setRecentItems([agent('$x^2$')])
   let failures = 0
-  await page.route('**/mathjax-4.1.3/**/*.woff2', async route => {
+  await page.route(mathJaxFont, async route => {
     failures++
     await route.fulfill({ status: 404, body: 'Not found' })
   })
@@ -3251,7 +3256,7 @@ test('scrolls long formulas inside the conversation at 320px and persists the di
   const displaySource = `$$${tex}$$`
   fixture.setRecentItems([agent(`Before ${inlineSource} after.\n\n${displaySource}`)])
   const requested: string[] = []
-  page.on('request', request => { if (request.url().includes('/mathjax-4.1.3/')) requested.push(request.url()) })
+  page.on('request', request => { if (mathJaxDirectory.test(request.url())) requested.push(request.url()) })
   await page.goto('/#/thread/alpha')
   const rendered = page.locator('#timeline .markdown-math.math-rendered')
   const inline = rendered.and(page.locator(':not(.math-display)'))
@@ -3340,7 +3345,7 @@ test('preserves the reading position and follows the bottom as formulas change m
   const matrix = '$$\\begin{matrix}' + new Array(16).fill('x').join('\\\\') + '\\end{matrix}$$'
   fixture.setRecentItems([agent(matrix + '\n\n**Reading anchor**\n\n' + 'Extra history line.\n\n'.repeat(85))])
   const release = Promise.withResolvers<void>()
-  await page.route('**/mathjax-4.1.3/startup.js', async route => {
+  await page.route(mathJaxStartup, async route => {
     await release.promise
     await route.continue()
   })
@@ -3364,7 +3369,6 @@ test('preserves the reading position and follows the bottom as formulas change m
 })
 
 const diagramFence = (language: string, code: string) => '\x60\x60\x60' + language + '\n' + code + '\n\x60\x60\x60'
-const rendererRoute = '**/mermaid-12.4.1/renderer.html'
 const flowchart = 'flowchart LR\n  A[開始] --> B[完了]'
 const sequence = 'sequenceDiagram\n  participant A as 利用者\n  participant B as サーバー\n  A->>B: こんにちは'
 const svgDiagram = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800"><title>Colored shapes</title>'
@@ -3773,7 +3777,7 @@ test('renders closed Codex diagram fences as they stream and copies the original
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { copied.push(text) } } })
   })
   const loads: string[] = []
-  page.on('request', request => { if (request.url().endsWith('/mermaid-12.4.1/renderer.html')) loads.push(request.url()) })
+  page.on('request', request => { if (mermaidRenderer.test(request.url())) loads.push(request.url()) })
   fixture.setRecentItems([
     { id: 'prompt', type: 'userMessage', content: [{ type: 'text', text: diagramFence('mermaid', flowchart), text_elements: [] }] },
     { id: 'proposal', type: 'plan', text: diagramFence('svg', svgDiagram) },
@@ -3865,7 +3869,7 @@ test('falls back for malformed or unsafe diagrams without loading response resou
 test('keeps Mermaid source when the local renderer cannot load', { tag: '@history' }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.setRecentItems([agent(diagramFence('mermaid', flowchart) + '\n\n' + diagramFence('svg', animatedDiagram))])
-  await page.route(rendererRoute, route => route.abort())
+  await page.route(mermaidRenderer, route => route.abort())
   await page.goto('/#/thread/alpha')
   await expect(page.locator('.mermaid-renderer-frame')).toBeAttached()
   await expect(page.locator('.mermaid-renderer-frame')).toHaveCount(0, { timeout: 15_000 })
@@ -3963,7 +3967,7 @@ for (const transition of ['thread switch', 'disconnect', 'Standby', 'response re
     const release = Promise.withResolvers<void>()
     const requested = Promise.withResolvers<void>()
     let loads = 0
-    await page.route(rendererRoute, async route => {
+    await page.route(mermaidRenderer, async route => {
       if (++loads === 1) {
         requested.resolve()
         await release.promise
@@ -4002,7 +4006,7 @@ for (const transition of ['thread switch', 'disconnect', 'Standby', 'response re
 test('keeps the reading anchor when a delayed diagram changes response height', { tag: '@history' }, async ({ page }) => {
   const fixture = await installFixture(page)
   const release = Promise.withResolvers<void>()
-  await page.route(rendererRoute, async route => {
+  await page.route(mermaidRenderer, async route => {
     await release.promise
     await route.continue()
   })
@@ -4243,7 +4247,7 @@ for (const transition of ['thread switch', 'Standby'] as const) {
     const fixture = await installFixture(page)
     const release = Promise.withResolvers<void>()
     let loads = 0
-    await page.route(rendererRoute, async route => {
+    await page.route(mermaidRenderer, async route => {
       if (++loads === 1) await release.promise
       await route.continue().catch(() => {})
     })

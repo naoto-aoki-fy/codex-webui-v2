@@ -156,9 +156,9 @@ Follow the [published WebUI connection steps](#connect-a-published-webui-with-ng
 
 ## Verify Cloudflare Pages caching
 
-Serve `dist/` at the domain root. Vite copies `public/_headers` into the build, and Cloudflare Pages applies its one-year immutable browser cache policy only to `/assets/*` and `/icons/*`. Keep fixed-name files out of both directories. [Cloudflare Pages custom headers](https://developers.cloudflare.com/pages/configuration/headers/)
+Serve `dist/` at the domain root. Vite copies `public/_headers` into the build, and Cloudflare Pages applies its one-year immutable browser cache policy only to `/assets/*` and `/icons/*`. Those trees contain individually hashed files and the two content-hashed library directories. [Cloudflare Pages custom headers](https://developers.cloudflare.com/pages/configuration/headers/)
 
-On the deployed preview, check the response headers for one existing JavaScript file from `assets/`, one icon from `icons/`, `/`, and `/THIRD-PARTY-NOTICES.txt`. Only the JavaScript and icon should have `Cache-Control: public, max-age=31536000, immutable`. The page and notices should have an `ETag` and use Pages' default revalidation. Send each `ETag` back in an `If-None-Match` request and expect `304 Not Modified`. [Cloudflare Pages caching behavior](https://developers.cloudflare.com/pages/configuration/serving-pages/)
+On the deployed preview, check for `Cache-Control: public, max-age=31536000, immutable` on a JavaScript chunk, an icon, and one file from each hashed library directory. The page and `/THIRD-PARTY-NOTICES.txt` use Pages' default revalidation. Send each of their `ETag` values back in an `If-None-Match` request and expect `304 Not Modified`. [Cloudflare Pages caching behavior](https://developers.cloudflare.com/pages/configuration/serving-pages/)
 
 ## Tailscale access
 
@@ -292,13 +292,19 @@ add_header Content-Security-Policy "script-src 'self' 'sha384-hH4NOxDIQY57RnVrD2
 
 Keep any other existing CSP directives and sources required by the deployment. If the browser cannot load or verify the script, messages remain readable and copyable as plain text. When upgrading Marked, verify the new CDN file against the npm distribution and update the integrity pin and CSP together. [Pinned Marked browser build](https://cdn.jsdelivr.net/npm/marked@18.3.0/lib/marked.umd.js)
 
-Publish the `mathjax-4.1.3/` directory with the rest of `dist/`. The lazy loader resolves it relative to the WebUI page, including under a GitHub Pages repository path. Serve the scripts as JavaScript and the fonts as `font/woff2`. MathJax requests scripts and fonts from the page's origin. If your deployment restricts fonts or styles, allow same-origin fonts and the inline style rules that CommonHTML generates. The script policy can keep the same `script-src` sources. [MathJax self-hosting](https://docs.mathjax.org/en/latest/web/hosting.html)
+Publish `assets/mathjax-4.1.3-<content-hash>/` with the rest of `dist/`, including its nested `mathjax-newcm/` directory and license. The lazy loader resolves it relative to the WebUI page, including under a GitHub Pages repository path. Serve the scripts as JavaScript and the fonts as `font/woff2`. MathJax requests scripts and fonts from the page's origin. If your deployment restricts fonts or styles, allow same-origin fonts and the inline style rules that CommonHTML generates. The script policy can keep the same `script-src` sources. [MathJax self-hosting](https://docs.mathjax.org/en/latest/web/hosting.html)
 
 ### Conversation diagrams
 
-Publish `mermaid-12.4.1/` with the rest of `dist/`. It contains the renderer HTML and license. Vite embeds the fixed official Mermaid browser build in that HTML, which the WebUI fetches relative to the page only when a complete Mermaid fence reaches the rendering queue. Serve `renderer.html` as `text/html` and preserve its generated CSP and script bytes. The same static files work at the site root and under the GitHub Pages repository path.
+Publish `assets/mermaid-12.4.1-<content-hash>/` with the rest of `dist/`. It contains the renderer HTML and license. Vite embeds the fixed official Mermaid browser build in that HTML, which the WebUI fetches relative to the page only when a complete Mermaid fence reaches the rendering queue. Serve `renderer.html` as `text/html` and preserve its generated CSP and script bytes. The same static files work at the site root and under the GitHub Pages repository path.
 
 On deployments with a restrictive application CSP, allow the local renderer document in `frame-src` and `blob:` in `img-src`. The renderer document has its own hash-based CSP. If the host also sets a CSP header on the renderer response, its `script-src` must allow the two generated hashes and its style policy must allow Mermaid's inline styles. Apply the app's script policy to the app document. The standard Nginx static locations serve the renderer under the existing site access policy. The GitHub Pages WebSocket proxy continues to serve only WebSocket traffic.
+
+### Verify library caching
+
+Publish the app and its library directories together from the same build. GitHub Pages uses its hosting-side cache settings. For existing production or rootless Nginx installations, copy the `$codex_vendor_cache_control` map from the matching template into `http` and add the corresponding `Cache-Control` directive to the WebUI `server` block. Keep common `add_header` directives in that same server block so Nginx 1.20.1 applies them alongside the cache policy. If the static location already defines its own headers, include the cache directive and any common headers there. Validate with `nginx -t` and reload using the commands for your deployment.
+
+Check that the renderer, MathJax startup script, a CommonHTML font and both licenses return `Cache-Control: private, max-age=31536000, immutable` under their hashed paths. The app page, other static assets, and missing library files should receive no immutable directive from the templates. Check that production still challenges anonymous requests. In Chrome, leave **Disable cache** unchecked, open a conversation containing a Mermaid diagram and a formula, navigate away, and revisit it in the same profile. The renderer, scripts and fonts should reuse the browser cache. Use a normal navigation for this check because an explicit reload can force revalidation. [Nginx response header rules](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header)
 
 ## Troubleshooting
 

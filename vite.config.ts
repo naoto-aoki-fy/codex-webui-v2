@@ -3,8 +3,6 @@ import { createHash } from 'node:crypto'
 import { posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, defineConfig, normalizePath, type Plugin, type UserConfig } from 'vite'
-import { mathJaxPath } from './src/ui/mathjax-loader.ts'
-import { mermaidPath } from './src/ui/mermaid-config.ts'
 
 const assetsDir = 'assets'
 const iconsDir = 'icons'
@@ -12,7 +10,40 @@ const iconsRoot = normalizePath(fileURLToPath(new URL('./icons', import.meta.url
 const websocket = normalizePath(fileURLToPath(new URL('./src/transport/websocket.ts', import.meta.url)))
 const codec = fileURLToPath(new URL('./src/transport/zstd.ts', import.meta.url))
 
-async function mermaidAssets(mode: string): Promise<Plugin> {
+function libraryAssets(name: string, root: URL, files: Map<string, Buffer>) {
+  const { version } = JSON.parse(readFileSync(new URL('package.json', root), 'utf8'))
+  const hash = createHash('sha256')
+  for (const path of [...files.keys()].sort()) {
+    const body = files.get(path)!
+    // Frame each entry so a path or file boundary cannot be mistaken for content.
+    hash.update(`${path}\0${body.length}\0`).update(body)
+  }
+  const path = `${assetsDir}/${name}-${version}-${hash.digest('hex').slice(0, 16)}/`
+  const assets = new Map([...files].map(([relative, body]) => [path + relative, body]))
+  const mime: Record<string, string> = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'text/javascript',
+    '.woff2': 'font/woff2',
+  }
+  const plugin: Plugin = {
+    name: `local-${name}-assets`,
+    configureServer(server) {
+      server.middlewares.use((request, response, next) => {
+        const fileName = request.url?.split('?', 1)[0].slice(1) ?? ''
+        const body = assets.get(fileName)
+        if (!body) return next()
+        response.setHeader('Content-Type', mime[posix.extname(fileName)] ?? 'text/plain; charset=utf-8')
+        response.end(body)
+      })
+    },
+    generateBundle() {
+      for (const [fileName, source] of assets) this.emitFile({ type: 'asset', fileName, source })
+    },
+  }
+  return { path, plugin }
+}
+
+async function mermaidAssets(mode: string) {
   const root = new URL('./node_modules/mermaid/', import.meta.url)
   const script = readFileSync(new URL('dist/mermaid.min.js', root), 'utf8').replace(/\r\n?/g, '\n')
   const result = await build({
@@ -41,64 +72,39 @@ async function mermaidAssets(mode: string): Promise<Plugin> {
   const renderer = Buffer.from('<!doctype html><html lang="en"><head><meta charset="utf-8">'
     + `<meta http-equiv="Content-Security-Policy" content="${csp}"><title>Mermaid renderer</title>`
     + `</head><body><script>${script}</script><script>${bootstrap}</script></body></html>`)
-  const assets = new Map([
-    [mermaidPath + 'renderer.html', { body: renderer, type: 'text/html; charset=utf-8' }],
-    [mermaidPath + 'LICENSE', { body: readFileSync(new URL('LICENSE', root)), type: 'text/plain; charset=utf-8' }],
-  ])
-
-  return {
-    name: 'local-mermaid-assets',
-    configureServer(server) {
-      server.middlewares.use((request, response, next) => {
-        const asset = assets.get(request.url?.split('?', 1)[0].slice(1) ?? '')
-        if (!asset) return next()
-        response.setHeader('Content-Type', asset.type)
-        response.end(asset.body)
-      })
-    },
-    generateBundle() {
-      for (const [fileName, asset] of assets) this.emitFile({ type: 'asset', fileName, source: asset.body })
-    },
-  }
+  return libraryAssets('mermaid', root, new Map([
+    ['renderer.html', renderer],
+    ['LICENSE', readFileSync(new URL('LICENSE', root))],
+  ]))
 }
 
-function mathJaxAssets(): Plugin {
+function mathJaxAssets() {
   const packageRoot = new URL('./node_modules/mathjax/', import.meta.url)
   const fontRoot = new URL('./node_modules/@mathjax/mathjax-newcm-font/', import.meta.url)
   const assets = new Map<string, URL>()
   for (const name of ['startup.js', 'core.js', 'input/tex-base.js', 'input/tex/extensions/ams.js',
     'input/tex/extensions/newcommand.js', 'output/chtml.js', 'ui/safe.js', 'LICENSE']) {
-    assets.set(mathJaxPath + name, new URL(name, packageRoot))
+    assets.set(name, new URL(name, packageRoot))
   }
-  assets.set(mathJaxPath + 'mathjax-newcm/chtml.js', new URL('chtml.js', fontRoot))
+  assets.set('mathjax-newcm/chtml.js', new URL('chtml.js', fontRoot))
   for (const [directory, extension] of [['chtml/dynamic/', '.js'], ['chtml/woff2/', '.woff2']]) {
     for (const name of readdirSync(new URL(directory, fontRoot))) {
-      if (name.endsWith(extension)) assets.set(`${mathJaxPath}mathjax-newcm/${directory}${name}`, new URL(directory + name, fontRoot))
+      if (name.endsWith(extension)) assets.set(`mathjax-newcm/${directory}${name}`, new URL(directory + name, fontRoot))
     }
   }
-  return {
-    name: 'local-mathjax-assets',
-    configureServer(server) {
-      server.middlewares.use((request, response, next) => {
-        const path = request.url?.split('?', 1)[0].slice(1)
-        const asset = path && assets.get(path)
-        if (!asset) return next()
-        const type = path.endsWith('.js') ? 'text/javascript' : path.endsWith('.woff2') ? 'font/woff2' : 'text/plain'
-        response.setHeader('Content-Type', type)
-        response.end(readFileSync(asset))
-      })
-    },
-    generateBundle() {
-      for (const [fileName, location] of assets) {
-        this.emitFile({ type: 'asset', fileName, source: readFileSync(location) })
-      }
-    },
-  }
+  return libraryAssets('mathjax', packageRoot, new Map([...assets].map(([name, url]) => [name, readFileSync(url)])))
 }
 
 export default defineConfig(async ({ command, mode }) => {
+  const mathJax = mathJaxAssets()
+  const mermaid = await mermaidAssets(mode)
   const config = {
     base: './',
+    define: {
+      __MATHJAX_ASSET_PATH__: JSON.stringify(mathJax.path),
+      __MERMAID_ASSET_PATH__: JSON.stringify(mermaid.path),
+    },
+    plugins: [mathJax.plugin, mermaid.plugin],
     build: {
       assetsDir,
       reportCompressedSize: false,
@@ -114,8 +120,7 @@ export default defineConfig(async ({ command, mode }) => {
     },
     worker: { format: 'es' },
   } satisfies UserConfig
-  const mermaid = await mermaidAssets(mode)
-  if (command !== 'build') return { ...config, plugins: [mathJaxAssets(), mermaid] }
+  if (command !== 'build') return config
 
   const result = await build({
     configFile: false,
@@ -151,7 +156,7 @@ export default defineConfig(async ({ command, mode }) => {
 
   return {
     ...config,
-    plugins: [mathJaxAssets(), mermaid, externalCodec(), {
+    plugins: [...config.plugins, externalCodec(), {
       name: 'emit-shared-zstd',
       generateBundle() {
         this.emitFile({ type: 'asset', fileName, source: code })

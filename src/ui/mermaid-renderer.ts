@@ -1,4 +1,4 @@
-import { mermaidInput, mermaidMaxResult, mermaidPath } from './mermaid-config.ts'
+import { mermaidInput, mermaidMaxResult } from './mermaid-config.ts'
 import { element } from './text-block.ts'
 
 type Theme = 'default' | 'dark'
@@ -43,7 +43,7 @@ export class MermaidRenderer {
       frame.setAttribute('aria-hidden', 'true')
       frame.title = 'Mermaid renderer'
       frame.tabIndex = -1
-      frame.src = new URL(mermaidPath + 'renderer.html', location.href).href
+      frame.src = new URL(__MERMAID_ASSET_PATH__ + 'renderer.html', location.href).href
       const { port1, port2 } = new MessageChannel()
       let transferred = false
       const finish = (ready = false) => {

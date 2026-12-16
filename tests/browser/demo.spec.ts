@@ -310,8 +310,14 @@ test('loads and reloads the lazy demo from a production build at a Pages subpath
     for (const file of result.output) served.set(prefix + file.fileName, file.type === 'chunk' ? file.code : file.source)
     served.set(prefix, served.get(prefix + 'index.html')!)
   }
-  const rendererPath = 'mermaid-12.4.1/renderer.html'
-  const license = served.get('/mermaid-12.4.1/LICENSE')
+  const rendererPath = result.output.map(file => file.fileName)
+    .find(name => /^assets\/mermaid-12\.4\.1-[0-9a-f]{16}\/renderer\.html$/.test(name))
+  const mathStartup = result.output.map(file => file.fileName)
+    .find(name => /^assets\/mathjax-4\.1\.3-[0-9a-f]{16}\/startup\.js$/.test(name))
+  if (!rendererPath || !mathStartup) throw new Error('Expected both content-hashed library directories.')
+  const mermaidPath = rendererPath.slice(0, -'renderer.html'.length)
+  const mathPath = mathStartup.slice(0, -'startup.js'.length)
+  const license = served.get('/' + mermaidPath + 'LICENSE')
   expect(String(license && Buffer.from(license).toString())).toContain('MIT License')
   const mime: Record<string, string> = { '': 'text/html', '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' }
   const server = createServer((request, response) => {
@@ -345,7 +351,7 @@ test('loads and reloads the lazy demo from a production build at a Pages subpath
       if (id === undefined) return
       const thread = { id: 'normal-thread', name: 'Normal conversation', status: { type: 'idle' } }
       const turns = { data: [{ id: 'diagram-turn', status: 'completed', error: null, items: [{
-        id: 'diagram', type: 'agentMessage', text: '```mermaid\nflowchart LR\n  A[配信] --> B[完了]\n```',
+        id: 'diagram', type: 'agentMessage', text: '```mermaid\nflowchart LR\n  A[配信] --> B[完了]\n```\n\n$\\sqrt{x}$',
       }] }], nextCursor: null }
       const result = method === 'initialize' ? { userAgent: 'fixture' }
         : method === 'thread/resume' ? { thread, initialTurnsPage: turns }
@@ -355,7 +361,7 @@ test('loads and reloads the lazy demo from a production build at a Pages subpath
     await normal.goto(url + '?demo=0')
     await expect(normal.locator('#status .connection-state-label')).toHaveText('Connected')
     expect(requested).not.toContain(base + demoEntry!.fileName)
-    expect(requested.some(path => path.includes('/mermaid-12.4.1/'))).toBe(false)
+    expect(requested.some(path => path.includes('/' + mermaidPath) || path.includes('/' + mathPath))).toBe(false)
     for (const prefix of ['/', base]) {
       await normal.goto(origin + prefix + '?demo=0#/thread/normal-thread')
       const image = normal.locator('[data-turn-id=diagram-turn] .diagram-preview img')
@@ -367,6 +373,11 @@ test('loads and reloads the lazy demo from a production build at a Pages subpath
         return root.style.backgroundColor
       })).toBe('rgb(0, 0, 0)')
       expect(requested.filter(path => path === prefix + rendererPath)).toHaveLength(1)
+      await expect(normal.locator('[data-turn-id=diagram-turn] mjx-container[jax="CHTML"]')).toBeVisible()
+      await normal.evaluate(() => document.fonts.ready.then(() => undefined))
+      expect(requested.filter(path => path === prefix + mathStartup)).toHaveLength(1)
+      expect(requested.some(path => path.startsWith(prefix + mathPath + 'mathjax-newcm/chtml/woff2/')
+        && path.endsWith('.woff2'))).toBe(true)
       const frame = normal.frames().find(frame => frame.url() === origin + prefix + rendererPath)!
       expect(await frame.evaluate(async target => ({
         opaque: self.origin === 'null',
@@ -399,20 +410,22 @@ test('loads and reloads the lazy demo from a production build at a Pages subpath
     const assertIsolated = await observeIsolation(page)
     const errors: string[] = []
     page.on('pageerror', error => errors.push(error.message))
+    const firstDemoRequest = requested.length
     const directDemo = url + '?source=direct&demo=1&filter=one%2Ftwo#/thread/normal-thread'
     await page.goto(directDemo)
     await expect(page.locator('#title')).toHaveText(home)
     expect(requested).toContain(base + demoEntry!.fileName)
     await page.getByRole('button', { name: 'Send', exact: true }).click()
     await expect(page.locator('#demo-status')).toHaveText(done)
-    const mathBase = base + 'mathjax-4.1.3/'
-    expect(requested.filter(path => path.startsWith(mathBase))).toEqual([])
+    const mathBase = base + mathPath
+    const demoRequests = () => requested.slice(firstDemoRequest).filter(path => path.startsWith(mathBase))
+    expect(demoRequests()).toEqual([])
     await page.getByRole('link', { name: /Drafting Release Notes/ }).click()
     await expect(page.getByRole('heading', { name: 'Trail Notes 0.4' })).toBeVisible()
     await expect(page.locator('#timeline mjx-container[jax="CHTML"]')).toBeVisible()
     await page.evaluate(() => document.fonts.ready.then(() => undefined))
-    expect(requested.filter(path => path === mathBase + 'startup.js')).toHaveLength(1)
-    expect(requested.some(path => path.startsWith(mathBase) && path.endsWith('.woff2'))).toBe(true)
+    expect(demoRequests().filter(path => path === base + mathStartup)).toHaveLength(1)
+    expect(demoRequests().some(path => path.endsWith('.woff2'))).toBe(true)
     await assertIsolated()
 
     await page.reload()
