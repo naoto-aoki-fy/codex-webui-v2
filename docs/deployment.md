@@ -292,6 +292,8 @@ add_header Content-Security-Policy "script-src 'self' 'sha384-hH4NOxDIQY57RnVrD2
 
 Keep any other existing CSP directives and sources required by the deployment. If the browser cannot load or verify the script, messages remain readable and copyable as plain text. When upgrading Marked, verify the new CDN file against the npm distribution and update the integrity pin and CSP together. [Pinned Marked browser build](https://cdn.jsdelivr.net/npm/marked@18.3.0/lib/marked.umd.js)
 
+Publish the `mathjax-4.1.3/` directory with the rest of `dist/`. The lazy loader resolves it relative to the WebUI page, including under a GitHub Pages repository path. Serve the scripts as JavaScript and the fonts as `font/woff2`. MathJax requests scripts and fonts from the page's origin. If your deployment restricts fonts or styles, allow same-origin fonts and the inline style rules that CommonHTML generates. The script policy can keep the same `script-src` sources. [MathJax self-hosting](https://docs.mathjax.org/en/latest/web/hosting.html)
+
 ## Troubleshooting
 
 | Symptom | Check |

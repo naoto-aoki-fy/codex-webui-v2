@@ -34,6 +34,10 @@ Open or resume a thread to send prompts, follow output, interrupt turns and resp
 
 The conversation timeline renders Codex replies as Markdown with copyable code blocks. It shows reasoning summaries, plans, command details and file diffs when App Server provides them.
 
+Use `\(x\)` or `$x$` for inline formulas and `\[x\]` or `$$x$$` for display formulas. User messages, replies, reasoning summaries, proposed plans and execution plans render formulas as their closing delimiters arrive. Incomplete or unsupported formulas stay readable as LaTeX. The Copy buttons preserve the original Markdown and LaTeX, and wide formulas scroll horizontally within the message. Code, command output and diffs stay literal.
+
+Formula rendering is on by default. To view LaTeX source in conversations, clear **Render math formulas in conversations** under **Connection Settings → History & Attachments**. The browser remembers this display preference.
+
 Historical messages show recorded item times and, where available, the recorded model and reasoning effort. Select a timestamp to inspect its full local date and time with milliseconds and the time zone. The WebUI can recover additional metadata using fixed read-only Python scripts on the App Server host. [Historical response metadata, host requirements and configuration](historical-response-metadata.md)
 
 ## Edit a thread goal or its saved Markdown
