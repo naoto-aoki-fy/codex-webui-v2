@@ -337,6 +337,7 @@ test('loads and reloads the lazy demo from a production build at a Pages subpath
   })
   try {
     const normal = await context.newPage()
+    await normal.emulateMedia({ colorScheme: 'dark' })
     await normal.route(markedUrl, async route => route.fulfill({ headers: markedHeaders, body: await markedBrowserBuild() }))
     await normal.addInitScript(() => { Object.defineProperty(window, 'SharedWorker', { value: undefined }) })
     await normal.routeWebSocket('**/codex/ws', socket => socket.onMessage(raw => {
@@ -360,6 +361,11 @@ test('loads and reloads the lazy demo from a production build at a Pages subpath
       const image = normal.locator('[data-turn-id=diagram-turn] .diagram-preview img')
       await expect(image).toBeVisible()
       await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0)
+      expect(await image.evaluate(async (node: HTMLImageElement) => {
+        const svg = await (await fetch(node.src)).text()
+        const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement as unknown as SVGSVGElement
+        return root.style.backgroundColor
+      })).toBe('rgb(0, 0, 0)')
       expect(requested.filter(path => path === prefix + rendererPath)).toHaveLength(1)
       const frame = normal.frames().find(frame => frame.url() === origin + prefix + rendererPath)!
       expect(await frame.evaluate(async target => ({

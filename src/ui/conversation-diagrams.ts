@@ -46,6 +46,12 @@ export class DiagramBlock {
     this.controls.append(this.diagram, this.source, this.enlarge, this.play)
     node.firstElementChild!.append(this.controls)
     node.append(this.preview)
+    if (language === 'mermaid') {
+      this.preview.classList.add('mermaid-preview')
+      this.preview.tabIndex = 0
+      this.preview.setAttribute('role', 'region')
+      this.preview.setAttribute('aria-label', 'Diagram preview')
+    }
     this.controls.hidden = this.preview.hidden = true
     this.diagram.onclick = () => this.select(false)
     this.source.onclick = () => this.select(true)

@@ -135,6 +135,10 @@ test('includes the exact cross-feature consumers from installed Playwright disco
       titles: ['loads and reloads the lazy demo from a production build at a Pages subpath'],
     },
     {
+      path: 'src/ui/mermaid-palette.mjs', area: 'mobile', spec: 'webui.spec.ts',
+      titles: ['matches the Japanese Mermaid palette and updates the enlarged diagram at 390px'],
+    },
+    {
       path: 'src/state/thread-lists.ts', area: 'fork', spec: 'webui.spec.ts',
       titles: forkTitleCases,
     },

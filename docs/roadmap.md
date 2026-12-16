@@ -462,6 +462,14 @@ The impact plan from baseline `2d88d94335c88cdfe19262740a43c53c5e093e0b` selecte
 
 The local production build emitted a 5,759,725-byte renderer document, or 1,664,575 bytes with Node gzip, and a 1,089-byte Mermaid license. App JavaScript chunks contain zero Mermaid package modules. Chrome made zero renderer requests before an eligible Mermaid block and one renderer request at each of the site root and the repository subpath. The production fixture verified the opaque origin, blocked network fetch and inline script, and successful image decoding under the app CSP. Native App Server, authenticated providers, hosted Pages, and remote Nginx and Tailscale deployments remain unverified for this feature.
 
+### Mermaid system palette and Gantt
+
+Mermaid 12.4.1 uses a shared light and dark palette with authored node color handling, coordinated chart series and legends, and Gantt status colors. Gantt tasks and excluded periods pass the existing SVG validation after their numeric transform origins move to inline CSS. The browser regression checks the milestone angle and its original center. Wide Mermaid previews retain native text size and scroll within the response.
+
+Intermediate selected verification from `9137eec6a43508286b9dd4a647369def149d65d0` used `npm run test:select` for 15 focused Vitest cases, 23 mocked Chrome 158.0.8127.36 cases, and the production build with type checking. It exited 0 in 58.311 seconds with zero test skips or browser retries. The scope covered the palette, supported diagram families, text contrast, SVG validation, history and source controls, theme switches in the enlarged view, narrow layouts, and local delivery under the existing CSP at both the site root and a repository subpath. The emitted renderer document measured 5,772,279 bytes, or 1,669,073 bytes with Node gzip.
+
+At 1,280 px and 390 px viewport widths, the full Japanese reference flowchart matched the proposed palette in both OS schemes. Its `viewBox` and all 104 sampled node, group and connector geometry records matched the original rendering. Inline and enlarged screenshots showed the diagram at its native 1,364 px width with 16 px node labels. The mobile page stayed within its 390 px viewport. Native App Server, authenticated providers and hosted deployment were outside this verification scope.
+
 ## Turn attribution icons
 
 The turn footer pairs the Tabler brain and gauge icons with the model and effort in that order. The pairs wrap on narrow screens and preserve the screen-reader labels. Mocked Chrome verified the icon order, live and historical values, fallback labels, and pair layout at 320 px. The production and GitHub Pages builds include both SVGs and their license notices.

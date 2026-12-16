@@ -595,6 +595,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .diagram-controls button[aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
 .diagram-preview { padding: .65rem; min-width: 0; }
 .diagram-preview img { display: block; margin-inline: auto; max-width: 100%; height: auto; }
+.mermaid-preview { overflow-x: auto; }
+.mermaid-preview img { max-width: none; }
 .mermaid-renderer-frame {
   position: fixed;
   width: 1px;

@@ -4,7 +4,7 @@ import { posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, defineConfig, normalizePath, type Plugin, type UserConfig } from 'vite'
 import { mathJaxPath } from './src/ui/mathjax-loader.ts'
-import { mermaidMaxEdges, mermaidMaxResult, mermaidMaxSource, mermaidPath } from './src/ui/mermaid-config.ts'
+import { mermaidPath } from './src/ui/mermaid-config.ts'
 
 const assetsDir = 'assets'
 const iconsDir = 'icons'
@@ -12,12 +12,27 @@ const iconsRoot = normalizePath(fileURLToPath(new URL('./icons', import.meta.url
 const websocket = normalizePath(fileURLToPath(new URL('./src/transport/websocket.ts', import.meta.url)))
 const codec = fileURLToPath(new URL('./src/transport/zstd.ts', import.meta.url))
 
-function mermaidAssets(): Plugin {
+async function mermaidAssets(mode: string): Promise<Plugin> {
   const root = new URL('./node_modules/mermaid/', import.meta.url)
   const script = readFileSync(new URL('dist/mermaid.min.js', root), 'utf8').replace(/\r\n?/g, '\n')
-  const limits = { maxTextSize: mermaidMaxSource, maxEdges: mermaidMaxEdges, maxResult: mermaidMaxResult }
-  const bootstrap = `globalThis.diagramLimits = ${JSON.stringify(limits)};\n`
-    + readFileSync(new URL('./src/ui/mermaid-frame.mjs', import.meta.url), 'utf8').replace(/\r\n?/g, '\n')
+  const result = await build({
+    configFile: false,
+    mode,
+    publicDir: false,
+    logLevel: 'warn',
+    build: {
+      write: false,
+      rolldownOptions: {
+        input: fileURLToPath(new URL('./src/ui/mermaid-frame.mjs', import.meta.url)),
+        output: { format: 'iife', codeSplitting: false },
+      },
+    },
+  })
+  if (!('output' in result) || result.output.length !== 1 || result.output[0].type !== 'chunk'
+    || result.output[0].imports.length || result.output[0].dynamicImports.length) {
+    throw new Error('Expected one self-contained Mermaid bootstrap.')
+  }
+  const bootstrap = result.output[0].code.replace(/\r\n?/g, '\n')
   if ([script, bootstrap].some(source => /<\/?script/i.test(source))) {
     throw new Error('The Mermaid renderer scripts must be safe to embed in HTML.')
   }
@@ -99,7 +114,8 @@ export default defineConfig(async ({ command, mode }) => {
     },
     worker: { format: 'es' },
   } satisfies UserConfig
-  if (command !== 'build') return { ...config, plugins: [mathJaxAssets(), mermaidAssets()] }
+  const mermaid = await mermaidAssets(mode)
+  if (command !== 'build') return { ...config, plugins: [mathJaxAssets(), mermaid] }
 
   const result = await build({
     configFile: false,
@@ -135,7 +151,7 @@ export default defineConfig(async ({ command, mode }) => {
 
   return {
     ...config,
-    plugins: [mathJaxAssets(), mermaidAssets(), externalCodec(), {
+    plugins: [mathJaxAssets(), mermaid, externalCodec(), {
       name: 'emit-shared-zstd',
       generateBundle() {
         this.emitFile({ type: 'asset', fileName, source: code })
