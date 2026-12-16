@@ -4021,6 +4021,260 @@ test('keeps the reading anchor when a delayed diagram changes response height', 
   expect(Math.abs(await anchor.evaluate(node => node.getBoundingClientRect().top) - top)).toBeLessThanOrEqual(1)
 })
 
+test('previews a streamed Markdown fence at closure and retains its view and reading position', {
+  tag: '@history',
+}, async ({ page }) => {
+  const fixture = await installFixture(page)
+  const base = { threadId: 'alpha', turnId: 'markdown-fence', itemId: 'response' }
+  const send = (delta: string) => fixture.notify('item/agentMessage/delta', { ...base, delta })
+  await page.goto('/#/thread/alpha')
+  await expect(page.getByText('Recent history')).toBeVisible()
+  send('> ~~~MARKDOWN\n> # Streamed heading\n>\n> **Original**  \n> ~~')
+  const answer = page.locator('[data-turn-id=markdown-fence] [data-type=agentMessage]')
+  const block = answer.locator('blockquote .text-block').first()
+  await expect(block.locator('code')).toHaveText('# Streamed heading\n\n**Original**  \n~~')
+  await expect(block.getByRole('button', { name: 'Preview', exact: true })).toHaveCount(0)
+  send('~')
+  await expect(block.getByRole('heading', { name: 'Streamed heading' })).toBeVisible()
+  const source = block.getByRole('button', { name: 'Source', exact: true })
+  await source.click()
+  await source.evaluate(node => node.dataset.retained = 'yes')
+  send('\n>\n> More of the same quote.')
+  await expect(answer.getByText('More of the same quote.')).toBeVisible()
+  await expect(source).toHaveAttribute('data-retained', 'yes')
+  await expect(source).toHaveAttribute('aria-pressed', 'true')
+  await expect(source).toBeFocused()
+  await expect(block.locator('code')).toHaveJSProperty('textContent', '# Streamed heading\n\n**Original**  \n')
+
+  send('\n\n**A reading anchor**\n\n' + 'Later text.\n\n'.repeat(65))
+  const anchor = answer.getByText('A reading anchor', { exact: true })
+  await expect(answer.getByText('Later text.').last()).toBeAttached()
+  const top = await anchor.evaluate(node => {
+    const scroll = node.closest('#scroll')!
+    scroll.scrollTop += node.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 8
+    return node.getBoundingClientRect().top
+  })
+  send('**Streaming tail**\n\n[ref]: https://example.org/late')
+  await expect(answer.getByText('Streaming tail')).toBeAttached()
+  await expect(source).toHaveAttribute('data-retained', 'yes')
+  await expect(source).toHaveAttribute('aria-pressed', 'true')
+  expect(Math.abs(await anchor.evaluate(node => node.getBoundingClientRect().top) - top)).toBeLessThanOrEqual(1)
+})
+
+for (const width of [320, 390, 1280]) {
+  test(`opens, copies and closes saved Markdown previews at ${width}px`, {
+    tag: ['@history', ...(width < 768 ? ['@mobile'] : [])],
+  }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 760 })
+    const fixture = await installFixture(page)
+    await page.addInitScript(() => {
+      const copies: string[] = []
+      Reflect.set(window, 'previewCopies', copies)
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { copies.push(text) } } })
+    })
+    const input = '# Saved preview\n\n**Original**  \n\n| A | B |\n| - | - |\n| One | Two |'
+    const fence = diagramFence('mD', input)
+    fixture.setRecentItems([agent(fence.split('\n').map((line, i) => (i ? '  ' : '- ') + line).join('\n'))])
+    await page.goto('/#/thread/alpha')
+    const block = page.locator('[data-type=agentMessage] li .markdown-preview-block')
+    const title = block.getByRole('heading', { name: 'Saved preview' })
+    const preview = block.getByRole('button', { name: 'Preview', exact: true })
+    const source = block.getByRole('button', { name: 'Source', exact: true })
+    const expand = block.getByRole('button', { name: 'Expand Markdown preview' })
+    const copy = block.getByRole('button', { name: 'Copy code (mD)' })
+    const dialog = page.getByRole('dialog', { name: 'Expanded Markdown preview' })
+    await expect(title).toBeVisible()
+    await title.evaluate(node => node.dataset.retained = 'yes')
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme })
+      await expect(preview).toHaveAttribute('aria-pressed', 'true')
+      const dimensions = await block.evaluate(node => {
+        const { left, right } = node.getBoundingClientRect()
+        const controls = Array.from(node.querySelectorAll('button'), button => button.getBoundingClientRect())
+        return controls.every(box => box.width > 0 && box.height > 0 && box.left >= left && box.right <= right)
+          && getComputedStyle(node.querySelector('.preview-controls')!).flexWrap === 'wrap'
+          && document.documentElement.scrollWidth === innerWidth
+      })
+      expect(dimensions).toBe(true)
+      await preview.focus()
+      await page.keyboard.press('Tab')
+      await expect(source).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(expand).toBeFocused()
+      await page.keyboard.press('Enter')
+      await expect(dialog).toBeVisible()
+      await expect(dialog.getByRole('heading', { name: 'Saved preview' })).toHaveAttribute('data-retained', 'yes')
+      await expect(dialog.getByRole('cell')).toHaveText(['One', 'Two'])
+      const close = dialog.getByRole('button', { name: 'Close Markdown preview' })
+      await expect(close).toBeFocused()
+      expect(await dialog.evaluate(node => [node.clientWidth, node.clientHeight])).toEqual([width, 760])
+      await dialog.getByRole('button', { name: 'Copy code (mD)' }).click()
+      if (colorScheme === 'light') await page.keyboard.press('Escape')
+      else await close.press('Enter')
+      await expect(dialog).toHaveCount(0)
+      await expect(expand).toBeFocused()
+      await expect(title).toHaveAttribute('data-retained', 'yes')
+    }
+    await source.press('Space')
+    await expect(source).toHaveAttribute('aria-pressed', 'true')
+    await expect(expand).toBeDisabled()
+    await expect(title).toHaveCount(0)
+    await copy.press('Enter')
+    await preview.press('Enter')
+    await copy.press('Enter')
+    expect(await page.evaluate(() => Reflect.get(window, 'previewCopies'))).toEqual(Array(4).fill(input + '\n'))
+    await source.click()
+    await page.evaluate(() => { location.hash = '/thread/beta' })
+    await expect(block).toHaveCount(0)
+    await page.evaluate(() => { location.hash = '/thread/alpha' })
+    await expect(source).toHaveAttribute('aria-pressed', 'true')
+    await expect(block.locator('pre code')).toHaveJSProperty('textContent', input + '\n')
+  })
+}
+
+test('uses standard rich Markdown inside previews and isolates inner failures and references', {
+  tag: '@history',
+}, async ({ page }) => {
+  const fixture = await installFixture(page)
+  const remote = 'https://preview-resource.invalid'
+  const requests: string[] = []
+  await page.route(`${remote}/**`, route => {
+    requests.push(route.request().url())
+    return route.abort()
+  })
+  const literal = diagramFence('md', '# Literal inner Markdown')
+  const content = [
+    '## Rich preview', '', '> **Inner quote**', '', '1. One', '   - Two', '',
+    '[Inner reference][shared] and [Dangerous](javascript&colon;example).', '',
+    '[Outside definition][outside]', '', '[shared]: https://example.org/inner', '',
+    `![Remote alt](${remote}/image.png) <img src="${remote}/raw.png" onerror="window.previewUnsafe=true">`, '',
+    diagramFence('ts', 'const value = 1'), '', literal, '',
+    'Valid formula $x^2$ and invalid formula $\\notACommand$.', '',
+    'Space before the last diagrams.\n\n'.repeat(85),
+    diagramFence('svg', svgDiagram), '', diagramFence('mermaid', flowchart), '',
+    diagramFence('mermaid', 'invalid diagram syntax'),
+  ].join('\n')
+  const deep = '> '.repeat(4500) + 'Deep source'
+  const ordinary = diagramFence('markdown', '# Stays source outside replies')
+  fixture.setRecentItems([
+    { id: 'prompt', type: 'userMessage', content: [{ type: 'text', text: ordinary, text_elements: [] }] },
+    { id: 'proposal', type: 'plan', text: ordinary },
+    { id: 'reasoning', type: 'reasoning', summary: [ordinary], content: [] },
+    { id: 'command', type: 'commandExecution', command: 'fixture', status: 'completed', aggregatedOutput: ordinary },
+    agent(['~~~~markdown\n' + content + '\n~~~~', '[Outer reference][shared]',
+      '[shared]: https://example.org/outer\n[outside]: https://example.org/outside', diagramFence('md', deep),
+      diagramFence('', '# Unspecified language')].join('\n\n')),
+  ])
+  await page.goto('/#/thread/alpha')
+  const answer = page.locator('[data-type=agentMessage]')
+  const block = answer.locator('.markdown-preview-block')
+  await expect(answer.locator('pre code').filter({ hasText: 'Deep source' })).toBeVisible()
+  await expect(page.locator('.markdown-preview-block')).toHaveCount(1)
+  await expect(answer.locator('pre code').filter({ hasText: '# Unspecified language' })).toBeVisible()
+  await expect(answer.getByRole('link', { name: 'Outer reference' })).toHaveAttribute('href', 'https://example.org/outer')
+  await expect(block.getByRole('link', { name: 'Inner reference' })).toHaveAttribute('href', 'https://example.org/inner')
+  await expect(block.getByRole('link')).toHaveCount(1)
+  await expect(block.getByText('[Outside definition][outside]', { exact: true })).toBeVisible()
+  await expect(block.locator('p').filter({ hasText: 'Remote alt' })).toBeVisible()
+  await expect(block.locator('p').filter({ hasText: /<img src=.*onerror/ })).toBeVisible()
+  await expect(block.locator('img:not(.diagram-preview img), [onerror]')).toHaveCount(0)
+  await expect(block.locator('blockquote strong')).toHaveText('Inner quote')
+  await expect(block.locator('ol ul li')).toHaveText('Two')
+  await expect(block.locator('pre:not([hidden]) code').filter({ hasText: 'const value = 1' })).toBeVisible()
+  await expect(block.locator('pre:not([hidden]) code').filter({ hasText: '# Literal inner Markdown' })).toBeVisible()
+  await expect(block.locator('.math-rendered')).toHaveCount(1)
+  await expect(block.locator('.markdown-math:not(.math-rendered)')).toHaveText('$\\notACommand$')
+  expect(requests).toEqual([])
+  expect(await page.evaluate(() => Reflect.get(window, 'previewUnsafe'))).toBeUndefined()
+
+  await block.getByRole('button', { name: 'Expand Markdown preview' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Expanded Markdown preview' })
+  const diagrams = dialog.locator('.diagram-block')
+  const scroll = dialog.getByRole('region', { name: 'Markdown document' })
+  await scroll.evaluate(node => { node.scrollTop = node.scrollHeight })
+  await expect(diagrams.nth(0).locator('img')).toBeVisible()
+  await expect(diagrams.nth(1).locator('img')).toBeVisible()
+  await expect(diagrams.nth(2).locator('pre')).toHaveText('invalid diagram syntax')
+  await expect(diagrams.nth(2).getByRole('button', { name: 'Diagram', exact: true })).toHaveCount(0)
+  const enlarge = diagrams.nth(1).getByRole('button', { name: 'Enlarge diagram' })
+  await enlarge.click()
+  await expect(page.getByRole('dialog', { name: 'Enlarged diagram' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(enlarge).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(block.locator('.diagram-preview img')).toHaveCount(2)
+})
+
+test('reads Markdown preview files only on click and retires an expanded read on disconnect', {
+  tag: ['@workspace', '@history', '@connection'],
+}, async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.enableWorkspaceCommands()
+  fixture.setRecentItems([agent(diagramFence('md', '[Source line](example.txt:2) and [Local image](./pixel.png).'))])
+  const reads = () => fixture.frames.filter(frame => frame.method === 'command/exec'
+    && (frame.params?.command as string[])[4]?.startsWith('/workspace/alpha/'))
+    .map(frame => (frame.params?.command as string[]).slice(4, 6))
+  await page.goto('/#/thread/alpha')
+  const block = page.locator('.markdown-preview-block')
+  const expand = block.getByRole('button', { name: 'Expand Markdown preview' })
+  await expand.click()
+  const dialog = page.getByRole('dialog', { name: 'Expanded Markdown preview' })
+  expect(reads()).toEqual([])
+  await dialog.getByRole('button', { name: 'Source line' }).click()
+  await expect(dialog.locator('mark[data-line="2"]')).toHaveText('<img src="x">')
+  await page.keyboard.press('Escape')
+  await expect(block.locator('mark')).toBeVisible()
+  await expect(expand).toBeFocused()
+  await expand.click()
+  fixture.commands.holdDownload('pixel.png')
+  await dialog.getByRole('button', { name: 'Local image' }).click()
+  await expect(dialog.getByText('Loading file…')).toBeVisible()
+  expect(reads()).toEqual([['/workspace/alpha/example.txt', 'range'], ['/workspace/alpha/pixel.png', 'complete']])
+  await fixture.sockets.at(-1)!.close({ code: 1011 })
+  await expect(dialog).toHaveCount(0)
+  fixture.commands.release()
+  await expect(block.getByRole('button', { name: 'Local image' })).toHaveAttribute('aria-expanded', 'false')
+  await expect(block.locator('img')).toHaveCount(0)
+})
+
+for (const transition of ['thread switch', 'Standby'] as const) {
+  test(`retires Markdown preview rendering on ${transition}`, { tag: ['@history', '@connection'] }, async ({ page }) => {
+    const fixture = await installFixture(page)
+    const release = Promise.withResolvers<void>()
+    let loads = 0
+    await page.route(rendererRoute, async route => {
+      if (++loads === 1) await release.promise
+      await route.continue().catch(() => {})
+    })
+    fixture.setRecentItems([agent('~~~~md\n' + diagramFence('mermaid', flowchart) + '\n~~~~')])
+    await page.goto('/#/thread/alpha')
+    const block = page.locator('.markdown-preview-block')
+    const frame = page.locator('iframe.mermaid-renderer-frame')
+    await expect(frame).toBeAttached()
+    await block.getByRole('button', { name: 'Expand Markdown preview' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Expanded Markdown preview' })
+    await expect(dialog.locator('.diagram-block pre')).toBeVisible()
+    try {
+      if (transition === 'thread switch') await page.evaluate(() => { location.hash = '/thread/beta' })
+      else {
+        await page.keyboard.press('Escape')
+        await expect(dialog).toHaveCount(0)
+        await enterStandbyFromSidebar(page)
+      }
+      await expect(dialog).toHaveCount(0)
+      await expect(frame).toHaveCount(0)
+    } finally {
+      release.resolve()
+    }
+    if (transition === 'Standby') {
+      await page.locator('#resume').click()
+      await expect(block.locator('img')).toBeVisible()
+      expect(loads).toBe(2)
+    } else await expect(block).toHaveCount(0)
+  })
+}
+
 test('streams incomplete Markdown, reuses stable blocks and copies fenced code', { tag: '@history' }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.addInitScript(() => {

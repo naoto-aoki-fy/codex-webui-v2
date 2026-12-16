@@ -1,6 +1,6 @@
 import { lexer, type Tokens } from 'marked'
 import { expect, test } from 'vitest'
-import { codeContent, hasClosingFence, parseMarkdown as lexMarkdown, quoteContent, safeLink } from '../../src/ui/markdown.ts'
+import { codeContent, hasClosingFence, isMarkdownFence, parseMarkdown as lexMarkdown, quoteContent, safeLink } from '../../src/ui/markdown.ts'
 
 const parseMarkdown = (source: string) => lexMarkdown(source, lexer)
 
@@ -54,6 +54,27 @@ test('accepts incomplete links, emphasis and tables as readable tokens', () => {
   for (const source of ['[partial](https://', '**bold *nested', '| A | B |\n| --', '```ts\nconst result']) {
     expect(parseMarkdown(source).some(token => token.raw.includes(source))).toBe(true)
   }
+})
+
+test.each(['markdown', 'Md', 'MARKDOWN', 'md'])('recognizes %s in backtick and tilde fences', language => {
+  for (const fence of ['```', '~~~~']) {
+    const contents = '# Heading\n\n  **text**  \n'
+    const open = `${fence}${language} example\n${contents}`
+    const code = parseMarkdown(open + fence)[0] as Tokens.Code
+    expect(codeContent(code)).toEqual({ language, text: contents })
+    expect(isMarkdownFence(codeContent(code).language)).toBe(true)
+    expect(hasClosingFence(code)).toBe(true)
+    expect(hasClosingFence(parseMarkdown(open + fence.slice(1))[0] as Tokens.Code)).toBe(false)
+  }
+  for (const other of ['', 'mdx', 'mermaid', 'svg']) expect(isMarkdownFence(other)).toBe(false)
+})
+
+test('parses a Markdown fence with its own reference definitions', () => {
+  const outer = parseMarkdown('~~~md\n[Inner][shared]\n\n[shared]: https://example.org/inner\n~~~\n\n'
+    + '[Outer][shared]\n\n[shared]: https://example.org/outer')
+  const inner = parseMarkdown(codeContent(outer[0] as Tokens.Code).text)
+  expect(inner.links.shared.href).toBe('https://example.org/inner')
+  expect(outer.links.shared.href).toBe('https://example.org/outer')
 })
 
 test('strips a single quote marker and preserves nested Markdown and lazy continuation lines', () => {

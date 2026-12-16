@@ -34,6 +34,10 @@ Open or resume a thread to send prompts, follow output, interrupt turns and resp
 
 The conversation timeline renders Codex replies as Markdown with copyable code blocks. It shows reasoning summaries, plans, command details and file diffs when App Server provides them.
 
+Codex replies show fenced `markdown` and `md` blocks as previews after the closing fence arrives. This also works in saved replies, lists and quotes. Choose **Source** to read the Markdown or **Preview** to see the rendered document. Copy in the header copies the original block text in either view. **Expand Markdown preview** opens the document full-screen. Press Escape or use **Close Markdown preview** to return to the block. The tab remembers your view for recently visited blocks.
+
+Previews support tables, lists, quotes, code, formulas and diagrams. Markdown fences inside a preview stay as source. Local file links read from the conversation's working directory when you select them. An invalid diagram or formula keeps its source in place.
+
 Complete `mermaid` and `svg` fences in Codex replies render as diagrams, including in saved history, lists, and quotes. While the fence is open or if rendering fails, the block shows its source. Choose **Source** or **Diagram** in the block header to switch views. **Enlarge diagram** opens a full-screen view that can scroll. Press Escape or use **Close enlarged diagram** to return. Copy in the header copies the original code, and **Copy response** copies the original Markdown.
 
 Mermaid diagrams follow the system color scheme. Light mode uses the colors specified by the author. In dark mode, bright opaque node fills become darker and node text is adjusted for contrast. Custom borders and dash styles are preserved. Chart series and legends share the same colors. Gantt uses gray for normal tasks, blue for active tasks, green for completed tasks and red for critical tasks. An active or completed critical task keeps its status fill and has a red outline. Scroll wide Mermaid diagrams horizontally to read them at their original size.

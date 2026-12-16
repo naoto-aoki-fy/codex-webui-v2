@@ -1,27 +1,15 @@
 import { validateDiagramSvg, type DiagramSvg } from './diagram-svg.ts'
 import { MermaidRenderer } from './mermaid-renderer.ts'
 import { element } from './text-block.ts'
+import { previewButton as button, previewDialog, PreviewSelections } from './preview-controls.ts'
 
 export type DiagramLanguage = 'mermaid' | 'svg'
 type Presentation = { result: DiagramSvg; playing: boolean; url: string }
 
-function button(label: string, icon?: string) {
-  const node = element('button', icon && 'icon-button')
-  node.type = 'button'
-  if (icon) {
-    const symbol = element('span', `ui-icon icon-${icon}`)
-    symbol.setAttribute('aria-hidden', 'true')
-    node.append(symbol)
-    node.title = label
-    node.setAttribute('aria-label', label)
-  } else node.textContent = label
-  return node
-}
-
 export class DiagramBlock {
   result?: DiagramSvg
   attempted?: string
-  private readonly controls = element('div', 'diagram-controls')
+  private readonly controls = element('div', 'preview-controls')
   private readonly diagram = button('Diagram')
   private readonly source = button('Source')
   private readonly enlarge = button('Enlarge diagram', 'expand')
@@ -129,22 +117,10 @@ export class DiagramBlock {
 
   private open() {
     if (!this.presentation || this.modal) return
-    const dialog = element('dialog', 'diagram-dialog')
-    dialog.setAttribute('aria-label', 'Enlarged diagram')
-    const header = element('div', 'diagram-dialog-heading')
-    const title = element('h2')
-    title.textContent = this.language === 'mermaid' ? 'Mermaid diagram' : 'SVG diagram'
-    const close = button('Close enlarged diagram', 'close')
-    close.autofocus = true
-    close.onclick = () => dialog.close()
-    header.append(title, close)
-    const scroll = element('div', 'diagram-dialog-scroll')
-    scroll.tabIndex = 0
-    scroll.setAttribute('role', 'region')
-    scroll.setAttribute('aria-label', 'Diagram image')
+    const title = this.language === 'mermaid' ? 'Mermaid diagram' : 'SVG diagram'
+    const { dialog, scroll } = previewDialog('Enlarged diagram', title, 'Close enlarged diagram', 'Diagram image')
     const image = this.image(this.presentation)
     scroll.append(image)
-    dialog.append(header, scroll)
     dialog.addEventListener('close', () => {
       if (this.modal !== dialog) return
       this.close()
@@ -180,28 +156,21 @@ export class DiagramBlock {
 export class ConversationDiagrams {
   private readonly entries = new Map<HTMLElement, DiagramBlock>()
   private readonly nearby = new Set<DiagramBlock>()
+  private readonly nearbyExpanded = new Set<DiagramBlock>()
   private readonly cache = new Map<string, DiagramSvg>()
-  private readonly sourceSelections = new Map<string, string>()
+  private readonly selections = new PreviewSelections()
   private readonly renderer = new MermaidRenderer()
   private readonly dark = matchMedia('(prefers-color-scheme: dark)')
   private readonly reduce = matchMedia('(prefers-reduced-motion: reduce)')
   private readonly observer: IntersectionObserver
+  private expanded?: { scroll: HTMLElement; observer: IntersectionObserver }
   private active = false
   private busy = false
   private rendering?: DiagramBlock
   private generation = 0
-  private scope?: string
 
   constructor(private readonly scroll: HTMLElement, private readonly update: (render: () => void) => void) {
-    this.observer = new IntersectionObserver(entries => {
-      for (const item of entries) {
-        const block = this.entries.get(item.target as HTMLElement)
-        if (!block) continue
-        if (item.isIntersecting) this.nearby.add(block)
-        else this.nearby.delete(block)
-      }
-      this.schedule()
-    }, { root: scroll, rootMargin: '600px 0px' })
+    this.observer = this.observe(scroll, this.nearby)
     this.dark.addEventListener('change', () => {
       if (this.rendering?.language === 'mermaid') this.cancel()
       this.schedule()
@@ -212,14 +181,9 @@ export class ConversationDiagrams {
   }
 
   create(node: HTMLElement, code: HTMLElement, language: DiagramLanguage, input: string, owner: string, position: string) {
-    const key = this.scope && JSON.stringify([this.scope, owner, position, language])
-    const entry = new DiagramBlock(node, code, language, input, !!key && this.sourceSelections.get(key) === input,
-      showSource => {
-        if (!key) return
-        this.sourceSelections.delete(key)
-        if (showSource) this.sourceSelections.set(key, input)
-        if (this.sourceSelections.size > 64) this.sourceSelections.delete(this.sourceSelections.keys().next().value!)
-      }, this.update, () => ({ active: this.active, reducedMotion: this.reduce.matches }))
+    const { selected, change } = this.selections.source(owner, position, language, input)
+    const entry = new DiagramBlock(node, code, language, input, selected, change, this.update,
+      () => ({ active: this.active, reducedMotion: this.reduce.matches }))
     this.entries.set(node, entry)
     this.observer.observe(node)
     return entry
@@ -227,8 +191,10 @@ export class ConversationDiagrams {
 
   dispose(entry: DiagramBlock) {
     this.observer.unobserve(entry.node)
+    this.expanded?.observer.unobserve(entry.node)
     this.entries.delete(entry.node)
     this.nearby.delete(entry)
+    this.nearbyExpanded.delete(entry)
     entry.dispose()
     if (this.rendering === entry) this.cancel()
   }
@@ -236,7 +202,22 @@ export class ConversationDiagrams {
   reset(scope?: string) {
     this.cancel()
     this.cache.clear()
-    this.scope = scope
+    this.selections.scope = scope
+  }
+
+  setExpanded(scroll?: HTMLElement) {
+    this.expanded?.observer.disconnect()
+    this.nearbyExpanded.clear()
+    this.expanded = undefined
+    if (scroll) {
+      const observer = this.observe(scroll, this.nearbyExpanded)
+      this.expanded = { scroll, observer }
+      for (const entry of this.entries.values()) {
+        if (scroll.contains(entry.node)) observer.observe(entry.node)
+      }
+    }
+    if (this.rendering && !(scroll ?? this.scroll).contains(this.rendering.node)) this.cancel()
+    this.schedule()
   }
 
   setActive(active: boolean) {
@@ -257,8 +238,21 @@ export class ConversationDiagrams {
     this.renderer.reset()
   }
 
+  private observe(root: HTMLElement, nearby: Set<DiagramBlock>) {
+    return new IntersectionObserver((entries, observer) => {
+      if (nearby === this.nearbyExpanded && observer !== this.expanded?.observer) return
+      for (const item of entries) {
+        const block = this.entries.get(item.target as HTMLElement)
+        if (!block) continue
+        if (item.isIntersecting) nearby.add(block)
+        else nearby.delete(block)
+      }
+      this.schedule()
+    }, { root, rootMargin: '600px 0px' })
+  }
+
   private schedule() {
-    if (!this.active || this.busy || !this.nearby.size) return
+    if (!this.active || this.busy || !(this.expanded ? this.nearbyExpanded : this.nearby).size) return
     this.busy = true
     queueMicrotask(() => {
       void this.render().finally(() => {
@@ -274,11 +268,12 @@ export class ConversationDiagrams {
 
   private next() {
     if (!this.active) return
-    const viewport = this.scroll.getBoundingClientRect()
+    const scroll = this.expanded?.scroll ?? this.scroll
+    const viewport = scroll.getBoundingClientRect()
     let closest: DiagramBlock | undefined
     let distance = Infinity
-    for (const entry of this.nearby) {
-      if (!this.scroll.contains(entry.node) || entry.attempted === this.theme(entry)) continue
+    for (const entry of this.expanded ? this.nearbyExpanded : this.nearby) {
+      if (!scroll.contains(entry.node) || entry.attempted === this.theme(entry)) continue
       const { top, bottom, height } = entry.node.getBoundingClientRect()
       const gap = Math.max(viewport.top - bottom, top - viewport.bottom, 0)
       if (height > 0 && gap < distance) {
@@ -309,7 +304,7 @@ export class ConversationDiagrams {
       this.rendering = undefined
     }
     if (!this.active || this.generation !== generation || this.theme(entry) !== theme
-      || !this.entries.has(entry.node) || !this.scroll.contains(entry.node)) return
+      || !this.entries.has(entry.node) || !(this.expanded?.scroll ?? this.scroll).contains(entry.node)) return
     entry.attempted = theme
     if (output) {
       this.cache.delete(key)

@@ -32,7 +32,8 @@ const featureRules = [
   [/^src\/ui\/(?:timeline|items)\.ts$/, 'history fork workspace goals-skills approvals-subagents composer'],
   [/^src\/ui\/(?:diff|item-timestamp)\.ts$/, 'history approvals-subagents'],
   // The same renderer is used for live items, reopened history and links into the workspace.
-  [/^src\/ui\/(?:markdown(?:-loader|-math)?|math-formulas|mathjax-loader)\.ts$/, 'history workspace demo'],
+  [/^src\/ui\/(?:markdown|markdown-previews|math-formulas|preview-controls)\.ts$/, 'history workspace connection mobile demo'],
+  [/^src\/ui\/(?:markdown-loader|markdown-math|mathjax-loader)\.ts$/, 'history workspace demo'],
   [/^src\/ui\/(?:conversation-diagrams|diagram-svg|mermaid-config|mermaid-renderer)\.ts$|^src\/ui\/mermaid-(?:frame|palette)\.mjs$/, 'history connection mobile demo'],
   [/^src\/(?:workspace\/file-reference|ui\/conversation-file)\.ts$/, 'history workspace goals-skills'],
 

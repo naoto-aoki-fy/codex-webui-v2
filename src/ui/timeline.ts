@@ -362,6 +362,7 @@ export class Timeline {
   setRenderersActive(active: boolean) {
     this.markdown.formulas.setActive(active)
     this.markdown.diagrams.setActive(active)
+    if (!active) this.markdown.previews.close()
   }
 
   setMathEnabled(enabled: boolean) { this.markdown.formulas.setEnabled(enabled) }
@@ -402,6 +403,7 @@ export class Timeline {
   reset(openOperations?: ReadonlyMap<string, ReadonlySet<string>>, diagramScope?: string) {
     for (const turn of this.turns.values()) turn.dispose()
     this.markdown.diagrams.reset(diagramScope)
+    this.markdown.previews.selections.scope = diagramScope
     this.observer.disconnect()
     this.visible.clear()
     this.root.replaceChildren()

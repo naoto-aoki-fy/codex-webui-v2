@@ -72,7 +72,7 @@ export function copyAction(actionLabel: string, value: () => string, signal: Abo
   button.title = actionLabel
   button.setAttribute('aria-label', actionLabel)
   button.onclick = async () => {
-    const copied = await copyText(value())
+    const copied = await copyText(value(), button.closest<HTMLElement>('dialog[open]') ?? undefined)
     if (signal.aborted || !bar.isConnected || standby.active) return
 
     for (const animation of animations) animation.cancel()
