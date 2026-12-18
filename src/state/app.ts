@@ -33,7 +33,7 @@ import { ForkAttempts } from '../storage/fork-attempts.ts'
 import { parseWebSocketEndpoint, WebSocketOpenError, type Transport } from '../transport/websocket.ts'
 import { readComposerPreferences, resolveComposer, type ComposerPreferences, type EffectiveSettings } from './composer.ts'
 import {
-  cwdOrders, forkTitle, pinnedSectionId, sidebarViews, threadListSort, threadOrders, ThreadLists, ThreadPage,
+  cwdOrders, forkTitle, pinnedSectionId, sidebarViews, threadListSort, threadOrders, threadTitle, ThreadLists, ThreadPage,
   type CwdOrder, type ListKind, type SearchScope, type SidebarView, type ThreadOrder,
 } from './thread-lists.ts'
 import { Conversation, isTerminalTurn, type Compaction, type GoalState, type HistoryPage, type TurnView } from './conversation.ts'
@@ -90,6 +90,8 @@ type FirstMessage = {
 }
 type ForkHistoryCheck = { subscribed: boolean; cutoff?: string; newestId?: string }
 type ForkRetry = { readonly cutoff?: string; readonly pending: readonly string[] }
+type ForkWarning = { message: string; destinationId?: string; retry?: ForkRetry }
+export type ForkToast = { readonly sourceName: string; readonly destinationId: string }
 const uncertainForkMessage = 'App Server may have created the fork. Review the thread list before explicitly forking again.'
 const forkStorageError = 'Could not record fork status in browser storage. Allow local storage or free up space before forking.'
 
@@ -117,7 +119,8 @@ export class AppState {
   creating = false
   threadStartUnconfirmed = false
   forking?: string
-  forkFeedback?: { message: string; destinationId?: string; retry?: ForkRetry }
+  forkWarning?: ForkWarning
+  forkToast?: ForkToast
   platformFamily = ''
   historyHostOS?: HistoryOS
   projects: Projects
@@ -287,13 +290,15 @@ export class AppState {
   ) {
     if (this.demo) return
     if (endpoint !== this.endpoint) {
-      if ((endpoint || this.defaultEndpoint) !== this.connectionEndpoint) this.destinationRevision++
+      const changedDestination = (endpoint || this.defaultEndpoint) !== this.connectionEndpoint
+      if (changedDestination) this.destinationRevision++
       this.endpoint = endpoint
       this.preferences.set('endpoint', endpoint)
       this.activeId = this.savedSelection()
       this.archivedView = false
       this.search = { term: '', scope: 'titles' }
       this.providerFilter = ''
+      if (changedDestination) this.leaveForkSource()
     }
     if (directory !== undefined) this.preferences.set(this.preferenceKey('attachment-directory'), directory)
     if (historyDirectory !== undefined) this.preferences.set(this.preferenceKey('history-directory'), historyDirectory)
@@ -1369,7 +1374,9 @@ export class AppState {
     this.sqliteSidebar = undefined
     this.creating = false
     this.forking = undefined
-    this.forkFeedback = undefined
+    this.forkSourceRevision++
+    this.forkWarning = undefined
+    this.forkToast = undefined
     if (!sameEndpoint) this.forkHistoryChecks.clear()
     else for (const check of this.forkHistoryChecks.values()) {
       check.subscribed = false
@@ -1508,7 +1515,7 @@ export class AppState {
         this.emit({ type: 'composer' })
         this.creating = false
         this.forking = undefined
-        if (this.forkFeedback?.retry) this.forkFeedback = undefined
+        if (this.forkWarning?.retry) this.forkWarning = undefined
         this.pendingThreadActions.clear()
         for (const page of Object.values(this.threadLists.pages)) page.loading = false
         for (const page of this.projects.pages.values()) page.loading = false
@@ -2330,7 +2337,8 @@ export class AppState {
     this.terminals?.list.reset()
     this.terminals = undefined
     this.historyMetadata?.clear()
-    if (id !== this.activeId && id !== this.forkFeedback?.destinationId) this.forkFeedback = undefined
+    if (id !== this.forkWarning?.destinationId) this.forkWarning = undefined
+    this.forkToast = undefined
     this.activeId = id
     if (id) this.refreshComposerSelection(this.preferenceKey(`composer.${id}`))
     this.visibleHistoryTurns = []
@@ -3203,10 +3211,16 @@ export class AppState {
 
   leaveForkSource() {
     this.forkSourceRevision++
-    if (this.forkFeedback) {
-      this.forkFeedback = undefined
-      this.emit({ type: 'controls' })
-    }
+    if (!this.forkWarning && !this.forkToast) return
+    this.forkWarning = undefined
+    this.forkToast = undefined
+    this.emit({ type: 'controls' })
+  }
+
+  dismissForkToast(toast: ForkToast) {
+    if (this.forkToast !== toast) return
+    this.forkToast = undefined
+    this.emit({ type: 'controls' })
   }
 
   private forkAttempts(id: string) {
@@ -3220,37 +3234,33 @@ export class AppState {
 
   private checkForkAttempts(attempts: ForkAttempts, cutoff: string | undefined, retry?: ForkRetry) {
     const saved = attempts.read()
-    if (!saved) this.forkFeedback = { message: forkStorageError }
+    if (!saved) this.forkWarning = { message: forkStorageError }
     else if (retry) {
       const stillPending = retry.pending.length
         ? retry.pending.some(key => saved.pending.includes(key))
         : saved.marked && saved.pending.length === 0
       if (stillPending) return true
-      this.forkFeedback = { message: 'The previous fork status changed. Review the thread list before forking.' }
+      this.forkWarning = { message: 'The previous fork status changed. Review the thread list before forking.' }
     } else if (saved.marked || saved.pending.length) {
-      this.forkFeedback = { message: uncertainForkMessage, retry: { cutoff, pending: saved.pending } }
+      this.forkWarning = { message: uncertainForkMessage, retry: { cutoff, pending: saved.pending } }
     } else return true
     return false
   }
 
-  private async saveForkTitle(client: CodexClient, destinationId: string, title: string, message: string) {
-    const feedback = { message: `${message} Saving fork title…`, destinationId }
-    this.forkFeedback = feedback
+  private async saveForkTitle(client: CodexClient, destinationId: string, title: string, warning?: ForkWarning, toast?: ForkToast) {
+    const screenRevision = this.forkSourceRevision
     const revision = this.threadLists.begin()
-    const publishStatus = (status: string) => {
-      if (this.forkFeedback !== feedback) return
-      feedback.message = `${message} ${status}`
-      this.emit({ type: 'controls' })
-    }
     try {
       await client.renameThread(destinationId, title)
     } catch (error) {
-      publishStatus(error instanceof RpcRemoteError
+      if (screenRevision !== this.forkSourceRevision || (toast && this.forkToast !== toast)) return
+      const message = error instanceof RpcRemoteError
         ? 'App Server rejected the fork title save.'
-        : 'Could not confirm that the fork title was saved.')
+        : 'Could not confirm that the fork title was saved.'
+      this.forkWarning = { message: warning ? `${warning.message} ${message}` : message, destinationId: warning?.destinationId }
+      this.emit({ type: 'controls' })
       return
     }
-    publishStatus('Fork title saved.')
     if (this.client === client && !this.threadLists.nameChangedAfter(destinationId, revision)) {
       const thread = await this.refreshThread(client, destinationId, true).catch(() => undefined)
       if (this.client === client && thread) this.refreshSearch(true)
@@ -3263,36 +3273,36 @@ export class AppState {
 
   async retryFork(retry: ForkRetry) {
     const id = this.activeId
-    if (!id || this.forkFeedback?.retry !== retry) return
+    if (!id || this.forkWarning?.retry !== retry) return
     return this.createFork(id, retry.cutoff, retry)
   }
 
   private async createFork(id: string, cutoff?: string, retry?: ForkRetry) {
     const client = this.client
     if (!client || id !== this.activeId || !this.forkAvailable(cutoff)) return
+    const sourceRevision = ++this.forkSourceRevision
     const attempts = this.forkAttempts(id)
     if (!this.checkForkAttempts(attempts, cutoff, retry)) {
       this.emit({ type: 'controls' })
       return
     }
-    const sourceRevision = this.forkSourceRevision
     const ownsSource = () => sourceRevision === this.forkSourceRevision
     this.forking = id
-    this.forkFeedback = undefined
+    this.forkWarning = undefined
     this.emit({ type: 'controls' })
     let attempt: string | undefined
     try {
       const stored = await this.lookupArchive(client, id, false)
       if (this.client !== client || !ownsSource()) return
       if (!stored) {
-        this.forkFeedback = { message: 'The source is no longer in the stored, unarchived thread list. Refresh the conversation before forking.' }
+        this.forkWarning = { message: 'The source is no longer in the stored, unarchived thread list. Refresh the conversation before forking.' }
         return
       }
       const source = await this.refreshThread(client, id)
       if (this.client !== client || !ownsSource()) return
       if (!source || !this.forkSourceEligible(id, cutoff !== undefined)
         || (cutoff !== undefined && !this.forkTurnEligible(id, cutoff))) {
-        this.forkFeedback = { message: 'The source conversation changed. Reopen it and check its history before forking.' }
+        this.forkWarning = { message: 'The source conversation changed. Reopen it and check its history before forking.' }
         return
       }
       const title = forkTitle(source)
@@ -3300,19 +3310,19 @@ export class AppState {
       if (!this.checkForkAttempts(attempts, cutoff, retry)) return
       attempt = attempts.start(retry?.pending)
       if (!attempt) {
-        this.forkFeedback = { message: forkStorageError }
+        this.forkWarning = { message: forkStorageError }
         return
       }
       const { id: destinationId, result } = await client.forkThread(id, source.modelProvider, cutoff)
       if (this.client !== client) return
       attempts.settle(attempt)
       if (this.threadLists.isDeleted(destinationId)) {
-        this.forkFeedback = { message: 'App Server reported that the fork destination was deleted.' }
+        this.forkWarning = { message: 'App Server reported that the fork destination was deleted.' }
         return
       }
       if (!result) {
         this.forkHistoryChecks.set(destinationId, { subscribed: false, cutoff })
-        this.forkFeedback = { message: 'The fork has a destination ID, but App Server returned incomplete details. Open the fork to reload it.', destinationId }
+        this.forkWarning = { message: 'The fork has a destination ID, but App Server returned incomplete details. Open the fork to reload it.', destinationId }
         void this.lookupArchive(client, destinationId, false).catch(() => {})
         void this.refreshThreadList('ordinary', true)
         return
@@ -3325,8 +3335,9 @@ export class AppState {
       this.refreshSearch()
       if (result.modelProvider !== source.modelProvider || thread.modelProvider !== source.modelProvider) {
         this.forkHistoryChecks.set(destinationId, { subscribed: false, cutoff })
-        void this.saveForkTitle(client, destinationId, title,
-          'The fork was created with a different provider. Review its settings before continuing.')
+        const warning = { message: 'The fork was created with a different provider. Review its settings before continuing.', destinationId }
+        this.forkWarning = warning
+        void this.saveForkTitle(client, destinationId, title, warning)
         this.emit({ type: 'threads' })
         return
       }
@@ -3345,26 +3356,32 @@ export class AppState {
       if (!live.ready && !live.loading && !this.threadLists.archiveState(destinationId)) {
         this.forkHistoryChecks.set(destinationId, { subscribed: true, cutoff })
       }
-      let message = 'Conversation fork created.'
+      let warning: ForkWarning | undefined
       if (this.threads.get(destinationId)?.projectId !== source.projectId) {
-        message = 'The fork has a different project assignment. Use Move to Project in its conversation actions to change it.'
+        warning = { message: 'The fork has a different project assignment. Use Move to Project in its conversation actions to change it.', destinationId }
       } else if (thread.cwd !== source.cwd) {
-        message = 'App Server reported a different working directory for the fork. Review the directory before continuing.'
+        warning = { message: 'App Server reported a different working directory for the fork. Review the directory before continuing.', destinationId }
       }
-      void this.saveForkTitle(client, destinationId, title, message)
+      let toast: ForkToast | undefined
+      if (warning) this.forkWarning = warning
+      else if (!ownsSource() && this.activeId !== destinationId) {
+        toast = { sourceName: threadTitle(source), destinationId }
+        this.forkToast = toast
+      }
       this.emit({ type: 'threads' })
       if (ownsSource()) void this.select(destinationId)
       else if (this.activeId === destinationId) void this.resume(destinationId)
+      void this.saveForkTitle(client, destinationId, title, warning, toast)
       void this.refreshFastMode(client, destinationId, live)
     } catch (error) {
       if (this.client !== client || (!attempt && !ownsSource())) return
       if (attempt && (!(error instanceof RpcRemoteError) || ![-32601, -32602].includes(error.code))) {
-        this.forkFeedback = { message: uncertainForkMessage }
+        this.forkWarning = { message: uncertainForkMessage }
         void this.refreshThreadList('ordinary', true)
         this.refreshSearch()
       } else {
         if (attempt) attempts.settle(attempt)
-        this.forkFeedback = { message: `Could not fork the conversation. ${this.message(error)}` }
+        this.forkWarning = { message: `Could not fork the conversation. ${this.message(error)}` }
       }
     } finally {
       if (this.client === client) {

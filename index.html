@@ -113,7 +113,6 @@
             <button id="sidebar-questions" type="button" aria-haspopup="dialog" hidden>Pending questions</button>
           </div>
           <p id="thread-list-feedback" role="status" hidden></p>
-          <div class="fork-feedback" hidden><p role="status"></p><a hidden>Open fork</a></div>
           <nav id="threads" aria-labelledby="threads-heading"></nav>
           <button id="more-threads" type="button" hidden>More threads</button>
         </div>
@@ -148,11 +147,17 @@
           </div>
         </section>
         <p id="error" class="error" role="alert" hidden></p>
-        <div class="fork-feedback" hidden>
+        <div id="fork-feedback" hidden>
           <p id="fork-status" role="status" tabindex="-1"></p>
-          <a hidden>Open fork</a>
+          <a id="fork-warning-link" hidden>Open fork</a>
           <button id="fork-again" type="button" aria-describedby="fork-status" hidden>Fork again</button>
         </div>
+        <p id="fork-announcement" class="visually-hidden" role="status"></p>
+        <section id="fork-toast" aria-label="Fork notification" hidden>
+          <p id="fork-toast-message"></p>
+          <a id="open-fork">Open fork</a>
+          <button id="close-fork-toast" class="icon-button" type="button" aria-label="Dismiss fork notification"><span class="ui-icon icon-close" aria-hidden="true"></span></button>
+        </section>
         <div id="conversation-pane">
           <div id="scroll" class="scroll" aria-label="Conversation history" tabindex="0">
             <div id="history-controls">

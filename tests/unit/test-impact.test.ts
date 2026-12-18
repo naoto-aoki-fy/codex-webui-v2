@@ -154,6 +154,10 @@ test('includes the exact cross-feature consumers from installed Playwright disco
       path: 'src/state/thread-lists.ts', area: 'fork', spec: 'webui.spec.ts',
       titles: forkTitleCases,
     },
+    {
+      path: 'src/ui/fork-toast.ts', area: 'fork', spec: 'webui.spec.ts',
+      titles: ['overlays the current conversation and pauses the fork toast for hover and keyboard focus'],
+    },
   ]
   for (const { path, area, spec, titles } of cases) {
     const result = planSelection('impact', [{ path, statuses: [{ source: 'unstaged', status: 'M' }] }], inventory)

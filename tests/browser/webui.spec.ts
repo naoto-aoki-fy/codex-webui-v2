@@ -14,6 +14,7 @@ import { fastModel, model, modes, otherModel } from '../fixtures/composer.ts'
 
 type Frame = { id?: number | string; method?: string; params?: Record<string, unknown>; result?: unknown }
 type ForkOutcome = 'saved' | 'rejected' | 'uncertain'
+type ForkTitleOutcome = 'saved' | 'rejected' | 'malformed'
 type MathJaxWindow = Window & { MathJax: {
   typesetPromise(elements: HTMLElement[]): Promise<void>
   startup: { document: { getMathItemsWithin(elements: Element[]): unknown[] } }
@@ -162,9 +163,10 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
   let forkMode: 'normal' | 'defer' | 'uncertain' = 'normal'
   let failForkItems = false
   let summarizeForkHistory = false
+  let forkDestinationOverrides: { modelProvider?: string; projectId?: string; cwd?: string } = {}
   let pendingFork: ((outcome?: ForkOutcome) => void) | undefined
   let deferForkTitle = false
-  let finishForkTitle: ((result: 'saved' | 'rejected' | 'malformed') => void) | undefined
+  const pendingForkTitles = new Map<string, (result: ForkTitleOutcome) => void>()
   let firstThread = remote
     ? { ...alpha, name: 'Remote Alpha' }
     : alpha
@@ -391,11 +393,11 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
             notify('thread/name/updated', { threadId, threadName: thread.name })
           }
           if (deferForkTitle && forkHistories.has(threadId)) {
-            finishForkTitle = result => {
+            pendingForkTitles.set(threadId, result => {
               if (result === 'saved') save()
               else if (result === 'rejected') rejected(-32603)
               else reply({ malformed: true })
-            }
+            })
           } else save()
           break
         }
@@ -473,6 +475,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
             ...source, id, name: `Conversation ${id}`, updatedAt: 10 + forkHistories.size,
             path: `/rollouts/${id}`, ephemeral: false, forkedFromId: threadId, section: null,
             canAcceptDirectInput: true, modelProvider: 'fixture-provider', status: { type: 'idle' as const },
+            ...forkDestinationOverrides,
           }
           const finish = (outcome: ForkOutcome = 'saved') => {
             if (outcome === 'rejected') return rejected(-32602)
@@ -631,8 +634,9 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
       for (const row of rows) managed.set(row.id, Object.assign({ ...managed.get('beta')! }, row))
     },
     setForkSourceTitle(title: string) { managed.get('alpha')!.name = title },
+    setForkDestination(overrides: typeof forkDestinationOverrides) { forkDestinationOverrides = overrides },
     deferForkTitle() { deferForkTitle = true },
-    finishForkTitle(result: 'saved' | 'rejected' | 'malformed') { finishForkTitle!(result) },
+    finishForkTitle(result: ForkTitleOutcome, id = `fork-${forkHistories.size}`) { pendingForkTitles.get(id)!(result) },
     enableForks(mode: typeof forkMode = 'normal', planOnly = false) {
       forkMode = mode
       Object.assign(managed.get('alpha')!, {
@@ -8165,7 +8169,9 @@ test('forks history through the latest turn into its project and preserves back,
   const forkRow = page.getByRole('region', { name: 'Project A' }).locator('[data-thread-id=fork-1] .thread-title')
   await expect(heading).toHaveText('Fork: Alpha')
   await expect(forkRow).toHaveText('Fork: Alpha')
-  await expect(page.locator('main .fork-feedback')).toContainText('Fork title saved.')
+  await expect(page.locator('#fork-feedback')).toBeHidden()
+  await expect(page.getByRole('region', { name: 'Fork notification' })).toHaveCount(0)
+  await expect(page.locator('#sidebar [id^=fork-]')).toHaveCount(0)
   await expect(page.getByText('Later answer', { exact: true })).toBeVisible()
   await expect(page.getByText('First answer', { exact: true })).toBeVisible()
   await expect(page.locator('#conversation-project')).toHaveText('Project A')
@@ -8201,44 +8207,36 @@ test('forks history through the latest turn into its project and preserves back,
   ])
 })
 
-for (const titleSave of ['completed', 'delayed success', 'delayed rejection'] as const) {
-  test(`dismisses fork feedback on navigation with ${titleSave} title save`, { tag: ['@fork', '@threads', '@protocol'] }, async ({ page }) => {
+for (const titleSave of ['saved', 'rejected'] as const) {
+  test(`keeps a normal fork silent after navigation when its delayed title save is ${titleSave}`, { tag: ['@fork', '@threads', '@protocol'] }, async ({ page }) => {
     const fixture = await installFixture(page, '**/codex/ws', false, true, true)
     fixture.enableForks()
-    if (titleSave !== 'completed') fixture.deferForkTitle()
+    fixture.deferForkTitle()
     await page.goto('/#/thread/alpha')
     await page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true }).click()
     await expect(page).toHaveURL(/#\/thread\/fork-1$/)
 
-    const regions = [page.locator('#sidebar .fork-feedback'), page.locator('main .fork-feedback')]
-    for (const region of regions) {
-      await expect(region).toBeVisible()
-      await expect(region).toContainText(titleSave === 'completed' ? 'Fork title saved.' : 'Saving fork title…')
+    const expectQuiet = async () => {
+      await expect(page.locator('#fork-feedback')).toBeHidden()
+      await expect(page.getByRole('region', { name: 'Fork notification' })).toHaveCount(0)
     }
-    const expectDismissed = async () => {
-      for (const region of regions) {
-        await expect(region).toBeHidden()
-        await expect(region.getByRole('link', { name: 'Open fork' })).toHaveCount(0)
-      }
-    }
+    await expect.poll(() => fixture.frames.some(frame => frame.method === 'thread/name/set')).toBe(true)
+    await expectQuiet()
 
     await page.locator('[data-thread-id=beta]').click()
     await expect(page).toHaveURL(/#\/thread\/beta$/)
     await expect(page.locator('#title')).toHaveText('Beta')
-    await expectDismissed()
+    await expectQuiet()
 
-    if (titleSave !== 'completed') {
-      fixture.finishForkTitle(titleSave === 'delayed success' ? 'saved' : 'rejected')
-      // Wait for a later server event to reach the page before checking for stale feedback.
-      fixture.notify('thread/name/updated', { threadId: 'beta', threadName: 'Renamed Beta' })
-      await expect(page.locator('#title')).toHaveText('Renamed Beta')
-      await expectDismissed()
-    }
+    fixture.finishForkTitle(titleSave)
+    fixture.notify('thread/name/updated', { threadId: 'beta', threadName: 'Renamed Beta' })
+    await expect(page.locator('#title')).toHaveText('Renamed Beta')
+    await expectQuiet()
 
     await page.locator('[data-thread-id=fork-1]').click()
     await expect(page).toHaveURL(/#\/thread\/fork-1$/)
-    await expect(page.locator('#title')).toHaveText(titleSave === 'delayed rejection' ? 'Conversation fork-1' : 'Fork: Alpha')
-    await expectDismissed()
+    await expect(page.locator('#title')).toHaveText(titleSave === 'rejected' ? 'Conversation fork-1' : 'Fork: Alpha')
+    await expectQuiet()
   })
 }
 
@@ -8276,6 +8274,7 @@ test('persists the same next generation for sibling forks from a selected turn',
 
 for (const failure of ['rejected', 'malformed'] as const) {
   test(`opens the confirmed fork when its title save is ${failure}`, { tag: ['@fork', '@protocol'] }, async ({ page }) => {
+    await page.clock.install()
     const fixture = await installFixture(page, '**/codex/ws', false, true, true)
     fixture.enableForks()
     fixture.deferForkTitle()
@@ -8283,12 +8282,15 @@ for (const failure of ['rejected', 'malformed'] as const) {
     await page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true }).click()
     await expect(page).toHaveURL(/#\/thread\/fork-1$/)
     await expect(page.getByRole('textbox', { name: 'Message' })).toBeEnabled()
-    const feedback = page.locator('main .fork-feedback')
-    await expect(feedback).toContainText('Saving fork title…')
+    const feedback = page.locator('main #fork-feedback')
+    await expect(feedback).toBeHidden()
     await expect.poll(() => fixture.frames.filter(frame => frame.method === 'thread/name/set').length).toBe(1)
     fixture.finishForkTitle(failure)
     await expect(feedback).toContainText(failure === 'rejected'
       ? 'App Server rejected the fork title save.' : 'Could not confirm that the fork title was saved.')
+    await page.clock.fastForward(10_001)
+    await expect(feedback).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Fork notification' })).toHaveCount(0)
     await page.reload()
     await expect(page.locator('#title')).toHaveText('Conversation fork-1')
     await expect(page.getByText('Later answer', { exact: true })).toBeVisible()
@@ -8431,17 +8433,173 @@ test('keeps the destination accessible when navigation changes during a pending 
   await page.getByRole('button', { name: 'Threads', exact: true }).click()
   await page.locator('[data-thread-id=beta]').click()
   await expect(page).toHaveURL(/#\/thread\/beta$/)
+  await expect(page.locator('#fork-feedback')).toBeHidden()
   fixture.releaseFork()
-  const open = page.getByRole('main').getByRole('link', { name: 'Open fork' })
+  const toast = page.getByRole('region', { name: 'Fork notification' })
+  await expect(toast).toHaveCount(1)
+  await expect(toast).toContainText('Fork created from "Alpha".')
+  const open = toast.getByRole('link', { name: 'Open fork' })
   await expect(open).toBeVisible()
   await expect(open).toHaveAttribute('href', '#/thread/fork-1')
   await expect(page).toHaveURL(/#\/thread\/beta$/)
   await open.click()
   await expect(page).toHaveURL(/#\/thread\/fork-1$/)
   await expect(page.getByText('Middle answer', { exact: true })).toBeVisible()
-  await expect(page.locator('main .fork-feedback')).toContainText('Fork title saved.')
+  await expect(page.locator('#title')).toHaveText('Fork: Alpha')
+  await expect(page.locator('#fork-feedback')).toBeHidden()
+  await expect(toast).toHaveCount(0)
   expect(fixture.frames.filter(frame => frame.method === 'thread/fork')).toHaveLength(1)
 })
+
+test('overlays the current conversation and pauses the fork toast for hover and keyboard focus', { tag: ['@fork', '@threads', '@composer'] }, async ({ page }) => {
+  const now = Date.now()
+  await page.clock.install({ time: now })
+  await page.clock.pauseAt(now + 1_000)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.enableForks('defer')
+  fixture.deferForkTitle()
+  await page.goto('/#/thread/alpha')
+  await page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true }).click()
+  await expect.poll(() => fixture.frames.some(frame => frame.method === 'thread/fork')).toBe(true)
+  await page.locator('[data-thread-id=beta]').click()
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  await draft.fill('Keep the Beta draft')
+  const history = page.getByLabel('Conversation history', { exact: true })
+  const draftBox = await draft.boundingBox()
+  const historyBox = await history.boundingBox()
+  fixture.releaseFork()
+
+  const main = page.getByRole('main')
+  const toast = main.getByRole('region', { name: 'Fork notification' })
+  await expect(toast).toHaveCount(1)
+  await expect(toast).toContainText('Fork created from "Alpha".')
+  await expect(toast).toHaveCSS('background-color', 'rgb(33, 33, 33)')
+  const box = (await toast.boundingBox())!
+  const mainBox = (await main.boundingBox())!
+  expect(box.x + box.width / 2).toBeCloseTo(mainBox.x + mainBox.width / 2, 0)
+  expect(box.y - mainBox.y).toBeLessThan(16)
+  expect(await draft.boundingBox()).toEqual(draftBox)
+  expect(await history.boundingBox()).toEqual(historyBox)
+  await expect(draft).toBeFocused()
+  await expect(draft).toHaveValue('Keep the Beta draft')
+
+  const open = toast.getByRole('link', { name: 'Open fork' })
+  const close = toast.getByRole('button', { name: 'Dismiss fork notification' })
+  await page.clock.fastForward(4_000)
+  await toast.hover()
+  await page.clock.fastForward(7_000)
+  await expect(toast).toBeVisible()
+  await open.focus()
+  await page.keyboard.press('Tab')
+  await expect(close).toBeFocused()
+  await page.mouse.move(5, 5)
+  await page.clock.fastForward(7_000)
+  await expect(toast).toBeVisible()
+  await draft.focus()
+  await page.clock.fastForward(5_999)
+  await expect(toast).toBeVisible()
+  await page.clock.fastForward(1)
+  await expect(toast).toHaveCount(0)
+  await expect(draft).toBeFocused()
+
+  fixture.finishForkTitle('saved')
+  await expect(page.locator('[data-thread-id=fork-1] .thread-title')).toHaveText('Fork: Alpha')
+  await expect(toast).toHaveCount(0)
+  await expect(page.locator('#fork-feedback')).toBeHidden()
+})
+
+test('dismisses a fork toast on screen changes and isolates a newer toast from its timer and title reply', { tag: ['@fork', '@threads', '@protocol'] }, async ({ page }) => {
+  const now = Date.now()
+  await page.clock.install({ time: now })
+  await page.clock.pauseAt(now + 1_000)
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.enableForks('defer')
+  fixture.deferForkTitle()
+  await page.goto('/#/thread/alpha')
+  const startFork = page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true })
+  const toast = page.getByRole('region', { name: 'Fork notification' })
+  const open = toast.getByRole('link', { name: 'Open fork' })
+  const forks = () => fixture.frames.filter(frame => frame.method === 'thread/fork')
+  for (const number of [1, 2]) {
+    await startFork.click()
+    await expect.poll(() => forks().length).toBe(number)
+    await page.locator('[data-thread-id=beta]').click()
+    fixture.releaseFork()
+    await expect(open).toHaveAttribute('href', `#/thread/fork-${number}`)
+    if (number === 1) {
+      await page.clock.fastForward(4_000)
+      await page.locator('[data-thread-id=alpha]').click()
+      await expect(toast).toHaveCount(0)
+    }
+  }
+  await page.clock.fastForward(6_001)
+  fixture.finishForkTitle('rejected', 'fork-1')
+  fixture.notify('thread/name/updated', { threadId: 'beta', threadName: 'Renamed Beta' })
+  await expect(page.locator('#title')).toHaveText('Renamed Beta')
+  await expect(open).toHaveAttribute('href', '#/thread/fork-2')
+  await expect(page.locator('#fork-feedback')).toBeHidden()
+
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  await draft.fill('Draft after the second fork')
+  await open.focus()
+  await page.keyboard.press('Tab')
+  const close = toast.getByRole('button', { name: 'Dismiss fork notification' })
+  await expect(close).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(toast).toHaveCount(0)
+  await expect(draft).toBeFocused()
+  await expect(draft).toHaveValue('Draft after the second fork')
+  fixture.finishForkTitle('rejected', 'fork-2')
+  fixture.notify('thread/name/updated', { threadId: 'beta', threadName: 'Updated Beta' })
+  await expect(page.locator('#title')).toHaveText('Updated Beta')
+  await expect(toast).toHaveCount(0)
+  await expect(page.locator('#fork-feedback')).toBeHidden()
+})
+
+test('dismisses the fork toast when changing the connection destination', { tag: ['@fork', '@connection'] }, async ({ page }) => {
+  const endpoint = 'wss://fork-other.example.test/codex/ws'
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  await installFixture(page, endpoint, true)
+  fixture.enableForks('defer')
+  await page.goto('/#/thread/alpha')
+  await page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true }).click()
+  await expect.poll(() => fixture.frames.some(frame => frame.method === 'thread/fork')).toBe(true)
+  await page.locator('[data-thread-id=beta]').click()
+  fixture.releaseFork()
+  const toast = page.getByRole('region', { name: 'Fork notification' })
+  await expect(toast).toBeVisible()
+  await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
+  await page.getByLabel('WebSocket URL').fill(endpoint)
+  await page.getByRole('button', { name: 'Save and Connect' }).click()
+  await expect(page.getByRole('link', { name: /Remote Alpha/ })).toBeVisible()
+  await expect(toast).toHaveCount(0)
+})
+
+for (const { overrides, message } of [
+  { overrides: { modelProvider: 'other-provider' }, message: 'different provider' },
+  { overrides: { projectId: 'project-b' }, message: 'different project assignment' },
+  { overrides: { cwd: '/workspace/elsewhere' }, message: 'different working directory' },
+]) {
+  test(`keeps the fork warning for a ${message}`, { tag: ['@fork', '@protocol'] }, async ({ page }) => {
+    await page.clock.install()
+    const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+    fixture.enableForks()
+    fixture.setForkDestination(overrides)
+    await page.goto('/#/thread/alpha')
+    await page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true }).click()
+    const warning = page.locator('#fork-feedback')
+    await expect(warning).toContainText(message)
+    if (overrides.modelProvider) {
+      await expect(page).toHaveURL(/#\/thread\/alpha$/)
+      await expect(warning.getByRole('link', { name: 'Open fork' })).toHaveAttribute('href', '#/thread/fork-1')
+    } else await expect(page).toHaveURL(/#\/thread\/fork-1$/)
+    await expect(page.locator('[data-thread-id=fork-1] .thread-title')).toHaveText('Fork: Alpha')
+    await page.clock.fastForward(10_001)
+    await expect(warning).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Fork notification' })).toHaveCount(0)
+  })
+}
 
 test('warns again after reload and retries only the selected turn after Fork again', { tag: ['@fork', '@history', '@persistence', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true, true)
@@ -8496,7 +8654,7 @@ test('blocks a fork when its browser storage marker cannot be saved and recovers
     }
   })
   await fork.click()
-  await expect(page.locator('main .fork-feedback')).toContainText('Could not record fork status in browser storage.')
+  await expect(page.locator('main #fork-feedback')).toContainText('Could not record fork status in browser storage.')
   await expect(page).toHaveURL(/#\/thread\/alpha$/)
   expect(forks()).toHaveLength(0)
 
@@ -8523,11 +8681,11 @@ test('checks another tab’s unconfirmed fork before submitting from an already 
   await other.goto('/#/thread/alpha')
   await other.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true }).click()
   const warning = 'App Server may have created the fork.'
-  await expect(other.locator('main .fork-feedback')).toContainText(warning)
+  await expect(other.locator('main #fork-feedback')).toContainText(warning)
 
   const turnFork = page.locator('[data-turn-id=middle]').getByRole('button', { name: 'Fork', exact: true })
   await turnFork.click()
-  await expect(page.locator('main .fork-feedback')).toContainText(warning)
+  await expect(page.locator('main #fork-feedback')).toContainText(warning)
   const retry = page.getByRole('button', { name: 'Fork again', exact: true })
   await expect(retry).toBeVisible()
   const forks = (fixture: typeof first) => fixture.frames.filter(frame => frame.method === 'thread/fork')
@@ -8557,7 +8715,7 @@ for (const outcome of ['saved', 'rejected'] as const) {
     second.enableForks('defer')
     await other.goto('/#/thread/alpha')
     const retry = other.getByRole('button', { name: 'Fork again', exact: true })
-    const warning = other.locator('main .fork-feedback')
+    const warning = other.locator('main #fork-feedback')
     const fullFork = other.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true })
     await fullFork.click()
     await expect(retry).toBeVisible()
@@ -8573,7 +8731,7 @@ for (const outcome of ['saved', 'rejected'] as const) {
     first.releaseFork(outcome)
     if (outcome === 'saved') await expect(page).toHaveURL(/#\/thread\/fork-1$/)
     else {
-      await expect(page.locator('main .fork-feedback')).toContainText('Could not fork the conversation.')
+      await expect(page.locator('main #fork-feedback')).toContainText('Could not fork the conversation.')
       await leaveSecondUnconfirmed()
     }
 
@@ -8609,7 +8767,7 @@ test('expires a retry for an old fork flag after another tab records a new attem
   await page.evaluate(() => localStorage.setItem('codex-webui.v2.fork-unconfirmed.alpha', 'true'))
   const fork = page.locator('[data-turn-id=middle]').getByRole('button', { name: 'Fork', exact: true })
   const retry = page.getByRole('button', { name: 'Fork again', exact: true })
-  const feedback = page.locator('main .fork-feedback')
+  const feedback = page.locator('main #fork-feedback')
   await fork.click()
   await expect(retry).toBeVisible()
   const forks = (fixture: typeof first) => fixture.frames.filter(frame => frame.method === 'thread/fork')
@@ -8629,7 +8787,7 @@ test('expires a retry for an old fork flag after another tab records a new attem
   await (await relatedThreadLink(other, 'Source conversation')).click()
   second.enableForks('uncertain')
   await fullFork.click()
-  await expect(other.locator('main .fork-feedback')).toContainText('App Server may have created the fork.')
+  await expect(other.locator('main #fork-feedback')).toContainText('App Server may have created the fork.')
   expect(forks(second)).toHaveLength(2)
 
   await retry.click()
@@ -8679,7 +8837,7 @@ test('retires an offered fork retry when a New thread link is visited and Back r
   fixture.enableForks('uncertain')
   const fork = page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true })
   const retry = page.getByRole('button', { name: 'Fork again', exact: true })
-  const feedback = page.locator('main .fork-feedback')
+  const feedback = page.locator('main #fork-feedback')
   await page.goto('/#/thread/alpha')
   await fork.click()
   await expect(feedback).toContainText('App Server may have created the fork.')
@@ -8711,7 +8869,7 @@ for (const goBack of [false, true]) {
     const release = fixture.holdThreadPage(match)
     await page.getByRole('button', { name: 'Fork again', exact: true }).click()
     await expect.poll(checks).toBe(previous + 1)
-    const feedback = page.locator('#sidebar .fork-feedback')
+    const feedback = page.locator('#fork-feedback')
     await expect(feedback).toContainText('Creating conversation fork…')
     await (await openSidebarOptions(page)).getByRole('link', { name: 'New thread', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'New thread', exact: true })).toBeVisible()
@@ -8754,13 +8912,24 @@ test('keeps the mobile New thread draft and offers Open fork after a late fork a
   const newUrl = page.url()
   const draft = page.getByRole('textbox', { name: 'Message' })
   await draft.fill('Keep this new draft')
+  await expect(page.locator('#fork-feedback')).toBeHidden()
+  const draftBox = await draft.boundingBox()
 
   fixture.releaseFork()
-  const open = page.getByRole('main').getByRole('link', { name: 'Open fork', exact: true })
+  const toast = page.getByRole('region', { name: 'Fork notification' })
+  await expect(toast).toHaveCount(1)
+  await expect(toast).toContainText('Fork created from "Alpha".')
+  const box = (await toast.boundingBox())!
+  expect(box.x + box.width / 2).toBeCloseTo(195, 0)
+  expect(box.y).toBeLessThan(16)
+  expect((await toast.getByRole('button', { name: 'Dismiss fork notification' }).boundingBox())?.height).toBeGreaterThanOrEqual(44)
+  const open = toast.getByRole('link', { name: 'Open fork', exact: true })
   await expect(open).toBeVisible()
   await expect(open).toHaveAttribute('href', '#/thread/fork-1')
   await expect(page).toHaveURL(newUrl)
   await expect(draft).toHaveValue('Keep this new draft')
+  await expect(draft).toBeFocused()
+  expect(await draft.boundingBox()).toEqual(draftBox)
   expect(forks()).toHaveLength(1)
   await open.click()
   await expect(page).toHaveURL(/#\/thread\/fork-1$/)
@@ -8769,6 +8938,26 @@ test('keeps the mobile New thread draft and offers Open fork after a late fork a
   await page.goBack()
   await expect(page).toHaveURL(newUrl)
   await expect(draft).toHaveValue('Keep this new draft')
+  await expect(toast).toHaveCount(0)
+})
+
+test('dismisses a fork toast on Back from New thread to the same source', { tag: ['@fork', '@threads', '@composer'] }, async ({ page }) => {
+  const fixture = await installFixture(page, '**/codex/ws', false, true, true)
+  fixture.enableForks('defer')
+  await page.goto('/#/thread/alpha')
+  await page.locator('[data-turn-id=later] > .turn-footer').getByRole('button', { name: 'Fork', exact: true }).click()
+  await expect.poll(() => fixture.frames.some(frame => frame.method === 'thread/fork')).toBe(true)
+  await (await openSidebarOptions(page)).getByRole('link', { name: 'New thread', exact: true }).click()
+  await expect(page.locator('#title')).toHaveText('New thread')
+  fixture.releaseFork()
+  const toast = page.getByRole('region', { name: 'Fork notification' })
+  await expect(toast).toBeVisible()
+  await page.goBack()
+  await expect(page.locator('#title')).toHaveText('Alpha')
+  await expect(toast).toHaveCount(0)
+  await page.goForward()
+  await expect(page.locator('#title')).toHaveText('New thread')
+  await expect(toast).toHaveCount(0)
 })
 
 test('browses server files, copies paths, and recovers from directory errors', { tag: '@workspace' }, async ({ page }) => {

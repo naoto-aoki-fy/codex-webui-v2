@@ -11,6 +11,7 @@ const featureRules = [
   [/^src\/demo\//, 'demo'],
   [/^src\/ui\/(?:browser-notifications|favicon)\.ts$/, 'notifications'],
   [/^src\/ui\/page-title\.ts$/, 'threads notifications'],
+  [/^src\/ui\/fork-toast\.ts$/, 'fork threads composer connection mobile'],
   [/^src\/(?:state|ui)\/connection-details\.ts$/, 'connection providers'],
   [/^src\/ui\/connection-diagnostics\.ts$/, 'connection workspace'],
   [/^src\/diagnostics\/(?:response-log|log-file)\.ts$/, 'connection history providers'],

@@ -130,7 +130,7 @@ test.describe('', { tag: '@history' }, () => {
     }
   })
 
-  test('shows native item times while recovery runs and keeps historical attribution separate', { tag: ['@providers', '@protocol', '@mobile'] }, async ({ page }) => {
+  test('shows native item times while recovery runs and keeps historical attribution separate', { tag: ['@providers', '@protocol', '@mobile', '@fork'] }, async ({ page }) => {
     const id = '00000000-0000-4000-a000-000000000001'
     const sourceId = '00000000-0000-4000-a000-000000000002'
     const ms = 1795916535492
@@ -320,7 +320,7 @@ test.describe('', { tag: '@history' }, () => {
     expect(mobile.detailsBelow).toBe(true)
     await fork.press('Enter')
     await expect(page.getByRole('dialog')).toHaveCount(0)
-    await expect(page.locator('main .fork-feedback')).toContainText('Could not fork the conversation.')
+    await expect(page.locator('main #fork-feedback')).toContainText('Could not fork the conversation.')
     expect(forkRequests).toEqual([{ threadId: id, lastTurnId: turn.id, modelProvider: 'fixture-provider', excludeTurns: true }])
     await expect(fork).toBeFocused()
     await page.setViewportSize({ width: 360, height: 800 })

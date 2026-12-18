@@ -14,6 +14,7 @@ import { byId, onPrimaryLink } from './elements.ts'
 import { mountThreadSidebar } from './threads.ts'
 import { mountThreadGoal } from './thread-goal.ts'
 import { mountThreadNavigation, type NewThreadRoute } from './thread-navigation.ts'
+import { mountForkToast } from './fork-toast.ts'
 import { Timeline, type ReadingPosition } from './timeline.ts'
 import { projectOptions, workspaceStarts } from './projects.ts'
 import { mountWorkspace, mountWorkspaceFiles } from './workspace.ts'
@@ -91,9 +92,8 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
   const projectLabel = byId('conversation-project')
   const forkAgain = byId<HTMLButtonElement>('fork-again')
   const forkStatus = byId('fork-status')
-  const forkFeedback = [...document.querySelectorAll<HTMLElement>('.fork-feedback')].map(region => ({
-    region, status: region.querySelector('p')!, link: region.querySelector('a')!,
-  }))
+  const forkFeedback = byId('fork-feedback')
+  const forkWarningLink = byId<HTMLAnchorElement>('fork-warning-link')
   const older = byId<HTMLButtonElement>('older')
   const empty = byId('empty')
   const composer = byId<HTMLFormElement>('composer')
@@ -212,6 +212,7 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
   const showThreadsFromExpanded = byId<HTMLButtonElement>('show-threads-from-expanded')
   const showComposer = byId<HTMLButtonElement>('show-composer')
   let composerView: 'normal' | 'collapsed' | 'expanded' = 'normal'
+  const renderForkToast = mountForkToast(app, () => (composerView === 'expanded' ? draft : heading).focus({ preventScroll: true }))
   const historyPositions = new Map<string, { top: number; operations: ReturnType<Timeline['openOperations']> }>()
   let renderedThread: string | undefined
   let restoreTop: number | undefined
@@ -393,20 +394,22 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
     projectLabel.title = projectLabel.textContent
     projectLabel.hidden = !projectLabel.textContent
     timeline.setForkAvailable(app.canForkFromTurn)
-    const forkRetry = app.forkFeedback?.retry
+    const creatingFork = !!id && id === app.forking && conversationVisible()
+    const forkWarning = app.forkWarning
+    const forkRetry = forkWarning?.retry
     forkAgain.hidden = !forkRetry
     forkAgain.disabled = !!forkRetry && !app.forkAvailable(forkRetry.cutoff)
     forkAgain.onclick = forkRetry ? event => {
       if (event.detail <= 1 && !forkAgain.disabled && conversationVisible()) runFork(forkAgain, () => app.retryFork(forkRetry))
     } : null
-    for (const { region, status, link } of forkFeedback) {
-      const message = app.forking ? 'Creating conversation fork…' : app.forkFeedback?.message ?? ''
-      region.hidden = !message
-      if (status.textContent !== message) status.textContent = message
-      const destination = app.forking ? undefined : app.forkFeedback?.destinationId
-      link.hidden = !destination || destination === id
-      if (destination) link.href = threadHash(destination)
-    }
+    const forkMessage = forkWarning?.message ?? (creatingFork ? 'Creating conversation fork…' : '')
+    forkFeedback.hidden = !forkMessage
+    forkStatus.classList.toggle('error', !!forkWarning)
+    if (forkStatus.textContent !== forkMessage) forkStatus.textContent = forkMessage
+    const destination = forkWarning?.destinationId
+    forkWarningLink.hidden = !destination || (!newDraft && destination === id)
+    if (destination) forkWarningLink.href = threadHash(destination)
+    renderForkToast()
     older.hidden = !active?.cursor
     older.disabled = !connected || !!active?.loading
     older.textContent = active?.loading ? 'Loading turns…' : 'Load older turns'
@@ -728,7 +731,7 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
     const id = app.activeId
     if (!id || !conversationVisible() || !app.forkAvailable(cutoff)) return
     runFork(trigger, () => app.fork(id, cutoff))
-    if (app.forkFeedback?.retry && document.activeElement === trigger) forkStatus.focus({ preventScroll: true })
+    if (app.forkWarning?.retry && document.activeElement === trigger) forkStatus.focus({ preventScroll: true })
   }
   function runFork(trigger: HTMLButtonElement, operation: () => Promise<void>) {
     const id = app.activeId

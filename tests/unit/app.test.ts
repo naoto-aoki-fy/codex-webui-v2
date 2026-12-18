@@ -1632,13 +1632,14 @@ test('forks stored native history once, merges early notifications, and keeps so
   expect(titleSaves()).toEqual([{ threadId: 'forked', name: 'Fork[2]: Fresh name' }])
   socket.receive({ method: 'thread/name/updated', params: { threadId: 'forked', threadName: 'Fork[2]: Fresh name' } })
   socket.reply('thread/name/set', {})
-  await vi.waitFor(() => expect(app.forkFeedback?.message).toContain('Fork title saved.'))
+  await tick()
   expect(app.activeId).toBe('forked')
   expect(app.active?.execution).toMatchObject({ model: 'native-model', modelProvider: 'source-provider', effort: 'high' })
   expect(app.draft).toBe('')
   expect(app.ordinaryThreadIds().filter(id => id === 'forked')).toEqual(['forked'])
   expect(app.threads.get('forked')).toMatchObject({ cwd: '/workspace/a', projectId: 'project-b', name: 'Fork[2]: Fresh name' })
-  expect(app.forkFeedback?.destinationId).toBe('forked')
+  expect(app.forkWarning).toMatchObject({ destinationId: 'forked', message: expect.stringContaining('different project') })
+  expect(app.forkToast).toBeUndefined()
   expect(app.active?.ready).toBe(false)
   socket.reply('thread/turns/list', historyPage(forkHistory('second'), forkHistory('first')))
   await vi.waitFor(() => expect(app.active?.ready).toBe(true))
@@ -1649,9 +1650,9 @@ test('forks stored native history once, merges early notifications, and keeps so
   expect(app.draft).toBe('Source-only draft')
   expect(app.composerSettings.preferredModel?.id).toBe(otherModel.id)
   expect([...app.active!.turns.keys()]).toEqual(['first', 'second'])
-  expect(app.forkFeedback).toBeUndefined()
+  expect(app.forkWarning).toBeUndefined()
   await app.select('forked')
-  expect(app.forkFeedback).toBeUndefined()
+  expect(app.forkWarning).toBeUndefined()
 })
 
 test('refreshes the saved fork title without reviving feedback after leaving the fork', async () => {
@@ -1662,19 +1663,19 @@ test('refreshes the saved fork title without reviving feedback after leaving the
   socket.reply('thread/fork', forkResult)
   await operation
   expect(app.activeId).toBe('forked')
-  const feedback = app.forkFeedback
-  expect(feedback?.message).toContain('Saving fork title…')
+  expect(app.forkWarning).toBeUndefined()
+  expect(app.forkToast).toBeUndefined()
 
   await app.select('a')
-  expect(app.forkFeedback).toBeUndefined()
+  expect(app.forkWarning).toBeUndefined()
   socket.reply('thread/name/set', {})
   await vi.waitFor(() => expect(socket.sent).toContainEqual(expect.objectContaining({
     method: 'thread/read', params: { threadId: 'forked', includeTurns: false },
   })))
   socket.reply('thread/read', { thread: { ...forkDestination, name: 'Fork: a' } })
   await vi.waitFor(() => expect(app.threads.get('forked')?.name).toBe('Fork: a'))
-  expect(feedback?.message).toContain('Saving fork title…')
-  expect(app.forkFeedback).toBeUndefined()
+  expect(app.forkWarning).toBeUndefined()
+  expect(app.forkToast).toBeUndefined()
 })
 
 test.each(['completed', 'interrupted', 'failed', 'inProgress'] as const)(
@@ -1720,6 +1721,7 @@ test('checks the latest saved turn on history retry without resubmitting the for
   expect(socket.sent.filter(frame => frame.method === 'thread/resume')).toHaveLength(1)
   socket.reply('thread/fork', forkResult)
   await operation
+  expect(app.forkToast).toBeUndefined()
   socket.reply('thread/name/set', { malformed: true })
   socket.reply('thread/turns/list', historyPage(forkHistory('second'), forkHistory('first')))
   await vi.waitFor(() => expect(app.error).toContain('fork was created'))
@@ -1742,21 +1744,23 @@ test('keeps a valid destination discoverable after newer navigation, including l
   await app.select('a')
   socket.reply('thread/fork', forkResult)
   await operation
+  const toast = app.forkToast
+  expect(toast).toEqual({ sourceName: 'a', destinationId: 'forked' })
   socket.reply('thread/name/set', {})
-  await vi.waitFor(() => expect(app.forkFeedback?.message).toContain('Fork title saved.'))
+  await vi.waitFor(() => expect(socket.sent.at(-1)?.method).toBe('thread/read'))
   expect(socket.sent.at(-1)).toMatchObject({ method: 'thread/read', params: { threadId: 'forked' } })
   socket.reply('thread/read', { thread: { ...forkDestination, name: 'Fork: a' } })
   await vi.waitFor(() => expect(app.threads.get('forked')?.name).toBe('Fork: a'))
   expect(app.activeId).toBe('a')
-  const feedback = app.forkFeedback
-  expect(feedback?.destinationId).toBe('forked')
+  expect(app.forkWarning).toBeUndefined()
   await app.select('a')
-  expect(app.forkFeedback).toBe(feedback)
+  expect(app.forkToast).toBe(toast)
   const opening = app.select('forked')
   socket.reply('thread/turns/list', historyPage(forkHistory('second')))
   await opening
   expect(app.active?.ready).toBe(true)
-  expect(app.forkFeedback).toBe(feedback)
+  expect(app.forkToast).toBeUndefined()
+  expect(app.forkWarning).toBeUndefined()
 })
 
 test.each([undefined, 'first'])('rechecks navigation ownership before submitting a fork at %s', async cutoff => {
@@ -1790,12 +1794,12 @@ test('requires a deliberate repeat after a malformed acknowledgment and preserve
   socket.reply('thread/fork', { thread: forkSource })
   await operation
   expect(app.forkUnconfirmed('a')).toBe(true)
-  expect(app.forkFeedback?.message).toContain('may have created')
+  expect(app.forkWarning?.message).toContain('may have created')
   socket.reply('thread/list', historyPage(forkSource))
   await app.fork('a')
-  const replacedRetry = app.forkFeedback!.retry!
+  const replacedRetry = app.forkWarning!.retry!
   await app.fork('a', 'first')
-  const retry = app.forkFeedback!.retry!
+  const retry = app.forkWarning!.retry!
   await app.retryFork(replacedRetry)
   expect(sentForks()).toHaveLength(1)
   const repeat = app.retryFork(retry)
@@ -1807,7 +1811,7 @@ test('requires a deliberate repeat after a malformed acknowledgment and preserve
   await repeat
   expect(app.activeId).toBe('a')
   expect(app.draft).toBe('Retained draft')
-  expect(app.forkFeedback?.destinationId).toBe('forked')
+  expect(app.forkWarning?.destinationId).toBe('forked')
   expect(socket.sent.some(frame => frame.method === 'thread/name/set')).toBe(false)
 })
 
@@ -1820,16 +1824,16 @@ test.each(['cleared', 'replaced'] as const)('rechecks the shared fork marker %s 
   await checkSource()
   await first
   expect(sentForks()).toHaveLength(0)
-  expect(app.forkFeedback?.retry?.cutoff).toBe('first')
+  expect(app.forkWarning?.retry?.cutoff).toBe('first')
 
-  const retry = app.retryFork(app.forkFeedback!.retry!)
+  const retry = app.retryFork(app.forkWarning!.retry!)
   localStorage.removeItem(forkMarker)
   if (change === 'replaced') expect(new ForkAttempts(new Preferences(), 'fork-unconfirmed.a').start()).toBeDefined()
   await checkSource()
   await retry
   expect(sentForks()).toHaveLength(0)
-  expect(app.forkFeedback?.retry).toBeUndefined()
-  expect(app.forkFeedback?.message).toContain('The previous fork status changed.')
+  expect(app.forkWarning?.retry).toBeUndefined()
+  expect(app.forkWarning?.message).toContain('The previous fork status changed.')
 })
 
 test('blocks a fork if it cannot read the shared browser storage marker', async () => {
@@ -1840,8 +1844,8 @@ test('blocks a fork if it cannot read the shared browser storage marker', async 
     return getItem(key)
   })
   await app.fork('a')
-  expect(app.forkFeedback?.message).toContain('Could not record fork status in browser storage.')
-  expect(app.forkFeedback?.retry).toBeUndefined()
+  expect(app.forkWarning?.message).toContain('Could not record fork status in browser storage.')
+  expect(app.forkWarning?.retry).toBeUndefined()
   expect(sentForks()).toHaveLength(0)
 })
 
@@ -1857,10 +1861,10 @@ test('preserves a shared fork warning when the confirmed creation marker cannot 
   })
   socket.reply('thread/fork', { thread: { id: 'forked' } })
   await first
-  expect(app.forkFeedback?.destinationId).toBe('forked')
+  expect(app.forkWarning?.destinationId).toBe('forked')
   expect(app.forkUnconfirmed('a')).toBe(true)
   await app.fork('a', 'first')
-  expect(app.forkFeedback?.retry?.cutoff).toBe('first')
+  expect(app.forkWarning?.retry?.cutoff).toBe('first')
   expect(sentForks()).toHaveLength(1)
 })
 
@@ -1871,7 +1875,7 @@ test('a fork retry replaces only the entries observed when it was offered', asyn
   const other = otherSource.start()!
   const covered = attempts.start()!
   await app.fork('a', 'first')
-  const retry = app.forkFeedback!.retry!
+  const retry = app.forkWarning!.retry!
   const concurrent = attempts.start()!
 
   const operation = app.retryFork(retry)
@@ -1886,11 +1890,11 @@ test('a fork retry replaces only the entries observed when it was offered', asyn
   // A different tab can clear the legacy flag while a separate entry survives.
   localStorage.removeItem(forkMarker)
   await app.fork('a', 'first')
-  const stale = app.forkFeedback!.retry!
+  const stale = app.forkWarning!.retry!
   const later = attempts.start()!
   attempts.settle(concurrent)
   await app.retryFork(stale)
-  expect(app.forkFeedback?.message).toContain('The previous fork status changed.')
+  expect(app.forkWarning?.message).toContain('The previous fork status changed.')
   expect(attempts.read()?.pending).toEqual([later])
   expect(sentForks()).toHaveLength(1)
 })
@@ -1905,10 +1909,10 @@ test('a retry leaves earlier fork entries when browser storage rejects the repla
     if (key.startsWith('codex-webui.v2.fork-attempt.')) throw new Error('Browser storage full')
     return setItem(key, value)
   })
-  const operation = app.retryFork(app.forkFeedback!.retry!)
+  const operation = app.retryFork(app.forkWarning!.retry!)
   await checkSource()
   await operation
-  expect(app.forkFeedback?.message).toContain('Could not record fork status in browser storage.')
+  expect(app.forkWarning?.message).toContain('Could not record fork status in browser storage.')
   expect(attempts.read()).toEqual({ marked: true, pending: [pending] })
   expect(sentForks()).toHaveLength(0)
 })
@@ -1924,10 +1928,10 @@ test('a retry keeps evidence of earlier forks when browser storage fails partway
     if (key === 'codex-webui.v2.' + second) throw new Error('Browser storage unavailable')
     return removeItem(key)
   })
-  const operation = app.retryFork(app.forkFeedback!.retry!)
+  const operation = app.retryFork(app.forkWarning!.retry!)
   await checkSource()
   await operation
-  expect(app.forkFeedback?.message).toContain('Could not record fork status in browser storage.')
+  expect(app.forkWarning?.message).toContain('Could not record fork status in browser storage.')
   const pending = attempts.read()?.pending
   expect(pending).toHaveLength(2)
   expect(pending).toContain(second)
@@ -1944,7 +1948,7 @@ test('retires fork responses on endpoint replacement and remembers an uncertain 
   socket.reply('thread/fork', forkResult)
   await operation
   expect(app.threads.has('forked')).toBe(false)
-  expect(app.forkFeedback).toBeUndefined()
+  expect(app.forkWarning).toBeUndefined()
   expect(app.forkUnconfirmed('a')).toBe(false)
   await initialize({ endpoint: '' })
   expect(app.forkUnconfirmed('a')).toBe(true)
@@ -1988,7 +1992,7 @@ test('refreshes the list after a fork timeout and ignores its late response', as
     await vi.advanceTimersByTimeAsync(30_001)
     await operation
     expect(app.forkUnconfirmed('a')).toBe(true)
-    expect(app.forkFeedback?.message).toContain('may have created')
+    expect(app.forkWarning?.message).toContain('may have created')
     expect(socket.sent.at(-1)?.method).toBe('thread/list')
     socket.reply('thread/fork', forkResult)
     expect(app.activeId).toBe('a')
@@ -2008,7 +2012,7 @@ test('reports an unsupported native operation without falling back to another mu
   await vi.waitFor(() => expect(sentForks()).toHaveLength(1))
   socket.receive({ id: sentForks()[0].id, error: { code: -32601, message: 'Unavailable' } })
   await operation
-  expect(app.forkFeedback?.message).toContain('does not support thread/fork')
+  expect(app.forkWarning?.message).toContain('does not support thread/fork')
   expect(app.forkUnconfirmed('a')).toBe(false)
   expect(socket.sent.some(frame => ['thread/start', 'turn/start'].includes(frame.method ?? ''))).toBe(false)
 })

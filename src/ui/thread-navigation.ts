@@ -48,6 +48,7 @@ export function mountThreadNavigation(app: AppState,
     const canceledNew = cancelingNew
     cancelingNew = false
     if (!initial && state?.scope && state.scope !== scope) {
+      if (newThread || invalid) app.leaveForkSource()
       newThread = undefined
       invalid = false
       write(true)
@@ -56,7 +57,8 @@ export function mountThreadNavigation(app: AppState,
     }
     let id: string | null
     let explicit = false
-    const wasNewThread = !!newThread
+    const previousNewThread = newThread
+    const wasInvalid = invalid
     invalid = false
     try {
       const hash = location.hash
@@ -80,7 +82,7 @@ export function mountThreadNavigation(app: AppState,
       id = null
     }
     renderedHash = location.hash
-    if (newThread && !wasNewThread) app.leaveForkSource()
+    if (id === app.activeId && (newThread !== previousNewThread || invalid !== wasInvalid)) app.leaveForkSource()
     reading = true
     if (explicit || id !== app.activeId) void app.select(id, explicit)
     reading = false
