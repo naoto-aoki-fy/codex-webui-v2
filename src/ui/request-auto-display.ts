@@ -26,7 +26,7 @@ export function mountRequestAutoDisplay(app: AppState, displayedThread: () => st
       scheduled = false
       if (standby.active || app.connection !== 'connected') return
       const id = syncThread()
-      if (!id || document.querySelector('dialog[open]')) return
+      if (!id || document.querySelector('dialog:modal')) return
       const candidates = [...app.requests.values()].filter(request => request.params.threadId === id && !shown.has(request))
       const question = candidates.find(request => request.method === 'item/tool/requestUserInput')
       if (question) openQuestion(question)
@@ -42,7 +42,7 @@ export function mountRequestAutoDisplay(app: AppState, displayedThread: () => st
       queueMicrotask(check)
     }
 
-    for (const dialog of document.querySelectorAll('dialog')) dialog.addEventListener('close', schedule)
+    document.addEventListener('close', schedule, true)
     app.subscribe(change => {
       if (change.type === 'requests' || change.type === 'selection' || change.type === 'threads') schedule()
     })

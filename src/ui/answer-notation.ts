@@ -18,7 +18,8 @@ const start = /[\uE200〖]|\\u[eE]200/
 const opening = /^(?:\uE200|\\u[eE]200)/
 const separator = /\uE202|\\u[eE]202/
 const bracket = /^〖[^〗〖\n]*(?:〗|$)/
-const delimited = /^(?:\uE200|\\u[eE]200)(?:(?![\uE200\uE201]|\\u[eE]20[01])[^\n])*(?:\uE201|\\u[eE]201|(?=\uE200|\\u[eE]200|\n|$))/
+const delimited = /^(?:\uE200|\\u[eE]200)(?:(?![\uE200\uE201]|\\u[eE]20[01]|\n[ \t]*\n)[\s\S])*(?:\uE201|\\u[eE]201)/
+const partial = /^(?:\uE200|\\u[eE]200)(?:(?!\uE200|\\u[eE]200)[^\n])*/
 const closing = /(?:\uE201|\\u[eE]201)$/
 const attribute = /([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>\x60]+))(?=\s|$)/y
 
@@ -64,7 +65,7 @@ function visualization(input: string): Visualization | undefined {
 }
 
 function notation(source: string): AnswerToken | undefined {
-  const raw = (source.startsWith('〖') ? bracket : delimited).exec(source)?.[0]
+  const raw = source.startsWith('〖') ? bracket.exec(source)?.[0] : delimited.exec(source)?.[0] ?? partial.exec(source)?.[0]
   if (!raw) return
   if (raw.startsWith('〖')) return { type: 'answerNotation', raw, file: repositoryFile(raw) }
   const end = closing.exec(raw)
@@ -97,7 +98,6 @@ export const answerExtensions: NonNullable<MarkedOptions['extensions']> = {
   ...mathExtensions,
   block: [visualizationBlock, ...mathExtensions.block ?? []],
   startBlock: [source => {
-    visualizationLine.lastIndex = 0
     for (const match of source.matchAll(visualizationLine)) {
       const begin = match.index + 1
       if (visualizationBlock(source.slice(begin))) return begin

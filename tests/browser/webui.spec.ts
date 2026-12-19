@@ -1,3 +1,4 @@
+import { visualizationNetwork } from '../fixtures/visualization-network.ts'
 import { iconPath, openSidebarOptions, openListOptions, relatedThreadLink } from '../fixtures/browser.ts'
 import { createHash } from 'node:crypto'
 import { workspaceBasename } from '../../src/codex/workspace-path.ts'
@@ -11928,3 +11929,197 @@ for (const [width, colorScheme] of [[320, 'dark'], [390, 'light'], [1500, 'light
     }
   })
 }
+
+test('answer visualization runs confirmed HTML in one isolated frame with loopback network access', {
+  tag: ['@markdown', '@workspace', '@history', '@approvals-subagents'],
+}, async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.enableWorkspaceCommands()
+  const network = await visualizationNetwork(png)
+  try {
+    const markup = '<!doctype html><html lang="en"><head><title>Local fixture</title>'
+      + `<link rel="stylesheet" href="${network.http}/theme.css"></head><body>`
+      + '<label>Selection <input></label><button id="increment">Increment</button><output id="count">0</output>'
+      + '<p id="library"></p><p id="http"></p><p id="ws"></p><p id="access"></p>'
+      + `<img src="${network.http}/pixel.png" alt="Fixture pixel"><script src="${network.http}/library.js"></script>`
+      + `<script>
+        const read = getter => { try { getter(); return 'allowed' } catch (error) { return error.name } };
+        access.textContent = [read(() => parent.document.body), read(() => localStorage.length),
+          read(() => parent.localStorage.length), self.origin].join(' ');
+        increment.onclick = () => { count.value = Number(count.value) + 1 };
+        fetch('${network.http}/api').then(value => value.json()).then(data => document.querySelector('#http').textContent = data.value);
+        new WebSocket('${network.ws}').onmessage = event => { document.querySelector('#ws').textContent = event.data };
+      </script></body></html>`
+    const notation = 'visualize{"path":"/output/network.html","title":"Local fixture","mode":"wide"}'
+    fixture.commands.contents.set('/output/network.html', Buffer.from(markup))
+    fixture.setRecentItems([agent(notation + '\n\ncitelateWeb')])
+    await page.goto('/#/thread/alpha')
+    const card = page.locator('.answer-visualization')
+    await expect(card.getByText('Run only trusted HTML.', { exact: false })).toBeVisible()
+    await expect(card.locator('iframe')).toHaveCount(0)
+    expect(network.requests).toEqual([])
+    await card.getByRole('button', { name: 'Source', exact: true }).click()
+    await expect(card.getByLabel('HTML source')).toBeVisible()
+    expect(network.requests).toEqual([])
+    fixture.commands.contents.set('/output/network.html', Buffer.from('<p>Replacement on disk</p>'))
+    await card.getByRole('button', { name: 'Run', exact: true }).click()
+    const frame = card.frameLocator('iframe')
+    const iframe = await card.locator('iframe').elementHandle()
+    await expect(card.locator('iframe')).toHaveAttribute('sandbox', 'allow-scripts')
+    await expect(frame.locator('#access')).toHaveText('SecurityError SecurityError SecurityError null')
+    await expect(frame.locator('#library')).toHaveText('Library loaded')
+    await expect(frame.locator('#library')).toHaveCSS('color', 'rgb(0, 80, 120)')
+    await expect(frame.getByRole('img')).toHaveJSProperty('naturalWidth', 1)
+    await expect(frame.locator('#http')).toHaveText('HTTP worked')
+    await expect(frame.locator('#ws')).toHaveText('WebSocket worked')
+    expect(network.requests.find(request => request.path === '/api')?.origin).toBe('null')
+    expect(network.requests.find(request => request.path === '/fixture')?.origin).toBe('null')
+    expect(fileReadCommands(fixture).map(({ args }) => args.slice(0, 2))).toEqual([['/output/network.html', 'complete']])
+    const input = frame.getByRole('textbox', { name: 'Selection' })
+    await input.fill('Keep this value')
+    await frame.getByRole('button', { name: 'Increment' }).click()
+
+    await card.getByRole('button', { name: 'Expand', exact: true }).click()
+    await expect(card.locator('dialog:modal')).toBeVisible()
+    await expect(input).toHaveValue('Keep this value')
+    await expect(frame.locator('#count')).toHaveText('1')
+    fixture.request('viz-question', 'item/tool/requestUserInput', {
+      threadId: 'alpha', turnId: 'recent', itemId: 'question', isBlocking: true,
+      questions: [{ id: 'q', header: 'Chart question', question: 'Continue?', options: null, isOther: false, isSecret: false }],
+    })
+    await expect(page.locator('#user-input-dialog')).toBeHidden()
+    await page.keyboard.press('Escape')
+    await expect(card.locator('dialog:modal')).toHaveCount(0)
+    const question = page.getByRole('dialog', { name: 'Pending questions' })
+    await expect(question).toBeVisible()
+    await question.getByRole('button', { name: 'Close', exact: true }).click()
+    fixture.request('viz-approval', 'item/commandExecution/requestApproval', {
+      threadId: 'alpha', turnId: 'recent', itemId: 'approval', command: 'echo fixture',
+    })
+    const approval = page.locator('#approval-dialog')
+    await expect(approval).toBeVisible()
+    await approval.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(input).toHaveValue('Keep this value')
+
+    fixture.notify('item/completed', { threadId: 'alpha', turnId: 'recent', item: {
+      type: 'webSearch', id: 'late-viz-search', query: 'Local fixture', action: null,
+      results: [{ ref_id: 'lateWeb', title: 'Local reference', url: network.http + '/api' }],
+    } })
+    await expect(page.locator('.citation-badge', { hasText: '127.0.0.1' })).toBeVisible()
+    expect(await iframe!.evaluate(node => node.isConnected)).toBe(true)
+    await expect(frame.locator('#count')).toHaveText('1')
+    expect(network.requests.filter(request => request.path === '/library.js')).toHaveLength(1)
+    await card.getByRole('button', { name: 'Source', exact: true }).click()
+    await expect(card.locator('iframe')).toHaveCount(0)
+    expect(await card.getByLabel('HTML source').textContent()).toBe(markup)
+    await expect(card.getByRole('button', { name: 'Run', exact: true })).toBeVisible()
+  } finally {
+    await network.close()
+  }
+})
+
+test('answer visualization cancels execution and retrieval at conversation boundaries', {
+  tag: ['@markdown', '@connection', '@threads', '@history'],
+}, async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.enableWorkspaceCommands()
+  const notation = 'visualize{"path":"interactive.html","title":"Lifecycle"}'
+  fixture.commands.contents.set('interactive.html', Buffer.from('<p id="ready">Waiting</p><script>ready.textContent = "Running"</script>'))
+  fixture.setRecentItems([agent(notation)])
+  await page.goto('/#/thread/alpha')
+  const card = page.locator('.answer-visualization')
+  const frame = card.frameLocator('iframe')
+  const run = card.getByRole('button', { name: 'Run', exact: true })
+  const stop = card.getByRole('button', { name: 'Stop', exact: true })
+  await expect(run).toBeVisible()
+  await expect(card.locator('iframe')).toHaveCount(0)
+
+  fixture.commands.holdDownload('interactive.html')
+  await run.click()
+  await expect.poll(() => fileReadCommands(fixture).filter(({ args }) => args[0].endsWith('interactive.html'))).toHaveLength(1)
+  await stop.click()
+  await expect.poll(() => fixture.frames.some(frame => frame.method === 'command/exec/terminate'
+    && frame.params?.processId === fileReadCommands(fixture).find(({ args }) => args[0].endsWith('interactive.html'))?.id)).toBe(true)
+  fixture.commands.release()
+  await expect(card.locator('iframe')).toHaveCount(0)
+
+  await run.click()
+  await expect(frame.locator('#ready')).toHaveText('Running')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(frame.locator('html')).toHaveCSS('background-color', 'rgb(22, 22, 22)')
+  await enterStandbyFromSidebar(page)
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
+  await expect(card.locator('iframe')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Resume', exact: true }).click()
+  await expect(run).toBeVisible()
+  await expect(card.locator('iframe')).toHaveCount(0)
+
+  await run.click()
+  await expect(frame.locator('#ready')).toHaveText('Running')
+  fixture.notify('item/completed', { threadId: 'alpha', turnId: 'recent', item: agent('Revised answer\n\n' + notation) })
+  await expect(page.getByText('Revised answer', { exact: true })).toBeVisible()
+  await expect(card.locator('iframe')).toHaveCount(0)
+  await run.click()
+  await expect(frame.locator('#ready')).toHaveText('Running')
+  await page.getByRole('link', { name: /Beta/ }).click()
+  await expect(page.locator('.visualization-display iframe')).toHaveCount(0)
+  await page.getByRole('link', { name: /Alpha/ }).click()
+  await expect(run).toBeVisible()
+  await expect(card.locator('iframe')).toHaveCount(0)
+
+  await run.click()
+  await expect(frame.locator('#ready')).toHaveText('Running')
+  await fixture.sockets.at(-1)!.close({ code: 1011 })
+  await expect(page.locator('.visualization-display iframe')).toHaveCount(0)
+  await (await openSidebarOptions(page)).getByRole('button', { name: 'Reconnect', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'Message' })).toBeEnabled()
+  await expect(run).toBeVisible()
+  await expect(card.locator('iframe')).toHaveCount(0)
+})
+
+test('answer visualization inherits the web delivery content security policy', {
+  tag: ['@markdown', '@workspace'],
+}, async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.enableWorkspaceCommands()
+  fixture.commands.contents.set('restricted.html',
+    Buffer.from('<!doctype html><p id="readable">Script blocked</p><script>readable.textContent = "Script ran"</script>'))
+  fixture.setRecentItems([agent('visualize{"path":"restricted.html"}')])
+  await page.route('http://127.0.0.1:4173/', async route => {
+    const response = await route.fetch()
+    await route.fulfill({ response, headers: {
+      ...response.headers(),
+      'Content-Security-Policy': "script-src 'self' 'sha384-hH4NOxDIQY57RnVrD2fqqLH/RL4DK2iPPnw/nHh2KuepyxA6z62hUUPNnuXf6AMX'",
+    } })
+  })
+  await page.goto('/#/thread/alpha')
+  const card = page.locator('.answer-visualization')
+  await card.getByRole('button', { name: 'Run', exact: true }).click()
+  await expect(card.frameLocator('iframe').locator('#readable')).toHaveText('Script blocked')
+})
+
+test('answer visualization preserves a reader’s position when a card above grows or stops', {
+  tag: ['@markdown', '@history'],
+}, async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.enableWorkspaceCommands()
+  fixture.commands.contents.set('anchor.html', Buffer.from('<p>Inline preview</p>'))
+  fixture.setRecentItems([agent(['visualize{"path":"anchor.html"}',
+    ...Array.from({ length: 70 }, (_, index) => 'Reading paragraph ' + index),
+  ].join('\n\n'))])
+  await page.goto('/#/thread/alpha')
+  const anchor = page.getByText('Reading paragraph 30', { exact: true })
+  await anchor.evaluate(node => {
+    const area = node.closest('#scroll')!
+    area.scrollTop += node.getBoundingClientRect().top - area.getBoundingClientRect().top - 8
+  })
+  const offset = () => anchor.evaluate(node => node.getBoundingClientRect().top - node.closest('#scroll')!.getBoundingClientRect().top)
+  const before = await offset()
+  const card = page.locator('.answer-visualization')
+  await card.getByRole('button', { name: 'Run', exact: true }).evaluate(button => (button as HTMLButtonElement).click())
+  await expect(card.frameLocator('iframe').getByText('Inline preview')).toBeVisible()
+  expect(Math.abs(await offset() - before)).toBeLessThanOrEqual(1)
+  await card.getByRole('button', { name: 'Stop', exact: true }).evaluate(button => (button as HTMLButtonElement).click())
+  await expect(card.locator('iframe')).toHaveCount(0)
+  expect(Math.abs(await offset() - before)).toBeLessThanOrEqual(1)
+})

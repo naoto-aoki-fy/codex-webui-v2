@@ -86,6 +86,7 @@ type FileLinks = {
   panels: HTMLElement[]
   markdown: MarkdownView
   nextOwner: () => PreviewOwner
+  visualizations: ReturnType<typeof answerVisualization>[]
   citations?: { references: TurnCitations; number: (id: string) => number }
 }
 type MarkdownToken = MarkedToken | MathToken | AnswerToken
@@ -127,7 +128,9 @@ function renderToken(token: MarkdownToken, signal: AbortSignal, depth: number, f
     case 'answerNotation': {
       const { citation, file, visualization } = token
       if (visualization && files) {
-        files.panels.push(answerVisualization(visualization, files.files, signal, files.markdown.updateLayout))
+        const card = answerVisualization(visualization, files.files, signal, files.markdown.updateLayout)
+        files.visualizations.push(card)
+        files.panels.push(card.node)
         return null
       }
       if (citation && files?.citations) {
@@ -273,6 +276,8 @@ type Block = {
   code?: ReturnType<typeof codeBlock>
   files?: AbortController
   citationIds?: string[]
+  visualizations?: ReturnType<typeof answerVisualization>[]
+  visualizationKey?: string
   formulas?: Formula[]
   diagrams?: DiagramBlock[]
   previews?: MarkdownPreviewBlock[]
@@ -377,6 +382,9 @@ function markdownRenderer(root: HTMLElement, signal: AbortSignal,
 
   return (source: string, lexer: MarkdownLexer | undefined) => {
     if (signal.aborted || (source === previousSource && lexer === previousLexer)) return
+    if (previousSource !== undefined && !source.startsWith(previousSource)) {
+      for (const block of blocks) for (const visualization of block.visualizations ?? []) visualization.reset()
+    }
     previousSource = source
     previousLexer = lexer
     if (!lexer) {
@@ -405,7 +413,10 @@ function markdownRenderer(root: HTMLElement, signal: AbortSignal,
     for (const token of tokens as MarkdownToken[]) {
       if (token.type === 'space' || token.type === 'def') continue
       const old = blocks[next.length]
-      if (prefixUnchanged && old?.type === token.type && old.raw === token.raw) {
+      const visualizationKey = token.type === 'answerNotation' && token.visualization
+        ? JSON.stringify(token.visualization) : undefined
+      if ((prefixUnchanged && old?.type === token.type && old.raw === token.raw)
+        || (visualizationKey !== undefined && old?.visualizationKey === visualizationKey)) {
         next.push(old)
         for (const id of old.citationIds ?? []) citationNumber(id)
         continue
@@ -477,9 +488,10 @@ function markdownRenderer(root: HTMLElement, signal: AbortSignal,
         const rendered: Formula[] = []
         let referenceIndex = 0
         const citationIds: string[] = []
+        const visualizations: ReturnType<typeof answerVisualization>[] = []
         const blockPosition = next.length
         appendTokens(fragment, [token], controller ? AbortSignal.any([signal, controller.signal]) : signal, 0,
-          files && { files, panels, markdown: enhanced,
+          files && { files, panels, markdown: enhanced, visualizations,
             citations: options?.references && { references: options.references, number: id => {
               citationIds.push(id)
               return citationNumber(id)
@@ -492,7 +504,7 @@ function markdownRenderer(root: HTMLElement, signal: AbortSignal,
             return entry.node
           }, renderCode)
         fragment.append(...panels)
-        next.push({ type: token.type, raw: token.raw, node: fragment, files: controller, citationIds, formulas: rendered,
+        next.push({ type: token.type, raw: token.raw, node: fragment, files: controller, citationIds, visualizations, visualizationKey, formulas: rendered,
           diagrams: renderedDiagrams, previews: renderedPreviews })
       }
     }

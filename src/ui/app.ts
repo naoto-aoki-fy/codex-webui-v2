@@ -972,7 +972,7 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
   retryProjects.onclick = () => { void app.loadProjects() }
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || event.defaultPrevented || standby.active || sidebar.drawerOpen
-      || document.querySelector('dialog[open]')) return
+      || document.querySelector('dialog:modal')) return
     const target = event.target
     if (composerTools.open && (composerView === 'expanded' || (target instanceof Node && composer.contains(target)))) {
       event.preventDefault()
@@ -1010,7 +1010,7 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
   sendNew.onclick = () => { void createFromComposer(true) }
   createEmpty.onclick = () => { void createFromComposer(false) }
   for (const button of standbyControls) button.onclick = () => {
-    if (standby.active || document.querySelector('dialog[open]')) return
+    if (standby.active || document.querySelector('dialog:modal')) return
     standbyTrigger = button.hidden || button.closest('[hidden]') ? sidebar.options.trigger : button
     standbyPosition = timeline.readingPosition(conversationVisible())
     cancelStreamingFrame()

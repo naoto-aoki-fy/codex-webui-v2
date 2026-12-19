@@ -143,6 +143,16 @@ The first complete, eligible formula starts one page-wide load of MathJax 4.1.3 
 
 The TeX allowlist uses `base`, `ams` and `newcommand` with user-defined macros and equation tags blocked. `ui/safe` discards formula-supplied URLs, styles, classes and IDs. The input and internal buffer are limited to 5,120 UTF-16 code units, macro substitutions to 500 and array template substitutions to 1,000. Incomplete, invalid and oversized expressions retain source. A startup or CommonHTML font failure leaves source available for the page session. [MathJax deployment](deployment.md#conversation-markdown)
 
+### Special notation in Codex replies
+
+The Marked extension for native `agentMessage` items recognizes file references, citations, and visualization descriptors once their delimiters are complete. Live and historical items use the same path. Standard Markdown parsing still handles user messages, code, links, formulas, and Markdown file previews. Message copy, search, storage, and Fork continue to use the original native answer text.
+
+File cards reuse the workspace reader and its limits. Repository-relative references resolve against the nearest ancestor containing a Git directory or worktree marker. The existing descriptor-based reader checks for the marker and opens the referenced file on demand. The preview highlights the requested range where it overlaps the initial 256 KiB.
+
+Each rendered turn maintains a citation index from its native items. Web citations require the result's explicit `ref_id`, HTTP(S) URL, and title. File citations use explicit `ref_id` records in successful MCP structured results with a `path`, `name`, or `title`. A record can appear directly, in an array, or in a `citations` array. Provider-specific structured records supply the file mapping. Missing, unusable and conflicting results remain inspectable. Late tool results notify only the badges whose records changed. History rendering uses available items and performs no citation-driven reads.
+
+HTML cards read complete UTF-8 bytes on demand through the 10 MiB workspace limit. **Run** uses the same bytes as an open **Source** view. Each run creates an opaque-origin iframe, with `allow-scripts` as its only sandbox permission. The inline dialog enters and leaves the top layer around the same iframe, so the browsing context and its input state survive **Expand**. File and answer lifetimes retire retrievals and frame instances on **Stop**, **Source**, replacement, disconnect, thread change, or Standby. The runtime has no RPC bridge. [Deployment and communication rules](deployment.md#html-visualizations)
+
 ### Conversation diagrams
 
 Only Codex reply items opt in to diagram rendering. Top-level and nested fences use the same closing-fence check and original-code copy action. Diagram work starts within 600 CSS pixels of the conversation viewport, with visible blocks first. The timeline keeps the reading anchor or follows the latest content when source becomes a diagram. Unchanged blocks keep their preview and selection across streaming updates. Source selections are retained in tab memory for recently visited responses, including across a thread switch.

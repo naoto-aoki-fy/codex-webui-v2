@@ -1345,7 +1345,7 @@ dialog :is(select, summary):focus-visible {
   background: linear-gradient(var(--highlight), var(--highlight)), var(--panel);
 }
 
-.markdown button.conversation-file-link {
+.markdown button.conversation-file-link:not(.citation-badge) {
   min-width: 0;
   min-height: 0;
   padding: 0;
@@ -1718,3 +1718,32 @@ dialog :is(select, summary):focus-visible {
 .visualization-path, .visualization-warning, .visualization-status { color: var(--muted); }
 .visualization-status:empty { display: none; }
 .answer-visualization > .scrollable-text { background: var(--surface); }
+dialog.visualization-display {
+  padding: 0;
+  overflow: hidden;
+  width: 100%;
+  border-radius: .4rem;
+}
+.visualization-display:not(:modal) {
+  position: static;
+  margin: 0;
+  max-height: none;
+}
+.visualization-display > iframe {
+  display: block;
+  width: 100%;
+  min-height: 15rem;
+  height: min(55dvh, 34rem);
+  border: 0;
+}
+.visualization-display:modal {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  max-height: none;
+  max-width: none;
+  border: 0;
+  border-radius: 0;
+}
+.visualization-display:modal .preview-dialog-heading { flex-wrap: wrap; }
+.visualization-display:modal > iframe { flex: 1; min-height: 0; }

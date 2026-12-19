@@ -83,7 +83,8 @@ test('strips a single quote marker and preserves nested Markdown and lazy contin
 })
 
 test('parses answer file notation with literal paths and line ranges', () => {
-  const source = String.raw`filepurpose = 'output' path="out/a_%[b].pdf" extra=ok \uE200file\uE202path="./a.md" purpose=source\uE201 〖F:src/main.py†L10-L25〗`
+  const source = String.raw`filepurpose = 'output'
+path="out/a_%[b].pdf" extra=ok \uE200file\uE202path="./a.md" purpose=source\uE201 〖F:src/main.py†L10-L25〗`
   const tokens = lexMarkdown(source, lexer, true)[0] as Tokens.Paragraph
   expect(tokens.tokens.filter(token => token.type === 'answerNotation')).toMatchObject([
     { file: { path: 'out/a_%[b].pdf', purpose: 'output' } },
@@ -130,7 +131,9 @@ test('parses answer visualization JSON and preserves invalid or incomplete sourc
     expect(token(raw)).toMatchObject({ type: 'answerNotation', raw })
     expect((token(raw) as { visualization?: unknown }).visualization).toBeUndefined()
   }
-  const escaped = String.raw`\uE200visualize\uE202{"path":"charts/plot.html"}\uE201`
+  const escaped = String.raw`\uE200visualize\uE202{
+  "path":"charts/plot.html"
+}\uE201`
   expect(lexMarkdown(escaped, lexer, true)[0]).toMatchObject({
     visualization: { title: 'plot.html', mode: 'normal', path: 'charts/plot.html' },
   })

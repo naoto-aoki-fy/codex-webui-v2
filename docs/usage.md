@@ -52,6 +52,16 @@ Select a `.md` or `.markdown` file in **Workspace files** or through a conversat
 
 Historical messages show recorded item times and, where available, the recorded model and reasoning effort. Select a timestamp to inspect its full local date and time with milliseconds and the time zone. The WebUI can recover additional metadata using fixed read-only Python scripts on the App Server host. [Historical response metadata, host requirements and configuration](historical-response-metadata.md)
 
+### Files, citations, and HTML in Codex replies
+
+A deliverable card includes a filename, file type, and **Save**. Select a file or material link to preview text, Markdown, or images, or to save other file types such as PDF and Office documents. Repository-relative references such as `〖F:src/main.py†L10-L25〗` use the nearest Git root, with the thread working directory as the fallback. The preview displays the resolved path and indicates when part of a line range falls outside the preview. **Copy response** includes the original notation.
+
+Numbered web citations open the source site. File citations open the matching file. Select a material name or unresolved badge to inspect its citation ID and the available details. Each reply numbers its citations in reading order.
+
+An HTML visualization card shows the server path and flags files outside the working directory. Choose **Source** to inspect the complete HTML, **Copy** to copy it, or **Save** to download it. **Run** starts an interactive view once. **Expand** opens the same view full-screen and preserves its selections and inputs. Use Escape or **Return to conversation** to restore the inline view. **Stop** or **Source** ends execution. A disconnect, thread change, answer replacement, or Standby also ends the run.
+
+Run only trusted HTML. The visualization can load external resources and send data through HTTP(S) and WebSocket requests, subject to browser and site policies. [HTML visualization deployment](deployment.md#html-visualizations)
+
 ## Edit a thread goal or its saved Markdown
 
 Open **Thread goal** from the Goal summary, **Conversation actions → Properties** or the composer's **+** menu. The saved-text picker sits above **Objective**. Selecting a file leaves the Objective as it is.
