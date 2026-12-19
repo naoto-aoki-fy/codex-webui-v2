@@ -7,6 +7,7 @@ import { formulaInput, mathExtensions, type MathToken } from './markdown-math.ts
 import { formulaSource, MathFormulas, type Formula } from './math-formulas.ts'
 import { ConversationDiagrams, type DiagramBlock } from './conversation-diagrams.ts'
 import { MarkdownPreviews } from './markdown-previews.ts'
+import type { PreviewOwner } from './preview-controls.ts'
 
 export function parseMarkdown(source: string, lexer: MarkdownLexer) {
   return lexer(source, { gfm: true, breaks: true, extensions: mathExtensions })
@@ -76,7 +77,12 @@ function codeBlock(language: string, signal: AbortSignal) {
   }
 }
 
-type FileLinks = { files: ConversationFiles; panels: HTMLElement[] }
+type FileLinks = {
+  files: ConversationFiles
+  panels: HTMLElement[]
+  markdown: MarkdownView
+  nextOwner: () => PreviewOwner
+}
 type MarkdownToken = MarkedToken | MathToken
 type RenderMath = (token: MathToken) => HTMLElement
 type RenderCode = (token: Tokens.Code) => HTMLElement
@@ -102,7 +108,7 @@ function renderToken(token: MarkdownToken, signal: AbortSignal, depth: number, f
   function block(tag: keyof HTMLElementTagNameMap, children?: MarkedToken[], inside = false) {
     if (!files) return container(tag, children)
     const panels: HTMLElement[] = []
-    const node = container(tag, children, { files: files.files, panels })
+    const node = container(tag, children, { ...files, panels })
     if (inside) node.append(...panels)
     else if (panels.length) {
       const fragment = document.createDocumentFragment()
@@ -184,7 +190,8 @@ function renderToken(token: MarkdownToken, signal: AbortSignal, depth: number, f
       if (reference && files) {
         const label = element('span')
         appendTokens(label, token.tokens as MarkedToken[], signal, depth + 1)
-        const { trigger, panel } = conversationFile(label.textContent || reference.path, () => reference, files.files, signal, true)
+        const { trigger, panel } = conversationFile(label.textContent || reference.path, () => reference, files.files,
+          signal, { markdown: files.markdown, owner: files.nextOwner() })
         files.panels.push(panel)
         return trigger
       }
@@ -230,50 +237,76 @@ type Block = {
   previews?: MarkdownPreviewBlock[]
 }
 
-type EnhancedCode = { owner: string; container?: string }
+type EnhancedCode = { owner: PreviewOwner; container?: string }
 
-export function createMarkdownView(timeline: HTMLElement, scroll: HTMLElement, upgrade: (render: () => void) => void,
+export function createMarkdownView(target: HTMLElement, scroll: HTMLElement, upgrade: (render: () => void) => void,
   updateLayout: (render: () => void) => void) {
   let lexer: MarkdownLexer | undefined
   let requested = false
-  const pending = new WeakMap<HTMLElement, () => void>()
+  let active = false
+  const pending = new Map<HTMLElement, () => void>()
+  const targets = new Set([target])
   const diagrams = new ConversationDiagrams(scroll, updateLayout)
   const previews = new MarkdownPreviews(diagrams, updateLayout)
-  const formulas = new MathFormulas(timeline, updateLayout, () => previews.expanded)
-  const enhanced = { diagrams, formulas, previews }
+  const formulas = new MathFormulas(node => previews.contains(node)
+    || [...targets].some(root => root.contains(node)), updateLayout)
 
-  function renderBody(root: HTMLElement, signal: AbortSignal, files?: ConversationFiles, options?: { diagramOwner: string }) {
-    const render = markdownRenderer(root, signal, enhanced, files, options && { owner: options.diagramOwner })
-    let latest = ''
+  function upgradeBodies() {
+    if (!active || !lexer || !pending.size) return
+    upgrade(() => {
+      if (!active) return
+      for (const [body, render] of pending) {
+        pending.delete(body)
+        render()
+      }
+    })
+  }
+
+  function renderBody(root: HTMLElement, signal: AbortSignal, files?: ConversationFiles, owner?: PreviewOwner): (source: string) => void {
+    const render = markdownRenderer(root, signal, view, files, owner === undefined ? undefined : { owner })
+    signal.addEventListener('abort', () => pending.delete(root), { once: true })
     return (source: string) => {
-      latest = source
+      if (signal.aborted) return
+      pending.delete(root)
       render(source, lexer)
       if (!source || lexer) return
-      pending.set(root, () => {
-        if (!signal.aborted) render(latest, lexer)
-      })
+      pending.set(root, () => render(source, lexer))
       if (requested) return
       requested = true
       void loadMarkdown().then(ready => {
-        if (!ready) return
+        if (!ready) {
+          pending.clear()
+          return
+        }
         lexer = ready
-        upgrade(() => {
-          for (const body of timeline.querySelectorAll<HTMLElement>('.markdown-plain')) {
-            pending.get(body)?.()
-            pending.delete(body)
-          }
-        })
+        upgradeBodies()
       })
     }
   }
 
-  return { renderBody, lexer: () => lexer, formulas, diagrams, previews }
+  function useTarget(root: HTMLElement, area: HTMLElement, signal: AbortSignal) {
+    if (signal.aborted) return
+    targets.add(root)
+    diagrams.useScroll(area, signal)
+    signal.addEventListener('abort', () => targets.delete(root), { once: true })
+  }
+
+  function setActive(enabled: boolean) {
+    active = enabled
+    formulas.setActive(enabled)
+    diagrams.setActive(enabled)
+    if (enabled) upgradeBodies()
+    else previews.close()
+  }
+
+  const view = { renderBody, lexer: () => lexer, formulas, diagrams, previews, useTarget, setActive }
+  return view
 }
 
 export type MarkdownView = ReturnType<typeof createMarkdownView>
 
 function markdownRenderer(root: HTMLElement, signal: AbortSignal,
-  enhanced: { diagrams: ConversationDiagrams; formulas: MathFormulas; previews: MarkdownPreviews },
+  enhanced: MarkdownView,
   files?: ConversationFiles, options?: EnhancedCode) {
   const { diagrams, formulas, previews } = enhanced
   let previousSource: string | undefined
@@ -395,8 +428,11 @@ function markdownRenderer(root: HTMLElement, signal: AbortSignal,
           matches.push(entry)
         }
         const rendered: Formula[] = []
+        let referenceIndex = 0
+        const blockPosition = next.length
         appendTokens(fragment, [token], controller ? AbortSignal.any([signal, controller.signal]) : signal, 0,
-          files && { files, panels }, token => {
+          files && { files, panels, markdown: enhanced,
+            nextOwner: () => [...(options?.owner ?? []), options?.container, blockPosition, referenceIndex++] }, token => {
             const input = formulaInput(token)
             if (!input) return formulaSource(token)
             const entry = reuse.get(input[0] + token.source)?.pop() ?? formulas.create(token, input)

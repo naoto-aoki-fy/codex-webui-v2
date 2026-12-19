@@ -14,7 +14,7 @@ const defaultContents = new Map<string, Buffer>([
 export function mockWorkspaceCommands() {
   const contents = new Map(defaultContents)
   let available = false
-  let hold: string | undefined
+  let hold: { filename: string; mode: 'range' | 'complete' } | undefined
   const operations = new WeakMap<WebSocketRoute, Map<string, {
     id: Frame['id']; write: (bytes?: Buffer, close?: boolean) => void
   }>>()
@@ -25,7 +25,8 @@ export function mockWorkspaceCommands() {
     contents, uploaded,
     enable() { available = true },
     release() { held.shift()?.() },
-    holdDownload(filename = 'binary.zip') { hold = filename },
+    holdDownload(filename = 'binary.zip') { hold = { filename, mode: 'complete' } },
+    holdRange(filename: string) { hold = { filename, mode: 'range' } },
     handle(socket: WebSocketRoute, frame: Frame) {
       const send = (value: object) => socket.send(JSON.stringify(value))
       const respond = (id: Frame['id'], result: unknown) => send({ id, result })
@@ -110,14 +111,16 @@ export function mockWorkspaceCommands() {
         done(frame.id, 1)
         return
       }
-      if (hold && mode === 'complete' && path.endsWith('/' + hold)) {
+      if (hold && mode === hold.mode && path.endsWith('/' + hold.filename)) {
         hold = undefined
+        const chunk = content.subarray(Number(offset), Number(offset) + Number(max))
         running.set(processId, { id: frame.id, write() {} })
-        output('stdout', content.subarray(0, 2))
+        if (chunk.length) output('stdout', chunk.subarray(0, 2))
         held.push(() => {
           if (!running.has(processId)) return
-          output('stdout', content.subarray(2))
-          output('stderr', JSON.stringify({ ...info, count: content.length, crc32: crc32(content), eof: true }))
+          if (chunk.length > 2) output('stdout', chunk.subarray(2))
+          output('stderr', JSON.stringify({ ...info, count: chunk.length, crc32: crc32(chunk),
+            eof: Number(offset) + chunk.length >= content.length }))
           done(frame.id)
         })
         return

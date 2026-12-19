@@ -121,7 +121,6 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
   })
   const projectStatus = byId('new-thread-project-status')
   const retryProjects = byId<HTMLButtonElement>('new-thread-retry-projects')
-  const workspaceFiles = mountWorkspaceFiles(app, draft)
   let newThreadRoute: NewThreadRoute | undefined
   let newDraft: NewThreadDraft | undefined
   const newDrafts = new Map<string, NewThreadDraft>()
@@ -155,6 +154,7 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
     (turnId, itemId) => { void app.readHistoryOutput(turnId, itemId) },
     () => ({ filesystem: conversationFilesystem, cwd: app.workspaceCwd, signal: fileSession.signal }),
     (id, path) => app.subagentName(id, path))
+  const workspaceFiles = mountWorkspaceFiles(app, draft, timeline.markdown)
   const presentation = new Preferences(undefined, !!demo)
   const renderMath = byId<HTMLInputElement>('render-math')
   renderMath.checked = presentation.get('render-math') !== 'off'
@@ -520,11 +520,12 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
 
   app.subscribe(change => {
     timeline.setRenderersActive(app.connection === 'connected' && !standby.active)
-    if (app.connection === 'disconnected' && lastConnection !== 'disconnected') {
+    const disconnected = app.connection === 'disconnected' && lastConnection !== 'disconnected'
+    if (disconnected) {
       followAfterDisconnect = standbyPosition?.follow ?? (conversationVisible() && timeline.nearBottom())
     }
     lastConnection = app.connection
-    if (conversationFilesystem !== app.workspaceFilesystem || fileThread !== app.activeId) {
+    if (disconnected || conversationFilesystem !== app.workspaceFilesystem || fileThread !== app.activeId) {
       resetFileSession()
       conversationFilesystem = app.workspaceFilesystem
       fileThread = app.activeId
@@ -1014,6 +1015,7 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
     standbyPosition = timeline.readingPosition(conversationVisible())
     cancelStreamingFrame()
     closePickers()
+    resetFileSession()
     standby.enter()
     timeline.setRenderersActive(false)
     layout.hidden = true

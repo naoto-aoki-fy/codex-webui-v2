@@ -143,6 +143,11 @@ test('includes the exact cross-feature consumers from installed Playwright disco
       titles: ['reads Markdown preview files only on click and retires an expanded read on disconnect'],
     },
     {
+      path: 'src/ui/markdown-file.ts', area: 'markdown', spec: 'webui.spec.ts',
+      titles: ['previews Markdown files through Workspace and conversation links in dark at 390px',
+        'bounds Markdown file transfers and retires pending reads on replacement, close and Standby'],
+    },
+    {
       path: 'src/ui/mermaid-frame.mjs', area: 'demo', spec: 'demo.spec.ts',
       titles: ['loads and reloads the lazy demo from a production build at a Pages subpath'],
     },
@@ -281,6 +286,7 @@ test('includes both Markdown renderers and workspace consumers and follows the r
     { area: 'demo', paths: [markdownMath, markdown] },
     { area: 'connection', paths: [markdown] },
     { area: 'mobile', paths: [markdown] },
+    { area: 'markdown', paths: [markdownMath, markdown] },
     { area: 'goals-skills', paths: [goalHelper] },
   ]))
   expect(names(result)).toEqual(['starts cleanly', 'recovers draft', 'reopens Markdown', 'reopens Markdown', 'links to files', 'uses saved goal text'])

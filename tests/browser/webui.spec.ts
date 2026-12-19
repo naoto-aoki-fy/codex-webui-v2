@@ -450,7 +450,7 @@ async function installFixture(page: Page | BrowserContext, endpoint: string | Re
         case 'fs/getMetadata':
           reply({ isDirectory: params.path === created.cwd || (projectsEnabled
             && (params.path === '/workspace' || params.path === '/workspace/Team ü')),
-          isFile: typeof params.path === 'string' && /\.(txt|html)$/.test(params.path),
+          isFile: typeof params.path === 'string' && /\.(txt|html|md|markdown|mdx)$/i.test(params.path),
           isSymlink: params.path === '/workspace/alpha/space é.txt', createdAtMs: 0, modifiedAtMs: 0 }); break
         case 'thread/start': {
           const thread = projectsEnabled ? { ...created, cwd: String(params.cwd), section: null,
@@ -2345,7 +2345,7 @@ test('keeps long code, commands and diffs inside a mobile conversation', { tag: 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
 })
 
-test('loads Marked once on first Markdown and upgrades the latest visible bodies in place', { tag: '@history' }, async ({ page }) => {
+test('loads Marked once on first Markdown and upgrades the latest visible bodies in place', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   const source = 'Earlier **history**\n\n' + 'A history paragraph.\n\n'.repeat(60)
   fixture.setRecentItems([agent(source), { id: 'anchor', type: 'agentMessage', text: '**Reading anchor**' }])
@@ -2969,7 +2969,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
   })
 }
 
-test('renders historical Markdown with safe links and without active HTML or embedded requests', { tag: '@history' }, async ({ page }) => {
+test('renders historical Markdown with safe links and without active HTML or embedded requests', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   const remote = 'https://markdown-test.invalid'
   const externalRequests: string[] = []
@@ -3037,7 +3037,7 @@ test('renders historical Markdown with safe links and without active HTML or emb
   await expect(user.locator('strong')).toHaveText('literal')
 })
 
-test('preserves incomplete formulas and skips code and currency in saved messages', { tag: ['@history', '@persistence'] }, async ({ page }) => {
+test('preserves incomplete formulas and skips code and currency in saved messages', { tag: ['@markdown', '@history', '@persistence'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   const partial = String.raw`\(\frac{\{x\}}{2}`
   const source = ['The price is $5 and $10.', '', '`$inline$`', '', '```tex', '$$fenced$$', '```', '', partial].join('\n')
@@ -3058,7 +3058,7 @@ test('preserves incomplete formulas and skips code and currency in saved message
 })
 
 test('renders sent and streaming formulas once and copies the original Markdown after reload', {
-  tag: ['@history', '@composer', '@persistence'],
+  tag: ['@markdown', '@history', '@composer', '@persistence'],
 }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.addInitScript(() => {
@@ -3128,7 +3128,7 @@ test('renders sent and streaming formulas once and copies the original Markdown 
   expect(await copy()).toBe(reply)
 })
 
-test('renders both plans and the reasoning summary and forgets retired plan formulas', { tag: '@history' }, async ({ page }) => {
+test('renders both plans and the reasoning summary and forgets retired plan formulas', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/#/thread/alpha')
   await expect(page.getByText('Recent history')).toBeVisible()
@@ -3151,7 +3151,89 @@ test('renders both plans and the reasoning summary and forgets retired plan form
   expect(await registered()).toBe(0)
 })
 
-test('falls back to source if loading MathJax fails', { tag: '@history' }, async ({ page }) => {
+function sharedMarkdown() {
+  const quoted = diagramFence('mermaid', flowchart).split('\n').map(line => '> ' + line).join('\n')
+  const listed = diagramFence('svg', svgDiagram).split('\n').map((line, index) => (index ? '  ' : '- ') + line).join('\n')
+  const inner = ['## Inside the Markdown fence', '', 'Formula $x^2$.', '', diagramFence('mermaid', flowchart), '',
+    diagramFence('svg', svgDiagram), '', diagramFence('md', '# Literal nested fence')].join('\n')
+  return `${quoted}\n\n${listed}\n\n~~~~md\n${inner}\n~~~~`
+}
+
+async function expectSharedMarkdown(target: Locator) {
+  for (const diagram of [target.locator('blockquote .diagram-block'), target.locator('li > .diagram-block')]) {
+    await diagram.scrollIntoViewIfNeeded()
+    await expect(diagram.locator('img')).toBeVisible()
+  }
+  const preview = target.locator('.markdown-preview-block').filter({ hasText: 'Inside the Markdown fence' })
+    .filter({ has: target.page().getByRole('heading', { name: 'Inside the Markdown fence' }) })
+  await expect(preview).toHaveCount(1)
+  await expect(preview.locator('mjx-container')).toBeVisible()
+  await expect(preview.locator('pre:not([hidden]) code')).toHaveText('# Literal nested fence')
+  for (const diagram of await preview.locator('.diagram-block').all()) {
+    await diagram.scrollIntoViewIfNeeded()
+    await expect(diagram.locator('img')).toBeVisible()
+  }
+}
+
+test('shares rich Markdown across saved message inputs and proposed and execution plans', {
+  tag: ['@history', '@composer', '@markdown'],
+}, async ({ page }) => {
+  const fixture = await installFixture(page)
+  const input = sharedMarkdown()
+  fixture.setRecentItems([
+    { id: 'rich-prompt', type: 'userMessage', content: [input, input].map(text => ({ type: 'text', text, text_elements: [] })) },
+    { id: 'saved-proposal', type: 'plan', text: input },
+    { id: 'reasoning', type: 'reasoning', summary: [input + '\n\n$x^2$'], content: [] },
+  ])
+  await page.goto('/#/thread/alpha')
+  const inputs = page.locator('[data-type=userMessage] .user-text')
+  const savedProposal = page.locator('[data-turn-id=recent] [data-type=plan]')
+  await expectSharedMarkdown(inputs.first())
+  await expectSharedMarkdown(inputs.last())
+  await expectSharedMarkdown(savedProposal)
+  const reasoning = page.locator('[data-type=reasoning]')
+  await expect(reasoning.locator('mjx-container')).toHaveCount(1)
+  await expect(reasoning.locator('.diagram-block, .markdown-preview-block')).toHaveCount(0)
+
+  const firstMermaid = inputs.first().locator('blockquote .diagram-block')
+  await firstMermaid.getByRole('button', { name: 'Source', exact: true }).click()
+  await expect(inputs.last().locator('blockquote').getByRole('button', { name: 'Diagram', exact: true }))
+    .toHaveAttribute('aria-pressed', 'true')
+  await page.evaluate(() => { location.hash = '/thread/beta' })
+  await expect(inputs).toHaveCount(0)
+  await page.evaluate(() => { location.hash = '/thread/alpha' })
+  await expect(firstMermaid.getByRole('button', { name: 'Source', exact: true })).toHaveAttribute('aria-pressed', 'true')
+
+  const live = { threadId: 'alpha', turnId: 'shared-plan' }
+  const proposal = page.locator('[data-turn-id=shared-plan] [data-type=plan]')
+  const delta = (delta: string) => fixture.notify('item/plan/delta', { ...live, itemId: 'plan', delta })
+  delta(input.slice(0, -2))
+  await expect(proposal.locator('pre code').last()).toContainText('~~')
+  await expect(proposal.locator('.markdown-preview-block')).toHaveCount(0)
+  delta('~~')
+  await expectSharedMarkdown(proposal)
+
+  const execution = page.locator('[data-turn-id=shared-plan] .execution-plan')
+  const steps = execution.locator('.plan-steps > li > .markdown')
+  const update = (explanation: string | null, plan: { step: string; status: string }[]) =>
+    fixture.notify('turn/plan/updated', { ...live, explanation, plan })
+  update(input, [{ step: input, status: 'inProgress' }, { step: input, status: 'pending' }])
+  await expectSharedMarkdown(execution.locator(':scope > .markdown'))
+  await expectSharedMarkdown(steps.first())
+  await expectSharedMarkdown(steps.last())
+  const stepPreview = (step: Locator) => step.locator('.markdown-preview-block > .text-block-heading')
+  await stepPreview(steps.first()).getByRole('button', { name: 'Source', exact: true }).click()
+  await expect(stepPreview(steps.last()).getByRole('button', { name: 'Preview', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  update(null, [{ step: input, status: 'completed' }])
+  await expect(steps).toHaveCount(1)
+  await expect(execution.locator(':scope > .markdown .markdown-preview-block')).toHaveCount(0)
+  await expect(stepPreview(steps.first()).getByRole('button', { name: 'Source', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  update(null, [{ step: 'Replacement $y$.', status: 'completed' }])
+  await expect(steps.first().locator('mjx-container')).toHaveCount(1)
+  await expect(execution.locator('.diagram-block, .markdown-preview-block')).toHaveCount(0)
+})
+
+test('falls back to source if loading MathJax fails', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.setRecentItems([agent(String.raw`Original $\frac{1}{2}$.`)])
   let requests = 0
@@ -3168,7 +3250,7 @@ test('falls back to source if loading MathJax fails', { tag: '@history' }, async
   expect(requests).toBe(1)
 })
 
-test('restores LaTeX when the local CHTML font fails to load', { tag: '@history' }, async ({ page }) => {
+test('restores LaTeX when the local CHTML font fails to load', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.setRecentItems([agent('$x^2$')])
   let failures = 0
@@ -3182,7 +3264,7 @@ test('restores LaTeX when the local CHTML font fails to load', { tag: '@history'
   await expect(page.locator('#timeline mjx-container')).toHaveCount(0)
 })
 
-test('keeps unsupported, invalid and oversized TeX as source with no active attributes or requests', { tag: '@history' }, async ({ page }) => {
+test('keeps unsupported, invalid and oversized TeX as source with no active attributes or requests', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   const blocked = [String.raw`\href{https://math.invalid/remote}{x}`, String.raw`\style{background:url(https://math.invalid/remote)}{x}`,
     String.raw`\class{untrusted-class}{x}`, String.raw`\cssId{untrusted-id}{x}`, String.raw`\require{html}`,
@@ -3202,7 +3284,7 @@ test('keeps unsupported, invalid and oversized TeX as source with no active attr
   expect(logged.join('\n')).not.toMatch(/math\.invalid|unknownMathCommand|untrusted-id/)
 })
 
-test('renders inline formulas without vertical scroll, clipping or overlapping lines', { tag: '@history' }, async ({ page }) => {
+test('renders inline formulas without vertical scroll, clipping or overlapping lines', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   const formulas = [
     'x + y', 'x_i', 'x^2',
@@ -3250,7 +3332,7 @@ test('renders inline formulas without vertical scroll, clipping or overlapping l
 })
 
 test('scrolls long formulas inside the conversation at 320px and persists the display setting', {
-  tag: ['@history', '@mobile', '@persistence'],
+  tag: ['@markdown', '@history', '@mobile', '@persistence'],
 }, async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 720 })
   await page.emulateMedia({ colorScheme: 'light' })
@@ -3302,7 +3384,7 @@ test('scrolls long formulas inside the conversation at 320px and persists the di
 })
 
 for (const transition of ['thread switch', 'disconnect', 'Standby'] as const) {
-  test(`discards asynchronous formula results during ${transition}`, { tag: ['@history', '@connection'] }, async ({ page }) => {
+  test(`discards asynchronous formula results during ${transition}`, { tag: ['@markdown', '@history', '@connection'] }, async ({ page }) => {
     const fixture = await installFixture(page)
     fixture.setRecentItems([agent('Saved $x$.')])
     await page.goto('/#/thread/alpha')
@@ -3344,7 +3426,7 @@ for (const transition of ['thread switch', 'disconnect', 'Standby'] as const) {
   })
 }
 
-test('preserves the reading position and follows the bottom as formulas change message height', { tag: '@history' }, async ({ page }) => {
+test('preserves the reading position and follows the bottom as formulas change message height', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   const matrix = '$$\\begin{matrix}' + new Array(16).fill('x').join('\\\\') + '\\end{matrix}$$'
   fixture.setRecentItems([agent(matrix + '\n\n**Reading anchor**\n\n' + 'Extra history line.\n\n'.repeat(85))])
@@ -3453,7 +3535,7 @@ function cssRgb(hex: string) {
 
 for (const width of [1280, 390, 320]) {
   test(`matches the Japanese Mermaid palette and updates the enlarged diagram at ${width}px`, {
-    tag: ['@history', ...(width < 768 ? ['@mobile'] : [])],
+    tag: ['@markdown', '@history', ...(width < 768 ? ['@mobile'] : [])],
   }, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 })
     await page.emulateMedia({ colorScheme: 'light' })
@@ -3530,7 +3612,7 @@ for (const width of [1280, 390, 320]) {
   })
 }
 
-test('preserves authored Mermaid colors even when they match default paint', { tag: '@history' }, async ({ page }) => {
+test('preserves authored Mermaid colors even when they match default paint', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const source = `flowchart LR
     A[Override] --> B[Dark with poor contrast] --> C[Dark with readable text]
     D[No fill] --> E[Transparent] --> F[Translucent]
@@ -3649,7 +3731,7 @@ const paletteExamples: { type: string; source: string; probes: PaintProbe[] }[] 
 ]
 
 for (const { type, source, probes } of paletteExamples) {
-  test(`themes Mermaid ${type} shapes, text and lines in both OS schemes`, { tag: '@history' }, async ({ page }) => {
+  test(`themes Mermaid ${type} shapes, text and lines in both OS schemes`, { tag: ['@markdown', '@history'] }, async ({ page }) => {
     const fixture = await installFixture(page)
     fixture.setRecentItems([agent(diagramFence('mermaid', source))])
     await page.emulateMedia({ colorScheme: 'light' })
@@ -3669,7 +3751,7 @@ for (const { type, source, probes } of paletteExamples) {
   })
 }
 
-test('keeps Mermaid pie and XY series and legend colors aligned in both OS schemes', { tag: '@history' }, async ({ page }) => {
+test('keeps Mermaid pie and XY series and legend colors aligned in both OS schemes', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const pie = 'pie showData\n' + Array.from({ length: 10 }, (_, index) => `  "Series ${index}" : ${index + 10}`).join('\n')
   // The first bar is unnamed, so there is no legend marker for that series.
   const xy = `xychart
@@ -3735,7 +3817,7 @@ function assertColorContrast(foreground: string, background: string) {
   expect((light[0] + 0.05) / (light[1] + 0.05)).toBeGreaterThanOrEqual(4.5)
 }
 
-test('displays Mermaid Gantt statuses and rotates milestones about their center in both OS schemes', { tag: '@history' }, async ({ page }) => {
+test('displays Mermaid Gantt statuses and rotates milestones about their center in both OS schemes', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const gantt = `gantt
     title Schedule
     dateFormat YYYY-MM-DD
@@ -3791,7 +3873,7 @@ test('displays Mermaid Gantt statuses and rotates milestones about their center 
   }
 })
 
-test('preserves authored Mermaid C4 and Venn paint and maps Sankey gradients to node colors', { tag: '@history' }, async ({ page }) => {
+test('preserves authored Mermaid C4 and Venn paint and maps Sankey gradients to node colors', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const c4 = `C4Context
     Person(user,"User")
     System_Boundary(b,"Boundary") {
@@ -3879,7 +3961,7 @@ const normalizedMermaidExamples = [
 ]
 
 for (const { type, source } of normalizedMermaidExamples) {
-  test(`renders Mermaid ${type} with its normalized SVG in both OS schemes`, { tag: '@history' }, async ({ page }) => {
+  test(`renders Mermaid ${type} with its normalized SVG in both OS schemes`, { tag: ['@markdown', '@history'] }, async ({ page }) => {
     const fixture = await installFixture(page)
     fixture.setRecentItems([agent(diagramFence('mermaid', source))])
     await page.emulateMedia({ colorScheme: 'light' })
@@ -3946,7 +4028,7 @@ for (const { type, source } of normalizedMermaidExamples) {
 }
 
 test('renders closed Codex diagram fences as they stream and copies the original source', {
-  tag: ['@history', '@connection', '@persistence'],
+  tag: ['@markdown', '@history', '@connection', '@persistence'],
 }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.addInitScript(() => {
@@ -3957,12 +4039,10 @@ test('renders closed Codex diagram fences as they stream and copies the original
   const loads: string[] = []
   page.on('request', request => { if (mermaidRenderer.test(request.url())) loads.push(request.url()) })
   fixture.setRecentItems([
-    { id: 'prompt', type: 'userMessage', content: [{ type: 'text', text: diagramFence('mermaid', flowchart), text_elements: [] }] },
-    { id: 'proposal', type: 'plan', text: diagramFence('svg', svgDiagram) },
     { id: 'reasoning', type: 'reasoning', summary: [diagramFence('mermaid', flowchart)], content: [] },
   ])
   await page.goto('/#/thread/alpha')
-  await expect(page.locator('[data-turn-id=recent] code')).toHaveCount(3)
+  await expect(page.locator('[data-turn-id=recent] code')).toHaveCount(1)
   expect(loads).toEqual([])
   const live = { threadId: 'alpha', turnId: 'diagrams', itemId: 'response' }
   const delta = (text: string) => fixture.notify('item/agentMessage/delta', { ...live, delta: text })
@@ -4005,7 +4085,7 @@ test('renders closed Codex diagram fences as they stream and copies the original
   await expect(page.locator('[data-turn-id=recent] svg')).toHaveCount(0)
 })
 
-test('falls back for malformed or unsafe diagrams without loading response resources', { tag: '@history' }, async ({ page }) => {
+test('falls back for malformed or unsafe diagrams without loading response resources', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   const rejectedMermaid = [
     'flowchart LR\n  A -->',
@@ -4047,7 +4127,7 @@ test('falls back for malformed or unsafe diagrams without loading response resou
   expect(requests).toEqual([])
 })
 
-test('keeps Mermaid source when the local renderer cannot load', { tag: '@history' }, async ({ page }) => {
+test('keeps Mermaid source when the local renderer cannot load', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.setRecentItems([agent(diagramFence('mermaid', flowchart) + '\n\n' + diagramFence('svg', animatedDiagram))])
   await page.route(mermaidRenderer, route => route.abort())
@@ -4061,7 +4141,7 @@ test('keeps Mermaid source when the local renderer cannot load', { tag: '@histor
 
 for (const width of [1280, 320, 390]) {
   test(`shows and enlarges diagrams with keyboard controls at ${width}px`, {
-    tag: ['@history', ...(width < 768 ? ['@mobile'] : [])],
+    tag: ['@markdown', '@history', ...(width < 768 ? ['@mobile'] : [])],
   }, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 })
     await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' })
@@ -4119,7 +4199,7 @@ for (const width of [1280, 320, 390]) {
   })
 }
 
-test('updates Mermaid for the theme and preserves source selection across history navigation', { tag: '@history' }, async ({ page }) => {
+test('updates Mermaid for the theme and preserves source selection across history navigation', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.setRecentItems([agent(diagramFence('mermaid', flowchart))])
   await page.emulateMedia({ colorScheme: 'light' })
@@ -4143,7 +4223,7 @@ test('updates Mermaid for the theme and preserves source selection across histor
 })
 
 for (const transition of ['thread switch', 'disconnect', 'Standby', 'response replacement'] as const) {
-  test(`retires pending diagrams on ${transition}`, { tag: ['@history', '@connection'] }, async ({ page }) => {
+  test(`retires pending diagrams on ${transition}`, { tag: ['@markdown', '@history', '@connection'] }, async ({ page }) => {
     const fixture = await installFixture(page)
     const release = Promise.withResolvers<void>()
     const requested = Promise.withResolvers<void>()
@@ -4184,7 +4264,7 @@ for (const transition of ['thread switch', 'disconnect', 'Standby', 'response re
   })
 }
 
-test('keeps the reading anchor when a delayed diagram changes response height', { tag: '@history' }, async ({ page }) => {
+test('keeps the reading anchor when a delayed diagram changes response height', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   const release = Promise.withResolvers<void>()
   await page.route(mermaidRenderer, async route => {
@@ -4207,7 +4287,7 @@ test('keeps the reading anchor when a delayed diagram changes response height', 
 })
 
 test('previews a streamed Markdown fence at closure and retains its view and reading position', {
-  tag: '@history',
+  tag: ['@markdown', '@history'],
 }, async ({ page }) => {
   const fixture = await installFixture(page)
   const base = { threadId: 'alpha', turnId: 'markdown-fence', itemId: 'response' }
@@ -4248,7 +4328,7 @@ test('previews a streamed Markdown fence at closure and retains its view and rea
 
 for (const width of [320, 390, 1280]) {
   test(`opens, copies and closes saved Markdown previews at ${width}px`, {
-    tag: ['@history', ...(width < 768 ? ['@mobile'] : [])],
+    tag: ['@markdown', '@history', ...(width < 768 ? ['@mobile'] : [])],
   }, async ({ page }) => {
     await page.setViewportSize({ width, height: 760 })
     const fixture = await installFixture(page)
@@ -4318,7 +4398,7 @@ for (const width of [320, 390, 1280]) {
 }
 
 test('uses standard rich Markdown inside previews and isolates inner failures and references', {
-  tag: '@history',
+  tag: ['@markdown', '@history'],
 }, async ({ page }) => {
   const fixture = await installFixture(page)
   const remote = 'https://preview-resource.invalid'
@@ -4340,10 +4420,8 @@ test('uses standard rich Markdown inside previews and isolates inner failures an
     diagramFence('mermaid', 'invalid diagram syntax'),
   ].join('\n')
   const deep = '> '.repeat(4500) + 'Deep source'
-  const ordinary = diagramFence('markdown', '# Stays source outside replies')
+  const ordinary = diagramFence('markdown', '# Stays source in unenhanced items')
   fixture.setRecentItems([
-    { id: 'prompt', type: 'userMessage', content: [{ type: 'text', text: ordinary, text_elements: [] }] },
-    { id: 'proposal', type: 'plan', text: ordinary },
     { id: 'reasoning', type: 'reasoning', summary: [ordinary], content: [] },
     { id: 'command', type: 'commandExecution', command: 'fixture', status: 'completed', aggregatedOutput: ordinary },
     agent(['~~~~markdown\n' + content + '\n~~~~', '[Outer reference][shared]',
@@ -4392,7 +4470,7 @@ test('uses standard rich Markdown inside previews and isolates inner failures an
 })
 
 test('reads Markdown preview files only on click and retires an expanded read on disconnect', {
-  tag: ['@workspace', '@history', '@connection'],
+  tag: ['@markdown', '@workspace', '@history', '@connection'],
 }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.enableWorkspaceCommands()
@@ -4424,7 +4502,7 @@ test('reads Markdown preview files only on click and retires an expanded read on
 })
 
 for (const transition of ['thread switch', 'Standby'] as const) {
-  test(`retires Markdown preview rendering on ${transition}`, { tag: ['@history', '@connection'] }, async ({ page }) => {
+  test(`retires Markdown preview rendering on ${transition}`, { tag: ['@markdown', '@history', '@connection'] }, async ({ page }) => {
     const fixture = await installFixture(page)
     const release = Promise.withResolvers<void>()
     let loads = 0
@@ -4460,7 +4538,7 @@ for (const transition of ['thread switch', 'Standby'] as const) {
   })
 }
 
-test('streams incomplete Markdown, reuses stable blocks and copies fenced code', { tag: '@history' }, async ({ page }) => {
+test('streams incomplete Markdown, reuses stable blocks and copies fenced code', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.addInitScript(() => {
     const copied: string[] = []
@@ -4513,7 +4591,7 @@ test('streams incomplete Markdown, reuses stable blocks and copies fenced code',
   ])
 })
 
-test('copies each Codex response as Markdown while streaming, after completion and from saved history', { tag: '@history' }, async ({ page }) => {
+test('copies each Codex response as Markdown while streaming, after completion and from saved history', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.addInitScript(() => {
     const writes: string[] = []
@@ -4639,7 +4717,7 @@ for (const [locale, normalTime] of [
   })
 }
 
-test('copies Markdown from individual inputs, nested quotes, code and current plans', { tag: '@history' }, async ({ page }) => {
+test('copies Markdown from individual inputs, nested quotes, code and current plans', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', { value: {
@@ -4745,7 +4823,7 @@ test('copies Markdown from individual inputs, nested quotes, code and current pl
 })
 
 for (const width of [1440, 360]) {
-  test(`places Markdown copy actions in their headers and native copy actions below their content at ${width}px`, { tag: ['@history', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
+  test(`places Markdown copy actions in their headers and native copy actions below their content at ${width}px`, { tag: ['@markdown', '@history', ...(width < 768 ? ['@mobile'] : [])] }, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     const fixture = await installFixture(page)
     await page.addInitScript(() => {
@@ -9398,7 +9476,7 @@ test('keeps large directories navigable without rendering every entry at once', 
     && frame.params?.path === '/workspace/large')).toHaveLength(1)
 })
 
-test('rechecks Python and previews, copies and downloads bounded workspace content', { tag: ['@workspace', '@connection', '@protocol', '@mobile'] }, async ({ page }) => {
+test('rechecks Python and previews, copies and downloads bounded workspace content', { tag: ['@markdown', '@workspace', '@connection', '@protocol', '@mobile'] }, async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 750 })
   const fixture = await installFixture(page)
   await page.addInitScript(() => {
@@ -10474,7 +10552,7 @@ for (const pageChange of ['reload', 'cached restore'] as const) {
   })
 }
 
-test('opens explicit conversation file references and saves original bytes on demand', { tag: ['@workspace', '@history'] }, async ({ page }) => {
+test('opens explicit conversation file references and saves original bytes on demand', { tag: ['@markdown', '@workspace', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.enableWorkspaceCommands()
   fixture.commands.contents.set('image without extension', png)
@@ -10584,7 +10662,7 @@ test('opens explicit conversation file references and saves original bytes on de
   expect(reads().at(-1)?.[0]).toBe('/artifacts/moving.webp')
 })
 
-test('highlights and scrolls to the linked text line in both themes', { tag: ['@workspace', '@history'] }, async ({ page }) => {
+test('highlights and scrolls to the linked text line in both themes', { tag: ['@markdown', '@workspace', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.enableWorkspaceCommands()
   fixture.commands.contents.set('highlight.txt', Buffer.from(
@@ -10610,7 +10688,213 @@ test('highlights and scrolls to the linked text line in both themes', { tag: ['@
   }
 })
 
-test('coalesces repeated file clicks and cancels at preview, operation group and thread boundaries', { tag: ['@workspace', '@history', '@threads'] }, async ({ page }) => {
+function fileReadCommands(fixture: Awaited<ReturnType<typeof installFixture>>) {
+  return fixture.frames.filter(frame => frame.method === 'command/exec')
+    .map(frame => ({ args: (frame.params?.command as string[]).slice(4), id: frame.params?.processId }))
+    .filter(({ args }) => ['range', 'complete', 'stat'].includes(args[1]))
+}
+
+for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark'] as const) {
+  test(`previews Markdown files through Workspace and conversation links in ${colorScheme} at ${width}px`, {
+    tag: ['@workspace', '@history', '@markdown', ...(width < 768 ? ['@mobile'] : [])],
+  }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 780 })
+    await page.emulateMedia({ colorScheme })
+    const fixture = await installFixture(page)
+    fixture.enableWorkspaceCommands()
+    const path = `${alpha.cwd}/README.MD`
+    const linked = `${alpha.cwd}/assets/design.markdown`
+    const remote = 'https://markdown-file.invalid/'
+    const externalRequests: string[] = []
+    await page.route(`${remote}**`, route => {
+      externalRequests.push(route.request().url())
+      return route.abort()
+    })
+    const text = ['# Markdown README', '[Design document](assets/design.markdown)',
+      `![Image alt](${remote}auto.png) <img src="${remote}html.png">`, sharedMarkdown()].join('\r\n\r\n')
+    fixture.commands.contents.set('README.MD', Buffer.from(text))
+    fixture.commands.contents.set(linked, Buffer.from('# Linked design\n\n[Back to README](../README.MD:3)'))
+    fixture.commands.contents.set('notes.MdX', Buffer.from('# Literal MDX\n\n<Component/>'))
+    fixture.setRecentItems([agent('[Read README](README.MD) · [Target line](README.MD:3) · [Read MDX](notes.MdX)')])
+    await page.addInitScript(() => {
+      const values: string[] = []
+      Reflect.set(window, 'fileCopies', values)
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (value: string) => { values.push(value) } } })
+    })
+    await page.goto('/#/thread/alpha')
+    const reply = page.locator('[data-type=agentMessage]')
+    const read = reply.getByRole('button', { name: 'Read README' })
+    await expect(read).toBeVisible()
+    expect(fileReadCommands(fixture)).toEqual([])
+    await read.click()
+    const conversationFile = reply.locator('.conversation-file').first()
+    const file = (root: Locator) => root.locator('.markdown-file').first()
+    const doc = (root: Locator) => file(root).locator(':scope > .markdown-file-presentation > .markdown-preview > .markdown')
+    const heading = (root: Locator) => doc(root).getByRole('heading', { name: 'Markdown README' })
+    await expect(heading(conversationFile)).toBeVisible()
+    await expectSharedMarkdown(doc(conversationFile))
+    await expect(doc(conversationFile)).toContainText('<img src="https://markdown-file.invalid/html.png">')
+    expect(externalRequests).toEqual([])
+    expect(fileReadCommands(fixture).map(read => read.args)).toEqual([[path, 'range', '0', String(256 * 1024)]])
+    await doc(conversationFile).getByRole('button', { name: 'Design document' }).click()
+    await expect(doc(conversationFile).getByRole('heading', { name: 'Linked design' })).toBeVisible()
+    expect(fileReadCommands(fixture).filter(read => read.args[0] === linked)).toHaveLength(1)
+    await doc(conversationFile).getByRole('button', { name: 'Close preview' }).click()
+    await conversationFile.getByRole('button', { name: 'Close preview' }).click()
+
+    const targeted = reply.getByRole('button', { name: 'Target line' })
+    await targeted.click()
+    const numbered = reply.locator('.conversation-file').filter({ visible: true })
+    const mark = numbered.locator('mark[data-line="3"]')
+    await expect(mark).toHaveText('[Design document](assets/design.markdown)')
+    await expect(heading(numbered)).toHaveCount(0)
+    await file(numbered).locator(':scope > .text-block-heading').getByRole('button', { name: 'Preview', exact: true }).click()
+    await expect(heading(numbered)).toBeVisible()
+    await file(numbered).locator(':scope > .text-block-heading').getByRole('button', { name: 'Source', exact: true }).click()
+    await expect(mark).toBeVisible()
+    expect(fileReadCommands(fixture).filter(read => read.args[0] === path)).toHaveLength(2)
+    await numbered.getByRole('button', { name: 'Close preview' }).click()
+    await reply.getByRole('button', { name: 'Read MDX' }).click()
+    await expect(reply.getByLabel('File contents')).toHaveText('# Literal MDX\n\n<Component/>')
+    await expect(reply.locator('.markdown-file')).toHaveCount(0)
+
+    const workspaceButton = page.getByRole('button', { name: 'Workspace files' })
+    const openWorkspace = async () => {
+      if (!await workspaceButton.isVisible()) await page.getByLabel('Attachments', { exact: true }).click()
+      await workspaceButton.click()
+    }
+    await openWorkspace()
+    const workspace = page.getByRole('dialog', { name: 'Workspace files' })
+    await workspace.getByRole('button', { name: 'File · README.MD' }).click()
+    await expect(heading(workspace)).toBeVisible()
+    await expectSharedMarkdown(doc(workspace))
+    await doc(workspace).getByRole('button', { name: 'Design document' }).click()
+    await expect(doc(workspace).getByRole('heading', { name: 'Linked design' })).toBeVisible()
+    expect(fileReadCommands(fixture).filter(read => read.args[0] === linked)).toHaveLength(2)
+    await doc(workspace).getByRole('button', { name: 'Back to README' }).click()
+    await expect(doc(workspace).locator('mark[data-line="3"]')).toHaveText('[Design document](assets/design.markdown)')
+    await doc(workspace).getByRole('button', { name: 'Close preview' }).first().click()
+    await doc(workspace).getByRole('button', { name: 'Close preview' }).click()
+
+    const header = file(workspace).locator(':scope > .text-block-heading')
+    const expand = header.getByRole('button', { name: 'Expand Markdown preview' })
+    await expand.click()
+    const expanded = page.getByRole('dialog', { name: 'Expanded Markdown preview' })
+    await expect(expanded.getByRole('heading', { name: 'Markdown README' })).toBeVisible()
+    await expanded.getByRole('button', { name: 'Source', exact: true }).first().click()
+    await expect(expanded.getByLabel('File contents', { exact: true })).toHaveJSProperty('textContent', text)
+    await expanded.getByRole('button', { name: 'Copy complete file' }).click()
+    await expect.poll(() => page.evaluate(() => Reflect.get(window, 'fileCopies'))).toEqual([text])
+    expect(await expanded.evaluate(node => node.scrollWidth)).toBe(width)
+    await page.keyboard.press('Escape')
+    await expect(expand).toBeFocused()
+    await workspace.getByRole('button', { name: 'File · notes.MdX' }).click()
+    await workspace.getByRole('button', { name: 'Preview text' }).click()
+    await expect(workspace.getByLabel('File contents')).toHaveText('# Literal MDX\n\n<Component/>')
+    await expect(workspace.getByRole('button', { name: 'Preview', exact: true })).toHaveCount(0)
+    await workspace.getByRole('button', { name: 'Close', exact: true }).click()
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
+    if (width < 768) await page.getByRole('button', { name: 'History & Attachments', exact: true }).click()
+    await page.getByRole('checkbox', { name: 'Render math formulas in conversations' }).uncheck()
+    await page.getByRole('button', { name: 'Close settings', exact: true }).click()
+    const closeThreads = page.getByRole('button', { name: 'Close threads', exact: true })
+    if (width < 768 && await closeThreads.isVisible()) await closeThreads.click()
+    await read.click()
+    await expect(doc(conversationFile).locator('.markdown-math')).toHaveText('$x^2$')
+    await expect(doc(conversationFile).locator('mjx-container')).toHaveCount(0)
+    await openWorkspace()
+    await workspace.getByRole('button', { name: 'File · README.MD' }).click()
+    await expect(doc(workspace).locator('.markdown-math')).toHaveText('$x^2$')
+    await expect(doc(workspace).locator('mjx-container')).toHaveCount(0)
+  })
+}
+
+test('bounds Markdown file transfers and retires pending reads on replacement, close and Standby', {
+  tag: ['@workspace', '@history', '@connection', '@markdown'],
+}, async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.enableWorkspaceCommands()
+  const title = '# Large file\n\n```txt\n'
+  const large = title + 'x'.repeat(256 * 1024) + '\n```\n'
+  fixture.commands.contents.set('large.markdown', Buffer.from(large))
+  fixture.commands.contents.set('huge.md', Buffer.alloc(10 * 1024 * 1024 + 1, 120))
+  fixture.commands.contents.set('pending.md', Buffer.from('# Pending document'))
+  fixture.setRecentItems([agent('[Large file link](large.markdown) · [Huge file link](huge.md) · [Pending file link](pending.md)')])
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (value: string) => {
+      Reflect.set(window, 'largeFileCopy', value)
+    } } })
+  })
+  await page.goto('/#/thread/alpha')
+  const reply = page.locator('[data-type=agentMessage]')
+  const clickLink = (name: string) => reply.getByRole('button', { name, exact: true }).click()
+  const loaded = (root: Locator) => root.getByText(/Truncated preview/)
+  const checkCap = async (root: Locator, name: string) => {
+    await expect(loaded(root)).toBeVisible()
+    const source = root.locator('.markdown-file > .text-block-heading').getByRole('button', { name: 'Source', exact: true })
+    await source.click()
+    const sourceSize = await root.getByLabel('File contents', { exact: true }).evaluate(node => ({
+      length: node.textContent?.length, overflow: node.scrollWidth - node.clientWidth,
+    }))
+    expect(sourceSize.length).toBe(256 * 1024)
+    expect(sourceSize.overflow).toBeGreaterThan(0)
+    expect(fileReadCommands(fixture).filter(read => read.args[0] === `${alpha.cwd}/${name}` && read.args[1] === 'range')
+      .at(-1)?.args.slice(1)).toEqual(['range', '0', String(256 * 1024)])
+  }
+  await clickLink('Large file link')
+  const panel = reply.locator('.conversation-file').filter({ visible: true })
+  await checkCap(panel, 'large.markdown')
+  await panel.getByRole('button', { name: 'Copy complete file' }).click()
+  await expect.poll(() => page.evaluate(expected => Reflect.get(window, 'largeFileCopy') === expected, large)).toBe(true)
+  await panel.getByRole('button', { name: 'Close preview' }).click()
+  await clickLink('Huge file link')
+  await checkCap(panel, 'huge.md')
+  await expect(panel.getByRole('button', { name: 'Copy complete file' })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'Save original file' })).toHaveCount(0)
+  await panel.getByRole('button', { name: 'Close preview' }).click()
+
+  const pendingPath = `${alpha.cwd}/pending.md`
+  const pendingReads = () => fileReadCommands(fixture).filter(read => read.args[0] === pendingPath && read.args[1] === 'range')
+  const canceled = async (count: number) => {
+    const id = pendingReads()[count - 1]?.id
+    expect(id).toBeTruthy()
+    await expect.poll(() => fixture.frames.some(frame => frame.method === 'command/exec/terminate' && frame.params?.processId === id)).toBe(true)
+    fixture.commands.release()
+    await expect(page.getByRole('heading', { name: 'Pending document' })).toHaveCount(0)
+  }
+  fixture.commands.holdRange('pending.md')
+  await clickLink('Pending file link')
+  await expect.poll(() => pendingReads().length).toBe(1)
+  await enterStandbyFromSidebar(page)
+  await canceled(1)
+  await page.locator('#resume').click()
+  await expect(reply.getByRole('button', { name: 'Pending file link' })).toHaveAttribute('aria-expanded', 'false')
+
+  await page.getByLabel('Attachments', { exact: true }).click()
+  await page.getByRole('button', { name: 'Workspace files' }).click()
+  const workspace = page.getByRole('dialog', { name: 'Workspace files' })
+  const open = (name: string) => workspace.getByRole('button', { name: `File · ${name}`, exact: true }).click()
+  fixture.commands.holdRange('pending.md')
+  await open('pending.md')
+  await expect.poll(() => pendingReads().length).toBe(2)
+  await open('large.markdown')
+  await canceled(2)
+  await checkCap(workspace, 'large.markdown')
+  const download = page.waitForEvent('download')
+  await workspace.getByRole('button', { name: 'Download file' }).click()
+  expect(await readFile(await (await download).path(), 'utf-8')).toBe(large)
+  await open('huge.md')
+  await checkCap(workspace, 'huge.md')
+  await expect(workspace.getByRole('button', { name: 'Download file' })).toHaveCount(0)
+  await expect(workspace.getByRole('button', { name: 'Copy complete file' })).toHaveCount(0)
+  fixture.commands.holdRange('pending.md')
+  await open('pending.md')
+  await expect.poll(() => pendingReads().length).toBe(3)
+  await workspace.getByRole('button', { name: 'Close', exact: true }).click()
+  await canceled(3)
+})
+
+test('coalesces repeated file clicks and cancels at preview, operation group and thread boundaries', { tag: ['@markdown', '@workspace', '@history', '@threads'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.enableWorkspaceCommands()
   fixture.setRecentItems([
@@ -10991,7 +11275,7 @@ test('discards auto-displayed requests when the connection is replaced', { tag: 
   expect(fixture.responses.size).toBe(0)
 })
 
-test('defers a Markdown upgrade that finishes during standby', { tag: '@history' }, async ({ page }) => {
+test('defers a Markdown upgrade that finishes during standby', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.setRecentItems([agent('Waiting for **Markdown**')])
   const release = Promise.withResolvers<void>()

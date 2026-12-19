@@ -1,22 +1,29 @@
 import type { ConversationDiagrams } from './conversation-diagrams.ts'
-import { previewButton, previewDialog, PreviewSelections } from './preview-controls.ts'
+import { previewButton, previewDialog, PreviewSelections, type PreviewOwner } from './preview-controls.ts'
 import { copyAction, element } from './text-block.ts'
 
 export class MarkdownPreviews {
   readonly selections = new PreviewSelections()
-  private modal?: { scroll: HTMLElement; close: () => void }
+  private readonly modals = new Set<{ scroll: HTMLElement; close: () => void }>()
 
   constructor(
     private readonly diagrams: ConversationDiagrams,
     private readonly update: (render: () => void) => void,
   ) {}
 
-  get expanded() { return this.modal?.scroll }
+  contains(node: HTMLElement) {
+    for (const { scroll } of this.modals) if (scroll.contains(node)) return true
+    return false
+  }
 
-  close() { this.modal?.close() }
+  close() {
+    for (const modal of [...this.modals].reverse()) modal.close()
+  }
 
-  create(node: HTMLElement, code: HTMLElement, body: HTMLElement, language: string, input: string, owner: string,
-    position: string, signal: AbortSignal) {
+  create(node: HTMLElement, code: HTMLElement, body: HTMLElement, language: string, input: string, owner: PreviewOwner,
+    position: string, signal: AbortSignal, file?: {
+      name: string; initiallySource: boolean; copyLabel: string; copyComplete?: () => void; render: () => void;
+    }) {
     const { selected, change } = this.selections.source(owner, position, language, input)
     const controls = element('div', 'preview-controls')
     const preview = previewButton('Preview')
@@ -29,57 +36,91 @@ export class MarkdownPreviews {
     heading.insertBefore(controls, heading.lastElementChild)
     inline.append(body)
     node.append(inline)
+    const presentation = file ? element('div', 'markdown-file-presentation') : inline
+    if (file) {
+      presentation.append(code, inline)
+      node.append(presentation)
+    }
+
+    function focusLine() {
+      const line = code.querySelector<HTMLElement>('mark')
+      if (code.hidden || !line) return
+      code.scrollTop = line.offsetTop
+      const scroll = code.closest<HTMLElement>('.preview-dialog-scroll')
+      if (scroll) scroll.scrollTop += line.getBoundingClientRect().top - scroll.getBoundingClientRect().top
+    }
 
     function select(showSource: boolean) {
       preview.setAttribute('aria-pressed', String(!showSource))
       source.setAttribute('aria-pressed', String(showSource))
-      expand.disabled = showSource
+      expand.disabled = !file && showSource
       inline.hidden = showSource
       code.hidden = !showSource
+      if (!showSource) file?.render()
+      focusLine()
     }
 
-    select(selected)
+    select(file?.initiallySource ?? selected)
     preview.onclick = () => this.update(() => {
-      change(false)
+      if (!file) change(false)
       select(false)
     })
     source.onclick = () => this.update(() => {
-      change(true)
+      if (!file) change(true)
       select(true)
     })
+    let expanded = false
     expand.onclick = () => {
-      if (this.modal || inline.hidden || signal.aborted) return
+      if (expanded || (!file && inline.hidden) || signal.aborted) return
       const { dialog, close, scroll } = previewDialog(
-        'Expanded Markdown preview', 'Markdown preview', 'Close Markdown preview', 'Markdown document',
+        'Expanded Markdown preview', file?.name ?? 'Markdown preview', 'Close Markdown preview', 'Markdown document',
       )
-      close.before(copyAction(`Copy code (${language})`, () => input, signal))
+      close.before(copyAction(file?.copyLabel ?? `Copy code (${language})`, () => input, signal))
+      const placeholder = file ? element('div') : inline
+      const movable = file ? presentation : body
+      const copyComplete = file?.copyComplete && previewButton('Copy complete file')
+      if (copyComplete && file?.copyComplete) {
+        copyComplete.onclick = file.copyComplete
+        close.before(copyComplete)
+      }
       const dialogLifetime = new AbortController()
       const modal = {
         scroll,
         close: () => {
-          if (this.modal !== modal) return
-          this.modal = undefined
+          if (!this.modals.delete(modal)) return
+          expanded = false
+          if (file) {
+            heading.insertBefore(controls, heading.lastElementChild)
+            expand.hidden = false
+            placeholder.replaceWith(presentation)
+          } else inline.append(body)
+          placeholder.style.minBlockSize = ''
           dialogLifetime.abort()
-          inline.append(body)
-          inline.style.minBlockSize = ''
-          this.diagrams.setExpanded()
           if (dialog.open) dialog.close()
           dialog.remove()
         },
       }
-      this.modal = modal
+      expanded = true
+      this.modals.add(modal)
       dialog.addEventListener('close', () => {
-        if (this.modal !== modal) return
+        if (!this.modals.has(modal)) return
         this.update(modal.close)
         if (expand.isConnected) expand.focus({ preventScroll: true })
       })
       signal.addEventListener('abort', modal.close, { once: true, signal: dialogLifetime.signal })
       // Reserve the inline space while the same document is in the dialog.
-      inline.style.minBlockSize = `${inline.getBoundingClientRect().height}px`
-      scroll.append(body)
+      placeholder.style.minBlockSize = `${(file ? presentation : inline).getBoundingClientRect().height}px`
+      if (file) {
+        presentation.before(placeholder)
+        expand.hidden = true
+        close.before(controls)
+      }
+      scroll.append(movable)
       document.body.append(dialog)
       dialog.showModal()
-      this.diagrams.setExpanded(scroll)
+      this.diagrams.useScroll(scroll, dialogLifetime.signal)
+      focusLine()
     }
+    return focusLine
   }
 }

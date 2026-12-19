@@ -1,5 +1,7 @@
 import { element } from './text-block.ts'
 
+export type PreviewOwner = readonly (string | number | undefined)[]
+
 export function previewButton(label: string, icon?: string) {
   const node = element('button', icon && 'icon-button')
   node.type = 'button'
@@ -35,7 +37,7 @@ export class PreviewSelections {
   private readonly sources = new Map<string, string>()
   scope?: string
 
-  source(owner: string, position: string, language: string, input: string) {
+  source(owner: PreviewOwner, position: string, language: string, input: string) {
     const key = this.scope && JSON.stringify([this.scope, owner, position, language])
     return {
       selected: !!key && this.sources.get(key) === input,

@@ -2,7 +2,7 @@ export const functionalAreas = [
   'connection', 'threads', 'fork', 'history', 'composer', 'workspace',
   'providers', 'goals-skills', 'approvals-subagents', 'notifications', 'demo',
 ]
-export const areas = [...functionalAreas, 'persistence', 'mobile', 'protocol']
+export const areas = [...functionalAreas, 'persistence', 'mobile', 'protocol', 'markdown']
 
 // Keep these rules tied to consumers, not folder names. Anything not listed falls back to full.
 // Favicons are the narrow exception to the shared icons rule.
@@ -30,13 +30,14 @@ const featureRules = [
   [/^src\/history\/scripts\/extract\.py$/, 'history connection fork providers'],
   [/^src\/history\/(?:command\.ts|scripts\/(?:macos|storage|windows)\.py)$/, 'history threads connection workspace'],
   [/^src\/(?:codex\/sqlite-thread-list\.ts|history\/scripts\/thread-list\.py)$/, 'threads history notifications connection'],
-  [/^src\/ui\/(?:timeline|items)\.ts$/, 'history fork workspace goals-skills approvals-subagents composer'],
+  [/^src\/ui\/(?:timeline|items)\.ts$/, 'history fork workspace goals-skills approvals-subagents composer markdown'],
   [/^src\/ui\/(?:diff|item-timestamp)\.ts$/, 'history approvals-subagents'],
   // The same renderer is used for live items, reopened history and links into the workspace.
-  [/^src\/ui\/(?:markdown|markdown-previews|math-formulas|preview-controls)\.ts$/, 'history workspace connection mobile demo'],
-  [/^src\/ui\/(?:markdown-loader|markdown-math|mathjax-loader)\.ts$/, 'history workspace demo'],
-  [/^src\/ui\/(?:conversation-diagrams|diagram-svg|mermaid-config|mermaid-renderer)\.ts$|^src\/ui\/mermaid-(?:color|frame|palette|svg)\.mjs$/, 'history connection mobile demo'],
-  [/^src\/(?:workspace\/file-reference|ui\/conversation-file)\.ts$/, 'history workspace goals-skills'],
+  [/^src\/ui\/(?:markdown|markdown-previews|math-formulas|preview-controls)\.ts$/, 'history workspace connection mobile demo markdown'],
+  [/^src\/ui\/(?:markdown-loader|markdown-math|mathjax-loader)\.ts$/, 'history workspace demo markdown'],
+  [/^src\/ui\/(?:conversation-diagrams|diagram-svg|mermaid-config|mermaid-renderer)\.ts$|^src\/ui\/mermaid-(?:color|frame|palette|svg)\.mjs$/, 'history workspace connection mobile demo markdown'],
+  [/^src\/(?:workspace\/file-reference|ui\/(?:conversation-file|file-text))\.ts$/, 'history workspace goals-skills markdown'],
+  [/^src\/ui\/markdown-file\.ts$/, 'workspace history connection mobile markdown'],
 
   [/^src\/(?:state|ui)\/composer\.ts$/, 'composer providers threads fork persistence workspace goals-skills'],
   [/^src\/ui\/message-recovery\.ts$/, 'composer persistence'],
@@ -47,7 +48,7 @@ const featureRules = [
   [/^src\/codex\/workspace-path\.ts$/, 'workspace threads composer history'],
   [/^src\/workspace\/(?:filesystem\.ts|scripts\/probe\.py)$/, 'workspace composer threads history goals-skills connection'],
   [/^src\/workspace\/scripts\/(?:read|upload)\.py$/, 'workspace composer history goals-skills'],
-  [/^src\/(?:workspace\/preview-image|ui\/(?:file-preview|file-search|workspace))\.ts$/, 'workspace history composer threads goals-skills'],
+  [/^src\/(?:workspace\/preview-image|ui\/(?:file-preview|file-search|workspace))\.ts$/, 'workspace history composer threads goals-skills markdown'],
   [/^src\/codex\/command-exec\.ts$/, 'workspace history threads goals-skills connection protocol'],
 
   [/^src\/codex\/(?:policies|providers|run-configuration|turn-errors)\.ts$/, 'providers composer threads fork history approvals-subagents goals-skills persistence'],

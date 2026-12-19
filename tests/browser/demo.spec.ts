@@ -296,7 +296,7 @@ test('leaves the connection, draft, sidebar width and navigation scope of a norm
 })
 
 test('loads and reloads the lazy demo from a production build at a Pages subpath', {
-  tag: ['@demo', '@connection', '@history'],
+  tag: ['@demo', '@connection', '@history', '@markdown'],
 }, async ({ page, context }) => {
   const result = await build({ logLevel: 'warn', build: { write: false } })
   if (!('output' in result)) throw new Error('Expected one production build output.')

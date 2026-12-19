@@ -1,5 +1,7 @@
 import { imageType, validateRaster } from '../codex/image-input.ts'
 import { imageLimit, textLimit, transferLimit, type WorkspaceFilesystem } from '../workspace/filesystem.ts'
+import { isMarkdownFile, mountMarkdownFile } from './markdown-file.ts'
+import type { MarkdownView } from './markdown.ts'
 import { copyText, element, scrollableText } from './text-block.ts'
 
 function action(label: string, run: () => void) {
@@ -12,11 +14,12 @@ function action(label: string, run: () => void) {
 
 export function mountFilePreview(
   filesystem: WorkspaceFilesystem, path: string, dialog: HTMLDialogElement,
-  panel: HTMLElement, signal: AbortSignal,
+  panel: HTMLElement, signal: AbortSignal, markdown: MarkdownView,
 ) {
   const name = path.split('/').at(-1) ?? ''
   const raster = /\.(png|jpe?g)$/i.test(name)
-  const text = !name.includes('.') || /\.(txt|text|md|mdx|rst|adoc|jsonl?|ya?ml|xml|csv|tsv|log|ini|conf|config|env|toml|cfg|properties|sql|css|js|jsx|mts|mjs|cjs|tsx?|py|sh|bash|zsh|rb|php|rs|go|java|kt|cs|c|h|cpp|hpp|swift|vue|svelte|tf|diff|patch|gitignore|editorconfig)$/i.test(name)
+  const markdownFile = isMarkdownFile(name)
+  const text = !name.includes('.') || /\.(txt|text|mdx|rst|adoc|jsonl?|ya?ml|xml|csv|tsv|log|ini|conf|config|env|toml|cfg|properties|sql|css|js|jsx|mts|mjs|cjs|tsx?|py|sh|bash|zsh|rb|php|rs|go|java|kt|cs|c|h|cpp|hpp|swift|vue|svelte|tf|diff|patch|gitignore|editorconfig)$/i.test(name)
   const summary = element('p')
   summary.setAttribute('role', 'status')
   const preview = element('div', 'file-preview')
@@ -28,11 +31,14 @@ export function mountFilePreview(
   progress.setAttribute('aria-label', 'Download progress')
   const current = () => !signal.aborted && dialog.open && panel.isConnected
   let operation: AbortController | undefined
+  let previewLifetime: AbortController | undefined
   let objectUrl: string | undefined
   let size = 0
   let downloaded: { url: string; timer: ReturnType<typeof setTimeout> } | undefined
 
   const clearPreview = () => {
+    previewLifetime?.abort()
+    previewLifetime = undefined
     preview.replaceChildren()
     if (objectUrl) URL.revokeObjectURL(objectUrl)
     objectUrl = undefined
@@ -49,10 +55,13 @@ export function mountFilePreview(
     // Download URLs expire on their own so the browser can start saving after closing.
   }, { once: true })
 
-  const show = action(raster ? 'Preview image' : 'Preview text', () => void run('Loading preview…', async transfer => {
+  const show = action(raster ? 'Preview image' : 'Preview text', () => void run('Loading preview…', loadPreview))
+
+  async function loadPreview(transfer: AbortSignal) {
     clearPreview()
-    const { bytes, eof, meta } = raster ? await filesystem.readComplete(path, imageLimit, transfer)
+    const range = raster ? await filesystem.readComplete(path, imageLimit, transfer)
       : await filesystem.read(path, 0, textLimit, transfer)
+    const { bytes, eof, meta } = range
     if (!current() || transfer.aborted) return
     if (raster) {
       const mime = imageType(bytes)
@@ -74,6 +83,13 @@ export function mountFilePreview(
       if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value)) {
         throw new Error('This file contains binary control characters.')
       }
+      if (markdownFile) {
+        previewLifetime = new AbortController()
+        markdown.useTarget(preview, dialog, previewLifetime.signal)
+        mountMarkdownFile(preview, markdown, ['workspace'], filesystem, path, value, range, previewLifetime.signal,
+          (message, perform) => { void run(message, perform, false) })
+        return 'Preview loaded.'
+      }
       const block = scrollableText('File contents')
       block.textContent = value
       const copy = (label: string) => action(label, async () => {
@@ -90,8 +106,8 @@ export function mountFilePreview(
       }
       preview.append(block, copyActions)
     }
-    result.textContent = 'Preview loaded.'
-  }))
+    return 'Preview loaded.'
+  }
   const download = action('Download file', () => void run('Starting download…', async transfer => {
     progress.hidden = false
     progress.removeAttribute('value')
@@ -117,15 +133,16 @@ export function mountFilePreview(
   const cancel = action('Cancel operation', () => operation?.abort(new Error('File operation cancelled.')))
   cancel.hidden = true
 
-  async function run(message: string, perform: (transfer: AbortSignal) => Promise<void>) {
+  async function run(message: string, perform: (transfer: AbortSignal) => Promise<string | void>, moveFocus = true) {
     if (!current() || operation) return
     const controller = operation = new AbortController()
     show.disabled = download.disabled = true
     cancel.hidden = false
-    cancel.focus()
+    if (moveFocus) cancel.focus()
     result.textContent = message
     try {
-      await perform(controller.signal)
+      const feedback = await perform(controller.signal)
+      if (feedback && current() && !controller.signal.aborted) result.textContent = feedback
     } catch (error) {
       if (current()) result.textContent = error instanceof Error ? error.message : 'File operation failed.'
     } finally {
@@ -154,11 +171,12 @@ export function mountFilePreview(
         return
       }
       if (raster && size > imageLimit) summary.textContent += ' · Image preview limited to 5 MiB.'
-      else if (raster || text) actions.append(show)
+      else if (raster || text || markdownFile) actions.append(show)
       else summary.textContent += ' · Preview unavailable for this format.'
       if (size <= transferLimit) actions.append(download)
       else summary.textContent += ' · Download limited to 10 MiB.'
       actions.append(cancel)
+      if (markdownFile) void run('Loading preview…', loadPreview, false)
     } catch (error) {
       if (current()) summary.textContent = error instanceof Error ? error.message : 'Could not read file metadata.'
     }

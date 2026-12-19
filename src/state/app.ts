@@ -1760,7 +1760,7 @@ export class AppState {
 
   get workspaceFilesystem() { return this.connection === 'connected' ? this.filesystem : undefined }
 
-  fileMetadata(path: string) { return this.directoryClient(path).fileMetadata(path) }
+  fileMetadata(path: string, signal?: AbortSignal) { return this.directoryClient(path).fileMetadata(path, signal) }
 
   searchWorkspace(query: string, cancellationToken: string) {
     const root = this.workspaceCwd

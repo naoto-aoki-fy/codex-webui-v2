@@ -156,9 +156,14 @@ class TurnElement {
     if (turn.plan === this.lastPlan) return
     this.lastPlan = turn.plan
     this.plan.hidden = !turn.plan
-    if (!turn.plan) return
+    if (!turn.plan) {
+      this.planEvents?.abort()
+      this.planEvents = this.renderPlan = undefined
+      this.plan.replaceChildren()
+      return
+    }
     this.planEvents ??= new AbortController()
-    this.renderPlan ??= executionPlan(this.plan, this.planEvents.signal, this.markdown)
+    this.renderPlan ??= executionPlan(this.plan, this.planEvents.signal, this.markdown, turn.id, this.files)
     this.renderPlan(turn.plan)
   }
 
@@ -325,7 +330,7 @@ export class Timeline {
 
   private readonly visible = new Set<Element>()
   private readonly observer: IntersectionObserver
-  private readonly markdown: MarkdownView
+  readonly markdown: MarkdownView
 
   private forksAvailable = false
   private snapshot?: Snapshot
@@ -360,9 +365,7 @@ export class Timeline {
   }
 
   setRenderersActive(active: boolean) {
-    this.markdown.formulas.setActive(active)
-    this.markdown.diagrams.setActive(active)
-    if (!active) this.markdown.previews.close()
+    this.markdown.setActive(active)
   }
 
   setMathEnabled(enabled: boolean) { this.markdown.formulas.setEnabled(enabled) }

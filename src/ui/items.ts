@@ -16,6 +16,7 @@ import type { MarkdownLexer } from './markdown-loader.ts'
 import { copyAction, copyableBlock, element, scrollableText, setText } from './text-block.ts'
 import { conversationFile, skillTextReader, type ConversationFiles } from './conversation-file.ts'
 import { decorativeIcon } from './elements.ts'
+import type { PreviewOwner } from './preview-controls.ts'
 
 export { element }
 
@@ -118,7 +119,7 @@ function renderUserSkills(node: HTMLElement, skills: Extract<UserInput, { type: 
 }
 
 function userMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal, markdown: MarkdownView,
-  inspectFile?: (path: string, trigger: HTMLButtonElement) => void, files?: ConversationFiles): Renderer {
+  owner: PreviewOwner, inspectFile?: (path: string, trigger: HTMLButtonElement) => void, files?: ConversationFiles): Renderer {
   titled(node, 'You')
   const skills = element('div', 'user-skills')
   skills.hidden = true
@@ -144,12 +145,12 @@ function userMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal
       return copyAction(`Copy message text${number}`, () => input.text, inputLifetime)
     }))
     copies.hidden = !textInputs.length
-    const body = item.content.filter(input => input.type !== 'skill')
+    const body = Array.from(item.content.entries()).filter(([, input]) => input.type !== 'skill')
     content.hidden = !body.length && !skills.hidden
-    content.replaceChildren(...body.map(input => {
+    content.replaceChildren(...body.map(([index, input]) => {
       if (input.type === 'text') {
         const text = element('div', 'markdown user-text')
-        markdown.renderBody(text, inputLifetime, files)(input.text)
+        markdown.renderBody(text, inputLifetime, files, [...owner, index])(input.text)
         const paths = inspectFile ? uploadedPaths(input.text) : []
         const group = element('div')
         group.append(text)
@@ -215,27 +216,28 @@ function userMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal
 }
 
 function agentMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal, markdown: MarkdownView,
-  diagramOwner: string, files?: ConversationFiles): Renderer {
+  owner: PreviewOwner, files?: ConversationFiles): Renderer {
   titled(node, 'Codex')
   const body = element('div', 'markdown')
   let source = ''
   footer.append(copyAction('Copy response', () => source, signal))
   node.append(body, footer)
-  const render = markdown.renderBody(body, signal, files, { diagramOwner })
+  const render = markdown.renderBody(body, signal, files, owner)
   return ({ item, delta }) => {
     source = (item?.type === 'agentMessage' ? item.text : '') + delta
     render(source)
   }
 }
 
-function proposedPlan(node: HTMLElement, footer: HTMLElement, signal: AbortSignal, markdown: MarkdownView): Renderer {
+function proposedPlan(node: HTMLElement, footer: HTMLElement, signal: AbortSignal, markdown: MarkdownView,
+  owner: PreviewOwner, files?: ConversationFiles): Renderer {
   titled(node, 'Proposed plan')
   const body = element('div', 'markdown')
   let current: ItemView
   const source = ({ item, delta }: ItemView) => (item?.type === 'plan' ? item.text : '') + delta
   footer.append(copyAction('Copy proposed plan', () => source(current), signal))
   node.append(body, footer)
-  const render = markdown.renderBody(body, signal)
+  const render = markdown.renderBody(body, signal, files, owner)
   return view => {
     current = view
     render(source(view))
@@ -330,23 +332,24 @@ function imageView(node: HTMLElement, signal: AbortSignal, files?: ConversationF
   }
 }
 
-export function executionPlan(node: HTMLElement, signal: AbortSignal, markdown: MarkdownView) {
+export function executionPlan(node: HTMLElement, signal: AbortSignal, markdown: MarkdownView, turnId: string, files?: ConversationFiles) {
   titled(node, 'Execution plan')
   const description = element('div', 'markdown')
-  const renderDescription = markdown.renderBody(description, signal)
+  const owner = (position: number | 'description'): PreviewOwner => [turnId, 'execution-plan', position]
+  const renderDescription = markdown.renderBody(description, signal, files, owner('description'))
   const steps = element('ol', 'plan-steps')
   const rows: ReturnType<typeof planRow>[] = []
   let current: TurnPlanUpdatedNotification
   node.append(description, steps, copyAction('Copy execution plan', () => executionPlanMarkdown(current, markdown.lexer()), signal))
 
-  function planRow() {
+  function planRow(index: number) {
     const row = element('li')
     const body = element('div', 'markdown')
     const status = element('span', 'plan-status')
     const lifetime = new AbortController()
     row.append(body, ' ', status)
     steps.append(row)
-    return { row, render: markdown.renderBody(body, AbortSignal.any([signal, lifetime.signal])), status, lifetime }
+    return { row, render: markdown.renderBody(body, AbortSignal.any([signal, lifetime.signal]), files, owner(index)), status, lifetime }
   }
 
   return (update: TurnPlanUpdatedNotification) => {
@@ -356,7 +359,7 @@ export function executionPlan(node: HTMLElement, signal: AbortSignal, markdown: 
     description.hidden = !explanation
     steps.hidden = !plan.length
     for (const [index, { step, status }] of plan.entries()) {
-      const view = rows[index] ??= planRow()
+      const view = rows[index] ??= planRow(index)
       view.render(step)
       view.status.dataset.status = status
       setText(view.status, planStatuses[status])
@@ -606,12 +609,13 @@ export class ItemElement {
       const hasCopyFooter = type === 'userMessage' || type === 'agentMessage' || type === 'plan'
       const footer = element('footer', hasCopyFooter ? 'message-footer' : 'item-time')
       const { signal } = this.events
+      const owner = [turnId, type, view.id]
       switch (type) {
         case 'userMessage':
         case 'agentMessage': {
           this.renderer = type === 'userMessage'
-            ? userMessage(this.node, footer, signal, this.markdown, this.inspectFile, this.files)
-            : agentMessage(this.node, footer, signal, this.markdown, JSON.stringify([turnId, view.id]), this.files)
+            ? userMessage(this.node, footer, signal, this.markdown, owner, this.inspectFile, this.files)
+            : agentMessage(this.node, footer, signal, this.markdown, owner, this.files)
           break
         }
         case 'contextCompaction':
@@ -627,7 +631,7 @@ export class ItemElement {
           this.renderer = () => {}
           break
         case 'imageView': this.renderer = imageView(this.node, signal, this.files); break
-        case 'plan': this.renderer = proposedPlan(this.node, footer, signal, this.markdown); break
+        case 'plan': this.renderer = proposedPlan(this.node, footer, signal, this.markdown, owner, this.files); break
         case 'reasoning': this.renderer = reasoning(this.node, signal, this.markdown); break
         case 'commandExecution': this.renderer = commandExecution(this.node, signal, this.loadOutput); break
         case 'mcpToolCall': this.renderer = mcpToolCall(this.node, signal, this.loadOutput); break

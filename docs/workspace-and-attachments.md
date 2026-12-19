@@ -14,7 +14,9 @@ The inserted reference is ordinary prompt text containing the absolute server pa
 
 ## File previews in conversations
 
-Select a Markdown file link or local image reference in a user or Codex message to read it from the connected App Server. Absolute paths and hostless `file:///…` URLs address server files. Relative paths resolve against the conversation's working directory. The browser normalizes dot segments before sending the path, and a directory destination requires the workspace browser. For example, `[Source](src/app.ts:42)` reads `src/app.ts`. The first 256 KiB can display as literal UTF-8 text, with line 42 highlighted if it falls in that range. **Open complete text** reads up to 10 MiB and opens it as plain text in a separate tab with its opener detached. Use `./README:4` to make an extensionless line reference unambiguous.
+Select a local link in a message, plan or Markdown file preview to read it from the connected App Server. Absolute paths and hostless `file:///…` URLs address server files. Relative paths resolve against the conversation's working directory or the open file's directory. The browser normalizes dot segments before sending the path, and a directory destination requires the workspace browser. For example, `[Source](src/app.ts:42)` shows the first 256 KiB of `src/app.ts` as UTF-8 text, with line 42 highlighted if it falls within the range. **Open complete text** reads up to 10 MiB and opens it as plain text in a separate tab with its opener detached. Use `./README:4` to make an extensionless line reference unambiguous.
+
+Selecting a `.md` or `.markdown` file opens **Preview** in Workspace files and from a conversation link, regardless of filename case. A link with a line number opens **Source** and highlights the requested line when available. Switch between the views using the same loaded range, or expand the file to fill the screen. The header copies the original text. A truncated preview shows the displayed and total byte counts and offers **Copy visible preview**. **Copy complete file** retrieves the complete text up to 10 MiB when needed. `.mdx` opens as source text.
 
 PNG, JPEG, WebP, AVIF and GIF display inline when their bytes and dimensions pass validation and the browser decodes them. This includes animated PNG, WebP, AVIF and GIF. The preview limit is 12 megapixels. **Save original file** reads the file again and saves its original bytes under the server filename. Other files download as binary data under their original filenames. Conversation downloads and image reads use the existing 10 MiB transfer limit and the Linux command-assisted reader described below.
 
@@ -54,8 +56,8 @@ Python 3.8 or later on Linux is required, with `/proc/self/fd` and Linux descrip
 
 | Operation | Limit and behavior |
 | --- | --- |
-| Text preview and copy | Up to 256 KiB of UTF-8. Source, Markdown, common config, log and tabular extensions and extensionless files are supported. File contents appear as literal text. Invalid UTF-8 and binary controls produce an explanation. |
-| Complete text copy | Available when the verified preview covers the entire file within 256 KiB. Larger files offer **Copy visible preview** with a persistent truncation indicator. |
+| Text preview and copy | Up to 256 KiB of UTF-8. Source, Markdown, common config, log and tabular extensions and extensionless files are supported. `.md` and `.markdown` have a rendered preview and a source view. Invalid UTF-8 and binary controls produce an explanation. |
+| Complete text copy | Available when the verified preview covers the entire file. Markdown files also offer complete text copy up to 10 MiB. Larger files offer **Copy visible preview** with a persistent truncation indicator. |
 | Image preview | Static PNG and JPEG up to 5 MiB and 12 megapixels. Validated bytes and dimensions precede serialized raster decoding. HTML, SVG and other active formats receive metadata. |
 | Download | Up to 10 MiB per file. The browser shows received bytes and saves a Blob only after it verifies completion, byte count and CRC-32. |
 | General upload | Up to 10 MiB per file and four files or 20 MiB per draft. The tab can hold up to 32 pending browser files and 40 MiB of original pending bytes across drafts. Inline image limits are separate. |

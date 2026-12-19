@@ -3,7 +3,11 @@ import { allowedDimensions } from '../codex/image-input.ts'
 import { resolveFilePath, type FileReference } from '../workspace/file-reference.ts'
 import { absoluteCommandPath, textLimit, transferLimit, type WorkspaceFilesystem } from '../workspace/filesystem.ts'
 import { previewImageType } from '../workspace/preview-image.ts'
-import { element, scrollableText } from './text-block.ts'
+import { decodeFileText, fileSource } from './file-text.ts'
+import { isMarkdownFile, mountMarkdownFile } from './markdown-file.ts'
+import type { MarkdownView } from './markdown.ts'
+import type { PreviewOwner } from './preview-controls.ts'
+import { element } from './text-block.ts'
 
 export type ConversationFiles = () => { filesystem?: WorkspaceFilesystem; cwd: string; signal: AbortSignal }
 
@@ -25,43 +29,12 @@ function save(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1500)
 }
 
-function decodeText(bytes: Uint8Array, eof: boolean, allowControlCharacters = false) {
-  try {
-    const value = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes, { stream: !eof })
-    if (allowControlCharacters || !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value)) return value
-  } catch {
-    // Binary files are offered as downloads.
-  }
-}
-
-function textPreview(value: string, line: number, eof: boolean) {
-  const pre = scrollableText('File contents')
-  let start = 0
-  let current = 1
-  const breaks = /\r\n?|\n/g
-  while (current < line) {
-    const match = breaks.exec(value)
-    if (!match) break
-    start = breaks.lastIndex
-    current++
-  }
-  if (current !== line || (!eof && start === value.length)) pre.textContent = value
-  else {
-    const end = breaks.exec(value)?.index ?? value.length
-    const mark = element('mark')
-    mark.dataset.line = String(line)
-    mark.textContent = value.slice(start, end)
-    pre.append(value.slice(0, start), mark, value.slice(end))
-  }
-  return pre
-}
-
 function fileOperations(status: HTMLElement, canceled = '') {
   let latest: AbortSignal | undefined
   let pending = false
   const busy = () => pending && !latest?.aborted
 
-  async function run(scope: AbortSignal, message: string, perform: (signal: AbortSignal) => Promise<void>) {
+  async function run(scope: AbortSignal, message: string, perform: (signal: AbortSignal) => Promise<string | void>) {
     if (busy() || scope.aborted) return
     const signal = latest = AbortSignal.any([scope])
     pending = true
@@ -72,8 +45,8 @@ function fileOperations(status: HTMLElement, canceled = '') {
     const cancel = () => show(canceled)
     signal.addEventListener('abort', cancel, { once: true })
     try {
-      await perform(signal)
-      if (!signal.aborted) show('')
+      const result = await perform(signal)
+      if (!signal.aborted) show(result ?? '')
     } catch (error) {
       if (!signal.aborted) show(error instanceof Error ? error.message : 'File operation failed.')
     } finally {
@@ -97,7 +70,7 @@ function fileOperations(status: HTMLElement, canceled = '') {
         const { bytes } = await filesystem.readComplete(path, transferLimit, signal)
         signal.throwIfAborted()
         if (tab.closed) return
-        if (decodeText(bytes, true, allowControlCharacters) === undefined) throw new Error('The file no longer contains valid UTF-8 text.')
+        if (decodeFileText(bytes, true, allowControlCharacters) === undefined) throw new Error('The file no longer contains valid UTF-8 text.')
         const url = URL.createObjectURL(new Blob([bytes], { type: 'text/plain;charset=utf-8' }))
         try {
           tab.location.replace(url)
@@ -136,7 +109,7 @@ export function skillTextReader(files: ConversationFiles | undefined, lifetime: 
 
 export function conversationFile(
   label: string, reference: () => FileReference | undefined, files: ConversationFiles, lifetime: AbortSignal,
-  linkStyle = false,
+  link?: { markdown: MarkdownView; owner: PreviewOwner },
 ) {
   const panel = element('div', 'conversation-file')
   panel.hidden = true
@@ -213,14 +186,25 @@ export function conversationFile(
       let blob: Blob | undefined
       let bytes: Uint8Array<ArrayBuffer>
       const line = entry.line
-      if (line !== undefined) {
+      const markdown = link && isMarkdownFile(path) ? link : undefined
+      const sourceOnly = link && /\.mdx$/i.test(path)
+      if (line !== undefined || markdown || sourceOnly) {
         const range = await filesystem.read(path, 0, textLimit, signal)
         signal.throwIfAborted()
-        const value = decodeText(range.bytes, range.eof)
-        if (value !== undefined) {
+        const value = decodeFileText(range.bytes, range.eof)
+        if (value !== undefined || markdown || sourceOnly) {
           standby.render(() => {
             if (signal.aborted) return
-            const pre = textPreview(value, line, range.eof)
+            if ((!markdown && !sourceOnly) || range.meta.size <= transferLimit) {
+              actions.prepend(button('Open complete text', () => operations.openCompleteText(filesystem, path, scope)), saveOriginal)
+            } else actions.prepend('Complete source and download are limited to 10 MiB.')
+            if (value === undefined) return
+            if (markdown) {
+              mountMarkdownFile(content, markdown.markdown, markdown.owner, filesystem, path, value, range, scope,
+                (message, perform) => { void operations.run(scope, message, perform) }, line)
+              return
+            }
+            const pre = fileSource(value, range.eof, line)
             content.append(pre)
             const mark = pre.querySelector('mark')
             if (mark) pre.scrollTop = mark.offsetTop
@@ -229,8 +213,8 @@ export function conversationFile(
               truncated.textContent = 'Showing the first 256 KiB.'
               content.append(truncated)
             }
-            actions.prepend(button('Open complete text', () => operations.openCompleteText(filesystem, path, scope)), saveOriginal)
           })
+          if (value === undefined) throw new Error('Text preview requires UTF-8 text without binary control characters.')
           return
         }
         if (range.eof) bytes = range.bytes
@@ -266,7 +250,7 @@ export function conversationFile(
     })
   }
 
-  const trigger = button(label, open, linkStyle ? 'conversation-file-link' : undefined)
+  const trigger = button(label, open, link ? 'conversation-file-link' : undefined)
   trigger.setAttribute('aria-expanded', 'false')
   return { trigger, panel }
 }

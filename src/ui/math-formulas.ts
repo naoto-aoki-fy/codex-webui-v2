@@ -25,8 +25,7 @@ export class MathFormulas {
   private scheduled = false
   private failed = false
 
-  constructor(private readonly timeline: HTMLElement, private readonly update: (render: () => void) => void,
-    private readonly expanded: () => HTMLElement | undefined,
+  constructor(private readonly contains: (node: HTMLElement) => boolean, private readonly update: (render: () => void) => void,
   ) {}
 
   create(token: MathToken, input: string): Formula {
@@ -78,7 +77,7 @@ export class MathFormulas {
   }
 
   private attached(entry: Formula) {
-    return entry.node.isConnected && (this.timeline.contains(entry.node) || this.expanded()?.contains(entry.node))
+    return entry.node.isConnected && this.contains(entry.node)
   }
 
   private schedule() {

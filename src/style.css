@@ -591,13 +591,13 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
   border-block-end: 1px solid var(--line);
   font-size: .8rem;
 }
-.markdown .text-block-heading {
+:is(.markdown, .markdown-file) .text-block-heading {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   column-gap: .4rem;
 }
-.markdown .text-block-label {
+:is(.markdown, .markdown-file) .text-block-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -609,7 +609,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .text-block-heading > .text-block-bar { display: contents; }
 .text-block-heading .copy-action { grid-column: 2; grid-row: 1; }
 .text-block-heading .text-block-bar > [role="status"] { grid-column: 1 / -1; grid-row: 2; }
-.markdown .text-block-heading:has(> .preview-controls:not([hidden])) {
+:is(.markdown, .markdown-file) .text-block-heading:has(> .preview-controls:not([hidden])) {
   grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto;
 }
 .text-block-heading:has(> .preview-controls:not([hidden])) .copy-action { grid-column: 3; }
@@ -627,7 +627,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .preview-controls button[aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
 .markdown-preview { padding: .65rem; min-width: 0; }
 @media (max-width: 400px) {
-  .markdown .markdown-preview-block > .text-block-heading:has(> .preview-controls) {
+  .markdown-preview-block > .text-block-heading:has(> .preview-controls) {
     grid-template-columns: minmax(0, 1fr) auto;
   }
   .markdown-preview-block > .text-block-heading > .preview-controls {
@@ -788,6 +788,8 @@ dialog.preview-dialog {
   border-block-end: 1px solid var(--line);
 }
 .preview-dialog-heading h2 { margin-inline-end: auto; }
+.preview-dialog-heading:has(.preview-controls) { flex-wrap: wrap; }
+.preview-dialog-heading:has(.preview-controls) h2 { overflow-wrap: anywhere; }
 .preview-dialog-scroll {
   flex: 1;
   min-height: 0;
@@ -1239,6 +1241,7 @@ dialog :is(select, summary):focus-visible {
 .historical-image { display: block; max-width: 100%; max-height: 22rem; object-fit: contain; }
 .historical-reference { overflow-wrap: anywhere; }
 #workspace-files-dialog { max-height: 90dvh; overflow: auto; }
+#workspace-files-dialog > .workspace-browser { grid-template-columns: minmax(0, 1fr); }
 #workspace-detail:empty { display: none; }
 .workspace-file-actions:empty { display: none; }
 #workspace-path, #workspace-shortcuts, #workspace-search { width: 100%; min-width: 0; }
@@ -1307,18 +1310,27 @@ dialog :is(select, summary):focus-visible {
   min-width: 0;
 }
 
-.file-preview pre {
+.file-preview > pre, .markdown-file-presentation > pre {
+  position: relative;
   white-space: pre;
   max-height: 18rem;
   overflow: auto;
 }
 
-.file-preview img {
+.file-preview > img {
   display: block;
   max-width: 100%;
   max-height: 24rem;
   object-fit: contain;
 }
+
+.markdown-file {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.markdown-file .markdown-preview { padding-inline: 0; }
+.file-preview-limit { color: var(--muted); margin-block: .35rem; }
+.preview-dialog-scroll > .markdown-file-presentation > pre { max-height: none; }
 
 .attachment-chip progress {
   max-width: 100%;
@@ -1352,10 +1364,10 @@ dialog :is(select, summary):focus-visible {
   border-radius: .45rem;
   padding: .6rem;
 }
-.conversation-file-content pre { position: relative; max-height: 18rem; }
+.conversation-file-content > pre { position: relative; max-height: 18rem; }
 .conversation-file-content:not(:empty) { margin-block-end: .5rem; }
 .conversation-file p:empty { display: none; }
-.conversation-file mark {
+.conversation-file-content > pre mark, .markdown-file-presentation > pre mark {
   display: inline-block;
   min-width: 1ch;
   background-color: var(--file-line-highlight);

@@ -1,5 +1,6 @@
 import { standby } from './standby.ts'
 import { mountFilePreview } from './file-preview.ts'
+import type { MarkdownView } from './markdown.ts'
 import type { AppState } from '../state/app.ts'
 import { workspaceChild, workspaceParent, workspaceRelative } from '../codex/workspace-path.ts'
 import { copyText, element } from './text-block.ts'
@@ -161,7 +162,7 @@ function workspaceError(error: unknown, subject: string) {
   return error instanceof Error ? error.message : `Could not read ${subject}.`
 }
 
-export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement) {
+export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement, markdown: MarkdownView) {
   const opener = byId<HTMLButtonElement>('workspace-files')
   const dialog = byId<HTMLDialogElement>('workspace-files-dialog')
   const pathForm = byId<HTMLFormElement>('workspace-path-form')
@@ -281,7 +282,7 @@ export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement) {
     const controller = fileOperation = new AbortController()
     filePath = path
     const request = ++fileRevision
-    const current = () => request === fileRevision && owns()
+    const current = () => !controller.signal.aborted && request === fileRevision && owns()
     const heading = element('h3')
     heading.textContent = 'File details'
     heading.tabIndex = -1
@@ -306,7 +307,7 @@ export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement) {
     detail.replaceChildren(heading, absolute, summary, actions, copyActions, feedback)
     heading.focus()
     try {
-      const meta = await app.fileMetadata(path)
+      const meta = await app.fileMetadata(path, controller.signal)
       if (!current()) return
       const type = meta.isDirectory ? 'Directory' : meta.isFile ? 'Regular file' : 'Other entry'
       const modified = new Date(meta.modifiedAtMs)
@@ -314,7 +315,7 @@ export function mountWorkspaceFiles(app: AppState, draft: HTMLTextAreaElement) {
       summary.textContent = `${meta.isSymlink ? 'Symbolic link · ' : ''}${type}${stamp}`
       if (meta.isDirectory) actions.append(button('Open directory', () => { void load(path) }))
       else if (app.workspaceFilesystem) {
-        mountFilePreview(app.workspaceFilesystem, path, dialog, detail, controller.signal)
+        mountFilePreview(app.workspaceFilesystem, path, dialog, detail, controller.signal, markdown)
       }
     } catch (error) {
       if (!current()) return

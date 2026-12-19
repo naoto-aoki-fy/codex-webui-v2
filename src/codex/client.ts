@@ -260,7 +260,7 @@ export class CodexClient {
 
   readDirectory(path: string) { return this.call('fs/readDirectory', { path }) }
 
-  fileMetadata(path: string) { return this.call('fs/getMetadata', { path }) }
+  fileMetadata(path: string, signal?: AbortSignal) { return this.call('fs/getMetadata', { path }, signal) }
 
   searchFiles(root: string, query: string, cancellationToken: string) {
     return this.call('fuzzyFileSearch', { roots: [root], query, cancellationToken })
