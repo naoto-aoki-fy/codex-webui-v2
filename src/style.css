@@ -1682,3 +1682,21 @@ dialog :is(select, summary):focus-visible {
 .answer-file-card .conversation-file { flex: 1 0 100%; min-width: 0; }
 .answer-file-save { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .conversation-file-path { overflow-wrap: anywhere; }
+
+.citation-badge {
+  display: inline-block;
+  max-width: 100%;
+  margin-inline: .125rem;
+  padding: .05rem .4rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: var(--surface);
+  color: var(--link);
+  font-size: .82em;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.citation-badge:hover { text-decoration: underline; }
+.citation-details { margin-block: .35rem; overflow-wrap: anywhere; }
+.answer-citation-panel:not(:has(> :not([hidden]))) { display: none; }

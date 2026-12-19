@@ -8,6 +8,8 @@ import { formulaSource, MathFormulas, type Formula } from './math-formulas.ts'
 import { ConversationDiagrams, type DiagramBlock } from './conversation-diagrams.ts'
 import { MarkdownPreviews } from './markdown-previews.ts'
 import { answerExtensions, type AnswerToken } from './answer-notation.ts'
+import { answerCitation } from './answer-citation.ts'
+import type { TurnCitations } from '../state/turn-citations.ts'
 import type { PreviewOwner } from './preview-controls.ts'
 
 export function parseMarkdown(source: string, lexer: MarkdownLexer, answer = false) {
@@ -83,6 +85,7 @@ type FileLinks = {
   panels: HTMLElement[]
   markdown: MarkdownView
   nextOwner: () => PreviewOwner
+  citations?: { references: TurnCitations; number: (id: string) => number }
 }
 type MarkdownToken = MarkedToken | MathToken | AnswerToken
 type RenderMath = (token: MathToken) => HTMLElement
@@ -121,7 +124,17 @@ function renderToken(token: MarkdownToken, signal: AbortSignal, depth: number, f
 
   switch (token.type) {
     case 'answerNotation': {
-      const { file } = token
+      const { citation, file } = token
+      if (citation && files?.citations) {
+        const nodes = document.createDocumentFragment()
+        for (const id of citation.ids) {
+          const { inline, panel } = answerCitation(citation.kind, id, files.citations.number(id), files.citations.references,
+            signal, files.files, files.markdown, files.nextOwner())
+          files.panels.push(panel)
+          nodes.append(inline)
+        }
+        return nodes
+      }
       if (!file || !files) return document.createTextNode(token.raw)
       const name = file.path.split('/').at(-1) ?? file.path
       const label = file.line === undefined ? (file.purpose === 'output' ? name : file.path)
@@ -254,12 +267,13 @@ type Block = {
   node: Node
   code?: ReturnType<typeof codeBlock>
   files?: AbortController
+  citationIds?: string[]
   formulas?: Formula[]
   diagrams?: DiagramBlock[]
   previews?: MarkdownPreviewBlock[]
 }
 
-type EnhancedCode = { owner: PreviewOwner; container?: string; answer?: boolean }
+type EnhancedCode = { owner: PreviewOwner; container?: string; references?: TurnCitations }
 
 export function createMarkdownView(target: HTMLElement, scroll: HTMLElement, upgrade: (render: () => void) => void,
   updateLayout: (render: () => void) => void) {
@@ -284,8 +298,8 @@ export function createMarkdownView(target: HTMLElement, scroll: HTMLElement, upg
     })
   }
 
-  function renderBody(root: HTMLElement, signal: AbortSignal, files?: ConversationFiles, owner?: PreviewOwner, answer = false): (source: string) => void {
-    const render = markdownRenderer(root, signal, view, files, owner === undefined ? undefined : { owner, answer })
+  function renderBody(root: HTMLElement, signal: AbortSignal, files?: ConversationFiles, owner?: PreviewOwner, references?: TurnCitations): (source: string) => void {
+    const render = markdownRenderer(root, signal, view, files, owner === undefined ? undefined : { owner, references })
     signal.addEventListener('abort', () => pending.delete(root), { once: true })
     return (source: string) => {
       if (signal.aborted) return
@@ -366,7 +380,7 @@ function markdownRenderer(root: HTMLElement, signal: AbortSignal,
     }
     let tokens
     try {
-      tokens = parseMarkdown(source, lexer, options?.answer)
+      tokens = parseMarkdown(source, lexer, !!options?.references)
     } catch {
       // Extremely deep input can exceed the lexer's stack. Keep the message readable.
       showPlain(source)
@@ -376,6 +390,11 @@ function markdownRenderer(root: HTMLElement, signal: AbortSignal,
     const focused = document.activeElement
     const links = JSON.stringify(tokens.links)
     const next: Block[] = []
+    const numbered = new Map<string, number>()
+    function citationNumber(id: string) {
+      if (!numbered.has(id)) numbered.set(id, numbered.size + 1)
+      return numbered.get(id)!
+    }
     // A new reference definition can change links in previously settled blocks.
     let prefixUnchanged = links === previousLinks
     for (const token of tokens as MarkdownToken[]) {
@@ -383,6 +402,7 @@ function markdownRenderer(root: HTMLElement, signal: AbortSignal,
       const old = blocks[next.length]
       if (prefixUnchanged && old?.type === token.type && old.raw === token.raw) {
         next.push(old)
+        for (const id of old.citationIds ?? []) citationNumber(id)
         continue
       }
       prefixUnchanged = false
@@ -451,9 +471,14 @@ function markdownRenderer(root: HTMLElement, signal: AbortSignal,
         }
         const rendered: Formula[] = []
         let referenceIndex = 0
+        const citationIds: string[] = []
         const blockPosition = next.length
         appendTokens(fragment, [token], controller ? AbortSignal.any([signal, controller.signal]) : signal, 0,
           files && { files, panels, markdown: enhanced,
+            citations: options?.references && { references: options.references, number: id => {
+              citationIds.push(id)
+              return citationNumber(id)
+            } },
             nextOwner: () => [...(options?.owner ?? []), options?.container, blockPosition, referenceIndex++] }, token => {
             const input = formulaInput(token)
             if (!input) return formulaSource(token)
@@ -462,7 +487,7 @@ function markdownRenderer(root: HTMLElement, signal: AbortSignal,
             return entry.node
           }, renderCode)
         fragment.append(...panels)
-        next.push({ type: token.type, raw: token.raw, node: fragment, files: controller, formulas: rendered,
+        next.push({ type: token.type, raw: token.raw, node: fragment, files: controller, citationIds, formulas: rendered,
           diagrams: renderedDiagrams, previews: renderedPreviews })
       }
     }

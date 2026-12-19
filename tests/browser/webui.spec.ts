@@ -11815,3 +11815,62 @@ test('answer file notation resolves repository lines and saves deliverables on d
   expect(saved.suggestedFilename()).toBe('report_%[final].pdf')
   expect(await readFile(await saved.path())).toEqual(Buffer.from('%PDF fixture\0'))
 })
+
+test('answer citations update in place from explicit turn results and saved history', {
+  tag: ['@markdown', '@history', '@workspace'],
+}, async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.enableWorkspaceCommands()
+  fixture.commands.contents.set('source.md', Buffer.from('# Citation material'))
+  const text = '[Stable preview](example.txt:2) citeturn0search0turn0search1 and citeturn0search0.'
+    + '\n\nfilecitefile-1file-2file-3'
+  const result = { type: 'text_result', ref_id: 'turn0search0', title: 'Supported result', url: 'https://example.org/reference' }
+  const query = { id: 'search', type: 'webSearch', query: 'reference', action: null, results: [
+    result, { ...result }, { ref_id: 'turn0search1', title: 'Wrong scheme', url: 'javascript:alert(1)' },
+  ] }
+  const tool = { id: 'materials', type: 'mcpToolCall', server: 'sources', tool: 'find', arguments: {}, status: 'completed',
+    result: { content: [{ type: 'text', text: '{"ref_id":"file-3","path":"unconfirmed.md"}' }],
+      structuredContent: { citations: [
+        { ref_id: 'file-1', path: 'source.md' }, { ref_id: 'file-2', name: 'Named material' },
+      ] } },
+  }
+  fixture.setRecentItems([agent(text), query, tool])
+  await page.goto('/')
+  await page.getByRole('link', { name: /Alpha/ }).click()
+  const saved = page.locator('[data-turn-id=recent] [data-type=agentMessage]')
+  await expect(saved.getByRole('link', { name: '1 · example.org' })).toHaveCount(2)
+  await expect(saved.getByRole('link', { name: '1 · example.org' }).first()).toHaveAttribute('href', result.url)
+  await saved.getByRole('button', { name: '2 · Web' }).click()
+  await expect(saved.getByText('The matching web result has no valid HTTP(S) URL and title.')).toBeVisible()
+  await saved.getByRole('button', { name: '4 · Named material' }).click()
+  await expect(saved.getByText('file-2', { exact: true })).toBeVisible()
+  await saved.getByRole('button', { name: '5 · File' }).click()
+  await expect(saved.getByText('No explicit file or material mapping is available in this turn.')).toBeVisible()
+  await saved.getByRole('button', { name: '3 · source.md' }).click()
+  await expect(saved.getByRole('heading', { name: 'Citation material' })).toBeVisible()
+
+  const identity = { threadId: 'alpha', turnId: 'citation-live' }
+  fixture.notify('turn/started', { threadId: 'alpha', turn: turn(identity.turnId, 'inProgress', [agent('')]) })
+  const live = page.locator('[data-turn-id=citation-live] [data-type=agentMessage]')
+  const delta = (value: string) => fixture.notify('item/agentMessage/delta', { ...identity, itemId: 'response', delta: value })
+  delta(text.replace('', ''))
+  await expect(live.getByRole('button', { name: '1 · Web' })).toBeVisible()
+  await expect(live.getByRole('link', { name: /example.org/ })).toHaveCount(0)
+  fixture.notify('item/completed', { ...identity, item: agent(text) })
+  await expect(live.getByRole('button', { name: '1 · Web' })).toHaveCount(2)
+  await live.getByRole('button', { name: 'Stable preview' }).click()
+  await expect(live.locator('mark')).toBeVisible()
+  const mark = await live.locator('mark').elementHandle()
+  fixture.notify('item/completed', { ...identity, item: query })
+  await expect(live.getByRole('link', { name: '1 · example.org' })).toHaveCount(2)
+  expect(await mark!.evaluate(node => node.isConnected)).toBe(true)
+  fixture.notify('item/completed', { ...identity, item: {
+    ...query, id: 'conflict', results: [{ ...result, url: 'https://example.net/different' }],
+  } })
+  await live.getByRole('button', { name: '1 · Web' }).first().click()
+  await expect(live.locator('.citation-details:visible').getByText('The turn contains conflicting records for this citation ID.')).toBeVisible()
+  await expect(saved.getByRole('link', { name: '1 · example.org' })).toHaveCount(2)
+
+  await page.reload()
+  await expect(saved.getByRole('link', { name: '1 · example.org' })).toHaveCount(2)
+})

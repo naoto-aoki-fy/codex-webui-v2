@@ -610,3 +610,5 @@ The repeat against the same baseline exited 0 after 438.69 s. Type checking and 
 ## AI answer special notation
 
 Phase 1 adds answer-only file notation and repository-relative line ranges. Focused verification from `5e03bc5` passed two parser cases, the Linux repository marker test, the mocked Chrome file operation case, and the production build.
+
+Phase 2 resolves web citations against explicit result IDs from App Server 0.171.0 and file citations against explicit structured material records. Selected type checking, the delimiter streaming case, and two mocked Chrome cases passed. Chrome covered late results, conflicting IDs, independent turns, saved history, and retention of an open file preview.

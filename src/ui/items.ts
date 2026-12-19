@@ -1,3 +1,4 @@
+import { TurnCitations } from '../state/turn-citations.ts'
 import { standby } from './standby.ts'
 import { ItemTimestamp } from './item-timestamp.ts'
 import type { TurnMetadata } from '../history/metadata.ts'
@@ -216,13 +217,13 @@ function userMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal
 }
 
 function agentMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSignal, markdown: MarkdownView,
-  owner: PreviewOwner, files?: ConversationFiles): Renderer {
+  owner: PreviewOwner, references: TurnCitations, files?: ConversationFiles): Renderer {
   titled(node, 'Codex')
   const body = element('div', 'markdown')
   let source = ''
   footer.append(copyAction('Copy response', () => source, signal))
   node.append(body, footer)
-  const render = markdown.renderBody(body, signal, files, owner, true)
+  const render = markdown.renderBody(body, signal, files, owner, references)
   return ({ item, delta }) => {
     source = (item?.type === 'agentMessage' ? item.text : '') + delta
     render(source)
@@ -548,6 +549,7 @@ export class ItemElement {
     private readonly loadOutput?: (id: string) => void,
     private readonly files?: ConversationFiles,
     private readonly agentName?: (id: string, path?: string) => string,
+    private readonly references = new TurnCitations(),
   ) {}
 
   dispose() { this.events?.abort() }
@@ -615,7 +617,7 @@ export class ItemElement {
         case 'agentMessage': {
           this.renderer = type === 'userMessage'
             ? userMessage(this.node, footer, signal, this.markdown, owner, this.inspectFile, this.files)
-            : agentMessage(this.node, footer, signal, this.markdown, owner, this.files)
+            : agentMessage(this.node, footer, signal, this.markdown, owner, this.references, this.files)
           break
         }
         case 'contextCompaction':

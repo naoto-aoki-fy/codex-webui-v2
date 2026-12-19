@@ -1,3 +1,4 @@
+import { citationResultItem, TurnCitations } from '../state/turn-citations.ts'
 import type { Field, InProgressMetadata, Snapshot, TurnMetadata } from '../history/metadata.ts'
 import type { Conversation, TurnView } from '../state/conversation.ts'
 import { isTerminalTurn } from '../state/conversation.ts'
@@ -96,6 +97,7 @@ class TurnElement {
   private readonly breakdown = element('details', 'response-attribution')
   private readonly responses = element('ol')
   private readonly modeNotice = element('p', 'turn-mode-notice')
+  private readonly references = new TurnCitations()
   private terminal = false
   private metadata?: TurnMetadata
 
@@ -168,6 +170,7 @@ class TurnElement {
   }
 
   updateItems(turn: TurnView, ids?: Iterable<string>, reconcile = false) {
+    this.references.update(turn.items, ids, reconcile)
     let arrange = reconcile || ids === undefined
     if (arrange) {
       for (const [id, view] of this.items) {
@@ -181,7 +184,7 @@ class TurnElement {
       if (!item) continue
       let view = this.items.get(id)
       if (!view) {
-        view = new ItemElement(this.markdown, this.inspectFile, this.loadOutput, this.files, this.agentName)
+        view = new ItemElement(this.markdown, this.inspectFile, this.loadOutput, this.files, this.agentName, this.references)
         this.items.set(id, view)
         arrange = true
       }
@@ -519,6 +522,10 @@ export class Timeline {
   }
 
   update(turn: TurnView, itemId?: string, follow = true) {
+    if (itemId !== undefined && citationResultItem(turn.items.get(itemId)?.item)) {
+      this.updateSavedItems(turn, itemId, follow)
+      return
+    }
     const stickToBottom = follow && this.nearBottom()
     const view = this.turn(turn)
     if (itemId === undefined) {

@@ -106,3 +106,13 @@ test('keeps answer notation literal inside code, links, math and incomplete or i
       .toMatchObject({ type: 'answerNotation', raw })
   }
 })
+
+test('parses multi-ID web and file citations only after receiving their closing delimiter', () => {
+  const raw = String.raw`\uE200cite\uE202turn0search3turn0search8\uE201`
+  const token = (source: string) => (lexMarkdown(source, lexer, true)[0] as Tokens.Paragraph).tokens[0]
+  for (let index = 1; index < raw.length; index++) {
+    expect(token(raw.slice(0, index))).not.toHaveProperty('citation')
+  }
+  expect(token(raw)).toMatchObject({ citation: { kind: 'cite', ids: ['turn0search3', 'turn0search8'] } })
+  expect(token('fileciteturn1file5')).toMatchObject({ citation: { kind: 'filecite', ids: ['turn1file5'] } })
+})

@@ -1,9 +1,10 @@
 import type { MarkedOptions } from 'marked'
+import { citationId, type CitationKind } from '../state/turn-citations.ts'
 import { mathExtensions } from './markdown-math.ts'
 import { notationFilePath, type FileReference } from '../workspace/file-reference.ts'
 
 export type AnswerFile = FileReference & { purpose?: 'output' | 'source' }
-export type AnswerToken = { type: 'answerNotation'; raw: string; file?: AnswerFile }
+export type AnswerToken = { type: 'answerNotation'; raw: string; file?: AnswerFile; citation?: { kind: CitationKind; ids: string[] } }
 
 const start = /[\uE200〖]|\\u[eE]200/
 const opening = /^(?:\uE200|\\u[eE]200)/
@@ -49,9 +50,13 @@ function notation(source: string): AnswerToken | undefined {
   if (!end) return { type: 'answerNotation', raw }
   const payload = raw.slice(opening.exec(raw)![0].length, end.index)
   const split = separator.exec(payload)
-  if (split && payload.slice(0, split.index).trim() === 'file') {
-    const input = payload.slice(split.index + split[0].length).trim()
-    return { type: 'answerNotation', raw, file: fileAttributes(input) }
+  if (!split) return { type: 'answerNotation', raw }
+  const kind = payload.slice(0, split.index).trim()
+  const input = payload.slice(split.index + split[0].length).trim()
+  if (kind === 'file') return { type: 'answerNotation', raw, file: fileAttributes(input) }
+  if (kind === 'cite' || kind === 'filecite') {
+    const ids = input.split(separator).map(id => id.trim())
+    if (ids.every(id => citationId.test(id))) return { type: 'answerNotation', raw, citation: { kind, ids } }
   }
   return { type: 'answerNotation', raw }
 }
