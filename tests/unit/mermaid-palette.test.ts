@@ -1,31 +1,47 @@
 import { expect, test } from 'vitest'
-import { darkBackground, luminance, seriesColor } from '../../src/ui/mermaid-palette.mjs'
+import { contrastRatio, darkPaint, gamutMappedRgb, toOklch } from '../../src/ui/mermaid-color.mjs'
 
 test.each([
-  [[255, 242, 204], '#1B1913'],
-  [[217, 242, 228], '#151916'],
-  [[252, 224, 224], '#1A1616'],
-  [[229, 236, 255], '#17181B'],
-  [[255, 165, 0], '#1B0D00'],
-  [[0, 255, 0], '#001B00'],
-  [[255, 255, 255], '#1B1B1B'],
-  [[118, 118, 118], '#060606'],
-  [[117, 117, 117], undefined],
-  [[0, 0, 128], undefined],
-  [[0, 0, 0], undefined],
-])('converts opaque Mermaid background RGB %j to %s', (channels, expected) => {
-  expect(darkBackground(channels)).toBe(expected)
+  [[236, 236, 255], [32, 32, 45]],
+  [[255, 255, 222], [28, 27, 2]],
+  [[255, 236, 254], [39, 25, 38]],
+  [[236, 255, 254], [15, 30, 29]],
+  [[51, 51, 51], [164, 164, 164]],
+  [[255, 255, 255], [24, 24, 24]],
+  [[0, 0, 0], [242, 242, 242]],
+])('maps Mermaid default sRGB %j through OKLCH to %j', (source, expected) => {
+  expect(darkPaint(source)).toEqual(expected)
 })
 
-test('measures luminance in linear sRGB and repeats series with alternating brightness', () => {
-  expect(luminance([0, 0, 0])).toBe(0)
-  expect(luminance([255, 255, 255])).toBe(1)
-  expect(luminance([117, 117, 117])).toBeLessThan(0.18)
-  expect(luminance([118, 118, 118])).toBeGreaterThan(0.18)
-  expect([0, 7, 8, 16].map(index => seriesColor('default', index))).toEqual([
-    '#3973B9', '#AD5181', '#5587C3', '#31639F',
-  ])
-  expect([0, 7, 8, 16].map(index => seriesColor('dark', index))).toEqual([
-    '#78A9E6', '#DA8DB5', '#8BB5EA', '#6791C6',
-  ])
+test('reduces only the chroma of out-of-gamut Mermaid paints', () => {
+  const [lightness, chroma, hue] = toOklch([255, 0, 0])
+  expect(lightness).toBeCloseTo(0.627955, 6)
+  expect(chroma).toBeCloseTo(0.257683, 6)
+  expect(hue).toBeCloseTo(0.510228, 6)
+  expect(gamutMappedRgb(lightness, chroma, hue)).toEqual([255, 0, 0])
+  const target = 0.21 + 0.75 * (1 - lightness)
+  const dark = darkPaint([255, 0, 0])
+  expect(dark).toEqual([183, 0, 0])
+  const [newLightness, newChroma, newHue] = toOklch(dark)
+  expect(newLightness).toBeCloseTo(target, 2)
+  expect(newChroma).toBeLessThan(chroma)
+  expect(newHue).toBeCloseTo(hue, 6)
+  const pastel = toOklch([255, 236, 254])
+  expect(toOklch(darkPaint([255, 236, 254]))[1]).toBeCloseTo(pastel[1], 2)
+})
+
+test('corrects Mermaid contrast against adjacent 8-bit colors without rounding the ratio', () => {
+  const black = [0, 0, 0]
+  const white = [255, 255, 255]
+  const fill = darkPaint([236, 236, 255])
+  const original = [147, 112, 219]
+  const stroke = darkPaint(original, [black, fill], 3)
+  expect(contrastRatio(darkPaint(original), fill)).toBeLessThan(3)
+  expect(stroke).toEqual([122, 87, 191])
+  expect(contrastRatio(stroke, fill)).toBeGreaterThanOrEqual(3)
+  expect(contrastRatio([122, 86, 191], fill)).toBeLessThan(3)
+  expect(darkPaint([51, 51, 51], [fill], 4.5)).toEqual([164, 164, 164])
+  expect(darkPaint([51, 51, 51], [white], 4.5)).toEqual([118, 118, 118])
+  expect(contrastRatio([118, 118, 118], white)).toBeGreaterThan(4.5)
+  expect(contrastRatio([119, 119, 119], white)).toBeLessThan(4.5)
 })

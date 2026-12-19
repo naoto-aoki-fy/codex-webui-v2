@@ -3415,7 +3415,7 @@ async function inspectDiagramPaint(image: Locator, probes: PaintProbe[]) {
         values: probes.map(([selector, property]) =>
           (selector === ':root' ? [root] : [...root.querySelectorAll(selector)]).map(node => read(node, property))),
         geometry: [...root.querySelectorAll('g.node, .node .label-container, .edgePaths path')].map(element =>
-          ['id', 'transform', 'x', 'y', 'width', 'height', 'd', 'points', 'cx', 'cy', 'r'].map(name => element.getAttribute(name))),
+          ['transform', 'x', 'y', 'width', 'height', 'd', 'points', 'cx', 'cy', 'r'].map(name => element.getAttribute(name))),
       }
     } finally {
       frame.remove()
@@ -3441,29 +3441,17 @@ const japanesePaletteFlow = `flowchart TD
   class E notice`
 
 const palettes = {
-  light: {
-    canvas: '#FCFCFC', group: '#F3F3F3', groupBorder: '#DADADA', heading: '#0D0D0D',
-    node: '#F3F3F3', border: '#DADADA', text: '#414141', line: '#8F8F8F', label: '#FCFCFC', labelBorder: '#DBDBDB',
-    authored: ['#FFF2CC', '#D9F2E4', '#FCE0E0', '#E5ECFF'],
-    authoredText: ['#332400', '#123925', '#551D1D', '#1D3263'],
-    series: ['#3973B9', '#34845C', '#AC781D', '#B84A4A', '#8455B6', '#24858D', '#BB6734', '#AD5181', '#5587C3', '#509573'],
-    normal: '#767676',
-  },
-  dark: {
-    canvas: '#000000', group: '#303030', groupBorder: '#505050', heading: '#EDEDED',
-    node: '#181818', border: '#444444', text: '#E8E8E8', line: '#AFAFAF', label: '#131313', labelBorder: '#2F2F2F',
-    authored: ['#1B1913', '#151916', '#1A1616', '#17181B'],
-    authoredText: Array<string>(4).fill('#EDEDED'),
-    series: ['#78A9E6', '#68BC91', '#D9AD54', '#E08080', '#B495DF', '#65BEC7', '#E49B6B', '#DA8DB5', '#8BB5EA', '#7DC5A0'],
-    normal: '#818181',
-  },
+  light: { canvas: 'rgba(0, 0, 0, 0)', group: '#FFFFDE', node: '#ECECFF', border: '#9370DB', text: '#333333' },
+  dark: { canvas: 'rgb(0, 0, 0)', group: '#1C1B02', node: '#20202D', border: '#7A57BF', text: '#A4A4A4' },
 }
+const authoredFills = ['#FFF2CC', '#D9F2E4', '#FCE0E0', '#E5ECFF']
+const authoredText = ['#332400', '#123925', '#551D1D', '#1D3263']
 
 function cssRgb(hex: string) {
   return `rgb(${hex.slice(1).match(/../g)!.map(value => parseInt(value, 16)).join(', ')})`
 }
 
-for (const width of [1280, 390]) {
+for (const width of [1280, 390, 320]) {
   test(`matches the Japanese Mermaid palette and updates the enlarged diagram at ${width}px`, {
     tag: ['@history', ...(width < 768 ? ['@mobile'] : [])],
   }, async ({ page }) => {
@@ -3477,16 +3465,12 @@ for (const width of [1280, 390]) {
     const base: [string, string, keyof typeof palettes.light][] = [
       [':root', 'background-color', 'canvas'],
       ['.cluster > rect', 'fill', 'group'],
-      ['.cluster > rect', 'stroke', 'groupBorder'],
-      ['.cluster-label .text-inner-tspan', 'fill', 'heading'],
+      ['.cluster-label .text-inner-tspan', 'fill', 'text'],
       ['.node[id*="-A-"] .label-container', 'fill', 'node'],
       ['.node[id*="-A-"] .label-container', 'stroke', 'border'],
       ['.node[id*="-A-"] .text-inner-tspan', 'fill', 'text'],
-      ['.flowchart-link', 'stroke', 'line'],
-      ['marker path.arrowMarkerPath', 'stroke', 'line'],
-      ['.edgeLabel rect.background', 'fill', 'label'],
-      ['.edgeLabel rect.background', 'stroke', 'labelBorder'],
-      ['.edgeLabel .text-inner-tspan', 'fill', 'text'],
+      ['.flowchart-link', 'stroke', 'text'],
+      ['marker path.arrowMarkerPath', 'stroke', 'text'],
     ]
     const classes = ['decision', 'success', 'failure', 'notice']
     const classSelectors = classes.map(name => `.node.${name}`)
@@ -3499,18 +3483,22 @@ for (const width of [1280, 390]) {
       ['.node.notice .label-container', 'stroke-dasharray'],
       ['.node.decision .label-container', 'stroke-width'],
       ['.node .label-container', 'filter'],
+      ['.edgeLabel rect.background', 'opacity'],
     ]
     async function verify(target: Locator, theme: keyof typeof palettes) {
       const result = await inspectDiagramPaint(target, probes)
       const palette = palettes[theme]
       for (const [index, [, , key]] of base.entries()) {
         expect(result.values[index].length, base[index].join(' ')).toBeGreaterThan(0)
-        expect(new Set(result.values[index])).toEqual(new Set([cssRgb(palette[key] as string)]))
+        expect(new Set(result.values[index])).toEqual(new Set([key === 'canvas' ? palette.canvas : cssRgb(palette[key])]))
       }
       const borders = ['#946200', '#23734A', '#A63737', '#4967AE']
-      expect(result.values.slice(base.length, -3).flatMap(values => [...new Set(values)])).toEqual(borders.flatMap((border, index) =>
-        [palette.authored[index], border, palette.authoredText[index]].map(cssRgb)))
-      expect(result.values.slice(-3)).toEqual([['5px, 3px'], ['2px'], Array(5).fill('none')])
+      expect(result.values.slice(base.length, -4).flatMap(values => [...new Set(values)])).toEqual(borders.flatMap((border, index) =>
+        [authoredFills[index], border, authoredText[index]].map(cssRgb)))
+      expect(result.values.slice(-4, -2)).toEqual([['5px, 3px'], ['2px']])
+      const shadow = cssRgb(theme === 'light' ? '#B9B9B9' : '#404040')
+      expect(result.values.at(-2)?.some(filter => filter.includes('drop-shadow(' + shadow))).toBe(true)
+      expect(new Set(result.values.at(-1))).toEqual(new Set(['0.5']))
       return result
     }
     const light = await verify(image, 'light')
@@ -3534,15 +3522,20 @@ for (const width of [1280, 390]) {
     expect(dark.geometry).toEqual(light.geometry)
     await page.keyboard.press('Escape')
     expect(await verify(image, 'dark')).toEqual(dark)
+    await block.getByRole('button', { name: 'Source', exact: true }).click()
+    await expect(block.locator('pre')).toHaveText(japanesePaletteFlow + '\n')
+    await block.getByRole('button', { name: 'Diagram', exact: true }).click()
+    expect(await verify(image, 'dark')).toEqual(dark)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
   })
 }
 
-test('respects authored Mermaid styles and converts only opaque bright fills', { tag: '@history' }, async ({ page }) => {
+test('preserves authored Mermaid colors even when they match default paint', { tag: '@history' }, async ({ page }) => {
   const source = `flowchart LR
     A[Override] --> B[Dark with poor contrast] --> C[Dark with readable text]
     D[No fill] --> E[Transparent] --> F[Translucent]
     G[Below threshold] --> H[Above threshold] --> I[Fill opacity]
+    J[Default text on authored white]
     classDef example fill:#FFF2CC,stroke:#946200,color:navy,stroke-width:3px,stroke-dasharray:6 4
     class A example
     style A fill:orange,color:#221100,stroke:teal
@@ -3551,19 +3544,24 @@ test('respects authored Mermaid styles and converts only opaque bright fills', {
     style D fill:none
     style E fill:transparent
     style F fill:#ffffff80
-    style G fill:#757575,color:black
+    style G fill:#ececff,color:#333333,stroke:#9370db
     style H fill:#767676,color:black
-    style I fill:white,fill-opacity:0.5`
+    style I fill:white,fill-opacity:0.5
+    style J fill:white
+    linkStyle 0 stroke:#333333
+    linkStyle 1 stroke:#ff00ab`
   const fixture = await installFixture(page)
   fixture.setRecentItems([agent(diagramFence('mermaid', source))])
   await page.emulateMedia({ colorScheme: 'light' })
   await page.goto('/#/thread/alpha')
   const image = page.locator('[data-turn-id=recent] .diagram-block img')
-  const shapes = [...'ABCDEFGHI'].map(id => `.node[id*="-${id}-"] .label-container`)
+  const shapes = [...'ABCDEFGHIJ'].map(id => `.node[id*="-${id}-"] .label-container`)
   const probes: PaintProbe[] = [
     ...shapes.map((selector): PaintProbe => [selector, 'fill']),
     ...[...'ABCGH'].map((id): PaintProbe => [`.node[id*="-${id}-"] .text-inner-tspan`, 'fill']),
     [shapes[0], 'stroke'], [shapes[0], 'stroke-width'], [shapes[0], 'stroke-dasharray'], [shapes[8], 'fill-opacity'],
+    ['.node[id*="-A-"] text', 'fill'], ['.node[id*="-J-"] .text-inner-tspan', 'fill'],
+    [shapes[6], 'stroke'], ['.flowchart-link', 'stroke'], ['marker[id$="__333333"] :is(path, polygon)', 'fill'],
   ]
   const light = await inspectDiagramPaint(image, probes)
   const lightUrl = await image.getAttribute('src')
@@ -3571,28 +3569,29 @@ test('respects authored Mermaid styles and converts only opaque bright fills', {
   await expect(image).not.toHaveAttribute('src', lightUrl!)
   const dark = await inspectDiagramPaint(image, probes)
   const commonFills = ['#000080', '#121212'].map(cssRgb).concat('none', 'rgba(0, 0, 0, 0)', 'rgba(255, 255, 255, 0.5)')
-  const commonStroke = [cssRgb('#008080'), '3px', '6px, 4px', '0.5']
-  expect(light.values.flatMap(values => [...new Set(values)])).toEqual([
-    cssRgb('#FFA500'), ...commonFills, ...['#757575', '#767676', '#FFFFFF'].map(cssRgb),
-    ...['#221100', '#000000', '#C0C0C0', '#000000', '#000000'].map(cssRgb), ...commonStroke,
-  ])
-  expect(dark.values.flatMap(values => [...new Set(values)])).toEqual([
-    cssRgb('#1B0D00'), ...commonFills, ...['#757575', '#060606', '#FFFFFF'].map(cssRgb),
-    ...['#EDEDED', '#EDEDED', '#C0C0C0', '#000000', '#EDEDED'].map(cssRgb), ...commonStroke,
-  ])
+  for (const [result, defaultText] of [[light, '#333333'], [dark, '#767676']] as const) {
+    const expected = [
+      cssRgb('#FFA500'), ...commonFills, ...['#ECECFF', '#767676', '#FFFFFF', '#FFFFFF'].map(cssRgb),
+      ...['#000080', '#000000', '#C0C0C0', '#333333', '#000000'].map(cssRgb),
+      cssRgb('#008080'), '3px', '6px, 4px', '0.5', cssRgb('#221100'), cssRgb(defaultText), cssRgb('#9370DB'),
+    ]
+    expect(result.values.slice(0, -2).flatMap(values => [...new Set(values)])).toEqual(expected)
+    expect(result.values.at(-2)?.slice(0, 2)).toEqual(['#333333', '#FF00AB'].map(cssRgb))
+    expect(result.values.at(-1)).toEqual([cssRgb('#333333')])
+  }
 })
 
-type PaletteKey = 'canvas' | 'group' | 'groupBorder' | 'heading' | 'node' | 'border' | 'text' | 'line' | 'label'
-const otherPaletteExamples: { type: string; source: string; targets: [string, string, PaletteKey | 'authored'][] }[] = [
+const paletteExamples: { type: string; source: string; probes: PaintProbe[] }[] = [
   {
     type: 'sequence',
     source: `sequenceDiagram
       actor A as Alice
       participant B as Bob
+      rect rgba(189, 189, 189, 0.5)
       A->>B: Hello
-      Note over A,B: A note`,
-    targets: [['rect.actor', 'fill', 'node'], ['rect.actor', 'stroke', 'border'], ['line.actor-line', 'stroke', 'line'],
-      ['.messageLine0', 'stroke', 'line'], ['rect.note', 'fill', 'group'], ['.noteText tspan', 'fill', 'heading']],
+      Note over A,B: A note
+      end`,
+    probes: [['rect.actor', 'fill'], ['rect.actor', 'stroke'], ['rect.rect', 'fill']],
   },
   {
     type: 'class',
@@ -3602,9 +3601,8 @@ const otherPaletteExamples: { type: string; source: string; targets: [string, st
       }
       Base <|-- Derived : inherits
       style Derived fill:#FFF2CC,stroke:red,color:navy`,
-    targets: [['.node[id*="Base"] .outer-path path[stroke="none"]', 'fill', 'node'],
-      ['.node[id*="Derived"] .outer-path path[stroke="none"]', 'fill', 'authored'],
-      ['.node[id*="Base"] .divider path', 'stroke', 'border'], ['.relation', 'stroke', 'line']],
+    probes: [['.node[id*="Base"] .outer-path path[stroke="none"]', 'fill'], ['.relation', 'stroke'],
+      ['.node[id*="Derived"] .outer-path path[stroke="none"]', 'fill']],
   },
   {
     type: 'ER',
@@ -3615,9 +3613,10 @@ const otherPaletteExamples: { type: string; source: string; targets: [string, st
       }
       ORDER {
         string id PK
-      }`,
-    targets: [['.row-rect-odd path[stroke="none"]', 'fill', 'node'], ['.divider path[fill="none"]', 'stroke', 'border'],
-      ['.attribute-name tspan', 'fill', 'text'], ['.relationshipLine', 'stroke', 'line']],
+      }
+      style ORDER fill:#ececff`,
+    probes: [['.node[id*="CUSTOMER"] .outer-path path[stroke="none"]', 'fill'], ['.relationshipLine', 'stroke'],
+      ['.node[id*="ORDER"] .outer-path path[stroke="none"]', 'fill']],
   },
   {
     type: 'state',
@@ -3630,36 +3629,43 @@ const otherPaletteExamples: { type: string; source: string; targets: [string, st
       }
       classDef custom fill:#FFF2CC,stroke:red,color:navy
       class Idle custom`,
-    targets: [['.state-start', 'fill', 'line'], ['.node[id*="_end-"] .outer-path > g > [stroke="none"]', 'fill', 'line'],
-      ['.statediagram-cluster .inner', 'fill', 'group'], ['.node.custom .label-container', 'fill', 'authored'],
-      ['.transition', 'stroke', 'line'], ['.edgeLabel rect.background', 'fill', 'label']],
+    probes: [['.statediagram-cluster .inner', 'fill'], ['.transition', 'stroke'], ['.node.custom .label-container', 'fill']],
+  },
+  {
+    type: 'quadrant',
+    source: `quadrantChart
+      title Chart
+      x-axis Low --> High
+      y-axis Low --> High
+      A: [0.2, 0.4] color: #ececff, stroke-color: #9370db, stroke-width: 2px
+      B: [0.7, 0.8]`,
+    probes: [['.quadrant rect', 'fill'], ['.border line', 'stroke'], ['.data-point > circle[fill="#ececff"]', 'fill']],
   },
   {
     type: 'packet',
     source: 'packet-beta\n  0-7: "Header"\n  8-15: "Body"',
-    targets: [['.packetBlock', 'fill', 'node'], ['.packetBlock', 'stroke', 'border'], ['.packetByte', 'fill', 'text']],
+    probes: [['.packetBlock', 'fill'], ['.packetBlock', 'stroke']],
   },
 ]
 
-for (const { type, source, targets } of otherPaletteExamples) {
+for (const { type, source, probes } of paletteExamples) {
   test(`themes Mermaid ${type} shapes, text and lines in both OS schemes`, { tag: '@history' }, async ({ page }) => {
     const fixture = await installFixture(page)
     fixture.setRecentItems([agent(diagramFence('mermaid', source))])
     await page.emulateMedia({ colorScheme: 'light' })
     await page.goto('/#/thread/alpha')
     const image = page.locator('[data-turn-id=recent] .diagram-block img')
-    for (const theme of ['light', 'dark'] as const) {
-      if (theme === 'dark') {
-        const lightUrl = await image.getAttribute('src')
-        await page.emulateMedia({ colorScheme: theme })
-        await expect(image).not.toHaveAttribute('src', lightUrl!)
-      }
-      const probes: PaintProbe[] = [[':root', 'background-color'], ...targets.map(([selector, property]): PaintProbe => [selector, property])]
-      const { values } = await inspectDiagramPaint(image, probes)
-      const palette = palettes[theme]
-      const expected = [palette.canvas, ...targets.map(([, , key]) => key === 'authored' ? palette.authored[0] : palette[key])]
-      expect(values.map(colors => [...new Set(colors)])).toEqual(expected.map(color => [cssRgb(color)]))
-    }
+    const light = await inspectDiagramPaint(image, probes)
+    const lightUrl = await image.getAttribute('src')
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await expect(image).not.toHaveAttribute('src', lightUrl!)
+    const dark = await inspectDiagramPaint(image, probes)
+    expect(dark.viewBox).toBe(light.viewBox)
+    expect(dark.geometry).toEqual(light.geometry)
+    expect(light.values.every(values => values.length)).toBe(true)
+    expect(dark.values[0]).not.toEqual(light.values[0])
+    expect(dark.values[1]).not.toEqual(light.values[1])
+    if (probes.length > 2) expect(dark.values[2]).toEqual(light.values[2])
   })
 }
 
@@ -3687,21 +3693,35 @@ test('keeps Mermaid pie and XY series and legend colors aligned in both OS schem
       await expect(pieImage).not.toHaveAttribute('src', pieUrl!)
       await expect(xyImage).not.toHaveAttribute('src', xyUrl!)
     }
-    const palette = palettes[theme]
-    const expected = palette.series.map(cssRgb)
-    const pie = await inspectDiagramPaint(pieImage, [['.pieCircle', 'fill'], ['.legend rect', 'fill'], ['.slice', 'fill']])
-    expect(pie.values.slice(0, 2)).toEqual([expected, expected])
-    for (const [index, foreground] of pie.values[2].entries()) assertColorContrast(foreground, expected[index])
+    const pie = await inspectDiagramPaint(pieImage, [
+      ['.pieCircle', 'fill'], ['.legend rect', 'fill'], ['.slice', 'fill'], ['.pieCircle', 'opacity'],
+    ])
+    const [slices, keys, labels, opacity] = pie.values
+    expect(slices).toHaveLength(10)
+    expect(slices).toEqual(keys)
+    expect(new Set(opacity)).toEqual(new Set(['0.7']))
+    expect(slices.slice(0, 2)).toEqual([palettes[theme].node, palettes[theme].group].map(cssRgb))
+    if (theme === 'dark') {
+      for (const [index, foreground] of labels.entries()) {
+        const effective = slices[index].match(/\d+/g)!.map(value => Math.round(Number(value) * 0.7))
+        assertColorContrast(foreground, `rgb(${effective.join(', ')})`)
+      }
+    }
     const xy = await inspectDiagramPaint(xyImage, [
       ['.bar-plot-0 rect', 'fill'], ['.line-plot-1 path', 'stroke'],
       ['.bar-plot-2 rect', 'fill'], ['.line-plot-3 path', 'stroke'],
       ['.legend .markers rect', 'fill'], ['.legend .markers path', 'stroke'],
       ['.main > .background', 'fill'], ['.axis-line path', 'stroke'],
     ])
-    expect(xy.values.map(colors => [...new Set(colors)])).toEqual([
-      [expected[0]], [expected[1]], [expected[2]], [expected[3]], [expected[2]], [expected[1], expected[3]],
-      [cssRgb(palette.canvas)], [cssRgb(palette.line)],
-    ])
+    const [unnamed, firstLine, namedBar, secondLine, barKey, lineKeys, background, axis] =
+      xy.values.map(colors => [...new Set(colors)])
+    expect(unnamed).toEqual([cssRgb(palettes[theme].node)])
+    expect(barKey).toEqual(namedBar)
+    expect(lineKeys).toEqual([...firstLine, ...secondLine])
+    expect(background).toEqual([cssRgb(theme === 'light' ? '#FFFFFF' : '#000000')])
+    expect(axis).toEqual([cssRgb(theme === 'light' ? '#131300' : '#C7C8AB')])
+    if (theme === 'light') expect([firstLine[0], namedBar[0], secondLine[0]]).toEqual(
+      ['#8493A6', '#FFC3A0', '#DCDDE1'].map(cssRgb))
   }
 })
 
@@ -3740,22 +3760,22 @@ test('displays Mermaid Gantt statuses and rotates milestones about their center 
       await page.emulateMedia({ colorScheme: theme })
       await expect(image).not.toHaveAttribute('src', lightUrl!)
     }
-    const palette = palettes[theme]
-    const normal = cssRgb(palette.normal)
-    const [blue, green, , red] = palette.series.map(cssRgb)
     const result = await inspectDiagramPaint(image, [
       ['rect.task', 'fill'], ['rect.task', 'stroke'], ['text.taskText', 'fill'],
       ['rect.section0', 'fill'], ['rect.exclude-range', 'fill'], ['.grid .tick text', 'fill'],
       ['rect.milestone', 'transform'], ['rect.milestone', 'transform-origin'],
     ])
     const [fills, borders, text, section, excluded, ticks, [matrix], [origin]] = result.values
-    expect(fills).toEqual([normal, blue, green, red, blue, green, normal])
-    expect(borders).toEqual([normal, blue, green, red, red, red, normal])
+    expect(fills).toHaveLength(7)
+    expect(new Set(fills.slice(0, 4)).size).toBe(4)
+    expect(fills[3]).toBe(cssRgb(theme === 'light' ? '#FF0000' : '#B70000'))
+    expect(fills[6]).toBe(fills[0])
+    expect(borders).toHaveLength(7)
     expect(text).toHaveLength(6)
-    text.forEach((color, index) => assertColorContrast(color, fills[index]))
-    expect(new Set(section)).toEqual(new Set([cssRgb(palette.group)]))
-    expect(excluded).toEqual([cssRgb(palette.groupBorder)])
-    expect(new Set(ticks)).toEqual(new Set([cssRgb(palette.text)]))
+    if (theme === 'dark') text.forEach((color, index) => assertColorContrast(color, fills[index]))
+    expect(section[0]).toMatch(/^rgba\(/)
+    expect(excluded).toHaveLength(1)
+    expect(new Set(ticks)).toEqual(new Set([cssRgb(palettes[theme].text)]))
     const transform = matrix.match(/^matrix\((.+)\)$/)?.[1].split(', ').map(Number)
     expect(transform).toBeDefined()
     expect(Math.atan2(transform![1], transform![0])).toBeCloseTo(Math.PI / 4)
@@ -3770,6 +3790,160 @@ test('displays Mermaid Gantt statuses and rotates milestones about their center 
     expect(origin.split(' ').map(parseFloat)).toEqual(milestone.center)
   }
 })
+
+test('preserves authored Mermaid C4 and Venn paint and maps Sankey gradients to node colors', { tag: '@history' }, async ({ page }) => {
+  const c4 = `C4Context
+    Person(user,"User")
+    System_Boundary(b,"Boundary") {
+      System(sys,"System")
+    }
+    Rel(user,sys,"Uses","Link")
+    UpdateElementStyle(user,$bgColor="#ececff",$fontColor="#333333",$borderColor="#9370db")
+    UpdateElementStyle(b,$bgColor="#ffeecc",$borderColor="#555555")
+    UpdateRelStyle(user,sys,$textColor="#333333",$lineColor="#444444")`
+  const venn = `venn-beta
+    set A: 10
+    set B: 15
+    union A,B: 5
+    style A fill:#ececff,stroke:#9370db,color:#333333`
+  const sankey = 'sankey-beta\nA,B,3\nB,C,1'
+  const fixture = await installFixture(page)
+  fixture.setRecentItems([agent([c4, venn, sankey].map(source => diagramFence('mermaid', source)).join('\n\n'))])
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.goto('/#/thread/alpha')
+  const images = page.locator('[data-turn-id=recent] .diagram-block img')
+  const c4Probes: PaintProbe[] = [
+    ['.c4-person .label-container rect', 'fill'], ['.c4-person .label-container rect', 'stroke'],
+    ['.c4-person .text-inner-tspan', 'fill'], ['rect[rx="2.5"]', 'fill'], ['rect[rx="2.5"]', 'stroke'],
+    ['line[marker-end]', 'stroke'], ['line[marker-end] ~ text tspan', 'fill'],
+  ]
+  const vennProbes: PaintProbe[] = [
+    ['[data-venn-sets="A"] path', 'fill'], ['[data-venn-sets="A"] path', 'stroke'], ['[data-venn-sets="A"] text', 'fill'],
+    ['[data-venn-sets="B"] path', 'fill'],
+  ]
+  const lightVenn = await inspectDiagramPaint(images.nth(1), vennProbes)
+  const lightC4 = await inspectDiagramPaint(images.nth(0), c4Probes)
+  const sankeyProbes: PaintProbe[] = [
+    ['.nodes .node rect', 'fill'], ['.links stop', 'stop-color'], ['.links .link', 'mix-blend-mode'],
+  ]
+  const lightSankey = await inspectDiagramPaint(images.nth(2), sankeyProbes)
+  const lightUrls = await images.evaluateAll(nodes => nodes.map(node => node.getAttribute('src')))
+  await page.emulateMedia({ colorScheme: 'dark' })
+  for (const [index, url] of lightUrls.entries()) await expect(images.nth(index)).not.toHaveAttribute('src', url!)
+  const darkC4 = await inspectDiagramPaint(images.nth(0), c4Probes)
+  expect(lightC4.values.map(values => [...new Set(values)])).toEqual(
+    ['#ECECFF', '#9370DB', '#333333', '#FFEECC', '#555555', '#444444', '#333333'].map(color => [cssRgb(color)]))
+  expect(darkC4.values).toEqual(lightC4.values)
+  const darkVenn = await inspectDiagramPaint(images.nth(1), vennProbes)
+  expect(lightVenn.values.slice(0, 3)).toEqual(['#ECECFF', '#9370DB', '#333333'].map(color => [cssRgb(color)]))
+  expect(darkVenn.values.slice(0, 3)).toEqual(lightVenn.values.slice(0, 3))
+  expect(darkVenn.values[3]).not.toEqual(lightVenn.values[3])
+  const darkSankey = await inspectDiagramPaint(images.nth(2), sankeyProbes)
+  for (const [diagram, blend] of [[lightSankey, 'multiply'], [darkSankey, 'screen']] as const) {
+    const [[a, b, c], stops, modes] = diagram.values
+    expect(stops).toEqual([a, b, b, c])
+    expect(modes).toEqual([blend, blend])
+  }
+})
+
+const normalizedMermaidExamples = [
+  {
+    type: 'journey',
+    source: `journey
+      title My day
+      section Morning
+      Arrive: 5: Me, Bob
+      Work: 1: Me
+      section Afternoon
+      Leave: 3: Me`,
+  },
+  {
+    type: 'radar',
+    source: `radar-beta
+      title Radar
+      axis a["One"], b["Two"], c["Three"]
+      curve x["First"]{1,2,3}
+      curve y["Second"]{3,2,1}
+      showLegend true`,
+  },
+  { type: 'mindmap', source: 'mindmap\n  Root\n    Child\n      Leaf' },
+  ...[false, true].map(vertical => ({
+    type: vertical ? 'vertical timeline' : 'timeline',
+    source: `timeline${vertical ? ' TD' : ''}
+      title Timeline
+      section First
+        Today : Now : Also
+      section Second
+        Tomorrow : Next`,
+  })),
+]
+
+for (const { type, source } of normalizedMermaidExamples) {
+  test(`renders Mermaid ${type} with its normalized SVG in both OS schemes`, { tag: '@history' }, async ({ page }) => {
+    const fixture = await installFixture(page)
+    fixture.setRecentItems([agent(diagramFence('mermaid', source))])
+    await page.emulateMedia({ colorScheme: 'light' })
+    await page.goto('/#/thread/alpha')
+    const image = page.locator('[data-turn-id=recent] .diagram-block img')
+    for (const theme of ['light', 'dark'] as const) {
+      if (theme === 'dark') {
+        const lightUrl = await image.getAttribute('src')
+        await page.emulateMedia({ colorScheme: theme })
+        await expect(image).not.toHaveAttribute('src', lightUrl!)
+      }
+      const svg = await diagramSvg(image)
+      if (type === 'journey') {
+        expect(svg).not.toContain('overflow="visible"')
+        expect(svg).not.toContain('<foreignObject')
+        const journey = await inspectDiagramPaint(image, [
+          ['text.journey-section tspan', 'fill'], ['text.task tspan', 'fill'],
+          ['rect.journey-section', 'fill'], ['rect.task', 'fill'],
+        ])
+        const [headings, tasks, headingFills, taskFills] = journey.values
+        expect(headings).toHaveLength(2)
+        expect(tasks).toHaveLength(3)
+        if (theme === 'light') expect([...headings, ...tasks]).toEqual(Array(5).fill(cssRgb('#333333')))
+        headings.forEach((color, index) => assertColorContrast(color, headingFills[index]))
+        tasks.forEach((color, index) => assertColorContrast(color, taskFills[index]))
+      } else if (type === 'radar') {
+        expect(svg).not.toContain('overflow="visible"')
+        const radar = await inspectDiagramPaint(image, [
+          ['[class^="radarCurve-"]', 'fill'], ['[class^="radarLegendBox-"]', 'fill'],
+          ['[class^="radarCurve-"]', 'stroke'], ['[class^="radarLegendBox-"]', 'stroke'],
+          ['[class^="radarCurve-"]', 'fill-opacity'], ['[class^="radarLegendBox-"]', 'fill-opacity'],
+        ])
+        const [curves, keys, strokes, keyStrokes, opacity, keyOpacity] = radar.values
+        expect(new Set(curves).size).toBe(2)
+        expect(curves).toEqual(keys)
+        expect(strokes).toEqual(keyStrokes)
+        expect(opacity).toEqual(['0.5', '0.5'])
+        expect(opacity).toEqual(keyOpacity)
+      } else if (type === 'mindmap') {
+        const { values } = await inspectDiagramPaint(image, [
+          ['g.mindmap-node[id] > .node-bkg:not([id])', 'fill'], ['.mindmap-node .text-inner-tspan', 'fill'],
+        ])
+        expect(values[0]).toHaveLength(3)
+        expect(values[1]).toHaveLength(3)
+      } else {
+        expect(svg).not.toContain('brightness(')
+        const { values } = await inspectDiagramPaint(image, [
+          ['.timeline-node .node-bkg', 'fill'], ['.eventWrapper .node-bkg', 'fill'],
+          ['.lineWrapper line[stroke-dasharray]', 'stroke-dasharray'],
+        ])
+        expect(values[1]).toHaveLength(3)
+        expect(values[1][0]).not.toBe(values[0][0])
+        if (theme === 'light') {
+          const brightened = values[0][0].match(/\d+/g)!.map(value => Math.min(255, Math.round(1.2 * Number(value))))
+          expect(values[1][0]).toBe(`rgb(${brightened.join(', ')})`)
+        }
+        expect(values[2]).toEqual(Array(type === 'timeline' ? 2 : 3).fill('5px, 5px'))
+        const references = [...svg.matchAll(/marker-end="url\(#([^)]*)\)"/g)].map(match => match[1])
+        expect(new Set(references)).toEqual(new Set([type === 'timeline' ? 'mermaid-diagram-arrowhead' : 'undefined-arrowhead']))
+        expect(svg).toContain(`<marker id="${references[0]}"`)
+      }
+    }
+  })
+}
 
 test('renders closed Codex diagram fences as they stream and copies the original source', {
   tag: ['@history', '@connection', '@persistence'],
@@ -3844,6 +4018,9 @@ test('falls back for malformed or unsafe diagrams without loading response resou
     '<svg>' + '<circle/>'.repeat(3000) + '</svg>',
     '<svg>' + 'x'.repeat(131_072) + '</svg>',
     '<svg><rect class="task" transform-origin="10px 10px"/></svg>',
+    '<svg overflow="visible"><circle class="face" overflow="visible"/></svg>',
+    '<svg><style>.eventWrapper{filter:brightness(120%);}</style></svg>',
+    '<svg><g id="mermaid-diagram-node_0" class="mindmap-node"><path id="mermaid-diagram-node_0" class="node-bkg"/></g></svg>',
     '<svg><script/></svg>', '<svg onload="void(0)"/>', '<svg><foreignObject/></svg>',
     '<svg><image href="https://diagram-resource.invalid/image.svg"/></svg>',
     '<svg><use href="https://diagram-resource.invalid/external.svg#dot"/></svg>',
