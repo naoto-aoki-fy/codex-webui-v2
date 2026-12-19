@@ -606,3 +606,7 @@ The composer’s **+** menu uses Tabler Icons v3.54.0 outline icons and reuses t
 **Partial verification.** The first run of `npm run verify:partial -- --base 6ced1d65935d9413850dcddff7e1074481759862 --workers=6 --retries=0` passed type checking, 416 Vitest tests and 69 Python tests with three platform skips. The shared UI changes selected all 394 Chrome cases. In 450.13 s the command passed 393 Chrome cases and exited 1 because an existing New thread link test checked visibility before opening Sidebar options. The corrected test passed its focused Chrome check, including its middle-click path.
 
 The repeat against the same baseline exited 0 after 438.69 s. Type checking and all 416 Vitest tests passed, with 69 Python passes and three platform skips. Unfiltered mocked Chrome matched the plan and passed all 394 cases in 386.59 s with no skips or retries. The final full check is separate from this partial evidence. Native App Server, authenticated-provider and hosted deployment checks were not run for these changes.
+
+## AI answer special notation
+
+Phase 1 adds answer-only file notation and repository-relative line ranges. Focused verification from `5e03bc5` passed two parser cases, the Linux repository marker test, the mocked Chrome file operation case, and the production build.

@@ -3,7 +3,7 @@ import { allowedDimensions } from '../codex/image-input.ts'
 import { resolveFilePath, type FileReference } from '../workspace/file-reference.ts'
 import { absoluteCommandPath, textLimit, transferLimit, type WorkspaceFilesystem } from '../workspace/filesystem.ts'
 import { previewImageType } from '../workspace/preview-image.ts'
-import { decodeFileText, fileSource } from './file-text.ts'
+import { decodeFileText, fileSource, lineRangeNotice } from './file-text.ts'
 import { isMarkdownFile, mountMarkdownFile } from './markdown-file.ts'
 import type { MarkdownView } from './markdown.ts'
 import type { PreviewOwner } from './preview-controls.ts'
@@ -19,7 +19,7 @@ function button(label: string, run: () => void, className?: string) {
   return node
 }
 
-function save(blob: Blob, name: string) {
+export function saveFileBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob)
   const link = element('a')
   link.href = url
@@ -109,7 +109,7 @@ export function skillTextReader(files: ConversationFiles | undefined, lifetime: 
 
 export function conversationFile(
   label: string, reference: () => FileReference | undefined, files: ConversationFiles, lifetime: AbortSignal,
-  link?: { markdown: MarkdownView; owner: PreviewOwner },
+  link?: { markdown: MarkdownView; owner: PreviewOwner; notation?: boolean },
 ) {
   const panel = element('div', 'conversation-file')
   panel.hidden = true
@@ -118,6 +118,33 @@ export function conversationFile(
   const status = element('p')
   status.setAttribute('role', 'status')
   const operations = fileOperations(status)
+  const direct = element('span', 'answer-file-save')
+  const directStatus = element('span')
+  directStatus.setAttribute('role', 'status')
+  const saveOperations = fileOperations(directStatus, 'Save canceled.')
+  async function resolve(entry: FileReference, filesystem: WorkspaceFilesystem, cwd: string, signal: AbortSignal) {
+    if (entry.repositoryRelative && !cwd.startsWith('/')) throw new Error('The thread has no server working directory.')
+    const base = entry.repositoryRelative ? await filesystem.repositoryRoot(cwd.replace(/\/+$/, '') || '/', signal) : cwd
+    const path = resolveFilePath(entry.path, base)
+    if (!path) throw new Error('The server file path could not be resolved.')
+    return path
+  }
+  const saveDirect = button('Save', () => {
+    const entry = reference()
+    const { filesystem, cwd, signal: session } = files()
+    if (!entry || !filesystem) {
+      directStatus.textContent = 'Connect to the App Server to save this file.'
+      return
+    }
+    void saveOperations.run(AbortSignal.any([session, lifetime]), 'Saving…', async signal => {
+      const path = await resolve(entry, filesystem, cwd, signal)
+      const blob = await filesystem.download(path, signal)
+      signal.throwIfAborted()
+      saveFileBlob(blob, path.split('/').at(-1)!)
+      return 'Saved'
+    })
+  })
+  direct.append(saveDirect, directStatus)
   const close = button('Close preview', () => {
     collapse()
     trigger.focus()
@@ -153,8 +180,6 @@ export function conversationFile(
     }
     const entry = reference()
     const { filesystem, cwd, signal: session } = files()
-    const path = entry && resolveFilePath(entry.path, cwd)
-    const name = path?.split('/').at(-1) ?? ''
     opened = new AbortController()
     const scope = AbortSignal.any([lifetime, opened.signal, session])
     if (scope.aborted) {
@@ -171,43 +196,52 @@ export function conversationFile(
     panel.hidden = false
     trigger.setAttribute('aria-expanded', 'true')
     actions.append(close)
-    if (!filesystem || !path) {
+    if (!filesystem || !entry) {
       status.textContent = filesystem ? 'The server file path could not be resolved.' : 'Connect to the App Server to read this file.'
       return
     }
 
-    const saveOriginal = button('Save original file', () => void operations.run(scope, 'Saving original…', async signal => {
-      const blob = await filesystem.download(path, signal)
-      signal.throwIfAborted()
-      save(blob, name)
-    }))
-
     void operations.run(scope, 'Loading file…', async signal => {
+      const path = await resolve(entry, filesystem, cwd, signal)
+      signal.throwIfAborted()
+      const name = path.split('/').at(-1)!
+      if (link?.notation) {
+        const resolved = element('p', 'conversation-file-path')
+        resolved.textContent = path
+        standby.render(() => { if (!signal.aborted) content.append(resolved) })
+      }
+      const saveOriginal = button('Save original file', () => void operations.run(scope, 'Saving original…', async signal => {
+        const blob = await filesystem.download(path, signal)
+        signal.throwIfAborted()
+        saveFileBlob(blob, name)
+      }))
       let blob: Blob | undefined
       let bytes: Uint8Array<ArrayBuffer>
       const line = entry.line
       const markdown = link && isMarkdownFile(path) ? link : undefined
       const sourceOnly = link && /\.mdx$/i.test(path)
-      if (line !== undefined || markdown || sourceOnly) {
+      if (line !== undefined || markdown || sourceOnly || link?.notation) {
         const range = await filesystem.read(path, 0, textLimit, signal)
         signal.throwIfAborted()
         const value = decodeFileText(range.bytes, range.eof)
         if (value !== undefined || markdown || sourceOnly) {
           standby.render(() => {
             if (signal.aborted) return
-            if ((!markdown && !sourceOnly) || range.meta.size <= transferLimit) {
+            if ((!markdown && !sourceOnly && !link?.notation) || range.meta.size <= transferLimit) {
               actions.prepend(button('Open complete text', () => operations.openCompleteText(filesystem, path, scope)), saveOriginal)
             } else actions.prepend('Complete source and download are limited to 10 MiB.')
             if (value === undefined) return
             if (markdown) {
               mountMarkdownFile(content, markdown.markdown, markdown.owner, filesystem, path, value, range, scope,
-                (message, perform) => { void operations.run(scope, message, perform) }, line)
+                (message, perform) => { void operations.run(scope, message, perform) }, line, entry.endLine)
               return
             }
-            const pre = fileSource(value, range.eof, line)
+            const pre = fileSource(value, range.eof, line, entry.endLine)
             content.append(pre)
             const mark = pre.querySelector('mark')
             if (mark) pre.scrollTop = mark.offsetTop
+            const notice = lineRangeNotice(pre, range.eof, entry.endLine ?? line)
+            if (notice) content.append(notice)
             if (!range.eof) {
               const truncated = element('p')
               truncated.textContent = 'Showing the first 256 KiB.'
@@ -229,7 +263,7 @@ export function conversationFile(
       signal.throwIfAborted()
       const image = previewImageType(bytes)
       if (!image) {
-        save(blob ?? new Blob([bytes], { type: 'application/octet-stream' }), name)
+        saveFileBlob(blob ?? new Blob([bytes], { type: 'application/octet-stream' }), name)
         collapse()
         return
       }
@@ -252,5 +286,5 @@ export function conversationFile(
 
   const trigger = button(label, open, link ? 'conversation-file-link' : undefined)
   trigger.setAttribute('aria-expanded', 'false')
-  return { trigger, panel }
+  return { trigger, panel, saveFile: direct }
 }

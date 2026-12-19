@@ -81,3 +81,28 @@ test('strips a single quote marker and preserves nested Markdown and lazy contin
   expect(quoteContent('  > **bold**\r\n  >> [nested](https://example.org)\r\n>\r\n  lazy\r\n>     code  '))
     .toBe('**bold**\r\n> [nested](https://example.org)\r\n\r\n  lazy\r\n    code  ')
 })
+
+test('parses answer file notation with literal paths and line ranges', () => {
+  const source = String.raw`filepurpose = 'output' path="out/a_%[b].pdf" extra=ok \uE200file\uE202path="./a.md" purpose=source\uE201 〖F:src/main.py†L10-L25〗`
+  const tokens = lexMarkdown(source, lexer, true)[0] as Tokens.Paragraph
+  expect(tokens.tokens.filter(token => token.type === 'answerNotation')).toMatchObject([
+    { file: { path: 'out/a_%[b].pdf', purpose: 'output' } },
+    { file: { path: './a.md', purpose: 'source' } },
+    { file: { path: 'src/main.py', line: 10, endLine: 25, repositoryRelative: true } },
+  ])
+})
+
+test('keeps answer notation literal inside code, links, math and incomplete or invalid syntax', () => {
+  const notation = 'filepath="hi.md"'
+  expect((parseMarkdown(notation)[0] as Tokens.Paragraph).tokens[0].type).toBe('text')
+  const source = '`' + notation + '` [' + notation + '](https://example.org) $x+' + notation + '$'
+  const tokens = (lexMarkdown(source, lexer, true)[0] as Tokens.Paragraph).tokens
+  expect(tokens.map(token => token.type)).toEqual(['codespan', 'text', 'link', 'text', 'math'])
+  expect((tokens[2] as Tokens.Link).tokens[0]).toMatchObject({ type: 'text', raw: notation })
+  const fences = lexMarkdown('~~~md\n' + notation + '\n~~~', lexer, true)
+  expect(fences[0]).toMatchObject({ type: 'code', text: notation })
+  for (const raw of [notation.slice(0, -1), 'unknown*text*', '〖F:test†L5-L2〗', 'filepath=x path=y']) {
+    expect((lexMarkdown(raw, lexer, true)[0] as Tokens.Paragraph).tokens[0])
+      .toMatchObject({ type: 'answerNotation', raw })
+  }
+})

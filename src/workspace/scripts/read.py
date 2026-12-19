@@ -49,15 +49,38 @@ def read(parent, name, offset, limit, complete):
         os.close(handle)
 
 
+def repository_root(parts, flags):
+    nearest = None
+    parent = os.open("/", flags)
+    try:
+        for depth in range(len(parts) + 1):
+            if depth:
+                child = os.open(parts[depth - 1], flags, dir_fd=parent)
+                os.close(parent)
+                parent = child
+            try:
+                marker = os.stat(".git", dir_fd=parent, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if stat.S_ISDIR(marker.st_mode) or stat.S_ISREG(marker.st_mode):
+                nearest = "/" + "/".join(parts[:depth])
+        report({"root": nearest})
+    finally:
+        os.close(parent)
+
+
 def main():
     path, mode, offset, limit = sys.argv[1:]
     offset, limit = int(offset), int(limit)
-    if not 0 <= offset <= 2**53 - 1 or not 0 <= limit <= LIMIT or mode not in ("stat", "range", "complete"):
+    if not 0 <= offset <= 2**53 - 1 or not 0 <= limit <= LIMIT or mode not in ("stat", "range", "complete", "repository"):
         raise ValueError("invalid")
-    parts = path.split("/")[1:]
-    if not path.startswith("/") or not parts or any(p in ("", ".", "..") for p in parts):
+    parts = [] if path == "/" and mode == "repository" else path.split("/")[1:]
+    if not path.startswith("/") or any(p in ("", ".", "..") for p in parts):
         raise ValueError("invalid")
     flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW
+    if mode == "repository":
+        repository_root(parts, flags)
+        return
     parent = os.open("/", flags)
     try:
         for part in parts[:-1]:

@@ -222,7 +222,7 @@ function agentMessage(node: HTMLElement, footer: HTMLElement, signal: AbortSigna
   let source = ''
   footer.append(copyAction('Copy response', () => source, signal))
   node.append(body, footer)
-  const render = markdown.renderBody(body, signal, files, owner)
+  const render = markdown.renderBody(body, signal, files, owner, true)
   return ({ item, delta }) => {
     source = (item?.type === 'agentMessage' ? item.text : '') + delta
     render(source)

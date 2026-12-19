@@ -11780,3 +11780,38 @@ for (const width of [1280, 390]) {
     }
   })
 }
+
+test('answer file notation resolves repository lines and saves deliverables on demand', {
+  tag: ['@markdown', '@workspace', '@history'],
+}, async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.enableWorkspaceCommands()
+  fixture.commands.repositoryRoots.set('/workspace/alpha', '/workspace')
+  fixture.commands.contents.set('/workspace/src/main_%[1].py', Buffer.from('one\ntwo\nthree\nfour\n'))
+  fixture.commands.contents.set('/elsewhere/report_%[final].pdf', Buffer.from('%PDF fixture\0'))
+  const marker = 'filepath="example.txt" purpose="source"'
+  fixture.setRecentItems([
+    { id: 'literal', type: 'userMessage', content: [{ type: 'text', text: marker }] },
+    agent([marker, '〖F:src/main_%[1].py†L2-L3〗', '〖F:src/main_%[1].py†L9〗',
+      'filepath="/elsewhere/report_%[final].pdf" purpose="output"'].join('\n\n')),
+  ])
+  await page.goto('/')
+  await page.getByRole('link', { name: /Alpha/ }).click()
+  const reply = page.locator('[data-type=agentMessage]')
+  await expect(page.locator('[data-type=userMessage] .markdown')).toHaveText(marker)
+  await expect(reply.getByRole('button', { name: 'example.txt' })).toBeVisible()
+  expect(fixture.frames.filter(frame => frame.method === 'command/exec'
+    && (frame.params?.command as string[] | undefined)?.[3]?.includes('def repository_root'))).toHaveLength(0)
+  await reply.getByRole('button', { name: 'src/main_%[1].py L2–L3' }).click()
+  await expect(reply.locator('mark')).toHaveText('two\nthree')
+  await expect(reply.getByText('/workspace/src/main_%[1].py', { exact: true })).toBeVisible()
+  await reply.getByRole('button', { name: 'src/main_%[1].py L9' }).click()
+  await expect(reply.getByText('Some or all requested lines are outside this file.')).toBeVisible()
+  const card = reply.locator('.answer-file-card')
+  await expect(card.getByText('PDF file')).toBeVisible()
+  const download = page.waitForEvent('download')
+  await card.getByRole('button', { name: 'Save', exact: true }).click()
+  const saved = await download
+  expect(saved.suggestedFilename()).toBe('report_%[final].pdf')
+  expect(await readFile(await saved.path())).toEqual(Buffer.from('%PDF fixture\0'))
+})

@@ -80,6 +80,20 @@ sys.stdin = io.TextIOWrapper(io.BytesIO(b"\\0\\xff"))
         self.assertEqual(result.stdout, b"")
         self.assertTrue(info["eof"])
 
+    def test_answer_repository_uses_nearest_git_marker(self):
+        (self.root / ".git").mkdir()
+        checkout = self.directory / "checkout"
+        cwd = checkout / "subdir"
+        cwd.mkdir(parents=True)
+        (checkout / ".git").write_text("gitdir: /elsewhere")
+        result, receipt = self.read(mode="repository", limit=0, path=cwd)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(receipt["root"], str(checkout))
+        (checkout / ".git").unlink()
+        (checkout / ".git").symlink_to(self.root / ".git")
+        self.assertEqual(self.read(mode="repository", limit=0, path=cwd)[1]["root"], str(self.root))
+        self.assertIsNone(self.read(mode="repository", limit=0, path="/")[1]["root"])
+
     def test_sparse_bounds_and_stat(self):
         with self.sample.open("wb") as file:
             file.truncate(2 * 1024**3)

@@ -1,5 +1,5 @@
 import { transferLimit, type WorkspaceFilesystem } from '../workspace/filesystem.ts'
-import { decodeFileText, fileSource } from './file-text.ts'
+import { decodeFileText, fileSource, lineRangeNotice } from './file-text.ts'
 import type { MarkdownView } from './markdown.ts'
 import { previewButton, type PreviewOwner } from './preview-controls.ts'
 import { copyableBlock, copyText, element } from './text-block.ts'
@@ -10,12 +10,12 @@ export function isMarkdownFile(path: string) {
 
 export function mountMarkdownFile(root: HTMLElement, markdown: MarkdownView, owner: PreviewOwner, filesystem: WorkspaceFilesystem,
   path: string, value: string, range: Awaited<ReturnType<WorkspaceFilesystem['read']>>, signal: AbortSignal,
-  run: (message: string, perform: (signal: AbortSignal) => Promise<string | void>) => void, line?: number,
+  run: (message: string, perform: (signal: AbortSignal) => Promise<string | void>) => void, line?: number, endLine = line,
 ) {
   const name = path.split('/').at(-1) ?? path
   const cwd = path.slice(0, path.lastIndexOf('/')) || '/'
   const identity = [...owner, path, line]
-  const pre = fileSource(value, range.eof, line)
+  const pre = fileSource(value, range.eof, line, endLine)
   const body = element('div', 'markdown')
   const copyLabel = range.eof ? 'Copy complete file' : 'Copy visible preview'
   const node = copyableBlock(name, pre, () => value, signal, { actionLabel: copyLabel, copyInHeading: true })
@@ -45,6 +45,8 @@ export function mountMarkdownFile(root: HTMLElement, markdown: MarkdownView, own
     copy.onclick = copyComplete
     node.append(copy)
   }
+  const notice = lineRangeNotice(pre, range.eof, endLine)
+  if (notice) node.append(notice)
   root.append(node)
   focusLine()
 }

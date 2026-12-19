@@ -7,10 +7,11 @@ import { formulaInput, mathExtensions, type MathToken } from './markdown-math.ts
 import { formulaSource, MathFormulas, type Formula } from './math-formulas.ts'
 import { ConversationDiagrams, type DiagramBlock } from './conversation-diagrams.ts'
 import { MarkdownPreviews } from './markdown-previews.ts'
+import { answerExtensions, type AnswerToken } from './answer-notation.ts'
 import type { PreviewOwner } from './preview-controls.ts'
 
-export function parseMarkdown(source: string, lexer: MarkdownLexer) {
-  return lexer(source, { gfm: true, breaks: true, extensions: mathExtensions })
+export function parseMarkdown(source: string, lexer: MarkdownLexer, answer = false) {
+  return lexer(source, { gfm: true, breaks: true, extensions: answer ? answerExtensions : mathExtensions })
 }
 
 export function safeLink(href: string, base: string) {
@@ -83,7 +84,7 @@ type FileLinks = {
   markdown: MarkdownView
   nextOwner: () => PreviewOwner
 }
-type MarkdownToken = MarkedToken | MathToken
+type MarkdownToken = MarkedToken | MathToken | AnswerToken
 type RenderMath = (token: MathToken) => HTMLElement
 type RenderCode = (token: Tokens.Code) => HTMLElement
 
@@ -119,6 +120,27 @@ function renderToken(token: MarkdownToken, signal: AbortSignal, depth: number, f
   }
 
   switch (token.type) {
+    case 'answerNotation': {
+      const { file } = token
+      if (!file || !files) return document.createTextNode(token.raw)
+      const name = file.path.split('/').at(-1) ?? file.path
+      const label = file.line === undefined ? (file.purpose === 'output' ? name : file.path)
+        : `${file.path} L${file.line}${file.endLine === undefined ? '' : `–L${file.endLine}`}`
+      const { trigger, panel, saveFile } = conversationFile(label, () => file, files.files, signal, {
+        markdown: files.markdown, owner: files.nextOwner(), notation: true,
+      })
+      if (file.purpose !== 'output') {
+        files.panels.push(panel)
+        return trigger
+      }
+      const card = element('div', 'answer-file-card')
+      const kind = element('span')
+      const extension = /\.([a-z0-9]+)$/i.exec(name)?.[1]
+      kind.textContent = extension ? extension.toUpperCase() + ' file' : 'File'
+      card.append(trigger, kind, saveFile, panel)
+      files.panels.push(card)
+      return null
+    }
     case 'math': return math ? math(token) : formulaSource(token)
     case 'space':
     case 'def': return null
@@ -237,7 +259,7 @@ type Block = {
   previews?: MarkdownPreviewBlock[]
 }
 
-type EnhancedCode = { owner: PreviewOwner; container?: string }
+type EnhancedCode = { owner: PreviewOwner; container?: string; answer?: boolean }
 
 export function createMarkdownView(target: HTMLElement, scroll: HTMLElement, upgrade: (render: () => void) => void,
   updateLayout: (render: () => void) => void) {
@@ -262,8 +284,8 @@ export function createMarkdownView(target: HTMLElement, scroll: HTMLElement, upg
     })
   }
 
-  function renderBody(root: HTMLElement, signal: AbortSignal, files?: ConversationFiles, owner?: PreviewOwner): (source: string) => void {
-    const render = markdownRenderer(root, signal, view, files, owner === undefined ? undefined : { owner })
+  function renderBody(root: HTMLElement, signal: AbortSignal, files?: ConversationFiles, owner?: PreviewOwner, answer = false): (source: string) => void {
+    const render = markdownRenderer(root, signal, view, files, owner === undefined ? undefined : { owner, answer })
     signal.addEventListener('abort', () => pending.delete(root), { once: true })
     return (source: string) => {
       if (signal.aborted) return
@@ -344,7 +366,7 @@ function markdownRenderer(root: HTMLElement, signal: AbortSignal,
     }
     let tokens
     try {
-      tokens = parseMarkdown(source, lexer)
+      tokens = parseMarkdown(source, lexer, options?.answer)
     } catch {
       // Extremely deep input can exceed the lexer's stack. Keep the message readable.
       showPlain(source)

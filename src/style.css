@@ -1668,3 +1668,17 @@ dialog :is(select, summary):focus-visible {
   .thread-menu:has(> .related-thread-menu:not([hidden])) { width: var(--related-menu-width); }
   .related-thread-menu { position: static; width: 100%; max-height: none; padding: 0; border: 0; box-shadow: none; }
 }
+
+.answer-file-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+  padding: .65rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  overflow-wrap: anywhere;
+}
+.answer-file-card .conversation-file { flex: 1 0 100%; min-width: 0; }
+.answer-file-save { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.conversation-file-path { overflow-wrap: anywhere; }

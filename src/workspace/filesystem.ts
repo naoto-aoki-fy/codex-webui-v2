@@ -135,6 +135,15 @@ export class WorkspaceFilesystem {
     }
   }
 
+  async repositoryRoot(cwd: string, signal?: AbortSignal) {
+    const { info } = await this.receive(cwd, 'repository', 0, 0, signal)
+    const root = info.root
+    if (root === null) return cwd
+    if (root === '/' || (typeof root === 'string' && absoluteCommandPath(root)
+      && (cwd === root || cwd.startsWith(root + '/')))) return root
+    throw new Error('App Server returned an invalid repository root.')
+  }
+
   async stat(path: string, signal?: AbortSignal) {
     const { info } = await this.receive(path, 'stat', 0, 0, signal)
     return metadata(info)
@@ -187,10 +196,10 @@ export class WorkspaceFilesystem {
   }
 
   private async receive(
-    path: string, mode: 'stat' | 'range' | 'complete', offset: number, max: number,
+    path: string, mode: 'stat' | 'range' | 'complete' | 'repository', offset: number, max: number,
     signal?: AbortSignal, progress?: Progress, cwd?: string, retain = true,
   ) {
-    if (!absoluteCommandPath(path) || !integer(offset) || offset < 0 || !integer(max) || max < 0 || max > transferLimit) {
+    if (!(absoluteCommandPath(path) || (mode === 'repository' && path === '/')) || !integer(offset) || offset < 0 || !integer(max) || max < 0 || max > transferLimit) {
       throw new Error('Enter a normalized absolute server file path and a supported read range.')
     }
     const capability = await this.check()
@@ -201,7 +210,7 @@ export class WorkspaceFilesystem {
     let checksum = 0
     let stderr = ''
     const exit = await this.commands.run(program(reader, path, mode, String(offset), String(max)), {
-      signal, cwd, timeoutMs: mode === 'stat' ? 5000 : 20_000, stdoutLimit: max, stderrLimit: 4096,
+      signal, cwd, timeoutMs: max === 0 && mode !== 'complete' ? 5000 : 20_000, stdoutLimit: max, stderrLimit: 4096,
       output: (stream, bytes) => {
         if (stream === 'stdout') {
           count += bytes.length

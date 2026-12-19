@@ -1,6 +1,13 @@
 import { absoluteCommandPath } from './filesystem.ts'
 
-export type FileReference = { path: string; line?: number }
+export type FileReference = { path: string; line?: number; endLine?: number; repositoryRelative?: boolean }
+
+export function notationFilePath(value: unknown) {
+  if (typeof value !== 'string' || !value.trim() || value.length > 4096 || value.startsWith('//')
+    || /^[a-z][a-z0-9+.-]*:\/\//i.test(value) || /[\u0000-\u001f\u007f\uD800-\uDFFF]/u.test(value)
+    || /(?:\/|(?:^|\/)\.{1,2})$/.test(value)) return
+  return value
+}
 
 export function localFileReference(href: string): FileReference | undefined {
   if (!href || /^[#?]/.test(href) || href.startsWith('//') || /[\\?#\u0000-\u001f\u007f]/u.test(href)) return

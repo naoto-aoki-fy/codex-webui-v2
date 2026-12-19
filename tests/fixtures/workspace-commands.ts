@@ -13,6 +13,7 @@ const defaultContents = new Map<string, Buffer>([
 
 export function mockWorkspaceCommands() {
   const contents = new Map(defaultContents)
+  const repositoryRoots = new Map<string, string>()
   let available = false
   let hold: { filename: string; mode: 'range' | 'complete' } | undefined
   const operations = new WeakMap<WebSocketRoute, Map<string, {
@@ -22,7 +23,7 @@ export function mockWorkspaceCommands() {
   const held: Array<() => void> = []
 
   return {
-    contents, uploaded,
+    contents, uploaded, repositoryRoots,
     enable() { available = true },
     release() { held.shift()?.() },
     holdDownload(filename = 'binary.zip') { hold = { filename, mode: 'complete' } },
@@ -99,6 +100,11 @@ export function mockWorkspaceCommands() {
         return
       }
       const [path, mode, offset, max] = args
+      if (mode === 'repository') {
+        output('stderr', JSON.stringify({ root: repositoryRoots.get(path) ?? null }))
+        done(frame.id)
+        return
+      }
       const content = uploaded.get(path) ?? contents.get(path) ?? contents.get(path.split('/').at(-1)!)
       if (!content) {
         output('stderr', JSON.stringify({ error: 'io', errno: 2 }))
