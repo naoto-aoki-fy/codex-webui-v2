@@ -116,3 +116,22 @@ test('parses multi-ID web and file citations only after receiving their closing 
   expect(token(raw)).toMatchObject({ citation: { kind: 'cite', ids: ['turn0search3', 'turn0search8'] } })
   expect(token('fileciteturn1file5')).toMatchObject({ citation: { kind: 'filecite', ids: ['turn1file5'] } })
 })
+
+test('parses answer visualization JSON and preserves invalid or incomplete source', () => {
+  const source = 'Before\nvisualize{"title":"Plot","mode":"wide","path":"/elsewhere/plot.html"}\nAfter'
+  expect(lexMarkdown(source, lexer, true).filter(token => token.type !== 'space').map(token => token.type))
+    .toEqual(['paragraph', 'answerNotation', 'paragraph'])
+  expect(lexMarkdown(source, lexer, true)[1]).toMatchObject({
+    visualization: { title: 'Plot', mode: 'wide', path: '/elsewhere/plot.html' },
+  })
+  const token = (raw: string) => (lexMarkdown(raw, lexer, true)[0] as Tokens.Paragraph).tokens[0]
+  for (const raw of ['visualize{"path":', 'visualize{"path":"plot.html","mode":"extra"}',
+    'visualize{"path":"plot.html"}', 'visualize{"path":"https://example.org/plot.html"}']) {
+    expect(token(raw)).toMatchObject({ type: 'answerNotation', raw })
+    expect((token(raw) as { visualization?: unknown }).visualization).toBeUndefined()
+  }
+  const escaped = String.raw`\uE200visualize\uE202{"path":"charts/plot.html"}\uE201`
+  expect(lexMarkdown(escaped, lexer, true)[0]).toMatchObject({
+    visualization: { title: 'plot.html', mode: 'normal', path: 'charts/plot.html' },
+  })
+})

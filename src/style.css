@@ -1700,3 +1700,21 @@ dialog :is(select, summary):focus-visible {
 .citation-badge:hover { text-decoration: underline; }
 .citation-details { margin-block: .35rem; overflow-wrap: anywhere; }
 .answer-citation-panel:not(:has(> :not([hidden]))) { display: none; }
+
+#scroll { container-type: inline-size; }
+.answer-visualization {
+  display: grid;
+  gap: .55rem;
+  padding: .75rem;
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+.markdown > div > .answer-visualization[data-mode="wide"] {
+  inline-size: min(1024px, 100cqi);
+  margin-inline: calc((100% - min(1024px, 100cqi)) / 2);
+}
+.visualization-path, .visualization-warning, .visualization-status { color: var(--muted); }
+.visualization-status:empty { display: none; }
+.answer-visualization > .scrollable-text { background: var(--surface); }

@@ -8,6 +8,7 @@ import { formulaSource, MathFormulas, type Formula } from './math-formulas.ts'
 import { ConversationDiagrams, type DiagramBlock } from './conversation-diagrams.ts'
 import { MarkdownPreviews } from './markdown-previews.ts'
 import { answerExtensions, type AnswerToken } from './answer-notation.ts'
+import { answerVisualization } from './answer-visualization.ts'
 import { answerCitation } from './answer-citation.ts'
 import type { TurnCitations } from '../state/turn-citations.ts'
 import type { PreviewOwner } from './preview-controls.ts'
@@ -124,7 +125,11 @@ function renderToken(token: MarkdownToken, signal: AbortSignal, depth: number, f
 
   switch (token.type) {
     case 'answerNotation': {
-      const { citation, file } = token
+      const { citation, file, visualization } = token
+      if (visualization && files) {
+        files.panels.push(answerVisualization(visualization, files.files, signal, files.markdown.updateLayout))
+        return null
+      }
       if (citation && files?.citations) {
         const nodes = document.createDocumentFragment()
         for (const id of citation.ids) {
@@ -335,7 +340,7 @@ export function createMarkdownView(target: HTMLElement, scroll: HTMLElement, upg
     else previews.close()
   }
 
-  const view = { renderBody, lexer: () => lexer, formulas, diagrams, previews, useTarget, setActive }
+  const view = { renderBody, updateLayout, lexer: () => lexer, formulas, diagrams, previews, useTarget, setActive }
   return view
 }
 

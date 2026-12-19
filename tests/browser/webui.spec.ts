@@ -11874,3 +11874,57 @@ test('answer citations update in place from explicit turn results and saved hist
   await page.reload()
   await expect(saved.getByRole('link', { name: '1 · example.org' })).toHaveCount(2)
 })
+
+for (const [width, colorScheme] of [[320, 'dark'], [390, 'light'], [1500, 'light']] as const) {
+  test(`answer visualization source fits and supports file operations at ${width}px`, {
+    tag: ['@markdown', '@history', '@workspace', ...(width < 768 ? ['@mobile'] : [])],
+  }, async ({ page, context }) => {
+    await page.setViewportSize({ width, height: 760 })
+    await page.emulateMedia({ colorScheme })
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    const fixture = await installFixture(page)
+    fixture.enableWorkspaceCommands()
+    const source = '<p>Source as text</p>\n<script>document.body.dataset.ran = "yes"</script>\n'
+    fixture.commands.contents.set('/output/chart.html', Buffer.from(source))
+    fixture.commands.contents.set('big.html', Buffer.alloc(10 * 1024 * 1024 + 1))
+    fixture.setRecentItems([agent([
+      'visualize{"path":"/output/chart.html","title":"Chart","mode":"wide"}',
+      'visualize{"path":"missing.html"}',
+      'visualize{"path":"big.html"}',
+    ].join('\n'))])
+    await page.goto('/#/thread/alpha')
+    const card = page.locator('.answer-visualization').filter({ has: page.getByRole('heading', { name: 'Chart' }) })
+    await expect(card.getByText('/output/chart.html · Outside the working directory')).toBeVisible()
+    await expect(page.getByText('/workspace/alpha/missing.html', { exact: true })).toBeVisible()
+    expect(fileReadCommands(fixture)).toEqual([])
+    const button = card.getByRole('button', { name: 'Source', exact: true })
+    await button.focus()
+    await page.keyboard.press('Enter')
+    const html = card.getByLabel('HTML source')
+    await expect(html).toBeVisible()
+    expect(await html.textContent()).toBe(source)
+    await expect(card.locator('iframe, script')).toHaveCount(0)
+    await card.getByRole('button', { name: 'Copy', exact: true }).click()
+    await expect(card.getByRole('status')).toHaveText('Copied')
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(source)
+    const download = page.waitForEvent('download')
+    await card.getByRole('button', { name: 'Save', exact: true }).click()
+    const saved = await download
+    expect(saved.suggestedFilename()).toBe('chart.html')
+    expect(await readFile(await saved.path(), 'utf8')).toBe(source)
+    expect(fileReadCommands(fixture).map(({ args }) => args.slice(0, 2))).toEqual([['/output/chart.html', 'complete']])
+    const dimensions = await card.evaluate(node => {
+      const card = node.getBoundingClientRect()
+      const scroll = node.closest('#scroll')!.getBoundingClientRect()
+      return { width: card.width, left: card.left - scroll.left, right: scroll.right - card.right }
+    })
+    expect(dimensions.left).toBeGreaterThanOrEqual(0)
+    expect(dimensions.right).toBeGreaterThanOrEqual(0)
+    if (width === 1500) expect(dimensions.width).toBe(1024)
+    for (const [name, error] of [['missing.html', 'The file is missing.'], ['big.html', 'The file exceeds the size limit for this operation.']]) {
+      const failed = page.locator('.answer-visualization').filter({ has: page.getByRole('heading', { name, exact: true }) })
+      await failed.getByRole('button', { name: 'Source', exact: true }).click()
+      await expect(failed.getByRole('status')).toHaveText(error)
+    }
+  })
+}
