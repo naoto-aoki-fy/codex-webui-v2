@@ -83,7 +83,7 @@ export function mountAttachments(app: AppState, composer: HTMLFormElement, draft
       return
     }
     const capabilities = app.workspaceFilesystem?.capabilities
-    const destination = app.attachmentUploadDestination
+    const destinationError = app.attachmentUploadDestination.error
     pick.disabled = !app.canAttach
     pickFiles.disabled = !app.canAttach || capabilities?.upload === false
     pickFiles.title = capabilities?.upload === false
@@ -92,7 +92,7 @@ export function mountAttachments(app: AppState, composer: HTMLFormElement, draft
     if (pick.disabled) stopDrag()
     const entries = app.attachments
     const warning = [app.attachmentError, app.attachmentLimitError].filter(Boolean).join(' ')
-    const next = JSON.stringify([warning, !!app.attachmentError, app.canAttach, destination.source, destination.error, capabilities,
+    const next = JSON.stringify([warning, !!app.attachmentError, app.canAttach, destinationError, capabilities,
       entries.map(entry => [entry.id, app.attachmentReady(entry), entry.error, entry.progress])])
     if (next === signature) return
     signature = next
@@ -116,12 +116,11 @@ export function mountAttachments(app: AppState, composer: HTMLFormElement, draft
       state.textContent = entry.error ?? (entry.kind === 'image' ? (entry.url ? '' : 'Validating image…')
         : entry.transfer ? (entry.reference ? 'Checking file…' : `${entry.progress ?? 0} of ${entry.size} bytes sent`)
           : ready ? 'Server path ready'
-            : !entry.reference && destination.error ? destination.error
+            : !entry.reference && destinationError ? destinationError
             : capabilities && (entry.reference ? !capabilities.read : !capabilities.upload)
               ? 'File operations unavailable. Recheck Python in Workspace files.'
             : entry.reference ? 'Verify availability before sending'
-              : destination.source === 'cwd' ? 'Ready to upload to the current thread’s working directory'
-                : 'Ready to upload to the configured attachment directory')
+              : 'Upload pending')
       const action = element('button')
       action.type = 'button'
       action.dataset.attachment = `${entry.id}-action`
@@ -129,7 +128,7 @@ export function mountAttachments(app: AppState, composer: HTMLFormElement, draft
       action.textContent = entry.transfer ? 'Cancel' : entry.reference ? 'Verify file' : 'Upload'
       action.setAttribute('aria-label', `${action.textContent} ${entry.name}`)
       action.disabled = !entry.transfer && (!app.canAttach || (entry.reference
-        ? capabilities?.read === false : capabilities?.upload === false || !!destination.error))
+        ? capabilities?.read === false : capabilities?.upload === false || !!destinationError))
       action.onclick = () => { if (entry.transfer) app.cancelAttachment(entry.id); else void app.prepareAttachment(entry.id) }
       const remove = element('button')
       remove.type = 'button'

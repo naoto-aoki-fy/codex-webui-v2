@@ -98,7 +98,7 @@ Forking requires browser storage to record the attempt. If WebUI reports a stora
 
 From **+**, open **Workspace files** to browse or search the conversation’s server-side working directory, inspect metadata, copy paths or insert a path reference. The composer treats `@` as ordinary text. Use **Attach images**, drag-and-drop or paste to send PNG and JPEG images. Draft images stay in the current tab.
 
-On supported Linux App Servers, **Workspace files** also offers bounded text and image previews, text copying and binary downloads. **Attach files** prepares general files for upload and adds server path references to new turns. With **Attachment directory** blank in **Connection Settings**, uploads go directly into the current thread’s working directory. Set an existing private directory there to use it for every thread on that connection. These operations use sandboxed App Server commands and bundled scripts with Python 3.8 or newer on the host. [Workspace files, attachment limits and retention](workspace-and-attachments.md)
+On supported Linux App Servers, **Workspace files** also offers bounded text and image previews, text copying and binary downloads. General files upload immediately when selected with **Attach files** or dropped into the composer. Sending the message includes their server path references. With **Attachment directory** blank in **Connection Settings**, uploads go directly into the current thread’s working directory. Set an existing private directory there to use it for every thread on that connection. These operations use sandboxed App Server commands and bundled scripts with Python 3.8 or newer on the host. [Workspace files, attachment limits and retention](workspace-and-attachments.md)
 
 ## Configure and use skills
 

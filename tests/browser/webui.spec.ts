@@ -1328,7 +1328,6 @@ for (const choice of ['Insert at top', 'Replace current draft', 'Discard stashed
     const attachments = page.getByRole('region', { name: 'Draft attachments' })
     const upload = async (name: string) => {
       await page.locator('#general-attachment-input').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(name) })
-      await attachments.getByRole('button', { name: `Upload ${name}` }).click()
       await expect(attachments.getByText('Server path ready', { exact: true })).toBeVisible()
     }
     const requests = () => fixture.frames.filter(frame => frame.method === 'turn/start' || frame.method === 'turn/steer')
@@ -6237,7 +6236,7 @@ for (const mobile of [false, true]) {
       const workspaceFiles = attachmentMenu.getByRole('button', { name: 'Workspace files', exact: true })
       const workspace = page.getByRole('dialog', { name: 'Workspace files' })
       const closeWorkspace = workspace.getByRole('button', { name: 'Close', exact: true })
-      const tooltip = 'Local files and draft images stay in this tab. If Attachment directory is blank, uploads go directly into the current thread’s working directory. Uploaded files are referenced by server path.'
+      const tooltip = 'Selected files upload immediately. If Attachment directory is blank, uploads go directly into the current thread’s working directory. Uploaded files are referenced by server path.'
       const recheckHint = 'Recheck Python in Workspace files.'
       const draft = page.getByRole('textbox', { name: 'Message' })
       const execution = page.getByRole('dialog', { name: 'Execution settings' })
@@ -9561,7 +9560,7 @@ test('rechecks Python and previews, copies and downloads bounded workspace conte
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360)
 })
 
-test('uploads and submits file references directly in each selected thread’s working directory by default', { tag: ['@workspace', '@threads', '@composer', '@protocol'] }, async ({ page }) => {
+test('automatically uploads selected files to each thread’s working directory and submits references only on Send', { tag: ['@workspace', '@threads', '@composer', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true)
   fixture.enableWorkspaceCommands()
   await page.goto('/#/thread/alpha')
@@ -9576,32 +9575,37 @@ test('uploads and submits file references directly in each selected thread’s w
     const pick = page.getByRole('button', { name: 'Attach files', exact: true })
     await expect(pick).toBeEnabled()
     await expect(pick).toHaveAccessibleDescription(/blank, uploads go directly into the current thread’s working directory/)
-    const bytes = Buffer.from(name)
-    await page.locator('#general-attachment-input').setInputFiles({
-      name: 'packet.txt', mimeType: 'text/plain', buffer: bytes,
+    const files = (id === alpha.id ? ['packet.txt'] : ['packet.txt', 'notes.txt']).map(filename => ({
+      name: filename, mimeType: 'text/plain', buffer: Buffer.from(`${name} ${filename}`),
+    }))
+    const choosing = page.waitForEvent('filechooser')
+    await pick.click()
+    await (await choosing).setFiles(files)
+    await expect(attachments.getByText('Server path ready', { exact: true })).toHaveCount(files.length)
+    await expect(attachments.getByRole('button', { name: /^Upload / })).toHaveCount(0)
+    expect(fixture.frames.some(frame => frame.method === 'turn/start' && frame.params?.threadId === id)).toBe(false)
+    const paths = files.map(file => {
+      const path = `${cwd}/0123456789abcdef0123456789abcdef-${file.name}`
+      expect(fixture.commands.uploaded.get(path)).toEqual(file.buffer)
+      return `Uploaded server file (path reference): "${path}"`
     })
-    await expect(attachments).toContainText('Ready to upload to the current thread’s working directory')
-    await attachments.getByRole('button', { name: 'Upload packet.txt' }).click()
-    await expect(attachments).toContainText('Server path ready')
-    const path = `${cwd}/0123456789abcdef0123456789abcdef-packet.txt`
-    expect(fixture.commands.uploaded.get(path)).toEqual(bytes)
     await draft.fill('Check this file')
     await send.click()
     await expect.poll(() => fixture.frames.find(frame => frame.method === 'turn/start' && frame.params?.threadId === id)?.params?.input)
-      .toEqual([{ type: 'text', text: `Check this file\nUploaded server file (path reference): "${path}"`, text_elements: [] }])
+      .toEqual([{ type: 'text', text: ['Check this file', ...paths].join('\n'), text_elements: [] }])
   }
-  expect(fixture.commands.uploaded.size).toBe(2)
+  expect(fixture.commands.uploaded.size).toBe(3)
   const uploads = fixture.frames.filter(frame => frame.method === 'command/exec'
     && (frame.params?.command as string[])[3].includes('def upload('))
   expect(uploads.map(frame => (frame.params?.command as string[]).slice(4, 6)))
-    .toEqual([[alpha.cwd, 'cwd'], [beta.cwd, 'cwd']])
+    .toEqual([[alpha.cwd, 'cwd'], [beta.cwd, 'cwd'], [beta.cwd, 'cwd']])
   await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
   const directory = page.getByLabel('Attachment directory on App Server')
   await expect(directory).toHaveValue('')
   await expect(directory).toHaveAccessibleDescription(/Leave blank to upload directly into the current thread’s working directory/)
 })
 
-test('disables upload when the thread has no valid working directory and enables it with an explicit destination', { tag: ['@workspace', '@threads', '@composer'] }, async ({ page }) => {
+test('holds files for explicit upload when the thread has no valid working directory', { tag: ['@workspace', '@threads', '@composer'] }, async ({ page }) => {
   const fixture = await installFixture(page, '**/codex/ws', false, true)
   fixture.setThreadCwd('alpha', '')
   fixture.setThreadCwd('beta', 'relative/beta')
@@ -9626,6 +9630,7 @@ test('disables upload when the thread has no valid working directory and enables
   await page.getByLabel('Attachment directory on App Server').fill('/safe/attachments')
   await page.getByRole('button', { name: 'Save and Connect' }).click()
   await expect(upload).toBeEnabled()
+  expect(fixture.commands.uploaded.size).toBe(0)
   await upload.click()
   await expect(attachments).toContainText('Server path ready')
   expect([...fixture.commands.uploaded]).toEqual([
@@ -9633,7 +9638,7 @@ test('disables upload when the thread has no valid working directory and enables
   ])
 })
 
-test('prioritizes the configured attachment directory, prepares references separately and revalidates saved drafts after reload', { tag: ['@workspace', '@threads', '@composer', '@persistence', '@protocol'] }, async ({ page }) => {
+test('automatically uploads picked and dropped files to the configured directory and revalidates saved drafts after reload', { tag: ['@workspace', '@threads', '@composer', '@persistence', '@protocol'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   fixture.enableWorkspaceCommands()
   fixture.deferSubmit()
@@ -9647,8 +9652,6 @@ test('prioritizes the configured attachment directory, prepares references separ
   await page.locator('#general-attachment-input').setInputFiles({
     name: 'packet.zip', mimeType: 'application/zip', buffer: Buffer.from([255, 0, 128]),
   })
-  await expect(send).toBeDisabled()
-  await attachments.getByRole('button', { name: 'Upload packet.zip' }).click()
   await expect(attachments).toContainText('Server path ready')
   const path = [...fixture.commands.uploaded.keys()][0]
   expect(path).toBe('/safe/attachments/0123456789abcdef0123456789abcdef-packet.zip')
@@ -9675,13 +9678,17 @@ test('prioritizes the configured attachment directory, prepares references separ
   fixture.releaseSubmit()
   await expect(attachments.getByRole('button', { name: 'Remove packet.zip' })).toHaveCount(0)
   await expect(attachments.getByRole('button', { name: 'Remove later.txt' })).toBeVisible()
+  await expect(attachments).toContainText('Server path ready')
   await expect(draft).toHaveValue('An edit while sending')
   const inspect = page.getByRole('button', { name: /Inspect uploaded file.*packet.zip/ })
   expect(fixture.frames.filter(frame => frame.method === 'fs/getMetadata' && frame.params?.path === path)).toHaveLength(0)
   await inspect.click()
   await expect(page.getByRole('dialog', { name: 'Workspace files' }).getByRole('button', { name: 'Download file' })).toBeVisible()
   expect(fixture.frames.filter(frame => frame.method === 'fs/getMetadata' && frame.params?.path === path)).toHaveLength(1)
-  expect([...fixture.commands.uploaded.keys()]).toEqual([path])
+  expect([...fixture.commands.uploaded]).toEqual([
+    [path, Buffer.from([255, 0, 128])],
+    ['/safe/attachments/0123456789abcdef0123456789abcdef-later.txt', Buffer.from('keep')],
+  ])
 })
 
 test('keeps transfer operations in their originating draft and reports cancellation, errors and connection loss', { tag: ['@workspace', '@composer', '@connection', '@protocol'] }, async ({ page, baseURL }) => {
@@ -9707,10 +9714,11 @@ test('keeps transfer operations in their originating draft and reports cancellat
     await page.locator('#general-attachment-input').setInputFiles({
       name, mimeType: 'application/octet-stream', buffer: Buffer.from('12345'),
     })
-    await attachments.getByRole('button', { name: `Upload ${name}` }).click()
   }
+  await page.getByRole('textbox', { name: 'Message' }).fill('Keep this draft')
   await attach('hold-thread.bin')
   await expect(attachments.getByRole('progressbar')).toHaveAttribute('value', '5')
+  await expect(send).toBeDisabled()
   await page.evaluate(() => { location.hash = '#/thread/beta' })
   await expect(page.getByRole('heading', { name: 'Beta', exact: true })).toBeVisible()
   await expect(attachments).toBeHidden()
@@ -9722,6 +9730,7 @@ test('keeps transfer operations in their originating draft and reports cancellat
   await attachments.getByRole('button', { name: 'Cancel hold-cancel.bin' }).click()
   await expect(attachments).toContainText('Attachment preparation cancelled')
   fixture.commands.release()
+  expect([...fixture.commands.uploaded.keys()].some(path => path.endsWith('hold-cancel.bin'))).toBe(false)
   await expect(send).toBeDisabled()
   await attachments.getByRole('button', { name: 'Remove hold-cancel.bin' }).click()
   await attach('denied.bin')

@@ -119,19 +119,22 @@ export class Attachments {
     let total = scoped.reduce((sum, entry) => sum + entry.size, 0)
     let localCount = local.length
     let localSize = local.reduce((sum, entry) => sum + entry.size, 0)
+    const added: Attachment[] = []
     for (const file of files) {
       if (count >= uploadCountLimit || total + file.size > uploadTotalLimit || file.size > transferLimit
         || localSize + file.size > 2 * uploadTotalLimit || localCount >= 32) {
         draft.error = 'Choose up to 4 files per draft, 10 MiB each and 20 MiB total. Remove unused files from other drafts if needed.'
         break
       }
-      draft.entries.push({ id: ++this.serial, kind: 'file', name: file.name.slice(-255), size: file.size, file })
+      added.push({ id: ++this.serial, kind: 'file', name: file.name.slice(-255), size: file.size, file })
       count++
       total += file.size
       localSize += file.size
       localCount++
     }
+    draft.entries.push(...added)
     this.changed()
+    return added
   }
 
   async prepare(

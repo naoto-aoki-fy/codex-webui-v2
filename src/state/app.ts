@@ -1143,7 +1143,7 @@ export class AppState {
       this.attachmentDrafts.warn(key, `${capabilities.message} Recheck Python in Workspace files.`)
       return
     }
-    this.attachmentDrafts.addFiles(key, files)
+    for (const entry of this.attachmentDrafts.addFiles(key, files)) void this.prepareAttachment(entry.id)
   }
 
   dropAttachments(files: FileList) {
@@ -1169,13 +1169,15 @@ export class AppState {
     const destination = this.attachmentUploadDestination
     const key = this.attachmentKey(this.activeId)
     const entry = this.attachmentDrafts.entries(key).find(candidate => candidate.id === id)
-    if (!entry || (!entry.reference && destination.error)) return
-    const capabilities = await fs.check()
-    if (this.workspaceFilesystem !== fs) return
-    if (entry.reference ? !capabilities.read : !capabilities.upload) return
+    if (entry?.kind !== 'file') return
+    if (entry.reference ? fs.capabilities?.read === false : destination.error || fs.capabilities?.upload === false) return
     return this.attachmentDrafts.prepare(key, id, fs.session, async (entry, signal, progress) => {
       if (entry.file) return fs.upload(destination, entry.file, cwd, signal, progress)
       const reference = entry.reference!
+      const capabilities = await fs.check()
+      signal.throwIfAborted()
+      if (this.workspaceFilesystem !== fs) throw new Error('Connection changed while checking the file.')
+      if (!capabilities.read) throw new Error(`${capabilities.message} Recheck Python in Workspace files.`)
       await fs.verify(reference.path, entry.size, reference.checksum, cwd, signal)
       return reference
     })

@@ -65,7 +65,6 @@ async function verifyTransfers(page, url) {
     name: 'browser-fixture.zip', mimeType: 'application/zip', buffer: Buffer.from([255, 0, 128, 123]),
   })
   const attachments = page.getByRole('region', { name: 'Draft attachments' })
-  await attachments.getByRole('button', { name: 'Upload browser-fixture.zip' }).click()
   await expect(attachments).toContainText('Server path ready')
   await page.reload()
   await attachments.getByRole('button', { name: 'Verify file browser-fixture.zip' }).click()
