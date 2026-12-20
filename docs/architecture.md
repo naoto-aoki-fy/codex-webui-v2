@@ -175,7 +175,9 @@ HTML cards read complete UTF-8 bytes on demand through the 10 MiB workspace limi
 
 ### Conversation diagrams
 
-Only Codex reply items opt in to diagram rendering. Top-level and nested fences use the same closing-fence check and original-code copy action. Diagram work starts within 600 CSS pixels of the conversation viewport, with visible blocks first. The timeline keeps the reading anchor or follows the latest content when source becomes a diagram. Unchanged blocks keep their preview and selection across streaming updates. Source selections are retained in tab memory for recently visited responses, including across a thread switch.
+Top-level and nested fences use the same closing-fence check and original-code copy action. Diagram work starts within 600 CSS pixels of the active scroll viewport, with visible blocks first. The timeline keeps the reading anchor or follows the latest content when source becomes a diagram. Unchanged blocks keep their preview and selection across streaming updates. Source selections are retained in tab memory for recently visited responses, including across a thread switch.
+
+The browser preference for Mermaid rendering defaults to off. Enabling it lets nearby Mermaid fences use the shared diagram queue in conversations and Markdown previews. Turning it off retires pending Mermaid requests, removes the iframe, and restores source while SVG rendering continues.
 
 The UI serializes Mermaid requests through a MessageChannel to a dedicated sandboxed iframe. The renderer has an opaque origin and a hash-based CSP that blocks resource requests from the document. Mermaid uses strict security and disables HTML labels, frontmatter and directives. The input limit is 32,768 UTF-16 code units, Mermaid's edge limit is 300, and the startup and rendering deadlines are ten and four seconds. A theme change rerenders Mermaid. Switching threads, replacing a pending diagram, disconnecting, or entering Standby retires the corresponding requests. The source remains available if a job fails or expires.
 

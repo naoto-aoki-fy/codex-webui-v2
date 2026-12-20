@@ -296,7 +296,7 @@ Publish `assets/mathjax-4.1.3-<content-hash>/` with the rest of `dist/`, includi
 
 ### Conversation diagrams
 
-Publish `assets/mermaid-12.4.1-<content-hash>/` with the rest of `dist/`. It contains the renderer HTML and license. Vite embeds the fixed official Mermaid browser build in that HTML, which the WebUI fetches relative to the page only when a complete Mermaid fence reaches the rendering queue. Serve `renderer.html` as `text/html` and preserve its generated CSP and script bytes. The same static files work at the site root and under the GitHub Pages repository path.
+Publish `assets/mermaid-12.4.1-<content-hash>/` with the rest of `dist/`. It contains the renderer HTML and license. Vite embeds the fixed official Mermaid browser build in that HTML. When Mermaid rendering is enabled in browser settings, the WebUI fetches the document relative to the page when a complete Mermaid fence reaches the rendering queue. Serve `renderer.html` as `text/html` and preserve its generated CSP and script bytes. The same static files work at the site root and under the GitHub Pages repository path.
 
 On deployments with a restrictive application CSP, allow the local renderer document in `frame-src` and `blob:` in `img-src`. The renderer document has its own hash-based CSP. If the host also sets a CSP header on the renderer response, its `script-src` must allow the two generated hashes and its style policy must allow Mermaid's inline styles. Apply the app's script policy to the app document. The standard Nginx static locations serve the renderer under the existing site access policy. The GitHub Pages WebSocket proxy continues to serve only WebSocket traffic.
 
@@ -323,7 +323,7 @@ Verify both `200` and conditional `304` responses. For a production deployment, 
 
 ### Verify library caching
 
-Check the hashed Mermaid renderer, MathJax startup script, a CommonHTML font, and both licenses against the cache policy above. Open a conversation containing a Mermaid diagram and a formula, navigate away, and revisit it. Chrome should reuse the renderer, scripts, and fonts from its cache. Request a missing file in each hashed library directory and check that the `404` carries no immutable directive.
+Check the hashed Mermaid renderer, MathJax startup script, a CommonHTML font, and both licenses against the cache policy above. Enable **Render Mermaid diagrams in conversations** under **Connection Settings → History & Attachments**. Open a conversation containing a Mermaid diagram and a formula, navigate away, and revisit it. Chrome should reuse the renderer, scripts, and fonts from its cache. Request a missing file in each hashed library directory and check that the `404` carries no immutable directive.
 
 ## Troubleshooting
 

@@ -26,6 +26,10 @@ const mathJaxStartup = /\/assets\/mathjax-4\.1\.3-[0-9a-f]{16}\/startup\.js$/
 const mathJaxFont = /\/assets\/mathjax-4\.1\.3-[0-9a-f]{16}\/mathjax-newcm\/chtml\/woff2\/[^/]+\.woff2$/
 const mermaidRenderer = /\/assets\/mermaid-12\.4\.1-[0-9a-f]{16}\/renderer\.html$/
 
+async function optInToMermaid(page: Page) {
+  await page.addInitScript(() => localStorage.setItem('codex-webui.v2.render-mermaid', 'on'))
+}
+
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQMgkDAAD4AJ3MaiF4AAAAAElFTkSuQmCC', 'base64')
 const imageUrl = `data:image/png;base64,${png.toString('base64')}`
 const agent = (text: string) => ({ id: 'response', type: 'agentMessage', text })
@@ -3179,6 +3183,7 @@ test('shares rich Markdown across saved message inputs and proposed and executio
   tag: ['@history', '@composer', '@markdown'],
 }, async ({ page }) => {
   const fixture = await installFixture(page)
+  await optInToMermaid(page)
   const input = sharedMarkdown()
   fixture.setRecentItems([
     { id: 'rich-prompt', type: 'userMessage', content: [input, input].map(text => ({ type: 'text', text, text_elements: [] })) },
@@ -3540,6 +3545,7 @@ for (const width of [1280, 390, 320]) {
     await page.setViewportSize({ width, height: 760 })
     await page.emulateMedia({ colorScheme: 'light' })
     const fixture = await installFixture(page)
+    await optInToMermaid(page)
     fixture.setRecentItems([agent(diagramFence('mermaid', japanesePaletteFlow))])
     await page.goto('/#/thread/alpha')
     const block = page.locator('[data-turn-id=recent] .diagram-block')
@@ -3633,6 +3639,7 @@ test('preserves authored Mermaid colors even when they match default paint', { t
     linkStyle 0 stroke:#333333
     linkStyle 1 stroke:#ff00ab`
   const fixture = await installFixture(page)
+  await optInToMermaid(page)
   fixture.setRecentItems([agent(diagramFence('mermaid', source))])
   await page.emulateMedia({ colorScheme: 'light' })
   await page.goto('/#/thread/alpha')
@@ -3733,6 +3740,7 @@ const paletteExamples: { type: string; source: string; probes: PaintProbe[] }[] 
 for (const { type, source, probes } of paletteExamples) {
   test(`themes Mermaid ${type} shapes, text and lines in both OS schemes`, { tag: ['@markdown', '@history'] }, async ({ page }) => {
     const fixture = await installFixture(page)
+    await optInToMermaid(page)
     fixture.setRecentItems([agent(diagramFence('mermaid', source))])
     await page.emulateMedia({ colorScheme: 'light' })
     await page.goto('/#/thread/alpha')
@@ -3762,6 +3770,7 @@ test('keeps Mermaid pie and XY series and legend colors aligned in both OS schem
   bar "Second bar" [14, 16, 36]
   line "Second line" [8, 15, 17]`
   const fixture = await installFixture(page)
+  await optInToMermaid(page)
   fixture.setRecentItems([agent([pie, xy].map(source => diagramFence('mermaid', source)).join('\n\n'))])
   await page.emulateMedia({ colorScheme: 'light' })
   await page.goto('/#/thread/alpha')
@@ -3832,6 +3841,7 @@ test('displays Mermaid Gantt statuses and rotates milestones about their center 
     section Second
     Milestone :milestone, mark, 2026-12-08, 0d`
   const fixture = await installFixture(page)
+  await optInToMermaid(page)
   fixture.setRecentItems([agent(diagramFence('mermaid', gantt))])
   await page.emulateMedia({ colorScheme: 'light' })
   await page.goto('/#/thread/alpha')
@@ -3890,6 +3900,7 @@ test('preserves authored Mermaid C4 and Venn paint and maps Sankey gradients to 
     style A fill:#ececff,stroke:#9370db,color:#333333`
   const sankey = 'sankey-beta\nA,B,3\nB,C,1'
   const fixture = await installFixture(page)
+  await optInToMermaid(page)
   fixture.setRecentItems([agent([c4, venn, sankey].map(source => diagramFence('mermaid', source)).join('\n\n'))])
   await page.emulateMedia({ colorScheme: 'light' })
   await page.goto('/#/thread/alpha')
@@ -3963,6 +3974,7 @@ const normalizedMermaidExamples = [
 for (const { type, source } of normalizedMermaidExamples) {
   test(`renders Mermaid ${type} with its normalized SVG in both OS schemes`, { tag: ['@markdown', '@history'] }, async ({ page }) => {
     const fixture = await installFixture(page)
+    await optInToMermaid(page)
     fixture.setRecentItems([agent(diagramFence('mermaid', source))])
     await page.emulateMedia({ colorScheme: 'light' })
     await page.goto('/#/thread/alpha')
@@ -4031,6 +4043,7 @@ test('renders closed Codex diagram fences as they stream and copies the original
   tag: ['@markdown', '@history', '@connection', '@persistence'],
 }, async ({ page }) => {
   const fixture = await installFixture(page)
+  await optInToMermaid(page)
   await page.addInitScript(() => {
     const copied: string[] = []
     Reflect.set(window, 'diagramCopies', copied)
@@ -4085,8 +4098,77 @@ test('renders closed Codex diagram fences as they stream and copies the original
   await expect(page.locator('[data-turn-id=recent] svg')).toHaveCount(0)
 })
 
+test('opts in to Mermaid rendering, cancels a pending load and persists the choice', {
+  tag: ['@connection', '@history', '@markdown', '@persistence'],
+}, async ({ page }) => {
+  const fixture = await installFixture(page)
+  const release = Promise.withResolvers<void>()
+  let loads = 0
+  await page.route(mermaidRenderer, async route => {
+    if (++loads === 1) await release.promise
+    await route.continue().catch(() => {})
+  })
+  fixture.setRecentItems([agent(`${diagramFence('mermaid', flowchart)}\n\n${diagramFence('svg', svgDiagram)}`)])
+  await page.goto('/#/thread/alpha')
+  const frame = page.locator('iframe.mermaid-renderer-frame')
+  const answer = page.locator('[data-turn-id=recent]')
+  const source = answer.getByLabel('mermaid code', { exact: true })
+  const svg = answer.getByRole('img', { name: 'Colored shapes' })
+  const image = answer.locator('.mermaid-preview img')
+  await expect(svg).toBeVisible()
+  await expect(source).toHaveText(flowchart)
+  await expect(source).toBeVisible()
+  await expect(frame).toHaveCount(0)
+  expect(loads).toBe(0)
+  const svgUrl = await svg.getAttribute('src')
+
+  const toggle = page.getByRole('checkbox', { name: 'Render Mermaid diagrams in conversations' })
+  const openSettings = async () => {
+    await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
+    await expect(toggle).toBeVisible()
+  }
+  const closeSettings = page.getByRole('button', { name: 'Close settings', exact: true })
+  await openSettings()
+  try {
+    await expect(toggle).not.toBeChecked()
+    await toggle.check()
+    await expect.poll(() => loads).toBe(1)
+    await expect(frame).toBeAttached()
+    await toggle.uncheck()
+    await expect(frame).toHaveCount(0)
+  } finally {
+    release.resolve()
+  }
+  await expect(source).toBeVisible()
+  await expect(image).toHaveCount(0)
+  await toggle.check()
+  await closeSettings.click()
+  await expect(image).toBeVisible()
+  expect(loads).toBe(2)
+  await expect(svg).toHaveAttribute('src', svgUrl!)
+
+  await page.reload()
+  await expect(image).toBeVisible()
+  const imageUrl = await image.getAttribute('src')
+  await openSettings()
+  await expect(toggle).toBeChecked()
+  await toggle.uncheck()
+  await closeSettings.click()
+  await expect(frame).toHaveCount(0)
+  await expect(source).toBeVisible()
+  await expect(image).toHaveCount(0)
+  expect(await page.evaluate(url => fetch(url!).then(() => true, () => false), imageUrl)).toBe(false)
+  const completedLoads = loads
+  await page.reload()
+  await expect(svg).toBeVisible()
+  await expect(source).toBeVisible()
+  await expect(frame).toHaveCount(0)
+  expect(loads).toBe(completedLoads)
+})
+
 test('falls back for malformed or unsafe diagrams without loading response resources', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
+  await optInToMermaid(page)
   const rejectedMermaid = [
     'flowchart LR\n  A -->',
     '---\nconfig:\n  securityLevel: loose\n---\nflowchart LR\n  A --> B',
@@ -4129,6 +4211,7 @@ test('falls back for malformed or unsafe diagrams without loading response resou
 
 test('keeps Mermaid source when the local renderer cannot load', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
+  await optInToMermaid(page)
   fixture.setRecentItems([agent(diagramFence('mermaid', flowchart) + '\n\n' + diagramFence('svg', animatedDiagram))])
   await page.route(mermaidRenderer, route => route.abort())
   await page.goto('/#/thread/alpha')
@@ -4201,6 +4284,7 @@ for (const width of [1280, 320, 390]) {
 
 test('updates Mermaid for the theme and preserves source selection across history navigation', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
+  await optInToMermaid(page)
   fixture.setRecentItems([agent(diagramFence('mermaid', flowchart))])
   await page.emulateMedia({ colorScheme: 'light' })
   await page.goto('/#/thread/alpha')
@@ -4225,6 +4309,7 @@ test('updates Mermaid for the theme and preserves source selection across histor
 for (const transition of ['thread switch', 'disconnect', 'Standby', 'response replacement'] as const) {
   test(`retires pending diagrams on ${transition}`, { tag: ['@markdown', '@history', '@connection'] }, async ({ page }) => {
     const fixture = await installFixture(page)
+    await optInToMermaid(page)
     const release = Promise.withResolvers<void>()
     const requested = Promise.withResolvers<void>()
     let loads = 0
@@ -4266,6 +4351,7 @@ for (const transition of ['thread switch', 'disconnect', 'Standby', 'response re
 
 test('keeps the reading anchor when a delayed diagram changes response height', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
+  await optInToMermaid(page)
   const release = Promise.withResolvers<void>()
   await page.route(mermaidRenderer, async route => {
     await release.promise
@@ -4401,6 +4487,7 @@ test('uses standard rich Markdown inside previews and isolates inner failures an
   tag: ['@markdown', '@history'],
 }, async ({ page }) => {
   const fixture = await installFixture(page)
+  await optInToMermaid(page)
   const remote = 'https://preview-resource.invalid'
   const requests: string[] = []
   await page.route(`${remote}/**`, route => {
@@ -4504,6 +4591,7 @@ test('reads Markdown preview files only on click and retires an expanded read on
 for (const transition of ['thread switch', 'Standby'] as const) {
   test(`retires Markdown preview rendering on ${transition}`, { tag: ['@markdown', '@history', '@connection'] }, async ({ page }) => {
     const fixture = await installFixture(page)
+    await optInToMermaid(page)
     const release = Promise.withResolvers<void>()
     let loads = 0
     await page.route(mermaidRenderer, async route => {
@@ -10737,6 +10825,7 @@ for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark'] as 
     await page.setViewportSize({ width, height: 780 })
     await page.emulateMedia({ colorScheme })
     const fixture = await installFixture(page)
+    await optInToMermaid(page)
     fixture.enableWorkspaceCommands()
     const path = `${alpha.cwd}/README.MD`
     const linked = `${alpha.cwd}/assets/design.markdown`
@@ -10832,6 +10921,7 @@ for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark'] as 
     await (await openSidebarOptions(page)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
     if (width < 768) await page.getByRole('button', { name: 'History & Attachments', exact: true }).click()
     await page.getByRole('checkbox', { name: 'Render math formulas in conversations' }).uncheck()
+    await page.getByRole('checkbox', { name: 'Render Mermaid diagrams in conversations' }).uncheck()
     await page.getByRole('button', { name: 'Close settings', exact: true }).click()
     const closeThreads = page.getByRole('button', { name: 'Close threads', exact: true })
     if (width < 768 && await closeThreads.isVisible()) await closeThreads.click()
@@ -10842,6 +10932,13 @@ for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark'] as 
     await workspace.getByRole('button', { name: 'File · README.MD' }).click()
     await expect(doc(workspace).locator('.markdown-math')).toHaveText('$x^2$')
     await expect(doc(workspace).locator('mjx-container')).toHaveCount(0)
+    for (const preview of [doc(conversationFile), doc(workspace)]) {
+      await expect(preview.getByLabel('mermaid code', { exact: true }).first()).toHaveText(flowchart)
+      await expect(preview.getByLabel('mermaid code', { exact: true }).first()).toBeVisible()
+      await expect(preview.locator('.mermaid-preview img')).toHaveCount(0)
+    }
+    await expect(doc(workspace).getByRole('img', { name: 'Colored shapes' }).first()).toBeVisible()
+    await expect(page.locator('iframe.mermaid-renderer-frame')).toHaveCount(0)
   })
 }
 

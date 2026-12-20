@@ -40,7 +40,9 @@ Fenced `markdown` and `md` blocks display as previews after the closing fence ar
 
 Previews support tables, lists, quotes, code, formulas and diagrams. A Markdown fence inside another Markdown fence stays as source. Local links resolve from the conversation's working directory or, within a file preview, from that file's directory. An invalid diagram or formula keeps its source in place.
 
-Complete `mermaid` and `svg` fences render as diagrams in the same places. While the fence is open or if rendering fails, the block shows its source. Choose **Source** or **Diagram** in the block header to switch views. **Enlarge diagram** opens a full-screen view that can scroll. Press Escape or use **Close enlarged diagram** to return. Copy in the header copies the original code, and **Copy response** copies the original Markdown.
+Complete `svg` fences can render as diagrams. Mermaid fences show source by default. Enable **Render Mermaid diagrams in conversations** under **Connection Settings → History & Attachments** to render them on demand in conversations and Markdown files. The browser remembers the preference. Turning it off cancels pending Mermaid renders and returns diagrams to source.
+
+While a diagram fence is open or if rendering fails, the block shows its source. Choose **Source** or **Diagram** in the block header to switch views. **Enlarge diagram** opens a full-screen view that can scroll. Press Escape or use **Close enlarged diagram** to return. Copy in the header copies the original code, and **Copy response** copies the original Markdown.
 
 Mermaid diagrams follow the system color scheme. Light mode uses Mermaid’s default colors, transparency and shadows. Dark mode uses a black canvas and adapts Mermaid’s default colors for contrast. Colors specified in the diagram source are preserved in both modes, including transparent colors. Pie, XY, radar and Gantt charts use the same theme policy as other diagrams. Journey, radar, mindmap and horizontal and vertical timeline diagrams can display as previews. Scroll wide Mermaid diagrams horizontally to read them at their original size.
 

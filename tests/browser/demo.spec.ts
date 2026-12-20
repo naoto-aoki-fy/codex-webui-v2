@@ -364,7 +364,17 @@ test('loads and reloads the lazy demo from a production build at a Pages subpath
     expect(requested.some(path => path.includes('/' + mermaidPath) || path.includes('/' + mathPath))).toBe(false)
     for (const prefix of ['/', base]) {
       await normal.goto(origin + prefix + '?demo=0#/thread/normal-thread')
-      const image = normal.locator('[data-turn-id=diagram-turn] .diagram-preview img')
+      const turn = normal.locator('[data-turn-id=diagram-turn]')
+      const image = turn.locator('.diagram-preview img')
+      await expect(turn.locator('mjx-container[jax="CHTML"]')).toBeVisible()
+      if (prefix === '/') {
+        await expect(turn.getByLabel('mermaid code', { exact: true })).toBeVisible()
+        await expect(image).toHaveCount(0)
+        expect(requested).not.toContain(prefix + rendererPath)
+        await (await openSidebarOptions(normal)).getByRole('button', { name: 'Connection Settings', exact: true }).click()
+        await normal.getByRole('checkbox', { name: 'Render Mermaid diagrams in conversations' }).check()
+        await normal.getByRole('button', { name: 'Close settings', exact: true }).click()
+      }
       await expect(image).toBeVisible()
       await expect.poll(() => image.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBeGreaterThan(0)
       expect(await image.evaluate(async (node: HTMLImageElement) => {
@@ -373,7 +383,6 @@ test('loads and reloads the lazy demo from a production build at a Pages subpath
         return root.style.backgroundColor
       })).toBe('rgb(0, 0, 0)')
       expect(requested.filter(path => path === prefix + rendererPath)).toHaveLength(1)
-      await expect(normal.locator('[data-turn-id=diagram-turn] mjx-container[jax="CHTML"]')).toBeVisible()
       await normal.evaluate(() => document.fonts.ready.then(() => undefined))
       expect(requested.filter(path => path === prefix + mathStartup)).toHaveLength(1)
       expect(requested.some(path => path.startsWith(prefix + mathPath + 'mathjax-newcm/chtml/woff2/')

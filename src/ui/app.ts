@@ -166,6 +166,13 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
     presentation.set('render-math', renderMath.checked ? '' : 'off')
     timeline.setMathEnabled(renderMath.checked)
   }
+  const renderMermaid = byId<HTMLInputElement>('render-mermaid')
+  renderMermaid.checked = presentation.get('render-mermaid') === 'on'
+  timeline.setMermaidEnabled(renderMermaid.checked)
+  renderMermaid.onchange = () => {
+    presentation.set('render-mermaid', renderMermaid.checked ? 'on' : '')
+    timeline.setMermaidEnabled(renderMermaid.checked)
+  }
   const sidebar = mountSidebarLayout(layout, mobile, !app.activeId, demo ? new Preferences(undefined, true) : undefined)
   const create = document.querySelectorAll<HTMLAnchorElement>('a[data-sidebar-action="new"]')
   const standbyControls = document.querySelectorAll<HTMLButtonElement>('button[data-sidebar-action="standby"]')

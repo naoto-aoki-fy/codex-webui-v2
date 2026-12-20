@@ -373,6 +373,8 @@ export class Timeline {
 
   setMathEnabled(enabled: boolean) { this.markdown.formulas.setEnabled(enabled) }
 
+  setMermaidEnabled(enabled: boolean) { this.markdown.diagrams.setMermaidEnabled(enabled) }
+
   metadata(conversation: Conversation | undefined, snapshot?: Snapshot, modeTurns?: ReadonlySet<string>) {
     const previous = this.snapshot
     this.snapshot = snapshot

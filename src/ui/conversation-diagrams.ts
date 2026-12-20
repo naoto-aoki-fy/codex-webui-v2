@@ -164,6 +164,7 @@ export class ConversationDiagrams {
   private observer!: IntersectionObserver
   private readonly scrolls: HTMLElement[] = []
   private active = false
+  private mermaidEnabled = false
   private busy = false
   private rendering?: DiagramBlock
   private generation = 0
@@ -228,6 +229,23 @@ export class ConversationDiagrams {
     this.schedule()
   }
 
+  setMermaidEnabled(enabled: boolean) {
+    if (this.mermaidEnabled === enabled) return
+    this.mermaidEnabled = enabled
+    if (!enabled) {
+      this.cancel()
+      this.update(() => {
+        for (const entry of this.entries.values()) {
+          if (entry.language !== 'mermaid') continue
+          entry.attempted = undefined
+          entry.result = undefined
+          entry.pause()
+        }
+      })
+    }
+    this.schedule()
+  }
+
   private cancel() {
     this.generation++
     this.renderer.reset()
@@ -272,6 +290,7 @@ export class ConversationDiagrams {
     let closest: DiagramBlock | undefined
     let distance = Infinity
     for (const entry of this.nearby) {
+      if (entry.language === 'mermaid' && !this.mermaidEnabled) continue
       if (!scroll.contains(entry.node) || entry.attempted === this.theme(entry)) continue
       const { top, bottom, height } = entry.node.getBoundingClientRect()
       const gap = Math.max(viewport.top - bottom, top - viewport.bottom, 0)
