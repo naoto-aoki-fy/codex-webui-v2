@@ -25,7 +25,7 @@ function workspaceEntries(entries: FsReadDirectoryEntry[], path: string, platfor
 }
 
 export function mountWorkspace(app: AppState, target: HTMLElement, input: HTMLInputElement,
-  useDefault = (path: string) => { input.value = path },
+  { applyOnBrowse = false, useDefault = (path: string) => { input.value = path } } = {},
 ) {
   const known = element('select')
   known.setAttribute('aria-label', 'Workspace starting locations')
@@ -47,7 +47,7 @@ export function mountWorkspace(app: AppState, target: HTMLElement, input: HTMLIn
     if (parent) void load(parent)
   })
   const retry = button('Retry directory', () => { void load(currentPath) })
-  const select = button('Use this directory', async () => {
+  const select = applyOnBrowse ? button('Close directory browser', close) : button('Use this directory', async () => {
     const request = ++revision
     const originalInput = inputRevision
     const path = currentPath
@@ -62,10 +62,8 @@ export function mountWorkspace(app: AppState, target: HTMLElement, input: HTMLIn
           status.textContent = 'The directory is available. Your edited path was kept.'
           return
         }
-        input.value = path
-        input.dispatchEvent(new Event('input', { bubbles: true }))
-        input.focus()
-        panel.hidden = true
+        setPath(path)
+        close()
       })
     } catch (error) {
       standby.render(() => {
@@ -77,13 +75,23 @@ export function mountWorkspace(app: AppState, target: HTMLElement, input: HTMLIn
   })
   known.onchange = () => {
     if (!known.value) return
-    input.value = known.value
-    input.dispatchEvent(new Event('input', { bubbles: true }))
+    setPath(known.value)
     if (!panel.hidden) void load(input.value)
     known.selectedIndex = 0
   }
   panel.append(location, up, select, status, retry, directories)
   target.append(known, browse, panel)
+
+  function setPath(path: string) {
+    input.value = path
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+
+  function close() {
+    revision++
+    input.focus()
+    panel.hidden = true
+  }
 
   function owns(request: number) {
     return request === revision && ownedSession === app.projects
@@ -91,6 +99,7 @@ export function mountWorkspace(app: AppState, target: HTMLElement, input: HTMLIn
 
   async function load(path: string) {
     const request = ++revision
+    const originalInput = inputRevision
     const source = document.activeElement
     const restoreFocus = (button: HTMLButtonElement) => {
       if (document.activeElement === source || (document.activeElement === document.body && !source?.isConnected)) button.focus()
@@ -98,7 +107,7 @@ export function mountWorkspace(app: AppState, target: HTMLElement, input: HTMLIn
     currentPath = path
     panel.hidden = false
     retry.hidden = true
-    select.disabled = true
+    select.disabled = !applyOnBrowse
     up.disabled = !workspaceParent(path, app.platformFamily)
     location.textContent = path
     status.textContent = 'Loading directories…'
@@ -120,6 +129,9 @@ export function mountWorkspace(app: AppState, target: HTMLElement, input: HTMLIn
       }
       standby.render(() => {
         if (!owns(request)) return
+        if (applyOnBrowse && input.value !== path && inputRevision === originalInput && !input.matches(':disabled')) {
+          setPath(path)
+        }
         showPage(0)
         select.disabled = false
         restoreFocus(select)

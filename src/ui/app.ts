@@ -114,10 +114,13 @@ export function mount(app: AppState, clearFavicon?: () => void, canUseSharedWork
   const newComposerFeedback = byId('new-thread-composer-feedback')
   const newFields = byId<HTMLFieldSetElement>('new-thread-settings-fields')
   const toggleNewSettings = byId<HTMLButtonElement>('toggle-new-settings')
-  const workspace = mountWorkspace(app, byId('thread-workspace'), directory, path => {
-    if (!newDraft) return
-    newDraft.discoveredWorkspace = path
-    renderControls()
+  const workspace = mountWorkspace(app, byId('thread-workspace'), directory, {
+    applyOnBrowse: true,
+    useDefault(path) {
+      if (!newDraft) return
+      newDraft.discoveredWorkspace = path
+      renderControls()
+    },
   })
   const projectStatus = byId('new-thread-project-status')
   const retryProjects = byId<HTMLButtonElement>('new-thread-retry-projects')

@@ -20,6 +20,8 @@ Conversation URLs use `#/thread/<threadId>` and work under a GitHub Pages reposi
 
 Use **New project** to register existing directories on the App Server host. Projects keep their server-defined order and can contain several roots. Start a thread from a project to preselect its first root, or use **New thread** to choose a project and working directory. Use **Browse directory** to list server directories, or enter an absolute path on the App Server host. The UI checks the directory using the server's filesystem API.
 
+In **New thread**, opening a child or parent directory updates **Working directory on the App Server host** as soon as its listing loads. **Close directory browser** returns focus to the field. You can create the thread while the browser is open.
+
 **Move to Project** in **Properties** changes the native assignment while preserving the thread’s working directory, history and pin. Deleting a project leaves its conversations and workspace files available. [Projects and workspace selection](protocol.md#projects-and-workspace-selection)
 
 ## Choose a provider and execution settings
