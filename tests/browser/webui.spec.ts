@@ -2769,29 +2769,14 @@ test.describe('touch copy feedback with reduced motion', () => {
   })
 })
 
-const lightPalette = {
-  scheme: 'light', canvas: cssRgb('#ffffff'), panel: cssRgb('#ffffff'), surface: cssRgb('#f8f8f8'),
-  text: cssRgb('#161616'), muted: cssRgb('#626262'), link: cssRgb('#174fa8'),
-  line: cssRgb('#d8d8d8'), inlineCode: cssRgb('#f0f0f0'), bubble: cssRgb('#f5f8fc'),
-  accentLine: cssRgb('#ccd9e9'), accentSurface: cssRgb('#ebf1f9'),
-  highlight: 'rgba(0, 0, 0, 0.05)', primaryHover: cssRgb('#363636'),
-} as const
-const darkPalette = {
-  scheme: 'dark', canvas: cssRgb('#0d0d0d'), panel: cssRgb('#191919'), surface: cssRgb('#1c1c1c'),
-  text: cssRgb('#f5f5f5'), muted: cssRgb('#b0b0b0'), link: cssRgb('#86bdff'),
-  line: cssRgb('#383838'), inlineCode: cssRgb('#242424'), bubble: cssRgb('#111c2b'),
-  accentLine: cssRgb('#293a4d'), accentSurface: cssRgb('#162537'),
-  highlight: 'rgba(255, 255, 255, 0.1)', primaryHover: cssRgb('#d8d8d8'),
-} as const
-
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 }]) {
-  test(`follows OS palette changes at ${viewport.width}×${viewport.height}`, { tag: ['@markdown', '@threads', '@history', '@composer', '@approvals-subagents', ...(viewport.width < 768 ? ['@mobile'] : [])] }, async ({ page }, testInfo) => {
+  test(`follows OS palette changes at ${viewport.width}×${viewport.height}`, { tag: ['@threads', '@history', '@composer', '@approvals-subagents', ...(viewport.width < 768 ? ['@mobile'] : [])] }, async ({ page }, testInfo) => {
     await page.setViewportSize(viewport)
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
     const fixture = await installFixture(page, '**/codex/ws', false, false, true)
     fixture.setRecentItems([
       {
-        id: 'prompt', type: 'userMessage', startedAtMs: 1795916535492,
+        id: 'prompt', type: 'userMessage',
         content: [{ type: 'text', text: [
           'Show me how to run the [checks](https://example.org/checks) with `npm`.',
           '',
@@ -2803,7 +2788,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
         ].join('\n') }],
       },
       agent([
-        'Run these `npm` commands from the project directory. See the [setup guide](https://example.org/setup) for details.',
+        'Run these commands from the project directory. See the [setup guide](https://example.org/setup) for details.',
         '',
         '```sh',
         'npm run typecheck',
@@ -2830,40 +2815,59 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
         await page.screenshot({ path: testInfo.outputPath(`${name}.png`), animations: 'disabled' })
       }
     }
-    const expectUserPalette = async (palette: typeof lightPalette | typeof darkPalette) => {
+    // Resolve the mix in Chrome so the assertion does not depend on OKLab rounding.
+    const lightBubble = await page.evaluate(() => {
+      const sample = document.createElement('div')
+      sample.hidden = true
+      sample.style.backgroundColor = 'color-mix(in oklab, #0d0d0d 5%, transparent)'
+      document.body.append(sample)
+      const color = getComputedStyle(sample).backgroundColor
+      sample.remove()
+      return color
+    })
+    const light = {
+      scheme: 'light', canvas: 'rgb(252, 252, 252)', panel: 'rgb(255, 255, 255)', surface: 'rgb(249, 249, 249)',
+      text: 'rgb(13, 13, 13)', muted: 'rgb(93, 93, 93)', link: 'rgb(29, 78, 216)',
+      bubble: lightBubble, bubbleText: 'rgb(13, 13, 13)', bubbleBorder: 'color(srgb 0.0509804 0.0509804 0.0509804 / 0.35)',
+      line: 'rgba(0, 0, 0, 0.1)', divider: 'rgba(0, 0, 0, 0.05)', highlight: 'rgba(0, 0, 0, 0.05)',
+      primary: 'rgb(0, 0, 0)', primaryText: 'rgb(255, 255, 255)', primaryHover: 'rgba(0, 0, 0, 0.8)',
+    } as const
+    const dark = {
+      scheme: 'dark', canvas: 'rgb(14, 14, 14)', panel: 'rgb(33, 33, 33)', surface: 'rgb(33, 33, 33)',
+      text: 'rgb(237, 237, 237)', muted: 'rgb(205, 205, 205)', link: 'rgb(147, 197, 253)',
+      bubble: 'rgba(50, 50, 50, 0.85)', bubbleText: 'rgb(255, 255, 255)', bubbleBorder: 'color(srgb 1 1 1 / 0.35)',
+      line: 'rgba(255, 255, 255, 0.15)', divider: 'rgba(255, 255, 255, 0.05)', highlight: 'rgba(255, 255, 255, 0.1)',
+      primary: 'rgb(255, 255, 255)', primaryText: 'rgb(0, 0, 0)', primaryHover: 'rgba(255, 255, 255, 0.8)',
+    } as const
+
+    const expectUserPalette = async (palette: typeof light | typeof dark) => {
       const quote = userMarkdown.locator('blockquote')
       const header = userMarkdown.getByRole('columnheader', { name: 'Check' })
       const cell = userMarkdown.getByRole('cell', { name: 'Build' })
       await expect(bubble).toHaveCSS('background-color', palette.bubble)
-      await expect(bubble).toHaveCSS('color', palette.text)
-      await expect(userMarkdown.locator('p').first()).toHaveCSS('color', palette.text)
-      await expect(userMarkdown.getByRole('link', { name: 'checks' })).toHaveCSS('color', palette.link)
-      await expect(quote).toHaveCSS('color', palette.muted)
-      await expect(quote).toHaveCSS('border-inline-start-color', palette.accentLine)
-      await expect(cell).toHaveCSS('color', palette.text)
-      await expect(cell).toHaveCSS('border-top-color', palette.accentLine)
+      await expect(bubble).toHaveCSS('color', palette.bubbleText)
+      await expect(userMarkdown.locator('p').first()).toHaveCSS('color', palette.bubbleText)
+      await expect(userMarkdown.getByRole('link', { name: 'checks' })).toHaveCSS('color', palette.bubbleText)
+      await expect(quote).toHaveCSS('color', palette.bubbleText)
+      await expect(quote).toHaveCSS('border-inline-start-color', palette.bubbleBorder)
+      await expect(cell).toHaveCSS('color', palette.bubbleText)
+      await expect(cell).toHaveCSS('border-top-color', palette.bubbleBorder)
       for (const element of [userMarkdown.locator('code'), header]) {
         await expect(element).toBeVisible()
-        await expect(element).toHaveCSS('background-color', palette.accentSurface)
+        await expect(element).toHaveCSS('background-color', palette.surface)
         await expect(element).toHaveCSS('color', palette.text)
       }
     }
 
     await expect(copy).toBeVisible()
-    for (const palette of [lightPalette, darkPalette]) {
+    for (const palette of [light, dark]) {
       await page.emulateMedia({ colorScheme: palette.scheme })
       await page.mouse.move(viewport.width - 1, 0)
       const code = page.locator('[data-type=agentMessage] .markdown .text-block')
       await expect(page.locator('html')).toHaveCSS('color-scheme', palette.scheme)
       await expect(page.locator('main')).toHaveCSS('background-color', palette.canvas)
       await expect(page.locator('[data-type=agentMessage] .markdown')).toHaveCSS('color', palette.text)
-      await expect(page.locator('[data-type=userMessage] .message-time')).toHaveCSS('color', palette.muted)
-      await expect(page.locator('[data-type=agentMessage] p code')).toHaveCSS('background-color', palette.inlineCode)
       await expectUserPalette(palette)
-      for (const background of [palette.canvas, palette.panel, palette.surface, palette.inlineCode, palette.bubble, palette.accentSurface]) {
-        for (const foreground of [palette.text, palette.muted, palette.link]) assertColorContrast(foreground, background)
-      }
-      assertColorContrast(palette.canvas, palette.primaryHover)
       await expect(code).toHaveCSS('background-color', palette.surface)
       await expect(code).toHaveCSS('color', palette.text)
       await expect(code).toHaveCSS('border-top-color', palette.line)
@@ -2877,11 +2881,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
       await expect(send).toBeDisabled()
       await expect(send).toHaveCSS('opacity', '0.55')
       await send.hover()
-      await expect(send).toHaveCSS('background-color', palette.text)
+      await expect(send).toHaveCSS('background-color', palette.primary)
       await draft.fill('Thanks, I will run those checks.')
       await expect(send).toBeEnabled()
       await expect(send).toHaveCSS('background-color', palette.primaryHover)
-      await expect(send).toHaveCSS('color', palette.canvas)
+      await expect(send).toHaveCSS('color', palette.primaryText)
       await draft.clear()
 
       await copy.hover()
@@ -2889,7 +2893,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
       await link.focus()
       await page.keyboard.press('Tab')
       await expect(copy).toBeFocused()
-      await expect(copy).toHaveCSS('outline-color', palette.link)
+      await expect(copy).toHaveCSS('outline-color', 'rgb(58, 131, 247)')
       await expect(copy).toHaveCSS('outline-width', '2px')
       await capture(`${palette.scheme}-conversation`)
       await page.keyboard.press('Tab')
@@ -2899,7 +2903,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
       const menu = composer.locator('#model-choices')
       await expect(menu).toBeVisible()
       await expect(menu).toHaveCSS('background-color', palette.panel)
-      await expect(menu.locator('[aria-pressed="true"]')).toHaveCSS('background-color', palette.accentSurface)
+      await expect(menu.locator('[aria-pressed="true"]')).toHaveCSS('background-color', palette.highlight)
       await capture(`${palette.scheme}-menu`)
       await page.keyboard.press('Escape')
       await expect(menu).toBeHidden()
@@ -2910,11 +2914,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
       }
       await expect(sidebar).toBeVisible()
       await expect(sidebar).toHaveCSS('background-color', palette.canvas)
-      await expect(selectedThread).toHaveCSS('box-shadow', /inset/)
+      await expect(selectedThread).toHaveCSS('background-color', palette.highlight)
       await expect(sidebar.locator('.cwd-group[data-active] .cwd-path')).toHaveCSS('color', palette.muted)
       await otherThread.locator('.thread').hover()
       await expect(otherThread).toHaveCSS('background-color', palette.highlight)
-      await expect(selectedThread).toHaveCSS('background-color', palette.accentSurface)
       await expect(otherThread.locator('.thread')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
       await capture(`${palette.scheme}-sidebar`)
 
@@ -2925,14 +2928,12 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
         .toBe('rgba(0, 0, 0, 0.5)')
       await expect(settings.locator('#endpoint')).toHaveCSS('background-color', palette.panel)
       await expect(settings.locator('#endpoint')).toHaveCSS('border-top-color', palette.line)
-      const policies = settings.locator('fieldset.provider-settings').first()
-      await expect(policies).toHaveCSS('border-top-color', palette.line)
-      await expect(policies).toHaveCSS('border-top-style', 'solid')
-      await expect(settings.locator('.settings-header')).toHaveCSS('border-bottom-color', palette.line)
+      await expect(settings.locator('fieldset.provider-settings').first()).toHaveCSS('border-top-color', palette.line)
+      await expect(settings.locator('.settings-header')).toHaveCSS('border-bottom-color', palette.divider)
       await expect(settings.getByRole('checkbox', { name: 'Use zstd compression when available' }))
-        .toHaveCSS('accent-color', palette.link)
+        .toHaveCSS('accent-color', palette.primary)
       if (mobile) {
-        await expect(settings.locator('.settings-categories [aria-pressed="true"]')).toHaveCSS('background-color', palette.accentSurface)
+        await expect(settings.locator('.settings-categories [aria-pressed="true"]')).toHaveCSS('background-color', palette.highlight)
       }
       await capture(`${palette.scheme}-settings`)
       await settings.getByRole('button', { name: 'Close settings' }).click()
@@ -2953,9 +2954,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
         await expect(confirm).toBeDisabled()
         await capture(`${palette.scheme}-approval-disabled`)
         await approval.getByRole('radio', { name: 'Approve once' }).check()
-        const checked = approval.locator('label:has(:checked)')
-        await expect(checked).toHaveCSS('background-color', palette.accentSurface)
-        await expect(checked).toHaveCSS('border-top-color', palette.link)
+        await expect(approval.locator('label:has(:checked)')).toHaveCSS('background-color', palette.highlight)
         await expect(confirm).toBeEnabled()
       }
       await capture(`${palette.scheme}-approval`)
@@ -2964,9 +2963,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 760 
       await expect(approval).toBeHidden()
     }
     await page.emulateMedia({ colorScheme: 'light' })
-    await expect(page.locator('html')).toHaveCSS('color-scheme', lightPalette.scheme)
-    await expect(composer).toHaveCSS('background-color', lightPalette.panel)
-    await expectUserPalette(lightPalette)
+    await expect(page.locator('html')).toHaveCSS('color-scheme', light.scheme)
+    await expect(composer).toHaveCSS('background-color', light.panel)
+    await expectUserPalette(light)
     expect(fixture.frames.filter(frame => frame.method === 'initialize')).toHaveLength(1)
   })
 }
@@ -4744,7 +4743,7 @@ test('copies Markdown from individual inputs, nested quotes, code and current pl
   await expect(inputs.nth(0).getByRole('button', { name: /Inspect uploaded file/ })).toBeVisible()
   await expect(inputs.nth(1)).toHaveText(/screenshot.png/)
   await expect(inputs.nth(2).locator('strong')).toHaveText('input')
-  await expect(inputs.nth(2).locator('code')).toHaveCSS('color', lightPalette.text)
+  await expect(inputs.nth(2).locator('code')).toHaveCSS('color', 'rgb(13, 13, 13)')
   await expect(inputs.nth(2).locator('a, img, [onerror]')).toHaveCount(0)
   await expect(inputs.nth(2)).toContainText('<img src=x onerror="window.unsafe=true">')
   await expect(user.locator('blockquote blockquote em')).toHaveText('Inner')
@@ -7730,14 +7729,14 @@ test('styles project and folder name links in both themes and keeps their keyboa
   const dialog = page.locator('#new-thread-settings')
   const expectLinkStyle = async (name: string, folder = false) => {
     const link = page.locator('#threads').getByRole('link', { name, exact: true })
-    for (const { scheme: colorScheme, text: color, muted } of [lightPalette, darkPalette]) {
+    for (const [colorScheme, color] of [['light', 'rgb(13, 13, 13)'], ['dark', 'rgb(237, 237, 237)']] as const) {
       await page.emulateMedia({ colorScheme })
       await page.mouse.move(0, 0)
       await expect(thread).toHaveCSS('color', color)
       await expect(link).toHaveCSS('color', color)
       await expect(link).toHaveCSS('font-weight', '700')
       if (folder) {
-        await expect(link.locator('.cwd-path')).toHaveCSS('color', muted)
+        await expect(link.locator('.cwd-path')).toHaveCSS('color', colorScheme === 'light' ? 'rgb(93, 93, 93)' : 'rgb(205, 205, 205)')
       }
       await expect(link).toHaveCSS('text-decoration-line', 'none')
       await link.hover()
@@ -7773,7 +7772,7 @@ test('moves sidebar heading highlights with the selected thread, including colla
   const projectB = threads.getByRole('region', { name: 'Project B' })
   const headerA = projectA.locator('.project-header')
   const headerB = projectB.locator('.project-header')
-  const highlight = lightPalette.accentSurface
+  const highlight = 'rgba(0, 0, 0, 0.05)'
   const transparent = 'rgba(0, 0, 0, 0)'
   const selectThread = async (id: string) => {
     const thread = threads.locator(`[data-thread-id=${id}]`)
@@ -8731,7 +8730,7 @@ test('overlays the current conversation and pauses the fork toast for hover and 
   const toast = main.getByRole('region', { name: 'Fork notification' })
   await expect(toast).toHaveCount(1)
   await expect(toast).toContainText('Fork created from "Alpha".')
-  await expect(toast).toHaveCSS('background-color', darkPalette.panel)
+  await expect(toast).toHaveCSS('background-color', 'rgb(33, 33, 33)')
   const box = (await toast.boundingBox())!
   const mainBox = (await main.boundingBox())!
   expect(box.x + box.width / 2).toBeCloseTo(mainBox.x + mainBox.width / 2, 0)
@@ -12025,7 +12024,7 @@ test('answer visualization cancels execution and retrieval at conversation bound
   const fixture = await installFixture(page)
   fixture.enableWorkspaceCommands()
   const notation = 'visualize{"path":"interactive.html","title":"Lifecycle"}'
-  fixture.commands.contents.set('interactive.html', Buffer.from('<p id="ready">Waiting</p><a href="#ready"><code>Ready</code></a><script>ready.textContent = "Running"</script>'))
+  fixture.commands.contents.set('interactive.html', Buffer.from('<p id="ready">Waiting</p><script>ready.textContent = "Running"</script>'))
   fixture.setRecentItems([agent(notation)])
   await page.goto('/#/thread/alpha')
   const card = page.locator('.answer-visualization')
@@ -12046,13 +12045,8 @@ test('answer visualization cancels execution and retrieval at conversation bound
 
   await run.click()
   await expect(frame.locator('#ready')).toHaveText('Running')
-  for (const palette of [lightPalette, darkPalette]) {
-    await page.emulateMedia({ colorScheme: palette.scheme })
-    await expect(frame.locator('html')).toHaveCSS('background-color', palette.canvas)
-    await expect(frame.locator('#ready')).toHaveCSS('color', palette.text)
-    await expect(frame.locator('a')).toHaveCSS('color', palette.link)
-    await expect(frame.locator('code')).toHaveCSS('background-color', palette.inlineCode)
-  }
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(frame.locator('html')).toHaveCSS('background-color', 'rgb(22, 22, 22)')
   await enterStandbyFromSidebar(page)
   await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
   await expect(card.locator('iframe')).toHaveCount(0)

@@ -3,24 +3,23 @@
   font-family: system-ui, sans-serif;
   background: var(--canvas);
   color: var(--text);
-  --canvas: #fff;
+  --canvas: #fcfcfc;
   --panel: #fff;
-  --surface: #f8f8f8;
-  --text: #161616;
-  --muted: #626262;
-  --line: #d8d8d8;
-  --inline-code: #f0f0f0;
-  --accent: #174fa8;
-  --accent-line: #ccd9e9;
-  --accent-surface: #ebf1f9;
-  --bubble: #f5f8fc;
+  --surface: #f9f9f9;
+  --text: #0d0d0d;
+  --muted: #5d5d5d;
+  --bubble: color-mix(in oklab, var(--text) 5%, transparent);
+  --bubble-text: var(--text);
+  --line: rgb(0 0 0 / 10%);
+  --divider: rgb(0 0 0 / 5%);
   --highlight: #0000000d;
   --scrim: #00000080;
+  --accent: #1d4ed8;
   --link: var(--accent);
-  --focus: var(--accent);
-  --primary: var(--text);
-  --primary-text: var(--canvas);
-  --primary-hover: #363636;
+  --focus: #3a83f7;
+  --primary: #000;
+  --primary-text: #fff;
+  --primary-hover: #000c;
   --error: #a72725;
   --diff-add: #146036;
   --diff-add-bg: #e4f5e9;
@@ -31,19 +30,20 @@
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --canvas: #0d0d0d;
-    --panel: #191919;
-    --surface: #1c1c1c;
-    --text: #f5f5f5;
-    --muted: #b0b0b0;
-    --line: #383838;
-    --inline-code: #242424;
-    --accent: #86bdff;
-    --accent-line: #293a4d;
-    --accent-surface: #162537;
-    --bubble: #111c2b;
+    --canvas: #0e0e0e;
+    --panel: #212121;
+    --surface: #212121;
+    --text: #ededed;
+    --muted: #cdcdcd;
+    --bubble: rgb(50 50 50 / 85%);
+    --bubble-text: #fff;
+    --line: rgb(255 255 255 / 15%);
+    --divider: rgb(255 255 255 / 5%);
     --highlight: #ffffff1a;
-    --primary-hover: #d8d8d8;
+    --accent: #93c5fd;
+    --primary: #fff;
+    --primary-text: #000;
+    --primary-hover: #fffc;
     --error: #ffaaa6;
     --diff-add: #99e3b1;
     --diff-add-bg: #21372d;
@@ -71,9 +71,9 @@ button, textarea, input {
 button { font-size: .875rem; cursor: pointer; }
 button:disabled { opacity: .55; cursor: default; }
 a { color: var(--link); }
-fieldset { border: 1px solid var(--line); }
+fieldset { border-color: var(--line); }
 :is(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
-input:is([type="checkbox"], [type="radio"]), progress { accent-color: var(--accent); }
+input:is([type="checkbox"], [type="radio"]), progress { accent-color: var(--primary); }
 button:focus-visible, textarea:focus-visible, input:focus-visible, .scroll:focus-visible,
 summary:focus-visible, a:focus-visible, .item [tabindex]:focus-visible, [aria-label="Approval details"]:focus-visible {
   outline: 2px solid var(--focus);
@@ -173,7 +173,7 @@ button:hover:not(:disabled) { background: var(--highlight); }
 #sidebar-resize {
   position: relative;
   z-index: 1;
-  background: var(--line);
+  background: var(--divider);
   cursor: col-resize;
   touch-action: none;
 }
@@ -283,10 +283,8 @@ button:hover:not(:disabled) { background: var(--highlight); }
   border: 0;
   padding-block: .25rem;
 }
-.thread-row:hover { background: var(--highlight); }
 .thread-row[data-active], .project-group[data-active] .project-header,
-.cwd-group[data-active] > h3 { background: var(--accent-surface); }
-.thread-row[data-active] { box-shadow: inset 3px 0 var(--accent); }
+.cwd-group[data-active] > h3, .thread-row:hover { background: var(--highlight); }
 .thread-row .thread:hover:not(:disabled) { background: transparent; }
 .thread-heading { display: flex; align-items: center; gap: .25rem; min-width: 0; }
 .thread-status-icon { width: 16px; height: 16px; flex: none; }
@@ -425,10 +423,8 @@ main { position: relative; display: flex; flex-direction: column; min-height: 0;
   margin-inline-end: .5rem;
 }
 .user-content {
-  --line: var(--accent-line);
-  --inline-code: var(--accent-surface);
   background: var(--bubble);
-  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--bubble-text);
   border-radius: 1rem;
   padding: .75rem 1rem;
 }
@@ -546,14 +542,16 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .markdown li + li, .markdown li > :is(ul, ol, p):not(:first-child) { margin-block-start: .25rem; }
 .markdown blockquote { margin: 0; padding-inline: .8rem 0; border-inline-start: .2rem solid var(--line); color: var(--muted); }
 .markdown blockquote > * + * { margin-block-start: .6rem; }
-.markdown hr { margin: 0; border: 0; border-block-start: 1px solid var(--line); }
-.markdown :not(pre) > code { font: .9em ui-monospace, monospace; background: var(--inline-code); border-radius: .2rem; padding: .1em .25em; }
-.user-text :not(pre) > code { box-shadow: inset 0 0 0 1px var(--line); }
+.markdown hr { margin: 0; border: 0; border-block-start: 1px solid var(--divider); }
+.markdown :not(pre) > code { font: .9em ui-monospace, monospace; background: var(--surface); border-radius: .2rem; padding: .1em .25em; }
 .markdown pre > code { font: inherit; }
 .markdown-table { max-width: 100%; overflow: auto; }
 .markdown table { border-collapse: collapse; font-size: .9rem; }
 .markdown :is(th, td) { border: 1px solid var(--line); padding: .3rem .55rem; min-width: 3.5rem; text-align: start; }
-.markdown th { background: var(--inline-code); }
+.markdown th { background: var(--surface); }
+.user-text :is(a, blockquote) { color: inherit; }
+.user-text :is(blockquote, th, td) { border-color: color-mix(in srgb, var(--bubble-text) 35%, transparent); }
+.user-text :is(th, :not(pre) > code) { color: var(--text); }
 .item[data-type="fileChange"], .item[data-type="reasoning"], .execution-plan {
   background: var(--surface);
 }
@@ -820,7 +818,7 @@ dialog.preview-dialog {
   justify-content: space-between;
   gap: .5rem;
   padding: .65rem 1rem;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--divider);
 }
 #settings-content {
   display: grid;
@@ -833,13 +831,13 @@ dialog.preview-dialog {
   gap: 1rem;
 }
 .settings-section { display: grid; gap: .65rem; min-width: 0; }
-.settings-section + .settings-section { border-top: 1px solid var(--line); padding-top: 1rem; }
+.settings-section + .settings-section { border-top: 1px solid var(--divider); padding-top: 1rem; }
 #connection-form > .error { padding: 0 1rem .5rem; }
 #connection-form > .dialog-actions {
   flex: none;
   margin: 0;
   padding: .65rem 1rem;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--divider);
 }
 @media (max-width: 767px) {
   #connection-dialog {
@@ -858,9 +856,8 @@ dialog.preview-dialog {
     gap: .15rem;
   }
   .settings-categories button { border: 0; background: transparent; }
-  .settings-categories button[aria-pressed="true"] {
-    background: var(--accent-surface);
-    color: var(--accent);
+  .settings-categories button:is(:hover, [aria-pressed="true"]) {
+    background: var(--highlight);
   }
   .settings-section + .settings-section { border: 0; padding-top: 0; }
 }
@@ -907,9 +904,9 @@ dialog.preview-dialog {
   cursor: pointer;
 }
 #approval-decisions input { margin: 0; }
-#approval-decisions label:hover:has(input:enabled:not(:checked)) { background: var(--highlight); }
+#approval-decisions label:hover:has(input:enabled) { background: var(--highlight); }
 #approval-decisions label:has(input:checked),
-#cancel-approval-turn[aria-pressed="true"] { background: var(--accent-surface); border-color: var(--accent); }
+#cancel-approval-turn[aria-pressed="true"] { background: var(--highlight); border-color: var(--muted); }
 .approval-confirmation { justify-content: flex-end; margin: 0; }
 #cancel-approval-turn { margin-inline-end: auto; }
 @media (max-width: 767px) {
@@ -1030,7 +1027,7 @@ select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   box-shadow: 0 4px 12px #0003;
 }
 :is(.composer-picker-menu, #provider-choices) button { min-width: 0; text-align: start; overflow-wrap: anywhere; }
-:is(.composer-picker-menu, #provider-choices) button[aria-pressed="true"] { background: var(--accent-surface); }
+:is(.composer-picker-menu, #provider-choices) button[aria-pressed="true"] { background: var(--highlight); }
 #pick-effort { max-width: min(9rem, 30%); }
 @media (max-width: 767px) {
   .composer-picker { min-width: 44px; min-height: 44px; }
@@ -1628,9 +1625,9 @@ dialog :is(select, summary):focus-visible {
 .thread-menu, .related-thread-menu {
   box-sizing: border-box;
   padding: .3rem;
-  border: 1px solid var(--line);
+  border: 1px solid var(--divider);
   border-radius: .5rem;
-  background: var(--panel);
+  background: var(--surface);
   color: var(--text);
   box-shadow: 0 4px 18px #0003;
 }
@@ -1691,9 +1688,9 @@ dialog :is(select, summary):focus-visible {
   max-width: 100%;
   margin-inline: .125rem;
   padding: .05rem .4rem;
-  border: 1px solid var(--accent-line);
+  border: 1px solid var(--line);
   border-radius: 1rem;
-  background: var(--accent-surface);
+  background: var(--surface);
   color: var(--link);
   font-size: .82em;
   line-height: 1.5;
