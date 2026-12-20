@@ -9,6 +9,18 @@ const iconsDir = 'icons'
 const iconsRoot = normalizePath(fileURLToPath(new URL('./icons', import.meta.url)))
 const websocket = normalizePath(fileURLToPath(new URL('./src/transport/websocket.ts', import.meta.url)))
 const codec = fileURLToPath(new URL('./src/transport/zstd.ts', import.meta.url))
+const sourceRoot = normalizePath(fileURLToPath(new URL('./src/', import.meta.url)))
+
+function startupGroup(name: string, modules: RegExp, extra?: (id: string) => boolean) {
+  return {
+    name,
+    tags: ['$initial' as const],
+    test(id: string) {
+      const path = normalizePath(id)
+      return path.startsWith(sourceRoot) ? modules.test(path.slice(sourceRoot.length)) : extra?.(path) ?? false
+    },
+  }
+}
 
 function libraryAssets(name: string, root: URL, files: Map<string, Buffer>) {
   const { version } = JSON.parse(readFileSync(new URL('package.json', root), 'utf8'))
@@ -111,6 +123,29 @@ export default defineConfig(async ({ command, mode }) => {
       assetsInlineLimit: file => posix.dirname(normalizePath(file)) === iconsRoot ? false : undefined,
       rolldownOptions: {
         output: {
+          // Keep the entry and page orchestration in index. Match startup modules only so
+          // the demo, MathJax loader and external zstd import retain their lazy boundaries.
+          // The first matching group owns each module. Explicit ownership keeps feature
+          // imports from pulling lower layers into their chunks.
+          codeSplitting: {
+            includeDependenciesRecursively: false,
+            groups: [
+              startupGroup('api', /^(?:codex\/client|state\/thread-catalogs)\.ts$/),
+              startupGroup('files', /^(?:(?:history|workspace|goals)\/|(?:codex\/sqlite-thread-list|state\/(?:attachments|message-drafts))\.ts$)/),
+              startupGroup('state', /^state\/app\.ts$/),
+              // DOM, text and preview helpers are used by both UI features.
+              startupGroup('shared', /^ui\/(?:elements|file-text|markdown-file|preview-controls|standby|text-block)\.ts$/),
+              // Citation indexing belongs to rendering. Navigation, fork feedback and
+              // automatic dialog orchestration stay with the entry's screen controller.
+              startupGroup('timeline', /^(?:state\/turn-citations|ui\/(?:answer-[\w-]+|conversation-[\w-]+|diagram-svg|diff|items?|item-timestamp|markdown(?:-[\w-]+)?|math-formulas|mermaid-[\w-]+|timeline|visualization-document))\.ts$/),
+              startupGroup('controls', /^ui\/(?!(?:app|favicon|fork-toast|request-auto-display|thread-navigation)\.ts$).+\.ts$/,
+                id => posix.dirname(id) === iconsRoot && !/^(?:favicon-|apple-touch-icon)/.test(posix.basename(id))),
+              // The preload helper is also used below the entry. Keeping it here avoids
+              // a static import back into index and keeps the foundation's hash independent.
+              startupGroup('base', /^(?:codex|diagnostics|rpc|state|storage|transport)\//,
+                id => id === '\0vite/preload-helper.js'),
+            ],
+          },
           assetFileNames: ({ originalFileNames }) => {
             const directory = originalFileNames.some(file => posix.dirname(file) === iconsDir) ? iconsDir : assetsDir
             return `${directory}/[name]-[hash].[ext]`

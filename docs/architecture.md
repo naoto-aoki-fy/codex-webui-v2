@@ -21,6 +21,26 @@ Reconnect to the same endpoint and SQLite history source keeps loaded sidebar li
 
 Each list keeps its previous rows through the last page of a refresh. Success replaces its row order and cursor together while preserving newer notifications. Failure retains the rows until an explicit retry. Surviving rows keep their DOM elements and the sidebar restores focus and anchors scrolling to a visible row. Management actions require current server state. Rows leaving a list do not discard their open conversations or drafts.
 
+## Production JavaScript chunks
+
+Vite 8.4 uses Rolldown groups to assign startup modules to eight content-hashed JavaScript files. The page preloads the static dependencies and keeps the existing lazy imports. Asset URLs are relative to the build, so the same output runs at the site root and at a repository subpath.
+
+| Chunk | Startup code | Raw KiB | Gzip KiB |
+| --- | --- | ---: | ---: |
+| `index` | Entry, screen orchestration, navigation, and tab feedback | 30.7 | 11.2 |
+| `base` | WebSocket, SharedWorker client, RPC, wire helpers, and shared state | 85.2 | 27.0 |
+| `api` | `CodexClient` and `ThreadCatalogs` | 14.6 | 4.9 |
+| `files` | History, workspace and attachments, including Python helpers | 120.6 | 35.4 |
+| `state` | `AppState` | 108.3 | 28.0 |
+| `shared` | DOM, text display, Standby, and common preview controls | 5.9 | 2.7 |
+| `controls` | Sidebar, settings, input, workspace UI, and operation dialogs | 115.5 | 38.8 |
+| `timeline` | Conversation items, Markdown, math, diagrams, citations, and visualizations | 73.5 | 25.6 |
+| **Total startup JavaScript** | | **554.3** | **173.6** |
+
+Static imports form an acyclic graph. `controls` and `timeline` both use `shared` and neither imports the other. Hashed import URLs cause changes to propagate to importers. Keeping conversation citations in `timeline` and screen orchestration in `index` limits how often those changes invalidate other features. Imports use normal ES module URLs under the existing CSP.
+
+The demo and MathJax loader remain dynamic imports. Marked still loads when rendering needs it, with a bundled copy in the demo. Mermaid and MathJax assets retain their independently hashed directories. The page's direct WebSocket path and the SharedWorker still resolve the same lazy zstd module. The sizes above cover the startup page's static JavaScript graph and exclude the worker and lazy resources. [Build and browser measurements](roadmap.md#startup-javascript-cache-reuse)
+
 ## Shared connections
 
 Tabs in the same browser sharing context and running the same build join one SharedWorker. It opens one native WebSocket per normalized target URL. The worker performs one initialization per physical session and supplies its result and negotiated protocol to each tab. Tabs keep their own selected thread, history view, controls and drafts. Reload and back/forward cache restoration renew the tab's participation. Changing the target moves only that tab. When the last tab leaves a target, the worker closes that socket. Browsers that cannot launch the worker connect directly from each tab. [SharedWorker sharing conditions](https://html.spec.whatwg.org/multipage/workers.html#shared-workers-and-the-sharedworker-interface)

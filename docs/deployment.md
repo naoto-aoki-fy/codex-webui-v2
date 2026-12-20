@@ -306,11 +306,24 @@ HTML visualization source travels through the existing App Server file read, and
 
 The WebUI passes no RPC handles, endpoint credentials, or storage access to the iframe. HTML can send its contents to an external destination and can attempt connections to reachable App Servers. This includes private rootless Nginx setups that accept WebSockets without Origin validation. Keep that deployment within its documented trust boundary and run only trusted HTML. Retain the production authentication and WebSocket Origin controls. [Rootless Nginx](#rootless-nginx), [OWASP WebSocket Security](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html)
 
+### Verify Nginx caching
+
+Publish the HTML, `assets/`, and `icons/` together from the same build. The entry page revalidates on navigation so the browser can discover updated asset URLs and reuse files whose hashes stayed the same. GitHub Pages uses its hosting-side cache settings. Cloudflare Pages uses the [build's `_headers` file](#verify-cloudflare-pages-caching).
+
+For an existing production or rootless installation, use the `$codex_static_cache_control` map from the matching template in `http` and set `add_header Cache-Control $codex_static_cache_control;` in the WebUI `server` block. Replace the older `$codex_vendor_cache_control` map and header if present. Keep common `add_header` directives in the same block. If the static location declares its own headers, include the cache directive and common headers there to preserve header behavior on Nginx 1.20.1. Validate with `nginx -t` and reload using the commands for your deployment. [Nginx response header rules](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header)
+
+| Response path or outcome | Expected `Cache-Control` from the templates |
+| --- | --- |
+| `/` and `/index.html` | `no-cache` |
+| Hashed JavaScript, CSS, and icons | `private, max-age=31536000, immutable` |
+| Files in the hashed Mermaid and MathJax directories | `private, max-age=31536000, immutable` |
+| Other static files and error responses | No immutable directive |
+
+Verify both `200` and conditional `304` responses. For a production deployment, also check that anonymous requests still receive an authentication challenge. In Chrome, leave **Disable cache** unchecked and navigate away before revisiting the app in the same profile. After updating the build, the Network panel should show new hashed URLs transferred and previously seen URLs served from the cache. Use ordinary navigation because an explicit reload can force revalidation.
+
 ### Verify library caching
 
-Publish the app and its library directories together from the same build. GitHub Pages uses its hosting-side cache settings. For existing production or rootless Nginx installations, copy the `$codex_vendor_cache_control` map from the matching template into `http` and add the corresponding `Cache-Control` directive to the WebUI `server` block. Keep common `add_header` directives in that same server block so Nginx 1.20.1 applies them alongside the cache policy. If the static location already defines its own headers, include the cache directive and any common headers there. Validate with `nginx -t` and reload using the commands for your deployment.
-
-Check that the renderer, MathJax startup script, a CommonHTML font and both licenses return `Cache-Control: private, max-age=31536000, immutable` under their hashed paths. The app page, other static assets, and missing library files should receive no immutable directive from the templates. Check that production still challenges anonymous requests. In Chrome, leave **Disable cache** unchecked, open a conversation containing a Mermaid diagram and a formula, navigate away, and revisit it in the same profile. The renderer, scripts and fonts should reuse the browser cache. Use a normal navigation for this check because an explicit reload can force revalidation. [Nginx response header rules](https://nginx.org/en/docs/http/ngx_http_headers_module.html#add_header)
+Check the hashed Mermaid renderer, MathJax startup script, a CommonHTML font, and both licenses against the cache policy above. Open a conversation containing a Mermaid diagram and a formula, navigate away, and revisit it. Chrome should reuse the renderer, scripts, and fonts from its cache. Request a missing file in each hashed library directory and check that the `404` carries no immutable directive.
 
 ## Troubleshooting
 

@@ -419,6 +419,25 @@ Selected verification from baseline `4120f379f4ed82bcf051e0686b8c1c2e031f548d` p
 
 Local Nginx 1.20.1 passed syntax checks for both templates. Responses for the renderer, startup script, a WOFF2 font and both licenses carried `private, max-age=31536000, immutable` on 200 and 304. Missing library files returned 404 without the immutable policy. The production fixture enforced HTTP Basic authentication and rejected a disallowed WebSocket Origin. Chrome 158 rendered a diagram and formula with mocked App Server responses through rootless HTTP and production HTTPS. Each cold visit made 11 library requests. Revisiting in the same browser context made zero library requests to Nginx. Hosted Pages and remote Nginx delivery remain to be verified. [Deployment checks](deployment.md#verify-library-caching)
 
+### Startup JavaScript cache reuse
+
+The production build splits the startup graph into eight hashed chunks. On the `9c7f933` source, Vite 8.4.0 emitted 567,625 raw bytes and 177,738 gzip bytes across eight requests. The same source with the prior configuration emitted 564,673 raw bytes and 171,482 gzip bytes in one request. The gzip increase is 6.1 KiB (3.6%). [Chunk responsibilities and sizes](architecture.md#production-javascript-chunks)
+
+The seven-update benchmark rebuilt `a9ee73d` through `9c7f933` with each configuration using the same locked dependencies. Chrome 158.0.8127.36 visited the revisions sequentially at a stable loopback URL for each arm, with ordinary navigation and the same updated rootless Nginx 1.20.1 cache policy and gzip settings. Resource Timing measured compressed startup JavaScript bodies and Nginx access logs confirmed which requests reached the server. The benchmark excludes HTML, CSS, icons, the worker and lazy modules. Reuse is the share of the seven post-update cold startup totals that the browser did not download again.
+
+| Startup JavaScript | Before splitting | Eight chunks |
+| --- | ---: | ---: |
+| Cold visit on `9c7f933` | 167.5 KiB | 173.6 KiB |
+| Mean download across the seven updates | 164.1 KiB | 60.4 KiB |
+| Byte reuse across the seven updates | 0% | 64.5% |
+| Cached chunk loads across the seven updates | 0 of 7 | 34 of 56 |
+
+Identical rebuilds preserved chunk filenames and bytes. Isolated edits to Markdown, the sidebar and `AppState` each changed `index` and their respective `timeline`, `controls` and `state` chunks. Editing `CodexClient` changed `api`, `state`, `controls` and `index` because both features import the API chunk. In the historical run, the workspace read changes on `9522081` had the widest impact at six chunks and 138.2 KiB. The subsequent citation-only change on `1e9471c` updated `timeline` and `index` for 34.8 KiB.
+
+Both local Nginx templates passed syntax checks and served an updated production build to Chrome with mocked App Server responses. The checks covered cache headers on 200 and 304, missing and fixed-name files, production Basic authentication and exact Origin enforcement, and the rootless template's private-only access policy. Hosted Pages, remote Nginx, Tailscale Serve and native App Server were outside this run. [Deployment checks](deployment.md#verify-nginx-caching)
+
+Intermediate selected verification from `9c7f933df6c2aecb035083246a1c84a17c50f1b4` ran `npm run test:select -- --stage build --stage vitest --tag connection --tag markdown --tag demo`. Type checking, the production build, 461 Vitest cases, and 190 mocked Chrome cases passed in 282.760 seconds with exit 0, zero skips and zero flaky cases. Chrome covered direct and SharedWorker connections, a shared lazy zstd URL, the Pages subpath, and local Mermaid and MathJax under the existing CSP. The impact map still selects the full browser inventory for Vite and Nginx configuration changes.
+
 ### Sidebar thread pagination
 
 Project and folder paging use right-aligned single chevrons, including the initial **Load threads** button for unopened folder thread lists. Regular thread paging uses a centered double chevron. The icon buttons have matching tooltips and accessible names for their current state. Search and archive paging still display button text.

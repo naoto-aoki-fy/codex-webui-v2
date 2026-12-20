@@ -2,6 +2,7 @@ import { createServer, type RequestListener } from 'node:http'
 import { createRequire } from 'node:module'
 import { extname } from 'node:path'
 import * as zlib from 'node:zlib'
+import ts from 'typescript'
 import { build } from 'vite'
 import { openSidebarOptions, expect, test as base } from '../fixtures/browser.ts'
 
@@ -16,7 +17,6 @@ const codecUrl = 'https://cdn.jsdelivr.net/npm/zstd-codec@0.1.5/lib/zstd-codec-b
 const codecModule = /\/(?:src\/transport\/zstd\.ts|assets\/zstd-[\w-]+\.js)(?:\?.*)?$/
 const productionBase = '/codex-webui-v2/'
 const productionCodec = /(?:^|\/)assets\/zstd-[\w-]+\.js$/
-const relativeCodecImport = /\bimport\s*\(\s*(['"`])(\.\.?\/[^'"`]*zstd-[\w-]+\.js)\1\s*\)/g
 type Rpc = { id?: number; method: string; params?: { name: string } }
 type Session = { path: string; protocol: string; methods: string[]; types: boolean[]; window?: number }
 type CompressionServer = {
@@ -153,10 +153,34 @@ test.describe('', { tag: ['@connection', '@protocol'] }, () => {
     for (const name of ['index', 'shared-worker']) {
       const entries = files.filter(file => file.startsWith(`assets/${name}-`) && file.endsWith('.js'))
       expect(entries).toHaveLength(1)
-      const entry = entries[0]
-      const imports = [...String(productionFiles.get(entry)).matchAll(relativeCodecImport)]
-      const entryUrl = new URL(productionBase + entry, 'https://example.test')
-      expect(imports.map(([, , path]) => new URL(path, entryUrl).pathname)).toEqual([productionBase + codecs[0]])
+      const seen = new Set<string>()
+      const imports: string[] = []
+      function visit(url: URL) {
+        if (seen.has(url.href)) return
+        seen.add(url.href)
+        expect(url.pathname.startsWith(productionBase), url.href).toBe(true)
+        const file = url.pathname.slice(productionBase.length)
+        const contents = productionFiles.get(file)
+        expect(contents, file).toBeDefined()
+        const source = ts.createSourceFile(file, String(contents), ts.ScriptTarget.Latest)
+        function findImport(node: ts.Node) {
+          if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
+            && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+            visit(new URL(node.moduleSpecifier.text, url))
+          }
+          if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+            const [specifier] = node.arguments
+            if (specifier && ts.isStringLiteralLike(specifier)) {
+              const path = new URL(specifier.text, url).pathname
+              if (productionCodec.test(path)) imports.push(path)
+            }
+          }
+          ts.forEachChild(node, findImport)
+        }
+        findImport(source)
+      }
+      visit(new URL(productionBase + entries[0], 'https://example.test'))
+      expect(imports).toEqual([productionBase + codecs[0]])
     }
   })
 

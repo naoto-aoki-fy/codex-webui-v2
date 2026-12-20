@@ -89,6 +89,18 @@ function plan(project: ReturnType<typeof repo>, samples = cases) {
 
 const names = (result: ReturnType<typeof plan>) => result.selected.map(item => item.titlePath.at(-1))
 
+test.each(['vite.config.ts', 'deploy/nginx.conf.example', 'deploy/nginx.rootless.conf.example'])(
+  'plans full browser impact for the delivery configuration %s', path => {
+    const project = repo()
+    project.put(path)
+    const result = plan(project)
+    expect(result).toMatchObject({
+      mode: 'full', fallbacks: [{ path, reason: 'dependencies or global configuration' }],
+    })
+    expect(result.selected).toHaveLength(cases.length)
+  },
+)
+
 function discoverPlaywright(cwd: string) {
   const cli = createRequire(import.meta.url).resolve('@playwright/test/cli')
   const folder = mkdtempSync(join(tmpdir(), 'codex-impact-real-discovery-'))
