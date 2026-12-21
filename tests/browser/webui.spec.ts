@@ -5270,6 +5270,8 @@ test('resolves references from later deltas and keeps pending content scoped to 
 
 test('configures native execution, restores per-thread settings, and isolates server catalogs', { tag: ['@providers', '@composer', '@connection', '@persistence', '@protocol'] }, async ({ page }) => {
   const local = await installFixture(page)
+  local.setModes(modes.map(mode => mode.mode === 'plan'
+    ? { ...mode, model: otherModel.model, reasoning_effort: 'high' } : mode))
   const remoteEndpoint = 'wss://composer.example.test/codex/ws'
   await installFixture(page, remoteEndpoint, true)
   await page.goto('/')
@@ -5297,6 +5299,9 @@ test('configures native execution, restores per-thread settings, and isolates se
   await effort.selectOption({ label: 'none' })
   await expect(dialog.getByText('No extra reasoning')).toBeVisible()
   await mode.selectOption('plan')
+  await expect(modelSelector).toBeEnabled()
+  await expect(modelSelector).toHaveValue(fastModel.id)
+  await expect(effort.locator('option:checked')).toHaveText('none')
   await speed.selectOption('priority')
   await expect(dialog.getByText('Fixture Fast tier')).toBeVisible()
   await done.click()
@@ -5347,6 +5352,90 @@ test('configures native execution, restores per-thread settings, and isolates se
   await expect(mode).toBeDisabled()
   await expect(dialog.getByText('Plan Mode is unavailable for this conversation.')).toBeVisible()
   await expect(speed).toBeHidden()
+})
+
+test('keeps model and effort across mode switches and saves changes made in Plan', { tag: ['@providers', '@composer', '@persistence', '@protocol'] }, async ({ page }) => {
+  const fixture = await installFixture(page)
+  fixture.setModels([
+    fastModel, {
+      ...otherModel,
+      supportedReasoningEfforts: [
+        ...otherModel.supportedReasoningEfforts, { reasoningEffort: 'low', description: 'Less reasoning' },
+      ],
+    },
+  ])
+  fixture.setModes([
+    { name: 'Plan work', mode: 'plan', model: otherModel.model, reasoning_effort: 'high' },
+    { name: 'Default work', mode: 'default', model: fastModel.model, reasoning_effort: 'medium' },
+  ])
+  await page.goto('/#/thread/alpha')
+
+  const tools = page.getByLabel('Attachments', { exact: true })
+  const plan = page.getByRole('button', { name: 'Plan mode', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Execution settings' })
+  const modelSelector = dialog.getByLabel('Model', { exact: true })
+  const effortSelector = dialog.getByLabel('Reasoning effort', { exact: true })
+  const done = dialog.getByRole('button', { name: 'Done' })
+  const modelPicker = page.locator('#pick-model')
+  const effortPicker = page.locator('#pick-effort')
+  const draft = page.getByRole('textbox', { name: 'Message' })
+  const send = page.getByRole('button', { name: 'Send', exact: true })
+  const stop = page.getByRole('button', { name: 'Stop', exact: true })
+  const starts = () => fixture.frames.filter(frame => frame.method === 'turn/start')
+  const expectCaptions = async (model: string, effort: string) => {
+    await expect(modelPicker).toHaveAccessibleName(`Model: ${model}`)
+    await expect(effortPicker).toHaveAccessibleName(`Reasoning effort: ${effort}`)
+  }
+  const togglePlan = async () => {
+    await tools.click()
+    await plan.click()
+  }
+  const sendWithSettings = async (mode: string, model: string, reasoning_effort: string) => {
+    const count = starts().length
+    await draft.fill(`Send in ${mode}`)
+    await send.click()
+    await expect.poll(() => starts()[count]?.params).toEqual({
+      threadId: 'alpha',
+      input: [{ type: 'text', text: `Send in ${mode}`, text_elements: [] }],
+      collaborationMode: { mode, settings: { model, reasoning_effort, developer_instructions: null } },
+    })
+    await expect(draft).toHaveValue('')
+  }
+
+  await expectCaptions(fastModel.displayName, 'medium')
+  await togglePlan()
+  await expectCaptions(fastModel.displayName, 'medium')
+  const mode = await openExecutionSettings(page)
+  await expect(mode.locator('option:checked')).toHaveText('Plan work')
+  await expect(modelSelector.locator('option:checked')).toHaveText('Automatic (Quick fixture)')
+  await expect(effortSelector.locator('option:checked')).toHaveText('Automatic')
+  await done.click()
+  await sendWithSettings('plan', fastModel.model, 'medium')
+  await stop.click()
+
+  await modelPicker.click()
+  await page.getByRole('group', { name: 'Model choices' }).getByRole('button', { name: otherModel.displayName }).click()
+  await expectCaptions(otherModel.displayName, 'high')
+  await effortPicker.click()
+  await page.getByRole('group', { name: 'Reasoning effort choices' }).getByRole('button', { name: 'low', exact: true }).click()
+  await expectCaptions(otherModel.displayName, 'low')
+
+  await page.reload()
+  await expectCaptions(otherModel.displayName, 'low')
+  await openExecutionSettings(page)
+  await expect(mode.locator('option:checked')).toHaveText('Plan work')
+  await expect(modelSelector).toHaveValue(otherModel.id)
+  await expect(effortSelector.locator('option:checked')).toHaveText('low')
+  await done.click()
+  await sendWithSettings('plan', otherModel.model, 'low')
+  await stop.click()
+
+  await togglePlan()
+  await expectCaptions(otherModel.displayName, 'low')
+  await openExecutionSettings(page)
+  await expect(mode.locator('option:checked')).toHaveText('Default work')
+  await done.click()
+  await sendWithSettings('default', otherModel.model, 'low')
 })
 
 test('toggles Plan mode from the composer menu and sends the selected per-conversation mode', { tag: ['@providers', '@composer', '@persistence', '@protocol'] }, async ({ page }) => {

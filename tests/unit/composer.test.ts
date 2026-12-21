@@ -29,19 +29,44 @@ test('requires the native Fast tier and enabled thread feature and preserves exp
   expect(resolve({ modelId: otherModel.id, serviceTier: 'priority' }).settings).not.toHaveProperty('serviceTierForTurn')
 })
 
-test('builds native mode settings from advertised presets and compatible model choices', () => {
-  expect(resolve({ mode: 'plan' }).settings).toEqual({
+test.each([
+  { choice: 'explicit', modelId: otherModel.id, effort: 'high', model: otherModel, reasoning: 'high', inherited: 'medium' },
+  { choice: 'Automatic', modelId: undefined, effort: undefined, model: fastModel, reasoning: 'none', inherited: 'none' },
+  { choice: 'Model default', modelId: fastModel.id, effort: null, model: fastModel, reasoning: 'medium', inherited: 'none' },
+  { choice: 'explicit none', modelId: fastModel.id, effort: 'none', model: fastModel, reasoning: 'none', inherited: 'medium' },
+])('preserves $choice model and effort when switching between Plan and Default', ({
+  modelId, effort, model, reasoning, inherited,
+}) => {
+  const execution = { ...effective, effort: inherited }
+  const advertised = [
+    { name: 'Plan preset', mode: 'plan', model: otherModel.model, reasoning_effort: 'high' },
+    { name: 'Default preset', mode: 'default', model: fastModel.model, reasoning_effort: 'medium' },
+  ] as const
+  for (const preset of advertised) {
+    const result = resolveComposer({ mode: preset.mode, modelId, effort }, execution,
+      [fastModel, otherModel], [...advertised], true)
+    expect(result.preset?.name).toBe(preset.name)
+    expect(result.model).toBe(model)
+    expect(result.effort).toBe(effort)
+    expect(result.resolvedEffort).toBe(reasoning)
+    expect(result.settings).toEqual({
+      collaborationMode: {
+        mode: preset.mode, settings: { model: model.model, reasoning_effort: reasoning, developer_instructions: null },
+      },
+    })
+  }
+})
+
+test('uses the new model default for incompatible effort and only offers usable modes', () => {
+  expect(resolve({ mode: 'plan', modelId: otherModel.id, effort: 'none' }).settings).toEqual({
     collaborationMode: {
-      mode: 'plan', settings: { model: fastModel.model, reasoning_effort: 'medium', developer_instructions: null },
+      mode: 'plan', settings: { model: otherModel.model, reasoning_effort: 'high', developer_instructions: null },
     },
   })
-  expect(resolve({ mode: 'default', modelId: otherModel.id, effort: 'high' }).settings).toEqual({
-    collaborationMode: {
-      mode: 'default', settings: { model: otherModel.model, reasoning_effort: 'high', developer_instructions: null },
-    },
-  })
+  const fixedModes = modes.map(mode => ({ ...mode, model: otherModel.model }))
+  expect(resolveComposer({ mode: 'plan' }, effective, [fastModel], fixedModes, true).choices).toEqual([])
+  expect(resolveComposer({ mode: 'plan' }, {}, [otherModel], fixedModes, true).choices).toEqual([])
   expect(resolveComposer({ mode: 'plan' }, effective, [fastModel], [], true).settings).toEqual({})
-  expect(resolveComposer({ mode: 'plan' }, {}, [fastModel], modes, true).settings).toEqual({})
 })
 
 test('handles malformed or outdated storage and preserves absent fields and explicit defaults', () => {
