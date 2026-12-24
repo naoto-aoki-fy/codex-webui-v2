@@ -14,13 +14,13 @@ export function loadMathJax() {
     const root = new URL(__MATHJAX_ASSET_PATH__, document.baseURI).href
     host.MathJax = {
       loader: {
-        load: ['input/tex-base', '[tex]/ams', 'output/chtml', 'ui/safe'],
+        load: ['input/tex-base', '[tex]/ams', '[tex]/boldsymbol', 'output/chtml', 'ui/safe'],
         paths: { mathjax: root.slice(0, -1), fonts: root.slice(0, -1), 'mathjax-newcm': root + 'mathjax-newcm' },
         failed: () => resolve(undefined),
       },
       startup: { typeset: false },
       tex: {
-        packages: ['base', 'ams', 'newcommand'],
+        packages: ['base', 'ams', 'boldsymbol', 'newcommand'],
         inlineMath: [mathDelimiters.inline], displayMath: [mathDelimiters.display],
         processEscapes: false, processEnvironments: false, processRefs: false,
         maxBuffer: maxTexLength, maxMacros: 500,

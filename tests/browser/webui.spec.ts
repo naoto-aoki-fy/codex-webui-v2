@@ -3132,6 +3132,50 @@ test('renders sent and streaming formulas once and copies the original Markdown 
   expect(await copy()).toBe(reply)
 })
 
+test('renders boldsymbol in streamed and saved formulas and copies the original LaTeX', {
+  tag: ['@markdown', '@history', '@persistence'],
+}, async ({ page }) => {
+  const fixture = await installFixture(page)
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => {
+      Reflect.set(window, 'lastMathCopy', text)
+    } } })
+  })
+  const partial = String.raw`\[
+|F(\theta)|\leq |\boldsymbol M|\leq1
+`
+  const closing = String.raw`\]`
+  const more = '\n\n' + String.raw`\(\boldsymbol{M}\) and \(\boldsymbol{\theta}\)`
+  const source = partial + closing + more
+
+  await page.goto('/#/thread/alpha')
+  await expect(page.getByText('Recent history')).toBeVisible()
+  const stream = (delta: string) => fixture.notify('item/agentMessage/delta', {
+    threadId: 'alpha', turnId: 'bold-math', itemId: 'response', delta,
+  })
+  const live = page.locator('[data-turn-id=bold-math] [data-type=agentMessage]')
+  const boldItalicM = (answer: Locator) => answer.locator('mjx-container[jax="CHTML"] mjx-c').filter({ hasText: /^𝑴$/ })
+  stream(partial)
+  await expect(live.locator('.markdown-math')).toHaveText(partial)
+  await expect(live.locator('mjx-container')).toHaveCount(0)
+  stream(closing)
+  await expect(boldItalicM(live.locator('.math-display'))).toBeVisible()
+  stream(more)
+
+  const expectBoldFormulas = async (answer: Locator) => {
+    await expect(answer.locator('mjx-container[jax="CHTML"]')).toHaveCount(3)
+    await expect(boldItalicM(answer)).toHaveCount(2)
+    await expect(answer.locator('mjx-container mjx-c').filter({ hasText: /^𝜽$/ })).toBeVisible()
+    await answer.getByRole('button', { name: 'Copy response' }).click()
+    expect(await page.evaluate(() => Reflect.get(window, 'lastMathCopy'))).toBe(source)
+  }
+  await expectBoldFormulas(live)
+
+  fixture.setRecentItems([agent(source)])
+  await page.reload()
+  await expectBoldFormulas(page.locator('[data-turn-id=recent] [data-type=agentMessage]'))
+})
+
 test('renders both plans and the reasoning summary and forgets retired plan formulas', { tag: ['@markdown', '@history'] }, async ({ page }) => {
   const fixture = await installFixture(page)
   await page.goto('/#/thread/alpha')
@@ -3274,6 +3318,7 @@ test('keeps unsupported, invalid and oversized TeX as source with no active attr
   const blocked = [String.raw`\href{https://math.invalid/remote}{x}`, String.raw`\style{background:url(https://math.invalid/remote)}{x}`,
     String.raw`\class{untrusted-class}{x}`, String.raw`\cssId{untrusted-id}{x}`, String.raw`\require{html}`,
     String.raw`\texhtml{<img src="https://math.invalid/remote">}`, String.raw`\unknownMathCommand{x}`, String.raw`\frac{1}`,
+    String.raw`\boldsymbol{\unknownMathCommand{x}}`, String.raw`\boldsymbol{\require{html}}`,
     String.raw`\mmlToken{mi}[href="https://math.invalid/remote"]{x}`, String.raw`\pmod{x}`.repeat(501), 'x'.repeat(5121)]
   fixture.setRecentItems([agent([...blocked.map(tex => `$${tex}$`), '$\\sqrt{2}$'].join('\n\n'))])
   const requests: string[] = []

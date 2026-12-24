@@ -59,7 +59,8 @@ test('library directories hash every distributed path and byte and remain stable
   const packageRoot = new URL('../../node_modules/', import.meta.url)
   const fontRoot = new URL('@mathjax/mathjax-newcm-font/', packageRoot)
   const mathFiles = ['LICENSE', 'startup.js', 'core.js', 'input/tex-base.js', 'input/tex/extensions/ams.js',
-    'input/tex/extensions/newcommand.js', 'output/chtml.js', 'ui/safe.js', 'mathjax-newcm/chtml.js']
+    'input/tex/extensions/boldsymbol.js', 'input/tex/extensions/newcommand.js', 'output/chtml.js', 'ui/safe.js',
+    'mathjax-newcm/chtml.js']
   for (const [directory, extension] of [['chtml/dynamic/', '.js'], ['chtml/woff2/', '.woff2']]) {
     const files = (await readdir(new URL(directory, fontRoot))).filter(file => file.endsWith(extension))
     expect(files.length).toBeGreaterThan(0)

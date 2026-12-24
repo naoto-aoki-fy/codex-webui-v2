@@ -351,7 +351,7 @@ test('loads and reloads the lazy demo from a production build at a Pages subpath
       if (id === undefined) return
       const thread = { id: 'normal-thread', name: 'Normal conversation', status: { type: 'idle' } }
       const turns = { data: [{ id: 'diagram-turn', status: 'completed', error: null, items: [{
-        id: 'diagram', type: 'agentMessage', text: '```mermaid\nflowchart LR\n  A[配信] --> B[完了]\n```\n\n$\\sqrt{x}$',
+        id: 'diagram', type: 'agentMessage', text: '```mermaid\nflowchart LR\n  A[配信] --> B[完了]\n```\n\n' + String.raw`\(\boldsymbol{M}\)`,
       }] }], nextCursor: null }
       const result = method === 'initialize' ? { userAgent: 'fixture' }
         : method === 'thread/resume' ? { thread, initialTurnsPage: turns }
@@ -366,7 +366,7 @@ test('loads and reloads the lazy demo from a production build at a Pages subpath
       await normal.goto(origin + prefix + '?demo=0#/thread/normal-thread')
       const turn = normal.locator('[data-turn-id=diagram-turn]')
       const image = turn.locator('.diagram-preview img')
-      await expect(turn.locator('mjx-container[jax="CHTML"]')).toBeVisible()
+      await expect(turn.locator('mjx-container[jax="CHTML"]')).toHaveText('𝑴')
       if (prefix === '/') {
         await expect(turn.getByLabel('mermaid code', { exact: true })).toBeVisible()
         await expect(image).toHaveCount(0)
@@ -385,6 +385,7 @@ test('loads and reloads the lazy demo from a production build at a Pages subpath
       expect(requested.filter(path => path === prefix + rendererPath)).toHaveLength(1)
       await normal.evaluate(() => document.fonts.ready.then(() => undefined))
       expect(requested.filter(path => path === prefix + mathStartup)).toHaveLength(1)
+      expect(requested.filter(path => path === prefix + mathPath + 'input/tex/extensions/boldsymbol.js')).toHaveLength(1)
       expect(requested.some(path => path.startsWith(prefix + mathPath + 'mathjax-newcm/chtml/woff2/')
         && path.endsWith('.woff2'))).toBe(true)
       const frame = normal.frames().find(frame => frame.url() === origin + prefix + rendererPath)!

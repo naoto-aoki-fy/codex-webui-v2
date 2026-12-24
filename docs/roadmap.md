@@ -494,6 +494,14 @@ At 320 and 1280 px, both new mocked Chrome cases reproduced a 1 px vertical scro
 
 Pre-commit selected verification ran `npm run test:select` with `--stage typecheck`, `--tag markdown`, and the cases from `tests/unit/markdown.test.ts` and `tests/unit/markdown-math.test.ts`. It exited 0 in 136.36 seconds. Type checking, all 20 unit cases, and all 81 mocked Chrome 158.0.8127.36 cases passed with zero skips or retries. Vitest logged a worker shutdown timeout after reporting its passing results.
 
+### Bold symbols in conversation formulas
+
+On baseline `7d588f807d9b41bb3a190748a129a558245676d4`, both focused Chrome regressions failed with the original LaTeX visible in the streamed response and the local production build. With `boldsymbol` enabled, Chrome verified the bold italic M in the display formula, braced M and theta, rendering after the closing delimiter, rendering after history reload, and exact clipboard text. Undefined and prohibited commands still display as source, including inside `\boldsymbol`.
+
+The local production fixture fetched `boldsymbol.js` once from the page origin at `/` and once at `/codex-webui-v2/`. It observed zero MathJax requests before opening formulas. The MathJax directory gained 2,460 uncompressed bytes and its content hash changed from `22684561f8612b35` to `b7aac0c7b574e758`.
+
+Before committing, `npm run test:select -- --stage build --stage vitest --tag markdown` exited 0 in 168.832 seconds. The production build and type checking passed, along with all 465 Vitest cases and 82 mocked Chrome 158.0.8127.36 cases, with zero skips and retries. Vitest logged a worker shutdown timeout after reporting its passing results.
+
 ## Conversation diagrams
 
 Selected verification passed type checking and 13 focused Chrome 158.0.8127.36 browser cases in 35.05 seconds. A follow-up selected run passed three cases in 17.64 seconds with the added Mermaid limit and SVG animation checks. The browser fixtures cover streaming fences, nesting, original copying, saved history, source and modal controls, theme changes, reduced motion, invalid and oversized inputs, disconnection, Standby, response replacement, scroll anchoring, and 320 px and 390 px mobile layouts. App Server responses were mocked.

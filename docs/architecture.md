@@ -161,7 +161,7 @@ Marked's block and inline tokenizers recognize LaTeX delimiters before Markdown 
 
 The first complete, eligible formula starts one page-wide load of MathJax 4.1.3 and its local CommonHTML output. Vite preserves the relative paths MathJax uses to load components and fonts. The UI typesets detached formula nodes, retains completed math when the streaming paragraph changes, and applies results only while the target is current. Thread removal clears MathJax's registrations. Disconnect and Standby retire pending results and allow current formulas to render when the timeline resumes. Successful updates retain the reading anchor or follow the bottom.
 
-The TeX allowlist uses `base`, `ams` and `newcommand` with user-defined macros and equation tags blocked. `ui/safe` discards formula-supplied URLs, styles, classes and IDs. The input and internal buffer are limited to 5,120 UTF-16 code units, macro substitutions to 500 and array template substitutions to 1,000. Incomplete, invalid and oversized expressions retain source. A startup or CommonHTML font failure leaves source available for the page session. [MathJax deployment](deployment.md#conversation-markdown)
+The TeX allowlist uses `base`, `ams`, `boldsymbol` and `newcommand` with user-defined macros and equation tags blocked. `ui/safe` discards formula-supplied URLs, styles, classes and IDs. The input and internal buffer are limited to 5,120 UTF-16 code units, macro substitutions to 500 and array template substitutions to 1,000. Incomplete, invalid and oversized expressions retain source. A startup or CommonHTML font failure leaves source available for the page session. [MathJax deployment](deployment.md#conversation-markdown)
 
 ### Special notation in Codex replies
 

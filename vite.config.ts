@@ -95,7 +95,7 @@ function mathJaxAssets() {
   const fontRoot = new URL('./node_modules/@mathjax/mathjax-newcm-font/', import.meta.url)
   const assets = new Map<string, URL>()
   for (const name of ['startup.js', 'core.js', 'input/tex-base.js', 'input/tex/extensions/ams.js',
-    'input/tex/extensions/newcommand.js', 'output/chtml.js', 'ui/safe.js', 'LICENSE']) {
+    'input/tex/extensions/boldsymbol.js', 'input/tex/extensions/newcommand.js', 'output/chtml.js', 'ui/safe.js', 'LICENSE']) {
     assets.set(name, new URL(name, packageRoot))
   }
   assets.set('mathjax-newcm/chtml.js', new URL('chtml.js', fontRoot))
