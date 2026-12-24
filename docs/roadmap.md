@@ -488,6 +488,12 @@ Before the CSS fix, all three changed Playwright cases failed because rendered i
 
 Headed Chrome screenshots at 1280 × 1100 showed full glyphs and clear separation between the sampled lines. The span between the first and last text lines was 65.38 px with each of the seven inline formulas and 65.06 px with plain text. At 320 × 720 both long formulas scrolled horizontally inside their own wrappers, and the conversation and page had zero horizontal overflow.
 
+### Vertical overflow in equation tables and display formulas
+
+At 320 and 1280 px, both new mocked Chrome cases reproduced a 1 px vertical scroll range on `c566499` after fonts loaded. The range affected tables ending in a subscript or fraction, as well as display fractions and binomials. With `-.3rem` block margins for inline math in tables and `.5em` block margins for display math, all sampled regions had equal `scrollHeight` and `clientHeight` and stayed at `scrollTop = 0`. The long display fraction and 16-column table still scrolled horizontally to their right edges. The tests checked equation clearance within the wrappers and final rows, separation from preceding rows, inline formula spacing in prose, plain table rendering and zero horizontal overflow in the conversation and page.
+
+Pre-commit selected verification ran `npm run test:select` with `--stage typecheck`, `--tag markdown`, and the cases from `tests/unit/markdown.test.ts` and `tests/unit/markdown-math.test.ts`. It exited 0 in 136.36 seconds. Type checking, all 20 unit cases, and all 81 mocked Chrome 158.0.8127.36 cases passed with zero skips or retries. Vitest logged a worker shutdown timeout after reporting its passing results.
+
 ## Conversation diagrams
 
 Selected verification passed type checking and 13 focused Chrome 158.0.8127.36 browser cases in 35.05 seconds. A follow-up selected run passed three cases in 17.64 seconds with the added Mermaid limit and SVG animation checks. The browser fixtures cover streaming fences, nesting, original copying, saved history, source and modal controls, theme changes, reduced motion, invalid and oversized inputs, disconnection, Standby, response replacement, scroll anchoring, and 320 px and 390 px mobile layouts. App Server responses were mocked.

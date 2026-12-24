@@ -3336,6 +3336,86 @@ test('renders inline formulas without vertical scroll, clipping or overlapping l
   }
 })
 
+for (const width of [320, 1280]) {
+  test(`keeps equation tables and display formulas free of vertical scrolling at ${width}px`, {
+    tag: ['@markdown', '@history', ...(width < 768 ? ['@mobile'] : [])],
+  }, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 })
+    const fixture = await installFixture(page)
+    const fraction = String.raw`\frac{a}{b}`
+    const binomial = String.raw`\binom{n}{k}`
+    const wideFraction = String.raw`\frac{${'x + '.repeat(65)}y}{b}`
+    const formulaTable = (tex: string) => ['| Step | Value |', '| --- | --- |', '| Start | A |', `| End | $${tex}$ |`].join('\n')
+    const columns = Array.from({ length: 16 }, (_, index) => `Column ${index + 1}`)
+    const wideTable = [columns.join(' | '), columns.map(() => '---').join(' | '), columns.join(' | ')].join('\n')
+    fixture.setRecentItems([agent([
+      formulaTable('x_{i_j}'), formulaTable(fraction),
+      `$$${fraction}$$`, `$$${binomial}$$`, `$$${wideFraction}$$`,
+      `Before $${fraction}$ after.`, '| Name | Value |\n| --- | --- |\n| Plain | Text |', wideTable,
+    ].join('\n\n'))])
+    await page.goto('/#/thread/alpha')
+    const message = page.locator('[data-turn-id=recent] .markdown')
+    const tables = message.getByRole('region', { name: 'Markdown table' })
+    const display = message.locator('.math-display.math-rendered')
+    const inline = message.locator('p .math-rendered')
+    await expect(tables).toHaveCount(4)
+    await expect(message.locator('.math-rendered mjx-math')).toHaveCount(6)
+    await page.evaluate(() => document.fonts.ready.then(() => undefined))
+
+    const regions = [
+      ['final-row subscript', tables.nth(0)], ['final-row fraction', tables.nth(1)],
+      ['display fraction', display.nth(0)], ['display binomial', display.nth(1)],
+      ['long display fraction', display.nth(2), true], ['inline fraction in prose', inline],
+      ['plain table', tables.nth(2)], ['wide plain table', tables.nth(3), true],
+    ] as const
+    for (const [name, region, scrollsHorizontally] of regions) {
+      const geometry = await region.evaluate(node => {
+        const bounds = node.getBoundingClientRect()
+        const content = node.querySelector('table, mjx-math')!
+        const start = content.getBoundingClientRect()
+        node.scrollTop = node.scrollHeight
+        const { clientHeight, scrollHeight, scrollTop } = node
+        node.scrollTop = 0
+        node.scrollLeft = node.scrollWidth
+        const scrollLeft = node.scrollLeft
+        const end = content.getBoundingClientRect()
+        node.scrollLeft = 0
+        return {
+          clientHeight, scrollHeight, scrollTop, scrollLeft,
+          verticalClearance: Math.min(start.top - bounds.top, bounds.top + clientHeight - start.bottom),
+          horizontalClearance: Math.min(start.left - bounds.left, bounds.left + node.clientWidth - end.right),
+        }
+      })
+      expect.soft([geometry.scrollHeight, geometry.scrollTop], `${name} vertical scroll`).toEqual([geometry.clientHeight, 0])
+      // Integer scroll dimensions can round by a fraction of a pixel.
+      expect(geometry.verticalClearance, `${name} vertical clearance`).toBeGreaterThan(-1)
+      expect(geometry.horizontalClearance, `${name} horizontal clearance`).toBeGreaterThan(-1)
+      if (scrollsHorizontally) expect(geometry.scrollLeft, name).toBeGreaterThan(0)
+      else expect(geometry.scrollLeft, name).toBe(0)
+    }
+
+    for (const table of [tables.nth(0), tables.nth(1)]) {
+      const clearance = await table.locator('tbody tr').evaluateAll(rows => {
+        const [previous, last] = rows.map(row => row.getBoundingClientRect())
+        const math = rows[1].querySelector('mjx-math')!.getBoundingClientRect()
+        const wrapper = rows[1].querySelector('.math-rendered')!.getBoundingClientRect()
+        return Math.min(last.top - previous.bottom, math.top - Math.max(last.top, wrapper.top),
+          Math.min(last.bottom, wrapper.bottom) - math.bottom)
+      })
+      expect(clearance).toBeGreaterThanOrEqual(0)
+    }
+    const inlineGeometry = await inline.evaluate(node => {
+      const style = getComputedStyle(node)
+      return { margin: parseFloat(style.marginBlockStart), fontSize: parseFloat(style.fontSize) }
+    })
+    expect(inlineGeometry.margin).toBe(-.5 * inlineGeometry.fontSize)
+    await expect(tables.nth(2).getByRole('cell')).toHaveText(['Plain', 'Text'])
+    for (const container of [page.locator('#scroll'), page.locator('body'), page.locator('html')]) {
+      expect(await container.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0)
+    }
+  })
+}
+
 test('scrolls long formulas inside the conversation at 320px and persists the display setting', {
   tag: ['@markdown', '@history', '@mobile', '@persistence'],
 }, async ({ page }) => {

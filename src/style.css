@@ -531,8 +531,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
   padding: .5em 2px;
   margin-block: -.5em;
 }
+.markdown-table .markdown-math.math-rendered:not(.math-display) { margin-block: -.3rem; }
 .markdown-math.math-display.math-rendered { display: block; }
-.math-display mjx-container[display="true"] { min-inline-size: 100%; inline-size: max-content; margin-block: .35em; }
+.math-display mjx-container[display="true"] { min-inline-size: 100%; inline-size: max-content; margin-block: .5em; }
 .markdown p { font-size: inherit; }
 .markdown :is(h1, h2, h3, h4, h5, h6) { font-size: 1rem; line-height: 1.35; margin: 0; }
 .markdown h1 { font-size: 1.2rem; }
